@@ -1,0 +1,81 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: euframe_next
+  # === Profile 分发 ===
+  # 本地 / dev 服务器（nextdev.eqmemory.cn）走默认 dev：HTTP + localhost CORS + 详细 SQL 日志
+  # 预览（next.eqmemory.cn）走 preview：HTTPS cookie + 严格 CORS + 关 SQL 日志
+  # 正式（eqmemory.cn）走 prod：同 preview 但 CORS 域名不同
+  # 启动时覆盖：java -Dspring.profiles.active=prod -jar ...
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  servlet:
+    multipart:
+      max-file-size: 1024MB      # 单个文件最大 1GB
+      max-request-size: 1024MB   # 单次请求总大小 1GB
+  messages:
+    basename: i18n/messages  # 指向 resources/i18n/messages
+    encoding: UTF-8
+    cache-duration: 3600     # 缓存一小时
+  # === PostgreSQL 连接配置 ===
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5432/euframe_next
+    username: postgres
+    password: '@Wdsj2025'
+
+  # === Redis 连接配置 ===
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: '@Wdsj2025'
+
+  # === RabbitMQ 连接配置 ===
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: Exist
+    password: '@Wdsj2025'
+
+  # === JPA 配置（默认值；profile 可覆盖 show-sql / format_sql）===
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      session_factory:
+        # 注册 SQL 拦截器
+        statement_inspector: com.eypasoft.euframe.common.config.HibernateSqlInspector
+
+# === STOMP (WebSocket 代理) 配置 ===
+stomp:
+  relay:
+    host: localhost
+    port: 61613
+    login: Exist
+    passcode: '@Wdsj2025'
+
+# === JWT 配置 ===
+jwt:
+  secret: "FanverseCommunitySecretKeyForJwtSigningFanverseCommunitySecretKeyForJwtSigning"
+  expiration: 604800000
+
+
+app:
+  storage:
+    type: 123pan
+  upload:
+    path: ./uploads/
+    url-prefix: /api/uploads/
+  pan123:
+    client-id: "01956d30bfdc4d5f8998a7d349b496eb"
+    client-secret: "1e4826a4b26c4222a150725e8908e43d"
+  # === 安全 / 鉴权 cookie 配置 ===
+  # allowed-origins / cookie-secure 都按 profile 在 application-{profile}.yml 里覆写。
+  # 这里给一个**绝对不会上生产**的占位值（仅 localhost），漏配 profile 时本地能跑、不会误把生产开成 HTTP。
+  # 注：dev/preview/prod profile 各自的 allowed-origins 已经包含对应域名，这里只是无 profile 兜底。
+  security:
+    allowed-origins: "http://localhost:3000,http://127.0.0.1:3000,http://nextdev.eqmemory.cn"
+    cookie-secure: false

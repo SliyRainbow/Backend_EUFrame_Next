@@ -1,0 +1,22 @@
+# 编译输出
+target/
+*.class
+
+# IDE
+.idea/
+*.iml
+
+# Docker 数据
+docker-data/
+
+# 上传文件（测试数据）
+uploads/
+
+# 环境配置（避免泄露密码）
+application-dev.yml
+application-prod.yml
+application-preview.yml
+.env
+
+# 日志
+*.log

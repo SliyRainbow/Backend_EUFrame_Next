@@ -1,0 +1,49 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>euframe-admin</artifactId>
+
+    <dependencies>
+        <!-- 基础核心 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+        <!-- 用户模块 (已存在) -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user</artifactId>
+        </dependency>
+        <!-- [新增] 内容模块 (用于审核内容) -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-content</artifactId>
+        </dependency>
+        <!-- [新增] 消息模块 (用于发送审核通知，可选) -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-message</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-system</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+    </dependencies>
+</project>

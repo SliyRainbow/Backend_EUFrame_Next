@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.eypasoft</groupId>
+    <artifactId>euframe-community</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging> <!-- 必须是 pom -->
+
+    <modules>
+        <module>euframe-core</module>
+        <module>euframe-admin</module>
+        <module>euframe-user</module>
+        <module>euframe-content</module>
+        <module>euframe-search</module>
+        <module>euframe-server</module>
+        <module>euframe-message</module>
+        <module>euframe-system</module>
+    </modules>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.8</version> <!-- 你的 Spring Boot 版本 -->
+        <relativePath/>
+    </parent>
+
+    <properties>
+        <java.version>21</java.version>
+        <euframe.version>1.0.0</euframe.version>
+    </properties>
+
+    <!-- 版本管理：子模块引用时不需要写 version -->
+    <dependencyManagement>
+        <dependencies>
+            <!-- 内部模块 -->
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-core</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-user</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-content</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-search</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-message</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-admin</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-system</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+
+            <!-- 第三方库版本控制 -->
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>0.11.5</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>0.11.5</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>0.11.5</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

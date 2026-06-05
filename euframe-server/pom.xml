@@ -1,0 +1,83 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>euframe-server</artifactId>
+
+    <dependencies>
+        <!-- 聚合业务模块 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-content</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-search</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-admin</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-message</artifactId>
+        </dependency>
+
+        <!-- 【新增】引入 System 模块，否则 SysConfig 不会生效 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-system</artifactId>
+        </dependency>
+
+        <!--
+            Springdoc OpenAPI：
+              - 启动后自动扫描 @RestController + @RequestMapping，生成 OpenAPI 3 文档
+              - 默认路径：
+                  /v3/api-docs       —— JSON 文档
+                  /swagger-ui.html   —— Swagger UI 交互页（dev 用）
+              - 仅 dev / staging 暴露；生产环境需要在 application.yml 设置
+                  springdoc.api-docs.enabled: false
+                  springdoc.swagger-ui.enabled: false
+                以避免内部接口签名暴露。
+              - 版本与 Spring Boot 3.5.x 匹配；2.6.x 是 webmvc + springdoc-openapi-ui
+        -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>2.6.0</version>
+        </dependency>
+
+        <!-- 数据库驱动 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- 测试 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

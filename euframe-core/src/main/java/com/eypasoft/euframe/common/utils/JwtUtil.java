@@ -1,0 +1,102 @@
+package com.eypasoft.euframe.common.utils;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.security.Key;
+import java.util.Date;
+import java.util.UUID;
+
+@Component
+public class JwtUtil {
+
+    @Value("${jwt.secret}")
+    private String secretKey;
+
+    @Value("${jwt.expiration}")
+    private long expirationTime;
+
+    private Key key;
+
+    @PostConstruct
+    public void init() {
+        this.key = Keys.hmacShaKeyFor(secretKey.getBytes());
+    }
+
+    /**
+     * 生成正式 token。
+     * jti（JWT ID）是每个 token 的唯一标识——logout 时把 jti 写进 Redis blacklist，
+     * 后续任何带这个 jti 的请求都会被 Filter 拒绝，达到"服务端吊销"的效果。
+     */
+    public String generateToken(Long userId, String username) {
+        return Jwts.builder()
+                .setSubject(username)
+                .setId(UUID.randomUUID().toString())     // jti
+                .claim("userId", userId)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + expirationTime))
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    /**
+     * 短期 ticket：用于浏览器无法发 HttpOnly cookie 的场景，主要是 WebSocket
+     * STOMP 子协议的 Authorization 头。
+     *
+     * 寿命固定 5 分钟——足够建立连接，但即使被 XSS 偷走也只能在很短窗口内冒用。
+     */
+    public String generateShortLivedTicket(Long userId, String username) {
+        long fiveMinutes = 5L * 60 * 1000;
+        return Jwts.builder()
+                .setSubject(username)
+                .setId(UUID.randomUUID().toString())     // jti
+                .claim("userId", userId)
+                .claim("scope", "ws")
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + fiveMinutes))
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    public String extractUsername(String token) {
+        return extractClaims(token).getSubject();
+    }
+
+    public Long extractUserId(String token) {
+        return extractClaims(token).get("userId", Long.class);
+    }
+
+    /** 提取 jti（JWT 唯一标识），用于黑名单查询 / 写入。 */
+    public String extractJti(String token) {
+        return extractClaims(token).getId();
+    }
+
+    /** 提取过期时间（毫秒时间戳），用于黑名单条目的 TTL：黑名单只需活到 token 过期。 */
+    public long extractExpirationMillis(String token) {
+        Date exp = extractClaims(token).getExpiration();
+        return exp != null ? exp.getTime() : 0;
+    }
+
+    /**
+     * 提取签发时间（毫秒时间戳）。
+     * 用于"改密码后吊销该用户全部 token"——把改密时间写进 Redis，filter 里把
+     * 任何 iat &lt; 改密时间 的 token 一律拒绝，无需逐个 token 加黑名单。
+     */
+    public long extractIssuedAtMillis(String token) {
+        Date iat = extractClaims(token).getIssuedAt();
+        return iat != null ? iat.getTime() : 0;
+    }
+
+    private Claims extractClaims(String token) {
+        return Jwts.parserBuilder()
+                .setSigningKey(key)
+                .build()
+                .parseClaimsJws(token.replace("Bearer ", ""))
+                .getBody();
+    }
+}
