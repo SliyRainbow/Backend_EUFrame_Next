@@ -57,6 +57,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers("/api/search/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/content/**").permitAll()
+                        // 公开站点设置（功能模块开关 / 站点信息 / 公告）：前台游客也需读取
+                        .requestMatchers(HttpMethod.GET, "/api/system/**").permitAll()
 
                         .requestMatchers("/ws/**", "/api/ws/**").permitAll()
 
