@@ -1,0 +1,46 @@
+name: quality
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # 同一分支的新推送取消尚未跑完的旧任务，避免排队堆积
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # 集成测试用 Testcontainers 起临时 PostgreSQL 16 / Redis / RabbitMQ，
+      # ubuntu-latest runner 自带可用的 Docker daemon，无需额外 service 容器。
+      # 应用配置不依赖工作区的 .env：唯一启动 Spring 上下文的测试
+      # （ApplicationProfileConfigurationTest）用 ApplicationContextRunner
+      # 显式注入属性，其余为纯单元测试或 JDBC 集成测试。
+      - name: Build and test
+        run: mvn -B --no-transfer-progress verify
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: '**/target/surefire-reports/**'
+          retention-days: 7
+          if-no-files-found: ignore
