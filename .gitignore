@@ -1,0 +1,58 @@
+# ===== 构建产物 =====
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.jar
+!**/src/**/*.jar
+*.war
+*.class
+
+# ===== IDE =====
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.project
+.classpath
+nbproject/
+
+# ===== 密钥与环境变量 =====
+# 真实凭据只存在于工作区根目录的 .env（被上级 .gitignore 排除），
+# 这里再加一道防线，避免任何人在后端目录里放 .env 被误提交。
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.jks
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# ===== 运行期本地状态 =====
+# 用户上传的真实文件不进版本库（含真实用户内容）
+uploads/
+runtime-logs/
+logs/
+*.log
+
+# ===== Node（infrastructure/cloudflare/media-gateway）=====
+node_modules/
+.wrangler/
+dist/
+.output/
+
+# ===== 报告与生成物 =====
+**/surefire-reports/
+**/failsafe-reports/
+dependency-check-report.*
+*.cdx.json
+openapi.generated.json
+.flattened-pom.xml
+
+# ===== 操作系统 =====
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,29 @@
+server:
+  forward-headers-strategy: framework
+
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis,rabbit,clamAv
+
+app:
+  content:
+    media-upload:
+      malware-scan:
+        mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
+  security:
+    allowed-origins: ${EUFRAME_ALLOWED_ORIGINS:https://eqmemory.cn,https://www.eqmemory.cn}
+    cookie-secure: true

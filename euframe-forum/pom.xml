@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <artifactId>euframe-forum</artifactId>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+        <!-- 举报目标解析 SPI / 举报中心用例；只依赖契约，不依赖 moderation 实现 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-moderation-contract</artifactId>
+        </dependency>
+        <!-- 管理端/搜索契约（本模块提供实现） -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-forum-contract</artifactId>
+        </dependency>
+        <!-- 个人主页统计契约（user 域持有，本模块提供论坛侧实现） -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <!-- 富文本白名单净化；论坛不依赖 content 模块，自持一份更窄的策略 -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>1.21.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

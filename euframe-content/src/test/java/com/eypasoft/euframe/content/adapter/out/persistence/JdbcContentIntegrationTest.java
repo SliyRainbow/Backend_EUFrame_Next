@@ -1,0 +1,246 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.content.application.query.ContentArticleDetailQueryService;
+import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.domain.model.VideoContent;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import javax.sql.DataSource;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class JdbcContentIntegrationTest {
+
+    private static final long ARTICLE_ID = 9_100_001L;
+    private static final long TEST_USER_ID = 9_100_099L;
+    private static final List<Long> ASSET_IDS = List.of(9_110_001L, 9_110_002L, 9_110_003L);
+
+    private JdbcTemplate jdbc;
+    private JdbcContentArticleReader articleReader;
+    private JdbcMediaAssetReader assetReader;
+    private Long createdArticleId;
+    private UUID createRequestId;
+    private UUID uploadSessionId;
+    private Long uploadedAssetId;
+
+    @BeforeEach
+    void setUp() {
+        DataSource dataSource = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(dataSource);
+        NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
+        articleReader = new JdbcContentArticleReader(namedJdbc);
+        assetReader = new JdbcMediaAssetReader(namedJdbc, new ObjectMapper());
+        cleanup();
+        seed();
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanup();
+    }
+
+    @Test
+    void readsTheAggregateFromCanonicalPostgresqlSchemas() {
+        var article = articleReader.findById(ARTICLE_ID).orElseThrow();
+        var video = (VideoContent) article.content();
+
+        assertEquals(2, video.episodes().size());
+        assertEquals(1, video.episodes().getFirst().subtitles().size());
+        assertEquals(7, article.statistics().views());
+        assertEquals(List.of("integration"), article.tags());
+
+        Map<Long, ?> assets = assetReader.findAllById(ASSET_IDS);
+        assertEquals(3, assets.size());
+        assertTrue(assets.containsKey(9_110_002L));
+
+        var detailService = new ContentArticleDetailQueryService(
+                articleReader, assetReader,
+                (asset, disposition) -> new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                        "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z")),
+                new JdbcArticleTaxonomyReader(new NamedParameterJdbcTemplate(jdbc.getDataSource())),
+                Optional.empty()
+        );
+        ContentArticleDetailView detail = detailService.getPublicDetail(ARTICLE_ID).orElseThrow();
+        var detailVideo = (ContentArticleDetailView.VideoContentView) detail.content();
+        assertEquals("https://cdn.example/video/one.mp4", detailVideo.episodes().getFirst().source().url());
+        assertEquals("zh-CN", detailVideo.episodes().getFirst().subtitles().getFirst().languageTag());
+        assertTrue(new JdbcPublicVideoEpisodeAccessQuery(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource())
+        ).isPubliclyAccessible(9_120_001L, ContentRating.GENERAL));
+    }
+
+    @Test
+    void episodeAccessAppliesTheOwningArticleRating() {
+        var access = new JdbcPublicVideoEpisodeAccessQuery(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource())
+        );
+
+        jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", ARTICLE_ID);
+
+        assertFalse(access.isPubliclyAccessible(9_120_001L, ContentRating.GENERAL));
+        assertTrue(access.isPubliclyAccessible(9_120_001L, ContentRating.ADULT));
+    }
+
+    @Test
+    void createsArticleAtomicallyAndReplaysTheSameIdempotencyKey() {
+        JdbcCreateContentArticleAdapter writer = new JdbcCreateContentArticleAdapter(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource())
+        );
+        createRequestId = UUID.randomUUID();
+        var model = new ContentArticleWriteModel(
+                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
+                "jdbc-writer-integration", "Writer integration", "Summary", "<p>Body</p>",
+                null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"),
+                List.of("writer-integration"), List.of(),
+                new ContentArticleWriteModel.VideoWriteModel(List.of(
+                        new ContentArticleWriteModel.VideoEpisodeWriteModel(
+                                "Episode", 0, ASSET_IDS.get(0), null, 1000L, false,
+                                List.of(new ContentArticleWriteModel.VideoSubtitleWriteModel(
+                                        ASSET_IDS.get(1), "zh-CN", "中文", SubtitleFormat.VTT, true, 0
+                                ))
+                        )
+                ))
+        );
+
+        var created = writer.create(createRequestId, TEST_USER_ID, "d".repeat(64), model);
+        createdArticleId = created.articleId();
+        var replayed = writer.create(createRequestId, TEST_USER_ID, "d".repeat(64), model);
+
+        assertEquals(created.articleId(), replayed.articleId());
+        assertTrue(replayed.replayed());
+        var stored = articleReader.findById(created.articleId()).orElseThrow();
+        assertEquals("Writer integration", stored.title());
+        assertEquals(1, ((VideoContent) stored.content()).episodes().size());
+    }
+
+    @Test
+    void registersInspectedUploadAsReadyMediaAsset() {
+        JdbcMediaUploadSessionAdapter uploads = new JdbcMediaUploadSessionAdapter(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource()), new ObjectMapper()
+        );
+        uploadSessionId = UUID.randomUUID();
+        uploads.create(new MediaUploadSessionPort.NewSession(
+                uploadSessionId, TEST_USER_ID, "LOCAL", "", "content/" + TEST_USER_ID + "/integration.png", "integration.png",
+                MediaKind.IMAGE, "image/png", 8, Instant.now().plusSeconds(300)
+        ), new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
+
+        var claimed = uploads.claim(uploadSessionId, TEST_USER_ID);
+        uploadedAssetId = uploads.complete(uploadSessionId, TEST_USER_ID, new MediaUploadSessionPort.StoredMediaObject(
+                null, "image/png", 8, "e".repeat(64), 1, 1, null, Map.of("probe", "integration")
+        ));
+
+        var asset = assetReader.findById(uploadedAssetId).orElseThrow();
+        assertEquals("content/" + TEST_USER_ID + "/integration.png", asset.storageKey());
+        assertEquals("READY", asset.status().name());
+        assertEquals("integration", asset.technicalMetadata().get("probe"));
+        assertEquals("COMPLETED", jdbc.queryForObject(
+                "SELECT status FROM content.media_upload_session WHERE session_id = ?", String.class, uploadSessionId
+        ));
+        assertEquals("UPLOADING", claimed.status().name());
+    }
+
+    @Test
+    void updatesWithOptimisticLockAndPreservesEpisodeIdentity() {
+        JdbcUpdateContentArticleAdapter updater = new JdbcUpdateContentArticleAdapter(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource())
+        );
+        var model = new ContentArticleWriteModel(
+                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
+                "jdbc-integration-updated", "Updated title", "Updated summary", "<p>Updated</p>",
+                null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"), List.of("integration"), List.of(),
+                new ContentArticleWriteModel.VideoWriteModel(List.of(
+                        new ContentArticleWriteModel.VideoEpisodeWriteModel(
+                                9_120_001L, "One updated", 1, ASSET_IDS.get(0), null, 1000L, false,
+                                List.of(new ContentArticleWriteModel.VideoSubtitleWriteModel(
+                                        ASSET_IDS.get(1), "zh-CN", "中文", SubtitleFormat.VTT, true, 0
+                                ))
+                        ),
+                        new ContentArticleWriteModel.VideoEpisodeWriteModel(
+                                9_120_002L, "Two updated", 0, ASSET_IDS.get(2), null, 2000L, false, List.of()
+                        )
+                ))
+        );
+
+        long version = updater.update(ARTICLE_ID, TEST_USER_ID, 0, model);
+
+        assertEquals(1, version);
+        assertEquals("Updated title", articleReader.findById(ARTICLE_ID).orElseThrow().title());
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content.video_episode WHERE id = 9120001 AND article_id = ?", Integer.class, ARTICLE_ID
+        ));
+        assertThrows(BusinessException.class, () -> updater.update(ARTICLE_ID, TEST_USER_ID, 0, model));
+    }
+
+    private void seed() {
+        jdbc.update("""
+                INSERT INTO identity.user_account (
+                    id, username, password, role, status,
+                    created_at, updated_at, version, token_version
+                ) VALUES (?, ?, 'integration-test', 'USER', 1,
+                          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, TEST_USER_ID, "content-aggregate-it-" + TEST_USER_ID);
+        jdbc.batchUpdate("""
+                INSERT INTO content.media_asset
+                    (id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                     media_kind, mime_type, byte_size, sha256, duration_ms, status)
+                VALUES (?, ?, 'S3', 'content', ?, ?, ?, ?, 100, ?, ?, 'READY')
+                """, List.of(
+                new Object[]{ASSET_IDS.get(0), TEST_USER_ID, "video/one.mp4", "one.mp4", "VIDEO", "video/mp4", "a".repeat(64), 1000L},
+                new Object[]{ASSET_IDS.get(1), TEST_USER_ID, "subtitle/one.vtt", "one.vtt", "SUBTITLE", "text/vtt", "b".repeat(64), null},
+                new Object[]{ASSET_IDS.get(2), TEST_USER_ID, "video/two.mp4", "two.mp4", "VIDEO", "video/mp4", "c".repeat(64), 2000L}
+        ));
+        jdbc.update("""
+                INSERT INTO content.article
+                    (id, author_id, article_type, status, visibility, slug, title, body_html, published_at)
+                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'jdbc-integration', 'JDBC integration', '<p>Body</p>', CURRENT_TIMESTAMP)
+                """, ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 7, 2)", ARTICLE_ID);
+        jdbc.update("INSERT INTO content.tag (id, name, normalized_name) VALUES (9100001, 'integration', 'integration')");
+        jdbc.update("INSERT INTO content.article_tag (article_id, tag_id, position) VALUES (?, 9100001, 0)", ARTICLE_ID);
+        jdbc.update("INSERT INTO content.video_article (article_id) VALUES (?)", ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO content.video_episode (id, article_id, title, position, video_asset_id)
+                VALUES (9120001, ?, 'One', 0, ?), (9120002, ?, 'Two', 1, ?)
+                """, ARTICLE_ID, ASSET_IDS.get(0), ARTICLE_ID, ASSET_IDS.get(2));
+        jdbc.update("""
+                INSERT INTO content.video_subtitle
+                    (id, episode_id, asset_id, language_tag, subtitle_format, is_default, position)
+                VALUES (9130001, 9120001, ?, 'zh-CN', 'VTT', TRUE, 0)
+                """, ASSET_IDS.get(1));
+    }
+
+    private void cleanup() {
+        if (uploadSessionId != null) jdbc.update("DELETE FROM content.media_upload_session WHERE session_id = ?", uploadSessionId);
+        if (uploadedAssetId != null) jdbc.update("DELETE FROM content.media_asset WHERE id = ?", uploadedAssetId);
+        if (createRequestId != null) jdbc.update("DELETE FROM content.article_command WHERE request_id = ?", createRequestId);
+        if (createdArticleId != null) jdbc.update("DELETE FROM content.article WHERE id = ?", createdArticleId);
+        jdbc.update("DELETE FROM content.article WHERE id = ?", ARTICLE_ID);
+        jdbc.update("DELETE FROM content.tag WHERE id = 9100001");
+        jdbc.update("DELETE FROM content.tag WHERE normalized_name = 'writer-integration'");
+        jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?, ?)", ASSET_IDS.toArray());
+        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", TEST_USER_ID);
+    }
+}

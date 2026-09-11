@@ -1,0 +1,98 @@
+package com.eypasoft.euframe.forum.adapter.out.sanitization;
+
+import com.eypasoft.euframe.common.utils.SafeHtml;
+import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.TextNode;
+import org.jsoup.safety.Safelist;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 论坛富文本白名单。比 content 域更窄：只保留讨论所需的基础排版，
+ * 链接强制 nofollow，图片仅允许 http(s) 绝对地址。
+ * div[data-hide] 是内联隐藏块容器（signin/reply/vip/pay），读路径按查看者权限裁剪；
+ * span[data-mention] 是 @ 提及标记，值为用户 id，非数字的一律摊平成普通文本。
+ */
+@Component
+public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
+    private static final Set<String> HIDE_TYPES = Set.of("signin", "reply", "vip", "pay");
+    /** 提及 id 必须是纯数字；宽松匹配会让 data-mention 变成任意属性注入点。 */
+    private static final java.util.regex.Pattern MENTION_ID = java.util.regex.Pattern.compile("\\d{1,19}");
+
+    private static final Safelist SAFELIST = new Safelist()
+            .addTags("p", "br", "h2", "h3", "strong", "b", "em", "i", "u", "s", "del",
+                    "ul", "ol", "li", "blockquote", "code", "pre", "a", "img", "div", "span")
+            .addAttributes("a", "href")
+            .addAttributes("img", "src", "alt")
+            .addAttributes("div", "data-hide")
+            .addAttributes("span", "data-mention")
+            .addProtocols("a", "href", "http", "https")
+            .addProtocols("img", "src", "http", "https")
+            .addEnforcedAttribute("a", "rel", "nofollow noopener noreferrer")
+            .addEnforcedAttribute("a", "target", "_blank")
+            // 站内上传返回的是相对地址（/api/uploads/…）。不保留相对链接的话，Jsoup 会把它
+            // 按空 baseUri 解析成空串、再被协议白名单判掉——自家图片一贴就消失。
+            // 相对地址天然带不了 javascript: 这类协议，与 content 域的处理保持一致。
+            .preserveRelativeLinks(true);
+
+    @Override
+    public String sanitize(String html) {
+        if (html == null || html.isBlank()) return "";
+        Document document = SafeHtml.parseClean(html, SAFELIST);
+        // div 只允许作为隐藏块容器存在；类型非法或缺失的 div 摊平为普通内容
+        for (Element div : document.select("div")) {
+            String type = div.attr("data-hide").trim().toLowerCase();
+            if (HIDE_TYPES.contains(type)) {
+                div.attr("data-hide", type);
+            } else {
+                div.unwrap();
+            }
+        }
+        // span 只允许作为提及标记存在；id 非纯数字或缺失的 span 摊平为普通文本
+        for (Element span : document.select("span")) {
+            String mentionId = span.attr("data-mention").trim();
+            if (MENTION_ID.matcher(mentionId).matches()) {
+                span.attr("data-mention", mentionId);
+            } else {
+                span.unwrap();
+            }
+        }
+        return SafeHtml.render(document);
+    }
+
+    @Override
+    public String toExcerpt(String html, int maxLength) {
+        return SafeHtml.excerpt(html, maxLength);
+    }
+
+    @Override
+    public String stripHiddenBlocks(String html) {
+        if (html == null || html.isBlank() || !html.contains("data-hide")) return html == null ? "" : html;
+        Document document = Jsoup.parseBodyFragment(html);
+        document.select("div[data-hide]").remove();
+        document.outputSettings().prettyPrint(false);
+        return document.body().html();
+    }
+
+    @Override
+    public String gateHiddenBlocks(String html, Set<String> grantedTypes) {
+        if (html == null || html.isBlank() || !html.contains("data-hide")) return html == null ? "" : html;
+        Document document = Jsoup.parseBodyFragment(html);
+        for (Element block : document.select("div[data-hide]")) {
+            String type = block.attr("data-hide");
+            if (grantedTypes.contains(type)) continue;
+            // 剥掉受限内容，仅保留占位符供前端渲染解锁引导
+            block.empty();
+            block.attr("data-hide-locked", type);
+            block.removeAttr("data-hide");
+        }
+        document.outputSettings().prettyPrint(false);
+        return document.body().html();
+    }
+}

@@ -1,0 +1,16 @@
+package com.eypasoft.euframe.message.chat.adapter.in.web.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+public record SendChatMessageRequest(
+        @NotNull @Positive Long receiverId,
+        @NotBlank @Size(max = 2000) String content,
+        @Size(max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9:_-]*$", message = "clientId 格式不合法")
+        String clientId
+) {
+}

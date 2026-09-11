@@ -1,0 +1,83 @@
+package com.eypasoft.euframe.message.realtime;
+
+import com.eypasoft.euframe.message.realtime.application.SocketStatsService;
+import org.springframework.context.event.EventListener;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.stereotype.Component;
+import org.springframework.web.socket.messaging.SessionDisconnectEvent;
+import org.springframework.web.socket.messaging.SessionSubscribeEvent;
+import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
+
+import java.security.Principal;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Bridges STOMP lifecycle events to the Redis-backed "watching now" counter. */
+@Component
+public class VideoEpisodeWatchStatsListener {
+    private static final Pattern STATS_TOPIC = Pattern.compile("^/topic/video-episode\\.stats\\.(\\d+)$");
+    private static final String ROOM_PREFIX = "episode:";
+
+    private final SocketStatsService stats;
+    private final SimpMessagingTemplate messaging;
+
+    public VideoEpisodeWatchStatsListener(SocketStatsService stats, SimpMessagingTemplate messaging) {
+        this.stats = stats;
+        this.messaging = messaging;
+    }
+
+    @EventListener
+    public void onSubscribe(SessionSubscribeEvent event) {
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(event.getMessage(), StompHeaderAccessor.class);
+        if (accessor == null) return;
+        Matcher topic = STATS_TOPIC.matcher(accessor.getDestination() == null ? "" : accessor.getDestination());
+        if (!topic.matches()) return;
+
+        String sessionId = accessor.getSessionId();
+        String subscriptionId = accessor.getSubscriptionId();
+        String viewerId = viewerId(accessor);
+        if (sessionId == null || subscriptionId == null || viewerId == null) return;
+
+        String room = ROOM_PREFIX + topic.group(1);
+        stats.handleJoin(room, sessionId, subscriptionId, viewerId);
+        publish(room);
+    }
+
+    @EventListener
+    public void onUnsubscribe(SessionUnsubscribeEvent event) {
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(event.getMessage(), StompHeaderAccessor.class);
+        if (accessor == null || accessor.getSessionId() == null || accessor.getSubscriptionId() == null) return;
+        String room = stats.handleLeave(accessor.getSessionId(), accessor.getSubscriptionId());
+        if (room != null) publish(room);
+    }
+
+    @EventListener
+    public void onDisconnect(SessionDisconnectEvent event) {
+        StompHeaderAccessor accessor = StompHeaderAccessor.wrap(event.getMessage());
+        String sessionId = accessor.getSessionId();
+        if (sessionId == null) return;
+        Set<String> rooms = stats.handleDisconnect(sessionId);
+        rooms.forEach(this::publish);
+    }
+
+    private String viewerId(StompHeaderAccessor accessor) {
+        Principal principal = accessor.getUser();
+        if (principal != null && principal.getName() != null && !principal.getName().isBlank()) {
+            return "user:" + principal.getName();
+        }
+        Map<String, Object> attributes = accessor.getSessionAttributes();
+        Object deviceId = attributes == null ? null : attributes.get("device-id");
+        return deviceId instanceof String value && !value.isBlank() ? "device:" + value : null;
+    }
+
+    private void publish(String room) {
+        if (!room.startsWith(ROOM_PREFIX)) return;
+        String episodeId = room.substring(ROOM_PREFIX.length());
+        messaging.convertAndSend("/topic/video-episode.stats." + episodeId,
+                Map.of("watching", stats.getOnlineCount(room)));
+    }
+}

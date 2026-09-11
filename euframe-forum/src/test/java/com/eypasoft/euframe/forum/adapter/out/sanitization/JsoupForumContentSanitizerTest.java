@@ -1,0 +1,159 @@
+package com.eypasoft.euframe.forum.adapter.out.sanitization;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class JsoupForumContentSanitizerTest {
+
+    private final JsoupForumContentSanitizer sanitizer = new JsoupForumContentSanitizer();
+
+    @Test
+    void dropsScriptAndEventHandlersButKeepsBasicFormatting() {
+        String cleaned = sanitizer.sanitize(
+                "<p>hello <strong>world</strong></p><script>alert(1)</script><p onclick=\"steal()\">bye</p>");
+
+        assertTrue(cleaned.contains("<strong>world</strong>"));
+        assertFalse(cleaned.contains("script"));
+        assertFalse(cleaned.contains("onclick"));
+    }
+
+    @Test
+    void rejectsJavascriptUrlsOnLinksAndImages() {
+        String cleaned = sanitizer.sanitize(
+                "<a href=\"javascript:alert(1)\">x</a><img src=\"javascript:alert(1)\">");
+
+        assertFalse(cleaned.contains("javascript:"));
+    }
+
+    @Test
+    void forcesNofollowAndNewTabOnSurvivingLinks() {
+        String cleaned = sanitizer.sanitize("<a href=\"https://example.com\">site</a>");
+
+        assertTrue(cleaned.contains("rel=\"nofollow noopener noreferrer\""));
+        assertTrue(cleaned.contains("target=\"_blank\""));
+    }
+
+    @Test
+    void keepsMigratedInlineImagesFromTheOldForum() {
+        // 老库 1053 条迁移回复里有带 <img> 的贴图，净化后必须仍能显示
+        String cleaned = sanitizer.sanitize("<p>look <img src=\"https://cdn.eqmemory.cn/a.png\" alt=\"pic\"></p>");
+
+        assertTrue(cleaned.contains("src=\"https://cdn.eqmemory.cn/a.png\""));
+        assertTrue(cleaned.contains("alt=\"pic\""));
+    }
+
+    /** 站内上传返回 /api/uploads/…，相对地址被判掉的话贴自家图就等于什么都没贴。 */
+    @Test
+    void keepsSiteRelativeUploadUrls() {
+        String cleaned = sanitizer.sanitize("<p><img src=\"/api/uploads/2026/08/a.png\" alt=\"\"></p>");
+
+        assertTrue(cleaned.contains("src=\"/api/uploads/2026/08/a.png\""));
+    }
+
+    /** 回复里的代码块：``` 在前端转成 pre/code，白名单必须放行，否则贴代码全被摊平。 */
+    @Test
+    void keepsCodeBlocks() {
+        String cleaned = sanitizer.sanitize("<pre><code>if (a &lt; b) return;</code></pre>");
+
+        assertTrue(cleaned.contains("<pre><code>"));
+        assertTrue(cleaned.contains("a &lt; b"));
+    }
+
+    /**
+     * 块级标签之间不能留换行：展示层把源码换行当 &lt;br&gt; 渲染，
+     * 留下来就是每个段落之间多一行空行（`<p>x</p>\n<pre>` → `<p>x</p><br><pre>`）。
+     */
+    @Test
+    void doesNotPrettyPrintBetweenBlocks() {
+        String cleaned = sanitizer.sanitize("<p>说明</p><pre><code>code</code></pre><p>结尾</p>");
+
+        assertEquals("<p>说明</p><pre><code>code</code></pre><p>结尾</p>", cleaned);
+    }
+
+    /** 代码块里的换行是内容，不能被一起清掉。 */
+    @Test
+    void keepsNewlinesInsideCodeBlocks() {
+        String cleaned = sanitizer.sanitize("<pre><code>line1\nline2</code></pre>");
+
+        assertEquals("<pre><code>line1\nline2</code></pre>", cleaned);
+    }
+
+    /** 行内元素之间起分词作用的空格不含换行，不该被当排版空白删掉。 */
+    @Test
+    void keepsMeaningfulSpacesBetweenInlineElements() {
+        String cleaned = sanitizer.sanitize("<p><strong>hello</strong> <em>world</em></p>");
+
+        assertEquals("<p><strong>hello</strong> <em>world</em></p>", cleaned);
+    }
+
+    /** 段内换行（编辑框的 Enter）落成 &lt;br&gt;，排版不该在它后面再留一个换行。 */
+    @Test
+    void doesNotPrettyPrintAfterLineBreaks() {
+        String cleaned = sanitizer.sanitize("<p>第一行<br>第二行<br>第三行</p>");
+
+        assertEquals("<p>第一行<br>第二行<br>第三行</p>", cleaned);
+    }
+
+    /**
+     * 行内空白串折叠成一个空格 —— 这是 HTML 自己的渲染规则，Jsoup 在净化时就做了，
+     * 不是本类的额外规整；写下来是为了说明"多个空格会变一个"属于预期而非丢数据。
+     */
+    @Test
+    void collapsesRunsOfInlineWhitespaceLikeHtmlItself() {
+        assertEquals("<p>a b</p>", sanitizer.sanitize("<p>a  b</p>"));
+    }
+
+    @Test
+    void keepsOnlyKnownHideBlockTypesAndFlattensTheRest() {
+        String cleaned = sanitizer.sanitize(
+                "<div data-hide=\"VIP\">gold</div><div data-hide=\"bogus\">plain</div><div>bare</div>");
+
+        assertTrue(cleaned.contains("data-hide=\"vip\""), "已知类型规范化为小写并保留");
+        assertFalse(cleaned.contains("bogus"), "非法类型的 div 被摊平");
+        assertTrue(cleaned.contains("plain"));
+        assertTrue(cleaned.contains("bare"));
+    }
+
+    @Test
+    void keepsNumericMentionMarkersAndFlattensForgedOnes() {
+        String cleaned = sanitizer.sanitize(
+                "<span data-mention=\"12\">@甲</span>"
+                        + "<span data-mention=\"abc\">@乙</span>"
+                        + "<span class=\"evil\">丙</span>");
+
+        assertTrue(cleaned.contains("data-mention=\"12\""));
+        assertFalse(cleaned.contains("abc"), "非数字 id 的 span 摊平为普通文本");
+        assertFalse(cleaned.contains("class"), "span 上除 data-mention 外不留任何属性");
+        assertTrue(cleaned.contains("@乙") && cleaned.contains("丙"), "摊平只去标签不丢字");
+    }
+
+    @Test
+    void gatingReplacesUngrantedBlocksWithLockedPlaceholders() {
+        String gated = sanitizer.gateHiddenBlocks(
+                "<div data-hide=\"reply\">secret</div><div data-hide=\"vip\">gold</div>", Set.of("vip"));
+
+        assertFalse(gated.contains("secret"), "未解锁内容不得出现在响应里");
+        assertTrue(gated.contains("data-hide-locked=\"reply\""));
+        assertTrue(gated.contains("gold"), "已授权的块原样保留");
+    }
+
+    @Test
+    void strippingRemovesHiddenBlocksEntirely() {
+        String stripped = sanitizer.stripHiddenBlocks("<p>open</p><div data-hide=\"vip\">gold</div>");
+
+        assertTrue(stripped.contains("open"));
+        assertFalse(stripped.contains("gold"));
+    }
+
+    @Test
+    void excerptFlattensMarkupAndTruncatesWithEllipsis() {
+        assertEquals("ab", sanitizer.toExcerpt("<p>ab</p>", 10));
+        assertEquals("abc…", sanitizer.toExcerpt("<p>abcdef</p>", 3));
+        assertEquals("", sanitizer.toExcerpt("<p>  </p>", 10), "只有空白的正文视为空摘要");
+    }
+}

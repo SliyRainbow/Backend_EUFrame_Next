@@ -1,0 +1,83 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
+import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Optional;
+
+@Repository
+public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort {
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final JdbcContentArticleAggregateWriter aggregateWriter;
+
+    public JdbcUpdateContentArticleAdapter(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        this.aggregateWriter = new JdbcContentArticleAggregateWriter(jdbc);
+    }
+
+    @Override
+    public Optional<ArticleEditState> findState(long articleId) {
+        return jdbc.query("""
+                SELECT id, author_id, article_type, status, published_at, version
+                FROM content.article
+                WHERE id = :articleId AND deleted_at IS NULL
+                """, Map.of("articleId", articleId), (rs, rowNumber) -> new ArticleEditState(
+                rs.getLong("id"), rs.getLong("author_id"), ArticleType.valueOf(rs.getString("article_type")),
+                ArticleStatus.valueOf(rs.getString("status")),
+                rs.getObject("published_at", OffsetDateTime.class) == null
+                        ? null : rs.getObject("published_at", OffsetDateTime.class).toInstant(),
+                rs.getLong("version")
+        )).stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public long update(long articleId, long actorId, long expectedVersion, ContentArticleWriteModel model) {
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleId", articleId).addValue("actorId", actorId)
+                .addValue("expectedVersion", expectedVersion).addValue("type", model.type().name())
+                .addValue("status", model.status().name()).addValue("visibility", model.visibility().name())
+                .addValue("slug", model.slug()).addValue("title", model.title())
+                .addValue("summary", model.summary()).addValue("bodyHtml", model.sanitizedBodyHtml())
+                .addValue("coverAssetId", model.coverAssetId()).addValue("rating", model.rating().name())
+                .addValue("publishedAt", model.publishedAt() == null ? null
+                        : OffsetDateTime.ofInstant(model.publishedAt(), ZoneOffset.UTC));
+        try {
+            Long newVersion = jdbc.query("""
+                    UPDATE content.article
+                    SET status = :status, visibility = :visibility, slug = :slug, title = :title,
+                        summary = :summary, body_html = :bodyHtml, cover_asset_id = :coverAssetId,
+                        content_rating = :rating, published_at = :publishedAt,
+                        updated_at = CURRENT_TIMESTAMP, version = version + 1
+                    WHERE id = :articleId AND author_id = :actorId AND article_type = :type
+                      AND version = :expectedVersion AND deleted_at IS NULL
+                    RETURNING version
+                    """, parameters, (rs, rowNumber) -> rs.getLong("version")).stream().findFirst().orElse(null);
+            if (newVersion == null) throw conflict(articleId, actorId, expectedVersion);
+            aggregateWriter.replace(articleId, model);
+            return newVersion;
+        } catch (DuplicateKeyException exception) {
+            throw new BusinessException(409, "文章 slug、排序或媒体关系与现有数据冲突");
+        }
+    }
+
+    private BusinessException conflict(long articleId, long actorId, long expectedVersion) {
+        ArticleEditState state = findState(articleId).orElse(null);
+        if (state == null) return new BusinessException(404, "文章不存在");
+        if (state.authorId() != actorId) return new BusinessException(403, "无权编辑他人的文章");
+        if (state.version() != expectedVersion) return new BusinessException(409, "文章已被其他编辑更新，请刷新后重试");
+        return new BusinessException(409, "文章编辑状态冲突");
+    }
+}

@@ -1,0 +1,50 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>euframe-search</artifactId>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- @AuthenticationPrincipal：搜索入口要解析查看者的内容分级（与 euframe-content 同款声明） -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+        <!-- Search 需要查 content 和 user 表 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-content-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-forum-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

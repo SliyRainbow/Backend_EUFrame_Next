@@ -1,0 +1,60 @@
+package com.eypasoft.euframe.message.chat.adapter.in.web;
+
+import com.eypasoft.euframe.message.chat.adapter.in.web.dto.SendChatMessageRequest;
+import com.eypasoft.euframe.message.chat.application.MessageService;
+import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.handler.annotation.Payload;
+import org.springframework.stereotype.Controller;
+import org.springframework.validation.annotation.Validated;
+
+import java.security.Principal;
+
+@Slf4j
+@Controller
+@Validated
+public class ChatController {
+
+    private static final int MAX_ACK_LENGTH = 20;
+
+    private final MessageService messageService;
+
+    public ChatController(MessageService messageService) {
+        this.messageService = messageService;
+    }
+
+    @MessageMapping("/private-message")
+    public void handlePrivateMessage(@Valid @Payload SendChatMessageRequest request, Principal principal) {
+        Long senderId = authenticatedUserId(principal);
+        if (senderId == null) return;
+        messageService.sendPrivateMessage(senderId, request);
+    }
+
+    @MessageMapping("/ack")
+    public void handleAck(@Payload String messageIdText, Principal principal) {
+        Long currentUserId = authenticatedUserId(principal);
+        if (currentUserId == null || messageIdText == null || messageIdText.length() > MAX_ACK_LENGTH) return;
+
+        try {
+            long messageId = Long.parseLong(messageIdText.trim());
+            if (messageId > 0) messageService.markMessageAsRead(currentUserId, messageId);
+        } catch (NumberFormatException e) {
+            log.debug("Reject ack: invalid messageId");
+        }
+    }
+
+    private Long authenticatedUserId(Principal principal) {
+        if (principal == null) {
+            log.warn("Reject message frame: missing principal");
+            return null;
+        }
+        try {
+            long userId = Long.parseLong(principal.getName());
+            return userId > 0 ? userId : null;
+        } catch (NumberFormatException e) {
+            log.warn("Reject message frame: invalid principal");
+            return null;
+        }
+    }
+}

@@ -1,0 +1,65 @@
+package com.eypasoft.euframe.forum.application.port.out;
+
+import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase.ReplySort;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+public interface ForumReplyPersistencePort {
+    /**
+     * 主楼列表：OLDEST/NEWEST 按 id（即楼层序）keyset 翻页；HOT 按 (reaction_count, id) 倒序
+     * keyset 翻页（cursorId 仍是上一页最后一条的 id）。authorId 非空时只取该作者的主楼。
+     */
+    List<ReplyRecord> listFloors(long topicId, Long cursorId, int limit, ReplySort sort, Long authorId);
+    /** 每个主楼最多取 limitPerParent 条楼中楼（楼层顺序）；0 表示不限。 */
+    List<ReplyRecord> listChildren(Collection<Long> parentReplyIds, int limitPerParent);
+
+    /** 各主楼的楼中楼总数，用于"展开全部 N 条"。 */
+    Map<Long, Long> countChildren(Collection<Long> parentReplyIds);
+
+    /** 单个主楼的楼中楼分页（cursorId 之后的下一批）。 */
+    List<ReplyRecord> listChildrenPage(long parentReplyId, Long cursorId, int limit);
+    Optional<ReplyRecord> findPublishedById(long replyId);
+    /** 不过滤状态；管理端查看已删/已隐藏的被举报回复用。 */
+    Optional<ReplyRecord> findAnyById(long replyId);
+    /** "回复后可见"判定：该用户在此帖是否有已发布回复。 */
+    boolean hasUserReplied(long topicId, long userId);
+    /** viewer 在这些回复里点过赞的 id 集合。 */
+    java.util.Set<Long> findReactedReplyIds(long userId, Collection<Long> replyIds);
+    boolean hasReplyReaction(long replyId, long userId);
+    /** 返回操作后的点赞数；回复不可见时为空。 */
+    Optional<Long> addReplyReaction(long replyId, long userId);
+    Optional<Long> removeReplyReaction(long replyId, long userId);
+    /** 主楼原子取号并同步 topic/board 计数；帖子不可回复（锁定/隐藏）时返回空。 */
+    Optional<ReplyRecord> insertFloor(long topicId, long authorId, String contentHtml);
+    Optional<ReplyRecord> insertChild(long topicId, long parentReplyId, long authorId,
+                                      Long replyToUserId, String contentHtml);
+    /**
+     * 软删回复：主楼级联其已发布楼中楼，帖子与版块 reply_count 同事务扣减。
+     * 返回被删条数（含级联）；回复不存在或已删时为空。
+     */
+    Optional<Integer> softDeleteWithChildren(long replyId);
+
+    /** 本帖被标为精彩的回复，按楼层顺序，最多 limit 条。 */
+    List<ReplyRecord> listHighlighted(long topicId, int limit);
+
+    /** 设置/取消精彩标记，返回是否真的改动过。 */
+    boolean setHighlighted(long replyId, boolean highlighted);
+
+    record ReplyRecord(
+            long id,
+            long topicId,
+            long authorId,
+            Long parentReplyId,
+            Long replyToUserId,
+            Integer floorNo,
+            String contentHtml,
+            long reactionCount,
+            /** 版主标记的精彩回复 */
+            boolean highlighted,
+            Instant createdAt
+    ) { }
+}

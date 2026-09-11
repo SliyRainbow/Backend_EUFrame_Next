@@ -1,0 +1,74 @@
+package com.eypasoft.euframe.admin.controller;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
+import com.eypasoft.euframe.moderation.application.query.ReportView;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 举报中心（跨域）。SecurityConfig 已限 EDITOR。 */
+@RestController
+@RequestMapping("/api/admin/reports")
+@Validated
+public class AdminReportController {
+
+    private final ManageReportsUseCase reports;
+
+    public AdminReportController(ManageReportsUseCase reports) {
+        this.reports = reports;
+    }
+
+    @GetMapping
+    public Result<PageResult<ReportView.Item>> list(
+            @RequestParam(required = false) @Size(max = 16) String status,
+            @RequestParam(required = false) @Size(max = 16) String targetType,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        return Result.success(reports.list(status, targetType, page, size));
+    }
+
+    @GetMapping("/summary")
+    public Result<ReportView.Summary> summary() {
+        return Result.success(reports.summary());
+    }
+
+    @PostMapping("/{id}/handle")
+    public Result<String> handle(
+            @PathVariable @Positive long id,
+            @Valid @RequestBody HandleReportRequest request,
+            @AuthenticationPrincipal AuthenticatedUser operator
+    ) {
+        if (operator == null || operator.getId() == null) {
+            throw new BusinessException(401, "请先登录");
+        }
+        ManageReportsUseCase.Resolution resolution = switch (request.action().trim().toLowerCase()) {
+            case "resolve", "resolved" -> ManageReportsUseCase.Resolution.RESOLVED;
+            case "dismiss", "dismissed" -> ManageReportsUseCase.Resolution.DISMISSED;
+            default -> throw new BusinessException(400, "处置动作无效");
+        };
+        reports.handle(id, resolution, request.note(), operator.getId());
+        return Result.success("举报处置成功");
+    }
+
+    record HandleReportRequest(
+            @NotBlank @Size(max = 16) String action,
+            @Size(max = 500) String note
+    ) { }
+}

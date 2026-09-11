@@ -1,0 +1,60 @@
+package com.eypasoft.euframe.search.controller;
+
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.search.dto.SearchResponse;
+import com.eypasoft.euframe.search.service.SearchService;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/search")
+@Validated
+public class SearchController {
+
+    private final SearchService searchService;
+    private final GetViewerContentRatingUseCase viewerRatings;
+
+    public SearchController(SearchService searchService, GetViewerContentRatingUseCase viewerRatings) {
+        this.searchService = searchService;
+        this.viewerRatings = viewerRatings;
+    }
+
+    @GetMapping("/suggest")
+    public Result<List<String>> suggest(
+            @RequestParam @Size(max = 100) String keyword,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
+    ) {
+        if (keyword == null || keyword.trim().isEmpty()) return Result.success(List.of());
+        return Result.success(searchService.getSuggestions(keyword, viewerRatings.viewerRating(viewer)));
+    }
+
+    // 综合概览 (All Tab)
+    @GetMapping("/overview")
+    public Result<SearchResponse> overview(
+            @RequestParam @Size(max = 100) String keyword,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
+    ) {
+        if (keyword == null || keyword.trim().isEmpty()) return Result.success(new SearchResponse());
+        return Result.success(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer)));
+    }
+
+    @GetMapping("/result")
+    public Result<?> searchResult(
+            @RequestParam @Size(max = 100) String keyword,
+            @RequestParam @Size(max = 32) String type,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
+    ) {
+        if (keyword == null || keyword.trim().isEmpty()) return Result.success(null);
+        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer)));
+    }
+}

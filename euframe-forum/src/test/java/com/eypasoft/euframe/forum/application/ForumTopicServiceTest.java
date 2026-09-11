@@ -1,0 +1,522 @@
+package com.eypasoft.euframe.forum.application;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer;
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.CreateTopic;
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicType;
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.UpdateTopic;
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
+import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.BoardRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumModeratorPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
+import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort.ReplyRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistencePort;
+import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 论坛主题服务的状态机与权限边界。
+ * sanitizer 用真实实现（纯函数），其余端口 mock —— 这样断言的是业务规则而不是 mock 的复读。
+ */
+class ForumTopicServiceTest {
+
+    private ForumBoardPersistencePort boards;
+    private ForumTopicPersistencePort topics;
+    private ForumTagPersistencePort tags;
+    private ForumReplyPersistencePort replies;
+    private ForumPollPersistencePort polls;
+    private ForumAuthorDirectoryPort authors;
+    private ForumGrowthPort growth;
+    private ForumNotificationPort notifications;
+
+    private static final long AUTHOR_ID = 7L;
+    private static final long TOPIC_ID = 42L;
+
+    @BeforeEach
+    void setUp() {
+        boards = mock(ForumBoardPersistencePort.class);
+        topics = mock(ForumTopicPersistencePort.class);
+        tags = mock(ForumTagPersistencePort.class);
+        replies = mock(ForumReplyPersistencePort.class);
+        polls = mock(ForumPollPersistencePort.class);
+        authors = mock(ForumAuthorDirectoryPort.class);
+        growth = mock(ForumGrowthPort.class);
+        notifications = mock(ForumNotificationPort.class);
+
+        when(authors.findByIds(any())).thenReturn(Map.of());
+        when(tags.listByTopicIds(any())).thenReturn(Map.of());
+        when(polls.findByTopicId(anyLong())).thenReturn(Optional.empty());
+    }
+
+    private ForumTopicService service(boolean reviewBeforePublish) {
+        return service(reviewBeforePublish, mock(ForumModeratorPersistencePort.class));
+    }
+
+    private ForumTopicService service(boolean reviewBeforePublish, ForumModeratorPersistencePort moderators) {
+        // 未被禁言：SpeechGuard 拿到 empty 即放行
+        UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
+        when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
+        return new ForumTopicService(boards, topics, tags, replies, polls, authors,
+                new JsoupForumContentSanitizer(), growth, notifications,
+                new ForumMentionNotifier(authors, notifications), sanctions,
+                new ForumModeratorAuthority(moderators), mock(ForumTopicScorePersistencePort.class), reviewBeforePublish);
+    }
+
+    // ---------- 发帖：草稿 / 先审后发 / 直接发布 ----------
+
+    @Test
+    void savesDraftWithoutAwardingPointsEvenWhenReviewIsOff() {
+        stubBoard();
+        stubInsertReturning("DRAFT");
+
+        var detail = service(false).createTopic(AUTHOR_ID, createCommand(true), false, false);
+
+        assertEquals("DRAFT", detail.status());
+        verify(topics).insertTopic(argThatStatus("DRAFT"));
+        verifyNoInteractions(growth);
+    }
+
+    @Test
+    void routesToPendingWhenReviewIsOnAndAuthorCannotBypass() {
+        stubBoard();
+        stubInsertReturning("PENDING");
+
+        var detail = service(true).createTopic(AUTHOR_ID, createCommand(false), false, false);
+
+        assertEquals("PENDING", detail.status());
+        verifyNoInteractions(growth);
+    }
+
+    @Test
+    void publishesImmediatelyAndAwardsPointsWhenAuthorCanBypassReview() {
+        stubBoard();
+        stubInsertReturning("PUBLISHED");
+
+        var detail = service(true).createTopic(AUTHOR_ID, createCommand(false), true, false);
+
+        assertEquals("PUBLISHED", detail.status());
+        verify(growth).fireTask(AUTHOR_ID, ForumGrowthPort.TASK_POST);
+    }
+
+    @Test
+    void rejectsTitlesOutsideTheAllowedLength() {
+        stubBoard();
+        ForumTopicService service = service(false);
+        CreateTopic tooShort = new CreateTopic("chat", "a", "<p>body</p>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, false);
+
+        assertThrows(BusinessException.class, () -> service.createTopic(AUTHOR_ID, tooShort, false, false));
+        verify(topics, never()).insertTopic(any());
+    }
+
+    @Test
+    void rejectsContentThatIsEmptyOnceSanitized() {
+        stubBoard();
+        ForumTopicService service = service(false);
+        CreateTopic scriptOnly = new CreateTopic("chat", "标题", "<script>alert(1)</script>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, false);
+
+        assertThrows(BusinessException.class, () -> service.createTopic(AUTHOR_ID, scriptOnly, false, false));
+        verify(topics, never()).insertTopic(any());
+    }
+
+    // ---------- 发布草稿 ----------
+
+    @Test
+    void publishMovesDraftToPublishedAndAwardsPoints() {
+        stubTopic(topic("DRAFT"));
+        when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED")).thenReturn(Optional.of("DRAFT"));
+
+        service(false).publishTopic(AUTHOR_ID, TOPIC_ID, false);
+
+        verify(topics).changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED");
+        verify(growth).fireTask(AUTHOR_ID, ForumGrowthPort.TASK_POST);
+    }
+
+    @Test
+    void publishSendsDraftToReviewQueueWhenReviewIsOn() {
+        stubTopic(topic("DRAFT"));
+        when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PENDING")).thenReturn(Optional.of("DRAFT"));
+
+        service(true).publishTopic(AUTHOR_ID, TOPIC_ID, false);
+
+        verify(topics).changeStatus(TOPIC_ID, Set.of("DRAFT"), "PENDING");
+        verifyNoInteractions(growth);
+    }
+
+    @Test
+    void publishRejectsTopicsThatAreNotDrafts() {
+        stubTopic(topic("PUBLISHED"));
+        ForumTopicService service = service(false);
+
+        assertThrows(BusinessException.class, () -> service.publishTopic(AUTHOR_ID, TOPIC_ID, false));
+    }
+
+    // ---------- 编辑 ----------
+
+    @Test
+    void refusesToEditALockedPublishedTopic() {
+        stubTopic(topic("PUBLISHED", true, "DISCUSSION", null));
+        ForumTopicService service = service(false);
+        UpdateTopic patch = updateCommand("新标题", null, null);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.updateTopic(AUTHOR_ID, TOPIC_ID, patch, false));
+        assertEquals(403, error.getCode());
+    }
+
+    @Test
+    void refusesToMoveAPublishedTopicToAnotherBoard() {
+        stubTopic(topic("PUBLISHED"));
+        ForumTopicService service = service(false);
+        UpdateTopic patch = updateCommand(null, "other-board", null);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.updateTopic(AUTHOR_ID, TOPIC_ID, patch, false));
+        assertEquals(400, error.getCode());
+    }
+
+    @Test
+    void editingARejectedTopicResubmitsItAutomatically() {
+        stubTopic(topic("REJECTED"));
+        when(topics.changeStatus(TOPIC_ID, Set.of("REJECTED"), "PENDING")).thenReturn(Optional.of("REJECTED"));
+
+        service(true).updateTopic(AUTHOR_ID, TOPIC_ID, updateCommand("改好了", null, null), false);
+
+        verify(topics).changeStatus(TOPIC_ID, Set.of("REJECTED"), "PENDING");
+    }
+
+    @Test
+    void refusesToEditSomeoneElsesTopic() {
+        stubTopic(topic("PUBLISHED"));
+        ForumTopicService service = service(false);
+        UpdateTopic patch = updateCommand("篡改", null, null);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.updateTopic(AUTHOR_ID + 1, TOPIC_ID, patch, false));
+        assertEquals(403, error.getCode());
+    }
+
+    @Test
+    void deletingAnAlreadyDeletedTopicIsNotFound() {
+        stubTopic(topic("DELETED"));
+        ForumTopicService service = service(false);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.deleteOwnTopic(AUTHOR_ID, TOPIC_ID));
+        assertEquals(404, error.getCode());
+    }
+
+    // ---------- 可见性 ----------
+
+    @Test
+    void draftsAreVisibleToTheirAuthorOnly() {
+        stubTopic(topic("DRAFT"));
+        ForumTopicService service = service(false);
+
+        assertEquals("DRAFT", service.getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), null).status());
+
+        Viewer stranger = new Viewer(AUTHOR_ID + 1, false, false);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.getTopic(TOPIC_ID, stranger, null));
+        assertEquals(404, error.getCode(), "他人看草稿必须是 404 而不是 403，避免泄露存在性");
+    }
+
+    @Test
+    void hiddenTopicsAreInvisibleEvenToTheirAuthor() {
+        stubTopic(topic("HIDDEN"));
+        ForumTopicService service = service(false);
+        Viewer author = new Viewer(AUTHOR_ID, false, false);
+
+        assertThrows(BusinessException.class, () -> service.getTopic(TOPIC_ID, author, null));
+    }
+
+    /** 版主要能打开待审的帖子，否则前台的"通过/驳回"按钮永远到不了。 */
+    @Test
+    void boardModeratorsCanOpenPendingAndHiddenTopicsOfTheirBoard() {
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        long moderatorId = AUTHOR_ID + 5;
+        when(moderators.isModerator(3L, moderatorId)).thenReturn(true);
+        Viewer moderator = new Viewer(moderatorId, false, false);
+
+        stubTopic(topic("PENDING"));
+        assertEquals("PENDING", service(false, moderators).getTopic(TOPIC_ID, moderator, null).status());
+
+        stubTopic(topic("HIDDEN"));
+        assertEquals("HIDDEN", service(false, moderators).getTopic(TOPIC_ID, moderator, null).status());
+    }
+
+    @Test
+    void moderatorsOfOtherBoardsStillGet404() {
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        // 是别的版块的版主：isModerator 对本版返回 false
+        when(moderators.isModerator(anyLong(), anyLong())).thenReturn(false);
+        stubTopic(topic("PENDING"));
+
+        assertEquals(404, assertThrows(BusinessException.class, () -> service(false, moderators)
+                .getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 5, false, false), null)).getCode());
+    }
+
+    /** 草稿是作者没发布的东西，治理方也不该看到。 */
+    @Test
+    void draftsStayInvisibleToModerators() {
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        when(moderators.isModerator(anyLong(), anyLong())).thenReturn(true);
+        stubTopic(topic("DRAFT"));
+
+        assertThrows(BusinessException.class, () -> service(false, moderators)
+                .getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 5, false, false), null));
+    }
+
+    // ---------- 浏览量去重 ----------
+
+    @Test
+    void countsAViewOnlyOnTheFirstHitPerViewerPerDay() {
+        stubTopic(topic("PUBLISHED"));
+        when(topics.tryMarkViewed(eq(TOPIC_ID), eq("u7"), any(LocalDate.class))).thenReturn(true, false);
+        ForumTopicService service = service(false);
+        Viewer viewer = new Viewer(AUTHOR_ID, false, false);
+
+        service.getTopic(TOPIC_ID, viewer, "u7");
+        service.getTopic(TOPIC_ID, viewer, "u7");
+
+        verify(topics, org.mockito.Mockito.times(1)).increaseViewCount(TOPIC_ID);
+    }
+
+    @Test
+    void doesNotCountViewsForNonPublishedTopics() {
+        stubTopic(topic("DRAFT"));
+
+        service(false).getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), "u7");
+
+        verify(topics, never()).increaseViewCount(anyLong());
+    }
+
+    // ---------- 采纳回答 ----------
+
+    @Test
+    void acceptingAnAnswerNotifiesTheReplyAuthor() {
+        stubTopic(topic("PUBLISHED", false, "QUESTION", null));
+        when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply(99L, 12L, null)));
+        when(topics.acceptReply(TOPIC_ID, 99L)).thenReturn(true);
+
+        service(false).acceptReply(TOPIC_ID, 99L, AUTHOR_ID);
+
+        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
+        verify(notifications).publish(captor.capture());
+        assertEquals(12L, captor.getValue().recipientId());
+        assertEquals(ForumNotificationPort.TYPE_ACCEPT, captor.getValue().type());
+    }
+
+    @Test
+    void onlyTheAskerCanAcceptAnAnswer() {
+        stubTopic(topic("PUBLISHED", false, "QUESTION", null));
+        ForumTopicService service = service(false);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.acceptReply(TOPIC_ID, 99L, AUTHOR_ID + 1));
+        assertEquals(403, error.getCode());
+    }
+
+    @Test
+    void discussionTopicsCannotAcceptAnswers() {
+        stubTopic(topic("PUBLISHED"));
+        ForumTopicService service = service(false);
+
+        assertThrows(BusinessException.class, () -> service.acceptReply(TOPIC_ID, 99L, AUTHOR_ID));
+    }
+
+    @Test
+    void refusesToAcceptAnswerTwice() {
+        stubTopic(topic("PUBLISHED", false, "QUESTION", 55L));
+        ForumTopicService service = service(false);
+
+        assertThrows(BusinessException.class, () -> service.acceptReply(TOPIC_ID, 99L, AUTHOR_ID));
+    }
+
+    @Test
+    void refusesToAcceptOwnReplyOrANestedOne() {
+        stubTopic(topic("PUBLISHED", false, "QUESTION", null));
+        ForumTopicService selfService = service(false);
+        when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply(99L, AUTHOR_ID, null)));
+        assertThrows(BusinessException.class, () -> selfService.acceptReply(TOPIC_ID, 99L, AUTHOR_ID));
+
+        when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply(99L, 12L, 5L)));
+        assertThrows(BusinessException.class, () -> selfService.acceptReply(TOPIC_ID, 99L, AUTHOR_ID));
+        verify(topics, never()).acceptReply(anyLong(), anyLong());
+    }
+
+    // ---------- @ 提及 ----------
+
+    @Test
+    void publishingATopicNotifiesMentionedUsers() {
+        stubBoard();
+        when(topics.insertTopic(any())).thenReturn(TOPIC_ID);
+        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED")));
+        long mentioned = 31L;
+        when(authors.findByIds(any())).thenReturn(Map.of(
+                mentioned, new ForumAuthorDirectoryPort.AuthorSummary(mentioned, "被提及的人", "")));
+        CreateTopic command = new CreateTopic("chat", "标题",
+                "<p>问问 <span data-mention=\"31\">@某人</span></p>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, false);
+
+        service(false).createTopic(AUTHOR_ID, command, false, false);
+
+        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
+        verify(notifications).publish(captor.capture());
+        assertEquals(mentioned, captor.getValue().recipientId());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getValue().type());
+    }
+
+    @Test
+    void draftsDoNotFireMentionNotificationsUntilPublished() {
+        stubBoard();
+        stubInsertReturning("DRAFT");
+        CreateTopic command = new CreateTopic("chat", "标题",
+                "<p><span data-mention=\"31\">@某人</span></p>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, true);
+
+        service(false).createTopic(AUTHOR_ID, command, true, false);
+
+        verifyNoInteractions(notifications);
+    }
+
+    // ---------- 版块发帖门槛（老站 plate 的 add_limit） ----------
+
+    @Test
+    void vipOnlyBoardRejectsPlainMembersButLetsVipAndStaffThrough() {
+        stubBoardWithAccess("VIP");
+        ForumTopicService service = service(false);
+
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.createTopic(AUTHOR_ID, createCommand(false), false, false)).getCode());
+
+        stubInsertReturning("PUBLISHED");
+        service.createTopic(AUTHOR_ID, createCommand(false), false, true);
+        // 管理员即便不是 VIP 也进得去：门槛是运营手段，不该挡住站务
+        service.createTopic(AUTHOR_ID, createCommand(false), true, false);
+        verify(topics, times(2)).insertTopic(any());
+    }
+
+    @Test
+    void moderatorOnlyBoardAsksTheModeratorGrantNotTheVipFlag() {
+        stubBoardWithAccess("MODERATOR");
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        ForumTopicService service = service(false, moderators);
+
+        // VIP 不等于版主，公告版这类版块只认任命
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.createTopic(AUTHOR_ID, createCommand(false), false, true)).getCode());
+
+        when(moderators.isModerator(3L, AUTHOR_ID)).thenReturn(true);
+        stubInsertReturning("PUBLISHED");
+        service.createTopic(AUTHOR_ID, createCommand(false), false, false);
+        verify(topics).insertTopic(any());
+    }
+
+    // ---------- fixtures ----------
+
+    private void stubBoard() {
+        stubBoardWithAccess("SIGNIN");
+    }
+
+    private void stubBoardWithAccess(String postAccess) {
+        when(boards.findActiveBySlug("chat")).thenReturn(Optional.of(
+                new BoardRecord(3L, "chat", "聊天灌水", "", "", null, "", "", "PUBLIC", postAccess, 0, 0, 0, null)));
+    }
+
+    private void stubInsertReturning(String status) {
+        when(topics.insertTopic(any())).thenReturn(TOPIC_ID);
+        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic(status)));
+    }
+
+    private void stubTopic(TopicRecord record) {
+        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(record));
+    }
+
+    private static CreateTopic createCommand(boolean draft) {
+        return new CreateTopic("chat", "标题", "<p>正文</p>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, draft);
+    }
+
+    private static UpdateTopic updateCommand(String title, String boardSlug, TopicType type) {
+        return new UpdateTopic(boardSlug, title, null, type, null, null, List.of(), null, null);
+    }
+
+    private static TopicRecord topic(String status) {
+        return topic(status, false, "DISCUSSION", null);
+    }
+
+    private static TopicRecord topic(String status, boolean locked, String type, Long acceptedReplyId) {
+        return new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, type, acceptedReplyId,
+                "标题", "<p>正文</p>", "", status, "PUBLIC", locked, "NONE", false,
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH);
+    }
+
+    private static ReplyRecord reply(long id, long authorId, Long parentReplyId) {
+        return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, null, 1, "<p>答</p>", 0, false, Instant.EPOCH);
+    }
+
+    private static ForumTopicPersistencePort.NewTopic argThatStatus(String status) {
+        return org.mockito.ArgumentMatchers.argThat(candidate -> candidate != null && status.equals(candidate.status()));
+    }
+
+    @Test
+    void purgingViewMarksKeepsOnlyRecentDays() {
+        service(false).purgeStaleViewMarks();
+
+        verify(topics).purgeViewMarksBefore(LocalDate.now().minusDays(1));
+    }
+
+    @Test
+    void listMineRejectsAnUnknownStatusFilter() {
+        ForumTopicService service = service(false);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.listMine(AUTHOR_ID, "NOT_A_STATUS", null, 20));
+        assertEquals(400, error.getCode());
+    }
+
+    @Test
+    void listMineNeverExposesDeletedTopics() {
+        when(topics.listByAuthor(eq(AUTHOR_ID), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of());
+
+        service(false).listMine(AUTHOR_ID, null, null, 20);
+
+        ArgumentCaptor<java.util.Collection<String>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(topics).listByAuthor(eq(AUTHOR_ID), captor.capture(), any(), org.mockito.ArgumentMatchers.anyInt());
+        assertTrue(captor.getValue().stream().noneMatch("DELETED"::equals));
+    }
+}

@@ -1,0 +1,50 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <artifactId>euframe-moderation</artifactId>
+    <name>EUFrame cross-domain moderation (reports)</name>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- @AuthenticationPrincipal；同 euframe-forum，只要 core 不要整个 starter -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-moderation-contract</artifactId>
+        </dependency>
+        <!-- 举报人 / 处置人昵称；只读身份投影，不碰 user 实体 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

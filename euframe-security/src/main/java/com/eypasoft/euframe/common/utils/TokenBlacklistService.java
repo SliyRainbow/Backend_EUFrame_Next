@@ -1,0 +1,93 @@
+package com.eypasoft.euframe.common.utils;
+
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+import java.util.concurrent.TimeUnit;
+
+/**
+ * JWT 黑名单：把已 logout 的 token 标记为吊销。
+ *
+ * 设计取舍：
+ * - 用 jti（每个 token 生成时分配的唯一 UUID）作为 redis key，省得存整段 JWT 字符串
+ * - TTL 设到 token 自然过期那一刻——token 过期后无论黑名单在不在都会被验签拒绝
+ * - 不引入 token 续签 / 刷新——保留给后续真有需求时再加
+ *
+ * 没用 ConcurrentHashMap 这类纯内存方案：服务重启会"取消吊销"，等于给攻击者一个窗口。
+ * Redis 已经在跑，几乎零成本。
+ */
+@Component
+public class TokenBlacklistService {
+
+    private static final String KEY_PREFIX = "jwt:blacklist:";
+    private static final String USER_CUTOFF_PREFIX = "jwt:user-cutoff:";
+
+    private final StringRedisTemplate redisTemplate;
+
+    public TokenBlacklistService(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
+
+    /**
+     * 把 jti 加入黑名单。
+     * @param jti           token 的 jti claim
+     * @param expirationMs  原 token 的 exp（毫秒时间戳），用来计算 TTL
+     */
+    public void revoke(String jti, long expirationMs) {
+        if (jti == null || jti.isBlank()) return;
+        long ttlMs = expirationMs - System.currentTimeMillis();
+        if (ttlMs <= 0) return;  // 已经过期，没必要存
+        redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", ttlMs, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * 检查 jti 是否在黑名单。
+     * 调用方在 Filter 里早早判定，避免给已 logout 的 token 任何路径。
+     */
+    public boolean isRevoked(String jti) {
+        if (jti == null || jti.isBlank()) return false;
+        return Boolean.TRUE.equals(redisTemplate.hasKey(KEY_PREFIX + jti));
+    }
+
+    /**
+     * 吊销某用户在指定时间点之前签发的全部 token。
+     *
+     * 用于改密 / 强制踢下线场景：单条 jti 加黑名单只能干掉当前会话，多端登录的旧 token 仍有效；
+     * 写一个 user-level cutoff，filter 校验时把所有 iat &lt; cutoff 的 token 一律拒绝，等价于
+     * "把这个用户在改密前发出的全部凭证一次性失效"。
+     *
+     * TTL 设为 token 最长寿命（默认 7 天，与 JwtUtil.expirationTime 对齐）；
+     * cutoff 自己过期后，所有早于它的 token 也都自然过期了，不再需要这条记录。
+     *
+     * @param userId          要吊销 token 的用户
+     * @param maxTokenLifeMs  token 最长有效期（毫秒），用来设 TTL
+     */
+    public void revokeUserBefore(Long userId, long maxTokenLifeMs) {
+        if (userId == null) return;
+        long now = System.currentTimeMillis();
+        long ttlMs = Math.max(maxTokenLifeMs, 60_000L);
+        redisTemplate.opsForValue().set(
+                USER_CUTOFF_PREFIX + userId,
+                String.valueOf(now),
+                ttlMs,
+                TimeUnit.MILLISECONDS
+        );
+    }
+
+    /**
+     * 检查某用户的某条 token 是否因 user-level cutoff 被吊销。
+     * @param userId  token 的 userId claim
+     * @param iatMs   token 的 iat 毫秒时间戳
+     * @return        true 表示该 token 已被吊销，filter 应拒绝
+     */
+    public boolean isUserTokenRevoked(Long userId, long iatMs) {
+        if (userId == null || iatMs <= 0) return false;
+        String cutoff = redisTemplate.opsForValue().get(USER_CUTOFF_PREFIX + userId);
+        if (cutoff == null) return false;
+        try {
+            return iatMs < Long.parseLong(cutoff);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+}

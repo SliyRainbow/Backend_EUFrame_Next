@@ -1,0 +1,131 @@
+package com.eypasoft.euframe.config;
+
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.PropertyAccessor;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.cache.RedisCacheConfiguration;
+import org.springframework.data.redis.cache.RedisCacheManager;
+import org.springframework.data.redis.cache.RedisCacheWriter;
+import org.springframework.data.redis.cache.BatchStrategies;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.RedisSerializationContext;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * Redis 缓存管理器。
+ *
+ * 仅在 app.cache.enabled=true 时生效，与 EuframeApplication.CachingConfig 同步。
+ *
+ * 设计：
+ *   - TTL 带随机抖动，避免同一批热点 key 同时过期造成缓存击穿
+ *   - 只允许显式登记的 cacheName，拼写错误不会悄悄创建新缓存空间
+ *   - 缓存写入/失效与数据库事务同步，回滚事务不会错误清缓存
+ *   - value 用 Jackson JSON 序列化，可读性好；jdk 原生序列化兼容性差不可取
+ *   - key 用 String 序列化，避免乱码
+ *
+ * 缓存命名约定：
+ *   content-article   —— 公开文章详情快照（仅缓存与用户身份无关的数据）
+ *   user-profile      —— 用户公开主页（按 userId 分桶）
+ *   content-feed      —— 首页 / 频道列表（按 type+sort+cursor）
+ *
+ * 使用方式：
+ *   @Cacheable(cacheNames = "content-article", key = "#articleId")
+ *   public ContentArticleDetailView getArticle(long articleId) { ... }
+ *
+ *   @CacheEvict(cacheNames = "content-article", key = "#articleId")
+ */
+@Configuration
+public class RedisCacheConfig {
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            name = "app.cache.enabled", havingValue = "true", matchIfMissing = true)
+    public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
+        RedisCacheConfiguration defaultConfig = baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(2), Duration.ofMinutes(5)));
+
+        Map<String, RedisCacheConfiguration> custom = new HashMap<>();
+        custom.put("content-article", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofSeconds(45), Duration.ofSeconds(90))));
+        custom.put("content-feed", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofSeconds(20), Duration.ofSeconds(45))));
+        custom.put("system-config", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
+
+        RedisCacheWriter writer = RedisCacheWriter.nonLockingRedisCacheWriter(
+                connectionFactory, BatchStrategies.scan(1000)
+        );
+        return RedisCacheManager.RedisCacheManagerBuilder.fromCacheWriter(writer)
+                .cacheDefaults(defaultConfig)
+                .withInitialCacheConfigurations(custom)
+                .disableCreateOnMissingCache()
+                .transactionAware()
+                .enableStatistics()
+                .build();
+    }
+
+    @Bean
+    public RedisTemplate<String, Object> redisTemplate(RedisConnectionFactory connectionFactory) {
+        RedisTemplate<String, Object> template = new RedisTemplate<>();
+        template.setConnectionFactory(connectionFactory);
+        template.setKeySerializer(new StringRedisSerializer());
+        template.setHashKeySerializer(new StringRedisSerializer());
+        GenericJackson2JsonRedisSerializer values = valueSerializer();
+        template.setValueSerializer(values);
+        template.setHashValueSerializer(values);
+        template.afterPropertiesSet();
+        return template;
+    }
+
+    private RedisCacheConfiguration baseConfig() {
+        return RedisCacheConfiguration.defaultCacheConfig()
+                .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
+                .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(valueSerializer()))
+                .disableCachingNullValues()
+                // 序列化契约变更时递增版本，避免新代码反序列化旧格式缓存。
+                .computePrefixWith(name -> "euframe:cache:v1:" + name + ":");
+    }
+
+    private GenericJackson2JsonRedisSerializer valueSerializer() {
+        ObjectMapper om = new ObjectMapper();
+        om.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        om.registerModule(new com.fasterxml.jackson.datatype.jdk8.Jdk8Module());
+        om.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        om.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
+        // Do not trust Object as a base type. Only concrete project DTOs and the small set of
+        // JDK container/value packages used by those DTOs are eligible polymorphic subtypes.
+        om.activateDefaultTyping(
+                BasicPolymorphicTypeValidator.builder()
+                        .allowIfSubType("com.eypasoft.euframe.")
+                        .allowIfSubType("java.util.")
+                        .allowIfSubType("java.time.")
+                        .allowIfSubType("java.math.")
+                        .build(),
+                ObjectMapper.DefaultTyping.EVERYTHING
+        );
+        return new GenericJackson2JsonRedisSerializer(om);
+    }
+
+    private RedisCacheWriter.TtlFunction jitteredTtl(Duration minimum, Duration maximum) {
+        long minMillis = minimum.toMillis();
+        long maxMillis = maximum.toMillis();
+        if (minMillis <= 0 || maxMillis < minMillis) {
+            throw new IllegalArgumentException("Invalid cache TTL range");
+        }
+        return (key, value) -> Duration.ofMillis(
+                minMillis == maxMillis
+                        ? minMillis
+                        : ThreadLocalRandom.current().nextLong(minMillis, maxMillis + 1)
+        );
+    }
+}

@@ -1,0 +1,33 @@
+package com.eypasoft.euframe.content.application.query;
+
+import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+
+import java.time.Instant;
+import java.util.List;
+
+public final class MediaAssetCatalogView {
+    private MediaAssetCatalogView() {
+    }
+
+    public record Page(List<Summary> items, String nextCursor) {
+        public Page {
+            items = List.copyOf(items);
+        }
+    }
+
+    public record Summary(
+            String id,
+            String originalFilename,
+            MediaKind kind,
+            String mimeType,
+            long byteSize,
+            Integer width,
+            Integer height,
+            Long durationMs,
+            MediaAssetStatus status,
+            Instant createdAt,
+            boolean previewable
+    ) {
+    }
+}

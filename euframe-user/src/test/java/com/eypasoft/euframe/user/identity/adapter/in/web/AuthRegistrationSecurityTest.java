@@ -1,0 +1,64 @@
+package com.eypasoft.euframe.user.identity.adapter.in.web;
+
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.common.security.ClientIpResolver;
+import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
+import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
+import com.eypasoft.euframe.user.identity.application.AuthService;
+import com.eypasoft.euframe.user.identity.application.QqOAuthService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class AuthRegistrationSecurityTest {
+
+    @Test
+    void registrationReturnsOnlyPublicLoginSummary() throws Exception {
+        AuthService authService = mock(AuthService.class);
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        ClientIpResolver clientIpResolver = mock(ClientIpResolver.class);
+        AuthController controller = new AuthController(
+                authService,
+                mock(JwtUtil.class),
+                mock(TokenBlacklistService.class),
+                rateLimiter,
+                mock(QqOAuthService.class),
+                clientIpResolver,
+                false
+        );
+
+        AuthService.RegisteredAccount user = new AuthService.RegisteredAccount(
+                7L, "new_user", "New User", "/uploads/avatar.png"
+        );
+        when(authService.register(any(RegisterRequest.class))).thenReturn(user);
+        when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
+        when(clientIpResolver.resolve(any())).thenReturn("127.0.0.1");
+
+        RegisterRequest body = new RegisterRequest();
+        body.setUsername("new_user");
+        body.setEmail("private@example.com");
+        body.setPassword("password1");
+
+        Result<LoginResponse> result = controller.register(body, new MockHttpServletRequest());
+        String json = new ObjectMapper().writeValueAsString(result);
+
+        assertEquals(7L, result.getData().getId());
+        assertTrue(json.contains("new_user"));
+        assertFalse(json.contains("bcrypt-hash"));
+        assertFalse(json.contains("private@example.com"));
+        assertFalse(json.contains("13800000000"));
+        assertFalse(json.contains("\"role\""));
+    }
+}

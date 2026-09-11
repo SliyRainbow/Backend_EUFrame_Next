@@ -1,0 +1,42 @@
+package com.eypasoft.euframe.content.application.command;
+
+import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.objectstorage.ObjectStorageException;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/** Provider-neutral reconciler for remote multipart uploads left behind by expired sessions. */
+@Slf4j
+@Component
+public class ExpiredMediaUploadReconciler {
+    private final MediaUploadSessionPort sessions;
+    private final ObjectStorageProviderRegistry providers;
+
+    public ExpiredMediaUploadReconciler(MediaUploadSessionPort sessions, ObjectStorageProviderRegistry providers) {
+        this.sessions = sessions;
+        this.providers = providers;
+    }
+
+    @Scheduled(cron = "${app.content.media-upload.orphan-cleanup-cron:0 */5 * * * *}")
+    public void reconcile() {
+        for (var session : sessions.findExpiredRemoteUploads(50)) {
+            try {
+                ObjectStorageProvider provider = providers.require(session.storageProvider());
+                try {
+                    provider.abortUpload(session.uploadContext());
+                } catch (ObjectStorageException exception) {
+                    if (exception.kind() != ObjectStorageException.ErrorKind.UPLOAD_NOT_FOUND) throw exception;
+                }
+                sessions.markRemoteCleanupComplete(session.sessionId());
+            } catch (RuntimeException exception) {
+                // Keep aborted_at null so the next scheduled pass retries. Do not let one vendor
+                // outage prevent cleanup of locations backed by other adapters.
+                log.warn("Failed to reconcile expired upload {} at storage location {}",
+                        session.sessionId(), session.storageProvider(), exception);
+            }
+        }
+    }
+}

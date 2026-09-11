@@ -1,0 +1,317 @@
+package com.eypasoft.euframe.interaction.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.interaction.application.port.out.InteractionPersistencePort;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+@Repository
+public class JdbcInteractionPersistenceAdapter implements InteractionPersistencePort {
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public JdbcInteractionPersistenceAdapter(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public boolean isArticleLiked(long articleId, long actorId) {
+        Boolean liked = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM interaction.article_reaction
+                    WHERE article_id = :articleId AND user_id = :actorId AND reaction_type = 'LIKE'
+                )
+                """, Map.of("articleId", articleId, "actorId", actorId), Boolean.class);
+        return Boolean.TRUE.equals(liked);
+    }
+
+    @Override
+    @Transactional
+    public boolean addArticleLike(long articleId, long actorId) {
+        return jdbc.update("""
+                WITH ensured AS (
+                    INSERT INTO content.article_stat (article_id) VALUES (:articleId)
+                    ON CONFLICT (article_id) DO NOTHING
+                ), inserted AS (
+                    INSERT INTO interaction.article_reaction (article_id, user_id, reaction_type)
+                    VALUES (:articleId, :actorId, 'LIKE')
+                    ON CONFLICT (article_id, user_id, reaction_type) DO NOTHING
+                    RETURNING 1
+                )
+                UPDATE content.article_stat
+                SET like_count = like_count + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE article_id = :articleId AND EXISTS (SELECT 1 FROM inserted)
+                """, Map.of("articleId", articleId, "actorId", actorId)) > 0;
+    }
+
+    @Override
+    @Transactional
+    public boolean removeArticleLike(long articleId, long actorId) {
+        return jdbc.update("""
+                WITH deleted AS (
+                    DELETE FROM interaction.article_reaction
+                    WHERE article_id = :articleId AND user_id = :actorId AND reaction_type = 'LIKE'
+                    RETURNING 1
+                )
+                UPDATE content.article_stat
+                SET like_count = GREATEST(0, like_count - 1), updated_at = CURRENT_TIMESTAMP
+                WHERE article_id = :articleId AND EXISTS (SELECT 1 FROM deleted)
+                """, Map.of("articleId", articleId, "actorId", actorId)) > 0;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CommentSlice findComments(long articleId, long actorId, Long cursor, int size, boolean hot) {
+        // HOT 用 (like_count, id) 行值比较做 keyset 翻页，游标依旧只传上一页末条根评论的 id
+        String cursorClause = cursor == null ? "" : hot
+                ? """
+                   AND (c.like_count, c.id) < (
+                      SELECT c2.like_count, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
+                  )\s"""
+                : " AND c.id < :cursor ";
+        String orderClause = hot ? " ORDER BY c.like_count DESC, c.id DESC " : " ORDER BY c.id DESC ";
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("actorId", actorId)
+                .addValue("limit", size + 1);
+        if (cursor != null) parameters.addValue("cursor", cursor);
+
+        List<CommentRecord> fetched = jdbc.query("""
+                SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at, c.like_count, c.mention_user_ids,
+                       EXISTS (
+                           SELECT 1 FROM interaction.comment_reaction cr
+                           WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
+                       ) AS liked
+                FROM interaction.comment c
+                WHERE c.article_id = :articleId AND c.parent_id IS NULL AND c.status = 'VISIBLE'
+                """ + cursorClause + orderClause + """
+                LIMIT :limit
+                """, parameters, this::mapComment);
+
+        boolean hasMore = fetched.size() > size;
+        List<CommentRecord> roots = new ArrayList<>(fetched.subList(0, Math.min(size, fetched.size())));
+        if (roots.isEmpty()) return new CommentSlice(List.of(), null, false);
+
+        List<Long> rootIds = roots.stream().map(CommentRecord::id).toList();
+        Map<Long, List<CommentRecord>> childrenByRoot = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT c.parent_id, c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at, c.like_count, c.mention_user_ids,
+                       EXISTS (
+                           SELECT 1 FROM interaction.comment_reaction cr
+                           WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
+                       ) AS liked
+                FROM interaction.comment c
+                WHERE c.parent_id IN (:rootIds) AND c.status = 'VISIBLE'
+                ORDER BY c.parent_id, c.id ASC
+                """, new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {
+            while (rs.next()) {
+                childrenByRoot.computeIfAbsent(rs.getLong("parent_id"), ignored -> new ArrayList<>())
+                        .add(mapComment(rs, 0));
+            }
+            return null;
+        });
+
+        List<CommentRecord> assembled = roots.stream().map(root -> new CommentRecord(
+                root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(), root.createdAt(),
+                root.likeCount(), root.liked(), root.mentionUserIds(),
+                childrenByRoot.getOrDefault(root.id(), List.of())
+        )).toList();
+        Long nextCursor = hasMore ? assembled.getLast().id() : null;
+        return new CommentSlice(assembled, nextCursor, hasMore);
+    }
+
+    @Override
+    public Optional<CommentTarget> findVisibleComment(long articleId, long commentId) {
+        return jdbc.query("""
+                SELECT id, user_id, parent_id
+                FROM interaction.comment
+                WHERE id = :commentId AND article_id = :articleId AND status = 'VISIBLE'
+                """, Map.of("articleId", articleId, "commentId", commentId), (rs, rowNumber) -> new CommentTarget(
+                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id")
+        )).stream().findFirst();
+    }
+
+    @Override
+    public boolean isUserInThread(long articleId, long rootCommentId, long userId) {
+        Boolean present = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM interaction.comment
+                    WHERE article_id = :articleId AND status = 'VISIBLE' AND user_id = :userId
+                      AND (id = :rootId OR parent_id = :rootId)
+                )
+                """, Map.of("articleId", articleId, "rootId", rootCommentId, "userId", userId), Boolean.class);
+        return Boolean.TRUE.equals(present);
+    }
+
+    @Override
+    @Transactional
+    public CommentRecord createComment(
+            long articleId, long actorId, Long rootCommentId, Long replyToUserId,
+            String contentText, String contentHtml, List<Long> mentionUserIds
+    ) {
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("actorId", actorId)
+                .addValue("rootId", rootCommentId)
+                .addValue("replyToUserId", replyToUserId)
+                .addValue("content", contentText)
+                .addValue("contentHtml", contentHtml)
+                // 必须传数组字面量而不是 Long[]：NamedParameterJdbcTemplate 会把数组/集合参数
+                // 展开成 IN 子句那样的多个占位符，直接绑数组会让这条 INSERT 语法出错。
+                .addValue("mentions", toBigintArrayLiteral(mentionUserIds));
+        GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
+        int inserted = jdbc.update("""
+                INSERT INTO interaction.comment (
+                    article_id, user_id, parent_id, reply_to_user_id, content_text, content_html, status, mention_user_ids
+                ) VALUES (
+                    :articleId, :actorId, :rootId, :replyToUserId, :content, :contentHtml, 'VISIBLE',
+                    CAST(:mentions AS bigint[])
+                )
+                """, parameters, keyHolder, new String[]{"id"});
+        if (inserted != 1 || keyHolder.getKey() == null) {
+            throw new BusinessException(500, "评论保存失败");
+        }
+        long commentId = keyHolder.getKey().longValue();
+        jdbc.update("""
+                INSERT INTO content.article_stat (article_id, comment_count)
+                VALUES (:articleId, 1)
+                ON CONFLICT (article_id) DO UPDATE
+                SET comment_count = content.article_stat.comment_count + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """, Map.of("articleId", articleId));
+        return jdbc.query("""
+                SELECT id, user_id, reply_to_user_id, content_text, content_html, created_at, like_count, mention_user_ids, FALSE AS liked
+                FROM interaction.comment WHERE id = :commentId
+                """, Map.of("commentId", commentId), this::mapComment).stream().findFirst()
+                .orElseThrow(() -> new BusinessException(500, "评论保存后读取失败"));
+    }
+
+    @Override
+    @Transactional
+    public boolean addCommentLike(long articleId, long commentId, long actorId) {
+        return jdbc.update("""
+                WITH inserted AS (
+                    INSERT INTO interaction.comment_reaction (comment_id, user_id, reaction_type)
+                    SELECT id, :actorId, 'LIKE' FROM interaction.comment
+                    WHERE id = :commentId AND article_id = :articleId AND status = 'VISIBLE'
+                    ON CONFLICT (comment_id, user_id, reaction_type) DO NOTHING
+                    RETURNING 1
+                )
+                UPDATE interaction.comment
+                SET like_count = like_count + 1, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :commentId AND EXISTS (SELECT 1 FROM inserted)
+                """, Map.of("articleId", articleId, "commentId", commentId, "actorId", actorId)) > 0;
+    }
+
+    @Override
+    @Transactional
+    public boolean removeCommentLike(long articleId, long commentId, long actorId) {
+        return jdbc.update("""
+                WITH deleted AS (
+                    DELETE FROM interaction.comment_reaction cr
+                    USING interaction.comment c
+                    WHERE cr.comment_id = c.id AND c.id = :commentId AND c.article_id = :articleId
+                      AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
+                    RETURNING 1
+                )
+                UPDATE interaction.comment
+                SET like_count = GREATEST(0, like_count - 1), updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :commentId AND EXISTS (SELECT 1 FROM deleted)
+                """, Map.of("articleId", articleId, "commentId", commentId, "actorId", actorId)) > 0;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserCommentSlice findUserComments(long userId, int offset, int size) {
+        Map<String, Object> parameters = Map.of("userId", userId, "offset", offset, "limit", size);
+        String predicate = """
+                c.user_id = :userId
+                AND c.status = 'VISIBLE'
+                AND a.status = 'PUBLISHED'
+                AND a.visibility IN ('PUBLIC', 'UNLISTED')
+                AND a.deleted_at IS NULL
+                """;
+        List<UserCommentRecord> items = jdbc.query("""
+                SELECT c.id, c.content_text, c.created_at,
+                       a.id AS article_id, a.title AS article_title, a.article_type
+                FROM interaction.comment c
+                JOIN content.article a ON a.id = c.article_id
+                WHERE """ + " " + predicate + """
+                ORDER BY c.created_at DESC, c.id DESC
+                LIMIT :limit OFFSET :offset
+                """, parameters, (rs, rowNumber) -> new UserCommentRecord(
+                rs.getLong("id"), rs.getString("content_text"),
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type")
+        ));
+        Long total = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM interaction.comment c
+                JOIN content.article a ON a.id = c.article_id
+                WHERE """ + " " + predicate, parameters, Long.class);
+        return new UserCommentSlice(items, total == null ? 0L : total);
+    }
+
+    @Override
+    public Optional<ArticleSummary> findArticleSummary(long articleId) {
+        return jdbc.query("""
+                SELECT id, title, article_type
+                FROM content.article
+                WHERE id = :articleId AND deleted_at IS NULL
+                """, Map.of("articleId", articleId), (rs, rowNumber) -> new ArticleSummary(
+                rs.getLong("id"), rs.getString("title"), rs.getString("article_type")
+        )).stream().findFirst();
+    }
+
+    private CommentRecord mapComment(ResultSet rs, int rowNumber) throws SQLException {
+        return new CommentRecord(
+                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "reply_to_user_id"),
+                rs.getString("content_text"), rs.getString("content_html"),
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of()
+        );
+    }
+
+    /** List<Long> → Postgres 数组字面量（如 "{1,2}"）。元素已是 Long，不存在注入面。 */
+    private static String toBigintArrayLiteral(List<Long> values) {
+        if (values.isEmpty()) return "{}";
+        StringBuilder literal = new StringBuilder("{");
+        for (int index = 0; index < values.size(); index++) {
+            if (index > 0) literal.append(',');
+            literal.append(values.get(index).longValue());
+        }
+        return literal.append('}').toString();
+    }
+
+    /** bigint[] → List<Long>；列缺省为 '{}'，历史行不会是 null，但保持防御。 */
+    private static List<Long> mentionIds(ResultSet rs) throws SQLException {
+        Array array = rs.getArray("mention_user_ids");
+        if (array == null) return List.of();
+        try {
+            Object raw = array.getArray();
+            if (!(raw instanceof Long[] values)) return List.of();
+            return Arrays.stream(values).filter(Objects::nonNull).toList();
+        } finally {
+            array.free();
+        }
+    }
+
+    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
+    }
+}

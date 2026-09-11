@@ -1,0 +1,26 @@
+package com.eypasoft.euframe.moderation.application.port.out;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+public interface UserSanctionPersistencePort {
+    /** 当前生效（未撤销且未过期）的禁言。 */
+    Optional<SanctionRow> findActive(long userId);
+    SanctionRow insertMute(long userId, long issuedBy, Instant expiresAt, String reason);
+    /** 撤销该用户所有生效中的禁言，返回受影响行数。 */
+    int revokeActive(long userId, long revokedBy);
+    List<SanctionRow> history(long userId, int limit);
+
+    record SanctionRow(
+            long id,
+            long userId,
+            String type,
+            String reason,
+            long issuedBy,
+            Instant startsAt,
+            Instant expiresAt,
+            Instant revokedAt,
+            boolean active
+    ) { }
+}

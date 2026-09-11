@@ -1,0 +1,348 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class JdbcContentFeedIntegrationTest {
+    private static final long TEST_USER_ID = 9_500_001L;
+    private static final long VIDEO_ARTICLE_ID = 9_600_001L;
+    private static final long MUSIC_ARTICLE_ID = 9_600_002L;
+    private static final long UNLISTED_ARTICLE_ID = 9_600_003L;
+    private static final long LITERATURE_ARTICLE_ID = 9_600_004L;
+    private static final long GALLERY_ARTICLE_ID = 9_600_005L;
+    private static final long GAME_ARTICLE_ID = 9_600_006L;
+    private static final long VIDEO_ASSET_ID = 9_610_001L;
+    private static final long VIDEO_COVER_ID = 9_610_002L;
+    private static final long AUDIO_ASSET_ID = 9_610_003L;
+    private static final long MUSIC_COVER_ID = 9_610_004L;
+    private static final long GALLERY_IMAGE_ID = 9_610_005L;
+    private static final long GALLERY_THUMBNAIL_ID = 9_610_006L;
+    private static final long GAME_PACKAGE_ASSET_ID = 9_610_007L;
+    private static final long TAXO_DIM_ID = 9_620_001L;
+    private static final long TAXO_TERM_A = 9_620_002L;
+    private static final long TAXO_TERM_B = 9_620_003L;
+
+    private JdbcTemplate jdbc;
+    private ContentFeedQueryService service;
+
+    @BeforeEach
+    void setUp() {
+        var dataSource = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(dataSource);
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
+        service = new ContentFeedQueryService(
+                new JdbcContentFeedReader(named),
+                new JdbcMediaAssetReader(named, new ObjectMapper()),
+                (asset, disposition) -> new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                        "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z")),
+                new JdbcTaxonomyCatalogAdapter(named),
+                Optional.empty()
+        );
+        cleanup();
+        seedUser();
+        seedAssets();
+        seedArticles();
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanup();
+    }
+
+    @Test
+    void readsTypedPreviewsAndUsesStableKeysetCursors() {
+        ContentFeedView.Page first = service.getFeed(null, "latest", null, 1, ContentRating.GENERAL, null);
+        assertEquals(Long.toString(MUSIC_ARTICLE_ID), first.items().getFirst().id());
+        assertTrue(first.hasMore());
+        assertNotNull(first.nextCursor());
+        assertEquals("https://cdn.example/covers/music.jpg", first.items().getFirst().cover().url());
+        assertInstanceOf(ContentFeedView.MusicPreview.class, first.items().getFirst().preview());
+
+        ContentFeedView.Page second = service.getFeed(null, "latest", first.nextCursor(), 1, ContentRating.GENERAL, null);
+        assertEquals(Long.toString(VIDEO_ARTICLE_ID), second.items().getFirst().id());
+        assertTrue(second.hasMore());
+        assertInstanceOf(ContentFeedView.VideoPreview.class, second.items().getFirst().preview());
+
+        // 逐页走到末尾：游标必须能穷尽全部公开文章，且最后一页 hasMore=false。
+        // 种子里有 5 篇公开文章（UNLISTED 那篇不算），按 published_at 倒序依次翻。
+        String cursor = second.nextCursor();
+        int visited = 2;
+        while (cursor != null) {
+            ContentFeedView.Page page = service.getFeed(null, "latest", cursor, 1, ContentRating.GENERAL, null);
+            assertEquals(1, page.items().size());
+            visited++;
+            cursor = page.hasMore() ? page.nextCursor() : null;
+            if (!page.hasMore()) assertNull(page.nextCursor());
+        }
+        assertEquals(5, visited);
+
+        ContentFeedView.Page videoOnly = service.getFeed("video", "popular", null, 20, ContentRating.GENERAL, null);
+        assertEquals(1, videoOnly.items().size());
+        assertEquals(Long.toString(VIDEO_ARTICLE_ID), videoOnly.items().getFirst().id());
+
+        ContentFeedView.Page popular = service.getFeed(null, "popular", null, 20, ContentRating.GENERAL, null);
+        assertEquals(Long.toString(MUSIC_ARTICLE_ID), popular.items().getFirst().id());
+    }
+
+    /**
+     * feed 的 SQL 按 article_type 裁剪 join（8-join 规划 29ms → 2-join 13ms），
+     * 于是每种类型都有一条**独立拼出来的** SQL。任一变体拼错（列名笔误、join 漏掉）
+     * 都只会在运行期抛 SQLException，编译期发现不了。
+     *
+     * <p>这个测试逐个跑真实 SQL，是那次裁剪的安全网。新增内容类型时，
+     * 这里必须同步补一行——否则新类型的 feed 是完全未验证的。</p>
+     */
+    @Test
+    void servesEveryTypeScopedFeedVariantAndTheMixedVariant() {
+        assertTypedFeed("video", VIDEO_ARTICLE_ID, ContentFeedView.VideoPreview.class);
+        assertTypedFeed("music", MUSIC_ARTICLE_ID, ContentFeedView.MusicPreview.class);
+        assertTypedFeed("literature", LITERATURE_ARTICLE_ID, ContentFeedView.LiteraturePreview.class);
+        assertTypedFeed("gallery", GALLERY_ARTICLE_ID, ContentFeedView.GalleryPreview.class);
+        assertTypedFeed("game", GAME_ARTICLE_ID, ContentFeedView.GamePreview.class);
+
+        // 混合 feed（首页）无法裁剪，仍走全量 join 形态；五条公开文章都要出现。
+        ContentFeedView.Page mixed = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+        assertEquals(5, mixed.items().size());
+        assertEquals(5, mixed.items().stream().map(ContentFeedView.Item::preview).distinct().count());
+    }
+
+    /** 每种类型的预览数据都必须来自它自己的扩展表/子表，而不是恰好为 null。 */
+    @Test
+    void carriesTypeSpecificPreviewPayloadAfterJoinPruning() {
+        var literature = (ContentFeedView.LiteraturePreview) onlyItem("literature").preview();
+        assertEquals(4200, literature.wordCount());
+        assertEquals(21, literature.readingMinutes());
+
+        var gallery = (ContentFeedView.GalleryPreview) onlyItem("gallery").preview();
+        assertEquals("GRID", gallery.layoutStyle());
+        // 封面回退：文章没设 cover_asset_id，应回退到首图的缩略图
+        assertEquals("https://cdn.example/gallery/page-1-thumb.png", onlyItem("gallery").cover().url());
+
+        var game = (ContentFeedView.GamePreview) onlyItem("game").preview();
+        assertEquals("Ren'Py", game.engine());
+
+        var video = (ContentFeedView.VideoPreview) onlyItem("video").preview();
+        assertEquals(125_000L, video.durationMs());
+
+        var music = (ContentFeedView.MusicPreview) onlyItem("music").preview();
+        assertEquals("Track artist", music.artist());
+        assertEquals("Album", music.album());
+        assertEquals(185_000L, music.durationMs());
+    }
+
+    private void assertTypedFeed(String type, long expectedArticleId, Class<?> expectedPreview) {
+        ContentFeedView.Page page = service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null);
+        assertEquals(1, page.items().size(), () -> type + " feed should return exactly the seeded article");
+        assertEquals(Long.toString(expectedArticleId), page.items().getFirst().id());
+        assertInstanceOf(expectedPreview, page.items().getFirst().preview());
+    }
+
+    private ContentFeedView.Item onlyItem(String type) {
+        return service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null).items().getFirst();
+    }
+
+    /**
+     * 分级门禁（V35）在 feed 的落点：分级条件写死在 WHERE_PUBLIC，六个 SQL 变体
+     * （5 类型 + 混合）全部继承，这里对"混合 + 一个类型变体"做穿透验证。
+     * 上限语义是"不超过"，不是"等于"——TEEN 上限要能看到 GENERAL。
+     */
+    @Test
+    void ratingCapFiltersEveryFeedVariant() {
+        jdbc.update("UPDATE content.article SET content_rating='ADULT' WHERE id=?", VIDEO_ARTICLE_ID);
+        jdbc.update("UPDATE content.article SET content_rating='TEEN' WHERE id=?", MUSIC_ARTICLE_ID);
+
+        ContentFeedView.Page guest = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+        assertEquals(3, guest.items().size());
+        assertTrue(guest.items().stream().noneMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
+        assertTrue(guest.items().stream().noneMatch(item -> Long.toString(MUSIC_ARTICLE_ID).equals(item.id())));
+
+        ContentFeedView.Page teen = service.getFeed(null, "latest", null, 20, ContentRating.TEEN, null);
+        assertEquals(4, teen.items().size());
+        assertTrue(teen.items().stream().anyMatch(item -> Long.toString(MUSIC_ARTICLE_ID).equals(item.id())));
+        assertTrue(teen.items().stream().noneMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
+
+        ContentFeedView.Page adult = service.getFeed(null, "latest", null, 20, ContentRating.ADULT, null);
+        assertEquals(5, adult.items().size());
+
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null).items().size());
+        assertEquals(1, service.getFeed("video", "latest", null, 20, ContentRating.ADULT, null).items().size());
+    }
+
+    /** 缓存键必须把不同分级的查看者分开，否则通行证用户预热的缓存会直接喂给游客。 */
+    @Test
+    void cacheKeySeparatesViewersByRating() {
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                ContentFeedQueryService.cacheKey(null, "latest", 20, ContentRating.GENERAL, null),
+                ContentFeedQueryService.cacheKey(null, "latest", 20, ContentRating.ADULT, null));
+    }
+
+    @Test
+    void discoveryFeedNeverReturnsUnlistedArticles() {
+        ContentFeedView.Page page = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+
+        assertTrue(page.items().stream().noneMatch(item -> Long.toString(UNLISTED_ARTICLE_ID).equals(item.id())));
+    }
+
+    @Test
+    void filtersFeedBySubcategory() {
+        jdbc.update("""
+                INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, selection_mode)
+                VALUES (?, 'VIDEO', 'feed-format', '视频形式', 'Format', 'MULTI')
+                """, TAXO_DIM_ID);
+        jdbc.update("""
+                INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en)
+                VALUES (?, ?, 'feed-pmv', 'PMV', 'PMV'), (?, ?, 'feed-mmd', 'MMD', 'MMD')
+                """, TAXO_TERM_A, TAXO_DIM_ID, TAXO_TERM_B, TAXO_DIM_ID);
+        jdbc.update("""
+                INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id)
+                VALUES (?, 'VIDEO', ?, ?)
+                """, VIDEO_ARTICLE_ID, TAXO_DIM_ID, TAXO_TERM_A);
+
+        ContentFeedView.Page matched = service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-pmv");
+        assertEquals(1, matched.items().size());
+        assertEquals(Long.toString(VIDEO_ARTICLE_ID), matched.items().getFirst().id());
+
+        // 未分配该子分类的文章不出现
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-mmd").items().size());
+        // 未知子分类 → 空，而不是退化成不筛选
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "does-not-exist").items().size());
+        // 不带分类时该文章正常出现（回归）
+        assertTrue(service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null).items().stream()
+                .anyMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
+    }
+
+    private void seedAssets() {
+        insertAsset(VIDEO_ASSET_ID, "video/source.mp4", "VIDEO", "video/mp4", null, null);
+        insertAsset(VIDEO_COVER_ID, "covers/video.jpg", "IMAGE", "image/jpeg", 1600, 900);
+        insertAsset(AUDIO_ASSET_ID, "music/source.flac", "AUDIO", "audio/flac", null, null);
+        insertAsset(MUSIC_COVER_ID, "covers/music.jpg", "IMAGE", "image/jpeg", 1000, 1000);
+        insertAsset(GALLERY_IMAGE_ID, "gallery/page-1.png", "IMAGE", "image/png", 1200, 1600);
+        insertAsset(GALLERY_THUMBNAIL_ID, "gallery/page-1-thumb.png", "IMAGE", "image/png", 300, 400);
+        insertAsset(GAME_PACKAGE_ASSET_ID, "games/build.zip", "ARCHIVE", "application/zip", null, null);
+    }
+
+    private void seedUser() {
+        jdbc.update("""
+                INSERT INTO identity.user_account (
+                    id, username, nickname, password, status, role,
+                    created_at, updated_at, version, token_version
+                ) VALUES (?, ?, 'Integration Test', 'integration-test', 1, 'USER',
+                          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, TEST_USER_ID, "content-it-" + TEST_USER_ID);
+    }
+
+    private void insertAsset(long id, String key, String kind, String mime, Integer width, Integer height) {
+        jdbc.update("""
+                INSERT INTO content.media_asset (
+                    id, owner_id, storage_provider, bucket_name, storage_key, media_kind,
+                    mime_type, byte_size, sha256, width, height, status
+                ) VALUES (?, ?, 'LOCAL', '', ?, ?, ?, 10, ?, ?, ?, 'READY')
+                """, id, TEST_USER_ID, key, kind, mime,
+                Long.toHexString(id).repeat(64).substring(0, 64), width, height);
+    }
+
+    private void seedArticles() {
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'Video feed', 'Video summary', '', '2026-07-18T00:00:00Z')
+                """, VIDEO_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.video_article (article_id) VALUES (?)", VIDEO_ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO content.video_episode (
+                    article_id, title, position, video_asset_id, poster_asset_id, duration_ms
+                ) VALUES (?, 'Episode', 0, ?, ?, 125000)
+                """, VIDEO_ARTICLE_ID, VIDEO_ASSET_ID, VIDEO_COVER_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 5, 2)", VIDEO_ARTICLE_ID);
+
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'MUSIC', 'PUBLISHED', 'PUBLIC', 'Music feed', 'Music summary', '', '2026-07-19T00:00:00Z')
+                """, MUSIC_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("""
+                INSERT INTO content.music_article (article_id, album_title, album_artist)
+                VALUES (?, 'Album', 'Album artist')
+                """, MUSIC_ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO content.music_track (
+                    article_id, title, artist, track_number, position, audio_asset_id, cover_asset_id, duration_ms
+                ) VALUES (?, 'Track', 'Track artist', 1, 0, ?, ?, 185000)
+                """, MUSIC_ARTICLE_ID, AUDIO_ASSET_ID, MUSIC_COVER_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 20, 8)", MUSIC_ARTICLE_ID);
+
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'UNLISTED', 'Hidden from feed', '', '', '2026-07-20T00:00:00Z')
+                """, UNLISTED_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.literature_article (article_id, word_count, reading_minutes) VALUES (?, 100, 1)",
+                UNLISTED_ARTICLE_ID);
+
+        // 以下三类是为「按类型裁剪 join」的 SQL 变体准备的：每种类型的 feed SQL 都是
+        // 独立拼出来的，不各喂一条真实数据就没法保证那几条 SQL 真的能跑。
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'Literature feed', 'Literature summary', '', '2026-07-15T00:00:00Z')
+                """, LITERATURE_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.literature_article (article_id, word_count, reading_minutes) VALUES (?, 4200, 21)",
+                LITERATURE_ARTICLE_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 3, 1)", LITERATURE_ARTICLE_ID);
+
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'GALLERY', 'PUBLISHED', 'PUBLIC', 'Gallery feed', 'Gallery summary', '', '2026-07-16T00:00:00Z')
+                """, GALLERY_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.gallery_article (article_id, layout_style) VALUES (?, 'GRID')", GALLERY_ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO content.gallery_image (article_id, image_asset_id, thumbnail_asset_id, position, title)
+                VALUES (?, ?, ?, 0, 'Page 1')
+                """, GALLERY_ARTICLE_ID, GALLERY_IMAGE_ID, GALLERY_THUMBNAIL_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 4, 2)", GALLERY_ARTICLE_ID);
+
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, summary, body_html, published_at
+                ) VALUES (?, ?, 'GAME', 'PUBLISHED', 'PUBLIC', 'Game feed', 'Game summary', '', '2026-07-17T00:00:00Z')
+                """, GAME_ARTICLE_ID, TEST_USER_ID);
+        jdbc.update("INSERT INTO content.game_article (article_id, developer, engine) VALUES (?, 'Studio', 'Ren''Py')",
+                GAME_ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO content.game_package (article_id, asset_id, platform, architecture, version_name, position)
+                VALUES (?, ?, 'WINDOWS', 'ANY', '1.0.0', 0)
+                """, GAME_ARTICLE_ID, GAME_PACKAGE_ASSET_ID);
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 2, 0)", GAME_ARTICLE_ID);
+    }
+
+    private void cleanup() {
+        if (jdbc == null) return;
+        jdbc.update("DELETE FROM content.article_taxonomy WHERE dimension_id = ?", TAXO_DIM_ID);
+        jdbc.update("DELETE FROM content.taxonomy_term WHERE dimension_id = ?", TAXO_DIM_ID);
+        jdbc.update("DELETE FROM content.taxonomy_dimension WHERE id = ?", TAXO_DIM_ID);
+        jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?, ?, ?, ?)",
+                VIDEO_ARTICLE_ID, MUSIC_ARTICLE_ID, UNLISTED_ARTICLE_ID,
+                LITERATURE_ARTICLE_ID, GALLERY_ARTICLE_ID, GAME_ARTICLE_ID);
+        jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?, ?, ?, ?, ?, ?)",
+                VIDEO_ASSET_ID, VIDEO_COVER_ID, AUDIO_ASSET_ID, MUSIC_COVER_ID,
+                GALLERY_IMAGE_ID, GALLERY_THUMBNAIL_ID, GAME_PACKAGE_ASSET_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", TEST_USER_ID);
+    }
+}

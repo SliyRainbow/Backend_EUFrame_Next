@@ -1,0 +1,192 @@
+server:
+  port: 8080
+
+spring:
+  config:
+    # Support launching from the workspace root, backend reactor root, or this server module.
+    import: optional:file:../../.env[.properties],optional:file:../.env[.properties],optional:file:./.env[.properties]
+  application:
+    name: euframe_next
+  # === Profile 分发 ===
+  # Development must be selected explicitly. A missing profile must never turn a production
+  # deployment into an HTTP / Swagger-enabled development instance.
+  # 预览（next.eqmemory.cn）走 preview：HTTPS cookie + 严格 CORS + 关 SQL 日志
+  # 正式（eqmemory.cn）走 prod：同 preview 但 CORS 域名不同
+  # 启动时覆盖：java -Dspring.profiles.active=prod -jar ...
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:}
+  servlet:
+    multipart:
+      max-file-size: 6MB         # 头像/横幅业务上限 5MB，容器层留少量 multipart 开销
+      max-request-size: 6MB      # 当前端点一次只接收一个图片文件
+  codec:
+    # 原始 PUT 分片由 Servlet InputStream 流式读取，不进入内存；此处仅作为 Web 层显式边界说明。
+    max-in-memory-size: 1MB
+  messages:
+    basename: i18n/messages  # 指向 resources/i18n/messages
+    encoding: UTF-8
+    cache-duration: 3600     # 缓存一小时
+  # === PostgreSQL 连接配置 ===
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: ${EUFRAME_DB_URL:jdbc:postgresql://localhost:5432/euframe_next}
+    username: ${EUFRAME_DB_USERNAME}
+    password: ${EUFRAME_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${EUFRAME_DB_POOL_MAX:20}
+      minimum-idle: ${EUFRAME_DB_POOL_MIN_IDLE:5}
+      connection-timeout: ${EUFRAME_DB_CONNECTION_TIMEOUT_MS:30000}
+      validation-timeout: ${EUFRAME_DB_VALIDATION_TIMEOUT_MS:5000}
+      max-lifetime: ${EUFRAME_DB_MAX_LIFETIME_MS:1800000}
+
+  # === Redis 连接配置 ===
+  data:
+    redis:
+      host: ${EUFRAME_REDIS_HOST:localhost}
+      port: ${EUFRAME_REDIS_PORT:6379}
+      username: ${EUFRAME_REDIS_USERNAME:euframe_app}
+      password: ${EUFRAME_REDIS_PASSWORD}
+      connect-timeout: ${EUFRAME_REDIS_CONNECT_TIMEOUT:2s}
+      timeout: ${EUFRAME_REDIS_TIMEOUT:2s}
+      repositories:
+        # 项目只使用 RedisTemplate/Spring Cache，不声明 Spring Data Redis Repository。
+        enabled: false
+
+  # === RabbitMQ 连接配置 ===
+  rabbitmq:
+    host: ${EUFRAME_RABBITMQ_HOST:localhost}
+    port: ${EUFRAME_RABBITMQ_PORT:5672}
+    username: ${EUFRAME_RABBITMQ_USERNAME}
+    password: ${EUFRAME_RABBITMQ_PASSWORD}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        default-requeue-rejected: false
+
+  # === JPA 配置（默认值；profile 可覆盖 show-sql / format_sql）===
+  jpa:
+    # Controller/API 返回 DTO，不允许在 Web 序列化阶段继续触发延迟 SQL。
+    open-in-view: false
+    hibernate:
+      # Schema changes are explicit, reviewed migrations. Runtime startup only validates;
+      # it must never mutate production tables implicitly.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        generate_statistics: false
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    default-schema: public
+    # Flyway must inspect every managed schema when deciding whether a pre-Flyway database
+    # is empty. Inspecting public alone would incorrectly rerun V1 over an existing installation.
+    # system is created by V4. Listing a not-yet-existing schema here would make Flyway create it
+    # before baseline detection and misclassify a pre-Flyway installation as an empty database.
+    # Keep system out of this bootstrap list: V4 creates it. Including an absent schema here makes
+    # Flyway treat pre-history legacy installations as empty and incorrectly replay V1.
+    schemas: public,collection,content,growth,identity,interaction,ledger,message
+    validate-migration-naming: true
+    validate-on-migrate: true
+    # Existing installations have no schema history. A non-empty database is recorded as V1;
+    # an empty database executes V1, so subsequent changes remain fully versioned.
+    baseline-on-migrate: true
+    baseline-version: "1"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [traceId=%X{traceId:-}] %logger{36} - %msg%n"
+
+# === STOMP (WebSocket 代理) 配置 ===
+stomp:
+  relay:
+    host: ${EUFRAME_STOMP_HOST:localhost}
+    port: ${EUFRAME_STOMP_PORT:61613}
+    login: ${EUFRAME_STOMP_LOGIN}
+    passcode: ${EUFRAME_STOMP_PASSCODE}
+
+# === JWT 配置 ===
+jwt:
+  secret: ${EUFRAME_JWT_SECRET}
+  issuer: ${EUFRAME_JWT_ISSUER:euframe}
+  audience: ${EUFRAME_JWT_AUDIENCE:euframe-web}
+  expiration: 604800000
+
+
+app:
+  business-time-zone: ${APP_BUSINESS_TIME_ZONE:Asia/Shanghai}
+  cache:
+    # 业务缓存默认启用；Redis 异常会降级查源，不中断核心请求。
+    enabled: ${APP_CACHE_ENABLED:true}
+  messaging:
+    outbox:
+      fixed-delay-ms: ${APP_MESSAGING_OUTBOX_FIXED_DELAY_MS:100}
+      initial-delay-ms: ${APP_MESSAGING_OUTBOX_INITIAL_DELAY_MS:3000}
+      published-retention: ${APP_MESSAGING_OUTBOX_PUBLISHED_RETENTION:P7D}
+      cleanup-cron: ${APP_MESSAGING_OUTBOX_CLEANUP_CRON:0 15 3 * * *}
+      cleanup-max-batches: ${APP_MESSAGING_OUTBOX_CLEANUP_MAX_BATCHES:100}
+  content:
+    # Canonical content media delivery base URL. Example: https://cdn.example.com/content/
+    media-base-url: ${APP_CONTENT_MEDIA_BASE_URL:/api/uploads/}
+    media-upload:
+      malware-scan:
+        mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
+        clamav:
+          host: ${APP_CONTENT_CLAMAV_HOST:localhost}
+          port: ${APP_CONTENT_CLAMAV_PORT:3310}
+          connect-timeout-ms: ${APP_CONTENT_CLAMAV_CONNECT_TIMEOUT_MS:2000}
+          read-timeout-ms: ${APP_CONTENT_CLAMAV_READ_TIMEOUT_MS:120000}
+      session-ttl: ${APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL:PT30M}
+      max-active-sessions-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_ACTIVE_SESSIONS:3}
+      max-daily-bytes-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_DAILY_BYTES:20GB}
+      orphan-cleanup-cron: ${APP_CONTENT_MEDIA_UPLOAD_ORPHAN_CLEANUP_CRON:0 */5 * * * *}
+  storage:
+    type: ${APP_FILE_STORAGE_PROVIDER:123pan}
+  upload:
+    path: ./uploads/
+    url-prefix: /api/uploads/
+  pan123:
+    enabled: ${EUFRAME_PAN123_ENABLED:false}
+    client-id: ${EUFRAME_PAN123_CLIENT_ID}
+    client-secret: ${EUFRAME_PAN123_CLIENT_SECRET}
+    base-url: ${EUFRAME_PAN123_BASE_URL:https://open-api.123pan.com}
+  # === 安全 / 鉴权 cookie 配置 ===
+  # allowed-origins / cookie-secure 都按 profile 在 application-{profile}.yml 里覆写。
+  # 无 profile 使用 fail-safe 默认值：不接受生产站点跨域请求，cookie 仍强制 Secure。
+  # 本地 HTTP 开发必须显式启用 dev profile，由 application-dev.yml 覆盖这些值。
+  security:
+    # 后台保存的第三方凭据使用 AES-256-GCM 加密；生产/预览必须从部署平台注入主密钥。
+    configuration-master-key: ${EUFRAME_CONFIGURATION_MASTER_KEY:}
+    allowed-origins: ${EUFRAME_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,http://localhost:3600,http://127.0.0.1:3600,http://nextdev.eqmemory.cn,https://eypa-next.csituka.top}
+    cookie-secure: ${EUFRAME_COOKIE_SECURE:true}
+    # 只有这些直接上游地址提交的 X-Forwarded-For / X-Real-IP 才会被信任。
+    # 生产反向代理不在本机时，通过环境变量写入其固定内网 IP。
+    trusted-proxies: ${EUFRAME_TRUSTED_PROXIES:127.0.0.1,::1}
+
+# API documentation is opt-in through the dev profile. A missing deployment profile must not
+# expose the endpoint accidentally.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+    # Keep Springdoc's resource lookup aligned with the explicitly managed WebJar version.
+    version: 5.32.8

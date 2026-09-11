@@ -1,0 +1,52 @@
+package com.eypasoft.euframe.moderation.adapter.in.web;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
+import com.eypasoft.euframe.moderation.domain.ReportTargetType;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 用户侧举报入口。四类目标（作品/帖子/回复/评论/用户）共用这一个端点——
+ * 前端只需换 targetType，不必每个域各配一套 URL。
+ */
+@RestController
+@RequestMapping("/api/moderation/reports")
+public class ReportController {
+
+    private final SubmitReportUseCase reports;
+
+    public ReportController(SubmitReportUseCase reports) {
+        this.reports = reports;
+    }
+
+    @PostMapping
+    public Result<Boolean> submit(
+            @Valid @RequestBody SubmitReportRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        if (user == null || user.getId() == null) {
+            throw new BusinessException(401, "请先登录");
+        }
+        ReportTargetType targetType = ReportTargetType.parse(request.targetType())
+                .orElseThrow(() -> new BusinessException(400, "举报目标类型无效"));
+        reports.submit(user.getId(), targetType, request.targetId(), request.reason(), request.detail());
+        return Result.success(true);
+    }
+
+    record SubmitReportRequest(
+            @NotBlank @Size(max = 16) String targetType,
+            @Positive long targetId,
+            @NotBlank @Size(max = 32) String reason,
+            @Size(max = 500) String detail
+    ) { }
+}

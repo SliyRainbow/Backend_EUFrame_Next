@@ -1,0 +1,42 @@
+package com.eypasoft.euframe.content.adapter.in.web;
+
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
+import com.eypasoft.euframe.content.application.query.ContentSearchView;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Positive;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/collections/users")
+@Validated
+public class UserCollectionArticlesController {
+    private final SearchContentUseCase content;
+    private final GetViewerContentRatingUseCase viewerRatings;
+
+    public UserCollectionArticlesController(SearchContentUseCase content, GetViewerContentRatingUseCase viewerRatings) {
+        this.content = content;
+        this.viewerRatings = viewerRatings;
+    }
+
+    @GetMapping("/{ownerId}/articles")
+    public Result<PageResult<ContentSearchView.Item>> articles(
+            @PathVariable @Positive long ownerId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
+    ) {
+        Long viewerId = viewer == null ? null : viewer.getId();
+        return Result.success(content.favorites(ownerId, viewerId, page, size, viewerRatings.viewerRating(viewer)));
+    }
+}

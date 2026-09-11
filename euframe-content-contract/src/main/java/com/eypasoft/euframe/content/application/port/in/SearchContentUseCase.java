@@ -1,0 +1,21 @@
+package com.eypasoft.euframe.content.application.port.in;
+
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.content.application.query.ContentSearchView;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+
+import java.util.List;
+
+/**
+ * 面向查看者的内容检索。凡是「以别人的身份看别人的内容」的入口都带
+ * {@code viewerRating}（查看者分级上限，经 {@link GetViewerContentRatingUseCase} 解析）；
+ * {@link #ownedBy} 是作者看自己的作品列表，不做分级过滤——作者对自己的内容永远可见。
+ */
+public interface SearchContentUseCase {
+    List<String> suggestions(String keyword, int size, ContentRating viewerRating);
+    PageResult<ContentSearchView.Item> search(String keyword, ArticleType type, int page, int size, boolean popularFirst, ContentRating viewerRating);
+    PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating);
+    PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size);
+    PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, int page, int size, ContentRating viewerRating);
+}

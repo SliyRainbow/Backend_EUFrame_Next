@@ -1,0 +1,346 @@
+package com.eypasoft.euframe.forum.adapter.out.persistence;
+
+import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+@Repository
+public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
+    private static final String SELECT_COLUMNS = """
+            SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
+                   floor_no, content_html, reaction_count, highlighted, created_at
+            FROM forum.reply
+            """;
+
+    private static final String INSERT_RETURNING =
+            "RETURNING id, topic_id, author_id, parent_reply_id, reply_to_user_id, floor_no, content_html, reaction_count, highlighted, created_at";
+
+    private static final RowMapper<ReplyRecord> ROW_MAPPER = JdbcForumReplyAdapter::mapRow;
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public JdbcForumReplyAdapter(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public List<ReplyRecord> listFloors(long topicId, Long cursorId, int limit,
+                                        ForumReplyUseCase.ReplySort sort, Long authorId) {
+        StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
+                .append(" WHERE topic_id = :topicId AND parent_reply_id IS NULL AND status = 'PUBLISHED'");
+        MapSqlParameterSource params = new MapSqlParameterSource(Map.of("topicId", topicId, "limit", limit));
+        if (authorId != null) {
+            sql.append(" AND author_id = :authorId");
+            params.addValue("authorId", authorId);
+        }
+        if (cursorId != null) {
+            // HOT 用 (reaction_count, id) 行值比较做 keyset 翻页，游标依旧只传上一页末条的 id
+            sql.append(switch (sort) {
+                case OLDEST -> " AND id > :cursorId";
+                case NEWEST -> " AND id < :cursorId";
+                case HOT -> """
+                         AND (reaction_count, id) < (
+                            SELECT r2.reaction_count, r2.id FROM forum.reply r2 WHERE r2.id = :cursorId
+                        )""";
+            });
+            params.addValue("cursorId", cursorId);
+        }
+        sql.append(switch (sort) {
+            case OLDEST -> " ORDER BY id";
+            case NEWEST -> " ORDER BY id DESC";
+            case HOT -> " ORDER BY reaction_count DESC, id DESC";
+        }).append(" LIMIT :limit");
+        return jdbc.query(sql.toString(), params, ROW_MAPPER);
+    }
+
+    @Override
+    public List<ReplyRecord> listChildren(Collection<Long> parentReplyIds, int limitPerParent) {
+        if (parentReplyIds == null || parentReplyIds.isEmpty()) return List.of();
+        if (limitPerParent <= 0) {
+            return jdbc.query(SELECT_COLUMNS + """
+                    WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'
+                    ORDER BY id
+                    """, Map.of("parentIds", parentReplyIds), ROW_MAPPER);
+        }
+        // 每个主楼只带前 N 条：一个 200 层的楼中楼不该把整页响应撑爆
+        return jdbc.query("""
+                SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
+                       floor_no, content_html, reaction_count, highlighted, created_at
+                  FROM (
+                       SELECT r.*, row_number() OVER (PARTITION BY r.parent_reply_id ORDER BY r.id) AS rn
+                         FROM forum.reply r
+                        WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'
+                  ) ranked
+                 WHERE rn <= :limit
+                 ORDER BY parent_reply_id, id
+                """, Map.of("parentIds", parentReplyIds, "limit", limitPerParent), ROW_MAPPER);
+    }
+
+    @Override
+    public Map<Long, Long> countChildren(Collection<Long> parentReplyIds) {
+        if (parentReplyIds == null || parentReplyIds.isEmpty()) return Map.of();
+        Map<Long, Long> counts = new java.util.HashMap<>();
+        jdbc.query("""
+                SELECT parent_reply_id, count(*) AS total
+                  FROM forum.reply
+                 WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'
+                 GROUP BY parent_reply_id
+                """, Map.of("parentIds", parentReplyIds),
+                rs -> { counts.put(rs.getLong("parent_reply_id"), rs.getLong("total")); });
+        return counts;
+    }
+
+    @Override
+    public List<ReplyRecord> listChildrenPage(long parentReplyId, Long cursorId, int limit) {
+        StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
+                .append(" WHERE parent_reply_id = :parentId AND status = 'PUBLISHED'");
+        MapSqlParameterSource params = new MapSqlParameterSource("parentId", parentReplyId)
+                .addValue("limit", limit);
+        if (cursorId != null) {
+            sql.append(" AND id > :cursorId");
+            params.addValue("cursorId", cursorId);
+        }
+        sql.append(" ORDER BY id LIMIT :limit");
+        return jdbc.query(sql.toString(), params, ROW_MAPPER);
+    }
+
+    @Override
+    public List<ReplyRecord> listHighlighted(long topicId, int limit) {
+        return jdbc.query(SELECT_COLUMNS + """
+                WHERE topic_id = :topicId AND highlighted AND status = 'PUBLISHED'
+                ORDER BY COALESCE(floor_no, 0), id
+                LIMIT :limit
+                """, Map.of("topicId", topicId, "limit", limit), ROW_MAPPER);
+    }
+
+    @Override
+    public boolean setHighlighted(long replyId, boolean highlighted) {
+        return jdbc.update("""
+                UPDATE forum.reply SET highlighted = :highlighted
+                 WHERE id = :id AND status = 'PUBLISHED' AND highlighted <> :highlighted
+                """, Map.of("id", replyId, "highlighted", highlighted)) > 0;
+    }
+
+    @Override
+    public Optional<ReplyRecord> findPublishedById(long replyId) {
+        return jdbc.query(SELECT_COLUMNS + " WHERE id = :id AND status = 'PUBLISHED'",
+                        Map.of("id", replyId), ROW_MAPPER)
+                .stream().findFirst();
+    }
+
+    @Override
+    public Optional<ReplyRecord> findAnyById(long replyId) {
+        return jdbc.query(SELECT_COLUMNS + " WHERE id = :id", Map.of("id", replyId), ROW_MAPPER)
+                .stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<Integer> softDeleteWithChildren(long replyId) {
+        return jdbc.query("""
+                        WITH target AS (
+                            SELECT id, topic_id FROM forum.reply
+                            WHERE id = :id AND status = 'PUBLISHED'
+                            FOR UPDATE
+                        ), removed AS (
+                            UPDATE forum.reply r
+                            SET status = 'DELETED', updated_at = CURRENT_TIMESTAMP
+                            FROM target
+                            WHERE r.status = 'PUBLISHED'
+                              AND (r.id = target.id OR r.parent_reply_id = target.id)
+                            RETURNING r.id
+                        ), total AS (
+                            SELECT count(*) AS n FROM removed
+                        ), topic_touch AS (
+                            UPDATE forum.topic t
+                            SET reply_count = GREATEST(0, t.reply_count - total.n),
+                                updated_at = CURRENT_TIMESTAMP
+                            FROM target, total
+                            WHERE t.id = target.topic_id
+                            RETURNING t.board_id
+                        ), board_touch AS (
+                            UPDATE forum.board b
+                            SET reply_count = GREATEST(0, b.reply_count - total.n),
+                                updated_at = CURRENT_TIMESTAMP
+                            FROM topic_touch, total
+                            WHERE b.id = topic_touch.board_id
+                        )
+                        SELECT n FROM total
+                        """, Map.of("id", replyId),
+                        (rs, i) -> rs.getInt(1))
+                .stream().findFirst();
+    }
+
+    @Override
+    public boolean hasUserReplied(long topicId, long userId) {
+        Boolean replied = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM forum.reply
+                    WHERE topic_id = :topicId AND author_id = :userId AND status = 'PUBLISHED'
+                )
+                """, Map.of("topicId", topicId, "userId", userId), Boolean.class);
+        return Boolean.TRUE.equals(replied);
+    }
+
+    @Override
+    public Set<Long> findReactedReplyIds(long userId, Collection<Long> replyIds) {
+        if (replyIds == null || replyIds.isEmpty()) return Set.of();
+        return new HashSet<>(jdbc.queryForList("""
+                SELECT reply_id FROM forum.reply_reaction
+                WHERE user_id = :userId AND reply_id IN (:replyIds)
+                """, Map.of("userId", userId, "replyIds", replyIds), Long.class));
+    }
+
+    @Override
+    public boolean hasReplyReaction(long replyId, long userId) {
+        Boolean liked = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM forum.reply_reaction WHERE reply_id = :replyId AND user_id = :userId
+                )
+                """, Map.of("replyId", replyId, "userId", userId), Boolean.class);
+        return Boolean.TRUE.equals(liked);
+    }
+
+    @Override
+    @Transactional
+    public Optional<Long> addReplyReaction(long replyId, long userId) {
+        return jdbc.query("""
+                        WITH target AS (
+                            SELECT id FROM forum.reply WHERE id = :replyId AND status = 'PUBLISHED'
+                        ), inserted AS (
+                            INSERT INTO forum.reply_reaction (reply_id, user_id)
+                            SELECT id, :userId FROM target
+                            ON CONFLICT (reply_id, user_id) DO NOTHING
+                            RETURNING 1
+                        )
+                        UPDATE forum.reply r
+                        SET reaction_count = r.reaction_count + (SELECT count(*) FROM inserted),
+                            updated_at = CURRENT_TIMESTAMP
+                        FROM target
+                        WHERE r.id = target.id
+                        RETURNING r.reaction_count
+                        """, Map.of("replyId", replyId, "userId", userId),
+                        (rs, i) -> rs.getLong(1))
+                .stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<Long> removeReplyReaction(long replyId, long userId) {
+        return jdbc.query("""
+                        WITH target AS (
+                            SELECT id FROM forum.reply WHERE id = :replyId AND status = 'PUBLISHED'
+                        ), deleted AS (
+                            DELETE FROM forum.reply_reaction rr
+                            USING target
+                            WHERE rr.reply_id = target.id AND rr.user_id = :userId
+                            RETURNING 1
+                        )
+                        UPDATE forum.reply r
+                        SET reaction_count = GREATEST(0, r.reaction_count - (SELECT count(*) FROM deleted)),
+                            updated_at = CURRENT_TIMESTAMP
+                        FROM target
+                        WHERE r.id = target.id
+                        RETURNING r.reaction_count
+                        """, Map.of("replyId", replyId, "userId", userId),
+                        (rs, i) -> rs.getLong(1))
+                .stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<ReplyRecord> insertFloor(long topicId, long authorId, String contentHtml) {
+        return jdbc.query("""
+                        WITH bumped AS (
+                            UPDATE forum.topic
+                            SET floor_counter = floor_counter + 1,
+                                reply_count = reply_count + 1,
+                                last_reply_at = CURRENT_TIMESTAMP,
+                                last_reply_user_id = :authorId,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE id = :topicId AND status = 'PUBLISHED' AND NOT locked
+                            RETURNING id, board_id, floor_counter
+                        ), board_touch AS (
+                            UPDATE forum.board b
+                            SET reply_count = b.reply_count + 1,
+                                last_active_at = CURRENT_TIMESTAMP,
+                                updated_at = CURRENT_TIMESTAMP
+                            FROM bumped
+                            WHERE b.id = bumped.board_id
+                        )
+                        INSERT INTO forum.reply (topic_id, author_id, floor_no, content_html)
+                        SELECT bumped.id, :authorId, bumped.floor_counter, :contentHtml FROM bumped
+                        """ + INSERT_RETURNING,
+                        Map.of("topicId", topicId, "authorId", authorId, "contentHtml", contentHtml),
+                        ROW_MAPPER)
+                .stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<ReplyRecord> insertChild(long topicId, long parentReplyId, long authorId,
+                                             Long replyToUserId, String contentHtml) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("topicId", topicId)
+                .addValue("parentReplyId", parentReplyId)
+                .addValue("authorId", authorId)
+                .addValue("replyToUserId", replyToUserId)
+                .addValue("contentHtml", contentHtml);
+        return jdbc.query("""
+                        WITH bumped AS (
+                            UPDATE forum.topic
+                            SET reply_count = reply_count + 1,
+                                last_reply_at = CURRENT_TIMESTAMP,
+                                last_reply_user_id = :authorId,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE id = :topicId AND status = 'PUBLISHED' AND NOT locked
+                            RETURNING id, board_id
+                        ), board_touch AS (
+                            UPDATE forum.board b
+                            SET reply_count = b.reply_count + 1,
+                                last_active_at = CURRENT_TIMESTAMP,
+                                updated_at = CURRENT_TIMESTAMP
+                            FROM bumped
+                            WHERE b.id = bumped.board_id
+                        )
+                        INSERT INTO forum.reply (topic_id, author_id, parent_reply_id, reply_to_user_id, content_html)
+                        SELECT bumped.id, :authorId, :parentReplyId, :replyToUserId, :contentHtml FROM bumped
+                        """ + INSERT_RETURNING,
+                        params, ROW_MAPPER)
+                .stream().findFirst();
+    }
+
+    private static ReplyRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
+        long parentReplyId = rs.getLong("parent_reply_id");
+        boolean hasParent = !rs.wasNull();
+        long replyToUserId = rs.getLong("reply_to_user_id");
+        boolean hasReplyTo = !rs.wasNull();
+        int floorNo = rs.getInt("floor_no");
+        boolean hasFloor = !rs.wasNull();
+        return new ReplyRecord(
+                rs.getLong("id"),
+                rs.getLong("topic_id"),
+                rs.getLong("author_id"),
+                hasParent ? parentReplyId : null,
+                hasReplyTo ? replyToUserId : null,
+                hasFloor ? floorNo : null,
+                rs.getString("content_html"),
+                rs.getLong("reaction_count"),
+                rs.getBoolean("highlighted"),
+                JdbcForumBoardAdapter.instant(rs, "created_at")
+        );
+    }
+}

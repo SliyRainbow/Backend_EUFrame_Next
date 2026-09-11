@@ -1,0 +1,13 @@
+package com.eypasoft.euframe.content.application.port.out;
+
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+
+public interface MediaAssetAccessReader {
+
+    /**
+     * 该资产是否挂在「已发布、公开可读、且分级不超过查看者上限」的文章下。
+     * 这是媒体字节的鉴权判定——分级必须在这里一并判掉，否则封面/正片字节
+     * 可以绕过前台列表过滤被直连拉取。
+     */
+    boolean isAttachedToPublishedReadableArticle(long assetId, ContentRating viewerRating);
+}

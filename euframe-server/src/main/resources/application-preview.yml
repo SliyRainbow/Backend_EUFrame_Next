@@ -1,0 +1,29 @@
+server:
+  forward-headers-strategy: framework
+
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+management:
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,redis,rabbit,clamAv
+
+app:
+  content:
+    media-upload:
+      malware-scan:
+        mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
+  security:
+    allowed-origins: ${EUFRAME_ALLOWED_ORIGINS:https://next.eqmemory.cn,http://localhost:3000,http://127.0.0.1:3000,http://localhost:3600,http://127.0.0.1:3600,https://eypa-next.csituka.top}
+    cookie-secure: true

@@ -1,0 +1,308 @@
+package com.eypasoft.euframe.forum.application;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
+import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort.ReplyRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
+import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
+import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+public class ForumReplyService implements ForumReplyUseCase {
+    private static final int MAX_PAGE_SIZE = 50;
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int NOTIFY_EXCERPT_LENGTH = 80;
+
+    private final ForumTopicPersistencePort topics;
+    private final ForumReplyPersistencePort replies;
+    private final ForumAuthorDirectoryPort authors;
+    private final ForumContentSanitizerPort sanitizer;
+    private final ForumGrowthPort growth;
+    private final ForumNotificationPort notifications;
+    private final ForumMentionNotifier mentions;
+    private final UserSanctionQuery sanctions;
+
+    public ForumReplyService(ForumTopicPersistencePort topics,
+                             ForumReplyPersistencePort replies,
+                             ForumAuthorDirectoryPort authors,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions) {
+        this.topics = topics;
+        this.replies = replies;
+        this.authors = authors;
+        this.sanitizer = sanitizer;
+        this.growth = growth;
+        this.notifications = notifications;
+        this.mentions = mentions;
+        this.sanctions = sanctions;
+    }
+
+    /** 帖子顶部"精彩回复"最多展示几条 */
+    private static final int HIGHLIGHT_LIMIT = 3;
+    /** 每个主楼默认带出的楼中楼条数，其余由"展开全部"按需拉取 */
+    private static final int CHILD_PREVIEW = 3;
+
+    @Override
+    public ReplyPage listReplies(long topicId, Long cursor, int size, ReplySort sort, boolean authorOnly, Long viewerId) {
+        TopicRecord topic = requireTopic(topicId, false);
+        int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+
+        Long authorFilter = authorOnly ? topic.authorId() : null;
+        ReplySort sortMode = sort == null ? ReplySort.OLDEST : sort;
+        List<ReplyRecord> floors = replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter);
+        boolean hasMore = floors.size() > limit;
+        if (hasMore) floors = floors.subList(0, limit);
+
+        Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(floors);
+        Map<Long, AuthorSummary> authorMap = loadAuthors(floors, childrenByParent);
+        Long acceptedReplyId = topic.acceptedReplyId();
+        Set<Long> likedIds = loadLikedIds(viewerId, floors, childrenByParent);
+
+        final List<ReplyRecord> page = floors;
+        Map<Long, Long> childCounts = replies.countChildren(page.stream().map(ReplyRecord::id).toList());
+        List<ReplyView> items = page.stream()
+                .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
+                        authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L)))
+                .toList();
+        String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
+
+        // 精彩回复只在第一页给：它是整帖的切面，跟着翻页重复没有意义
+        List<ReplyView> highlighted = cursor != null ? List.of() : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT).stream()
+                .map(reply -> toView(reply, List.of(), loadAuthors(List.of(reply), Map.of()), acceptedReplyId, likedIds))
+                .toList();
+        return new ReplyPage(items, highlighted, nextCursor, hasMore);
+    }
+
+    @Override
+    public ChildPage listChildren(long topicId, long parentReplyId, Long cursor, int size, Long viewerId) {
+        requireTopic(topicId, false);
+        ReplyRecord parent = replies.findPublishedById(parentReplyId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        if (parent.topicId() != topicId || parent.parentReplyId() != null) {
+            throw new BusinessException(400, "只能展开本帖主楼下的回复");
+        }
+        int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        List<ReplyRecord> rows = replies.listChildrenPage(parentReplyId, cursor, limit + 1);
+        boolean hasMore = rows.size() > limit;
+        List<ReplyRecord> page = hasMore ? rows.subList(0, limit) : rows;
+
+        Map<Long, AuthorSummary> authorMap = loadAuthors(page, Map.of());
+        Set<Long> likedIds = loadLikedIds(viewerId, page, Map.of());
+        List<ReplyView> items = page.stream()
+                .map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L))
+                .toList();
+        String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
+        return new ChildPage(items, nextCursor, hasMore);
+    }
+
+    @Override
+    public ReplyView createReply(long topicId, long authorId, CreateReply command) {
+        SpeechGuard.requireCanSpeak(sanctions, authorId);
+        TopicRecord topic = requireTopic(topicId, true);
+        String contentHtml = sanitizer.sanitize(command.content());
+        if (sanitizer.toExcerpt(contentHtml, 1).isEmpty()) {
+            throw new BusinessException(400, "回复内容不能为空");
+        }
+        if (contentHtml.length() > 50_000) {
+            throw new BusinessException(400, "回复内容过长");
+        }
+
+        ReplyRecord parent = command.parentReplyId() == null ? null : requireParent(topicId, command.parentReplyId());
+        ReplyRecord created = parent == null
+                ? insertFloor(topicId, authorId, contentHtml)
+                : replies.insertChild(topicId, parent.id(), authorId, command.replyToUserId(), contentHtml)
+                        .orElseThrow(() -> new BusinessException(400, "帖子已锁定，无法回复"));
+
+        growth.fireTask(authorId, ForumGrowthPort.TASK_REPLY);
+        // 回复是热度的第二大权重（×5），发完就刷一次，别等 10 分钟的定时任务
+        topics.syncHotScore(topicId);
+        notifyReply(topic, parent, created, contentHtml);
+
+        Map<Long, AuthorSummary> authorMap = loadAuthors(List.of(created), Map.of());
+        return toView(created, List.of(), authorMap, null, Set.of());
+    }
+
+    @Override
+    public void deleteOwnReply(long topicId, long replyId, long actorId) {
+        ReplyRecord reply = replies.findPublishedById(replyId)
+                .filter(r -> r.topicId() == topicId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        if (reply.authorId() != actorId) {
+            throw new BusinessException(403, "只能删除自己的回复");
+        }
+        Long acceptedReplyId = topics.findById(topicId).map(TopicRecord::acceptedReplyId).orElse(null);
+        if (acceptedReplyId != null && acceptedReplyId == replyId) {
+            throw new BusinessException(400, "已被采纳的回复不能删除");
+        }
+        replies.softDeleteWithChildren(replyId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+    }
+
+    /**
+     * 回帖通知：主楼 → 楼主；楼中楼 → 被回复楼层作者（及显式 @ 的目标用户）。
+     * 正文里 @ 到的其他人再补一轮提及通知。自己回自己不通知；多个接收者去重。
+     */
+    private void notifyReply(TopicRecord topic, ReplyRecord parent, ReplyRecord created, String contentHtml) {
+        String excerpt = sanitizer.toExcerpt(contentHtml, NOTIFY_EXCERPT_LENGTH);
+        Map<String, String> payload = Map.of("topicTitle", topic.title(), "excerpt", excerpt);
+        Set<Long> notified = new LinkedHashSet<>();
+        if (parent == null) {
+            if (topic.authorId() != created.authorId() && notified.add(topic.authorId())) {
+                notifications.publish(new ForumNotification(
+                        topic.authorId(), ForumNotificationPort.TYPE_REPLY, created.authorId(), topic.id(), payload));
+            }
+        } else {
+            if (parent.authorId() != created.authorId() && notified.add(parent.authorId())) {
+                notifications.publish(new ForumNotification(
+                        parent.authorId(), ForumNotificationPort.TYPE_REPLY_CHILD,
+                        created.authorId(), topic.id(), payload));
+            }
+            Long replyTo = created.replyToUserId();
+            if (replyTo != null && replyTo != created.authorId() && notified.add(replyTo)) {
+                notifications.publish(new ForumNotification(
+                        replyTo, ForumNotificationPort.TYPE_REPLY_CHILD, created.authorId(), topic.id(), payload));
+            }
+        }
+        mentions.notifyMentions(contentHtml, created.authorId(), topic.id(),
+                "REPLY:" + created.id(), payload, notified);
+    }
+
+    private ReplyRecord requireParent(long topicId, long parentReplyId) {
+        ReplyRecord parent = replies.findPublishedById(parentReplyId)
+                .orElseThrow(() -> new BusinessException(404, "要回复的楼层不存在"));
+        if (parent.topicId() != topicId || parent.parentReplyId() != null) {
+            // 楼中楼只允许挂在主楼下面一层
+            throw new BusinessException(400, "只能回复本帖的主楼层");
+        }
+        return parent;
+    }
+
+    @Override
+    public ReactionStatus toggleReplyReaction(long topicId, long replyId, long userId) {
+        ReplyRecord reply = replies.findPublishedById(replyId)
+                .filter(r -> r.topicId() == topicId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        boolean liked = replies.hasReplyReaction(reply.id(), userId);
+        var count = liked
+                ? replies.removeReplyReaction(reply.id(), userId)
+                : replies.addReplyReaction(reply.id(), userId);
+        ReactionStatus status = count
+                .map(value -> new ReactionStatus(!liked, value))
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        if (status.active()) {
+            notifyReplyLiked(topicId, reply, userId);
+        }
+        return status;
+    }
+
+    /** 点赞通知：只在"点上"时发，dedupeKey 保证同一人对同一条回复永远只提醒一次。 */
+    private void notifyReplyLiked(long topicId, ReplyRecord reply, long actorId) {
+        if (reply.authorId() == actorId) return;
+        String title = topics.findById(topicId).map(TopicRecord::title).orElse("");
+        notifications.publish(new ForumNotification(
+                reply.authorId(), ForumNotificationPort.TYPE_REPLY_LIKE, actorId, topicId,
+                Map.of("topicTitle", title,
+                        "excerpt", sanitizer.toExcerpt(reply.contentHtml(), NOTIFY_EXCERPT_LENGTH)),
+                ForumNotificationPort.TYPE_REPLY_LIKE + ":" + reply.id() + ":" + actorId));
+    }
+
+    private Set<Long> loadLikedIds(Long viewerId, List<ReplyRecord> floors,
+                                   Map<Long, List<ReplyRecord>> childrenByParent) {
+        if (viewerId == null || viewerId <= 0) return Set.of();
+        List<Long> ids = new ArrayList<>();
+        floors.forEach(floor -> ids.add(floor.id()));
+        childrenByParent.values().forEach(children -> children.forEach(child -> ids.add(child.id())));
+        return replies.findReactedReplyIds(viewerId, ids);
+    }
+
+    private ReplyRecord insertFloor(long topicId, long authorId, String contentHtml) {
+        return replies.insertFloor(topicId, authorId, contentHtml)
+                .orElseThrow(() -> new BusinessException(400, "帖子已锁定，无法回复"));
+    }
+
+    /** forWrite=true 时要求 PUBLISHED（待审/隐藏帖不可回复）；读操作放宽到"存在且未删除"。 */
+    private TopicRecord requireTopic(long topicId, boolean forWrite) {
+        TopicRecord topic = topics.findById(topicId)
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        if ("DELETED".equals(topic.status()) || (forWrite && !"PUBLISHED".equals(topic.status()))) {
+            throw new BusinessException(404, "帖子不存在或不可回复");
+        }
+        return topic;
+    }
+
+    private Map<Long, List<ReplyRecord>> loadChildren(List<ReplyRecord> floors) {
+        if (floors.isEmpty()) return Map.of();
+        List<Long> floorIds = floors.stream().map(ReplyRecord::id).toList();
+        Map<Long, List<ReplyRecord>> grouped = new java.util.LinkedHashMap<>();
+        for (ReplyRecord child : replies.listChildren(floorIds, CHILD_PREVIEW)) {
+            grouped.computeIfAbsent(child.parentReplyId(), k -> new ArrayList<>()).add(child);
+        }
+        return grouped;
+    }
+
+    private Map<Long, AuthorSummary> loadAuthors(List<ReplyRecord> floors,
+                                                 Map<Long, List<ReplyRecord>> childrenByParent) {
+        Set<Long> ids = new HashSet<>();
+        for (ReplyRecord floor : floors) collectUserIds(floor, ids);
+        for (List<ReplyRecord> children : childrenByParent.values()) {
+            for (ReplyRecord child : children) collectUserIds(child, ids);
+        }
+        return authors.findByIds(ids);
+    }
+
+    private static void collectUserIds(ReplyRecord reply, Set<Long> ids) {
+        ids.add(reply.authorId());
+        if (reply.replyToUserId() != null) ids.add(reply.replyToUserId());
+    }
+
+    private ReplyView toView(ReplyRecord reply, List<ReplyRecord> children,
+                             Map<Long, AuthorSummary> authorMap, Long acceptedReplyId, Set<Long> likedIds) {
+        return toView(reply, children, authorMap, acceptedReplyId, likedIds, children.size());
+    }
+
+    private ReplyView toView(ReplyRecord reply, List<ReplyRecord> children,
+                             Map<Long, AuthorSummary> authorMap, Long acceptedReplyId, Set<Long> likedIds,
+                             long childCount) {
+        String replyToUserId = null;
+        String replyToUserName = null;
+        if (reply.replyToUserId() != null) {
+            replyToUserId = String.valueOf(reply.replyToUserId());
+            replyToUserName = ForumTopicService.toAuthor(reply.replyToUserId(), authorMap.get(reply.replyToUserId()))
+                    .displayName();
+        }
+        return new ReplyView(
+                String.valueOf(reply.id()),
+                reply.floorNo(),
+                ForumTopicService.toAuthor(reply.authorId(), authorMap.get(reply.authorId())),
+                reply.contentHtml(),
+                replyToUserId,
+                replyToUserName,
+                acceptedReplyId != null && acceptedReplyId == reply.id(),
+                reply.reactionCount(),
+                likedIds.contains(reply.id()),
+                reply.highlighted(),
+                childCount,
+                reply.createdAt(),
+                children.stream().map(child -> toView(child, List.of(), authorMap, null, likedIds)).toList()
+        );
+    }
+}
