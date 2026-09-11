@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.security.ViewerKeyResolver;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetContentArticleDetailUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
@@ -21,10 +22,6 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.UUID;
 
 @RestController
@@ -42,17 +39,20 @@ public class ContentArticleController {
     private final CreateContentArticleUseCase createUseCase;
     private final GetViewerContentRatingUseCase viewerRatings;
     private final RecordArticleViewUseCase viewRecorder;
+    private final ViewerKeyResolver viewerKeys;
 
     public ContentArticleController(
             GetContentArticleDetailUseCase detailUseCase,
             CreateContentArticleUseCase createUseCase,
             GetViewerContentRatingUseCase viewerRatings,
-            RecordArticleViewUseCase viewRecorder
+            RecordArticleViewUseCase viewRecorder,
+            ViewerKeyResolver viewerKeys
     ) {
         this.detailUseCase = detailUseCase;
         this.createUseCase = createUseCase;
         this.viewerRatings = viewerRatings;
         this.viewRecorder = viewRecorder;
+        this.viewerKeys = viewerKeys;
     }
 
     @GetMapping("/{articleId}")
@@ -70,7 +70,7 @@ public class ContentArticleController {
                                 Result.error(RATING_RESTRICTED_CODE, "该内容受内容分级限制"));
                     }
                     // 计数走缓存之外的独立用例：缓存命中同样计一次；403/404 路径不计
-                    viewRecorder.recordView(articleId, viewKey(viewer, request));
+                    viewRecorder.recordView(articleId, viewerKeys.resolve(viewerId(viewer), request));
                     return ResponseEntity.ok(Result.success(detail));
                 })
                 .orElseGet(() -> ResponseEntity.status(404).body(Result.error(404, "内容不存在或不可访问")));
@@ -85,26 +85,8 @@ public class ContentArticleController {
         return viewerRatings.viewerRating(viewer).allows(detail.rating());
     }
 
-    /** 浏览去重 key：登录用户按 id，游客按客户端 IP 哈希（不落明文 IP）。 */
-    private static String viewKey(AuthenticatedAccount viewer, HttpServletRequest request) {
-        if (viewer != null && viewer.getId() != null && viewer.getId() > 0) {
-            return "u" + viewer.getId();
-        }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        String ip = forwarded != null && !forwarded.isBlank()
-                ? forwarded.split(",")[0].trim()
-                : request.getRemoteAddr();
-        if (ip == null || ip.isBlank()) return null;
-        return "ip:" + sha256Hex(ip).substring(0, 32);
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+    private static Long viewerId(AuthenticatedAccount viewer) {
+        return viewer == null ? null : viewer.getId();
     }
 
     @GetMapping("/{articleId}/edit")

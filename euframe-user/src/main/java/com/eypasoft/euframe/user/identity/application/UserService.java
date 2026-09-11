@@ -192,6 +192,7 @@ public class UserService {
     }
 
     // 【修改点】改为返回 Page
+    @Transactional(readOnly = true)
     public PageResult<UserProfileResponse> getFollowers(Long userId, int page, int size) {
         Pageable pageable = PageRequest.of(
                 Math.max(0, page - 1),
@@ -209,15 +210,19 @@ public class UserService {
 
         Map<Long, User> userMap = userRepository.findAllById(followerIds).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
+        // 成长信息按整页一次性取，避免每行一次 findById（一页 100 人曾产生 101 次查询）
+        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthMap =
+                growthService.getAccountSnapshots(followerIds);
 
         Page<UserProfileResponse> profiles = follows.map(f -> {
             User u = userMap.get(f.getFollowerId());
-            return u != null ? mapUserToSimpleProfile(u) : null;
+            return u != null ? mapUserToSimpleProfile(u, growthOf(growthMap, u)) : null;
         });
         return toPageResult(profiles);
     }
 
     // 【修改点】改为返回 Page
+    @Transactional(readOnly = true)
     public PageResult<UserProfileResponse> getFollowing(Long userId, int page, int size) {
         Pageable pageable = PageRequest.of(
                 Math.max(0, page - 1),
@@ -235,15 +240,24 @@ public class UserService {
 
         Map<Long, User> userMap = userRepository.findAllById(followingIds).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
+        // 同 getFollowers：成长信息整页批量取，不要逐行查
+        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthMap =
+                growthService.getAccountSnapshots(followingIds);
 
         Page<UserProfileResponse> profiles = follows.map(f -> {
             User u = userMap.get(f.getFollowingId());
-            return u != null ? mapUserToSimpleProfile(u) : null;
+            return u != null ? mapUserToSimpleProfile(u, growthOf(growthMap, u)) : null;
         });
         return toPageResult(profiles);
     }
 
-    private UserProfileResponse mapUserToSimpleProfile(User user) {
+    /** 成长账户缺失（历史遗留账号）时退回等级 1 / 经验 0，与单查路径的兜底一致。 */
+    private static UserGrowthService.GrowthAccountSnapshot growthOf(
+            Map<Long, UserGrowthService.GrowthAccountSnapshot> snapshots, User user) {
+        return snapshots.getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty());
+    }
+
+    private UserProfileResponse mapUserToSimpleProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
         UserProfileResponse resp = new UserProfileResponse();
         BeanUtils.copyProperties(user, resp);
         resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
@@ -254,7 +268,6 @@ public class UserService {
         resp.setQqId(null);
         resp.setBirthday(null);
         resp.setPrivacy(null);
-        UserGrowthService.GrowthAccountSnapshot growth = growthService.getAccountSnapshot(user.getId());
         resp.setLevel(growth.level());
         resp.setExperience(growth.experience());
         return resp;

@@ -33,10 +33,13 @@ import java.util.concurrent.ThreadLocalRandom;
  *   - value 用 Jackson JSON 序列化，可读性好；jdk 原生序列化兼容性差不可取
  *   - key 用 String 序列化，避免乱码
  *
- * 缓存命名约定：
+ * 已登记的 cacheName（必须与下方 custom 映射逐一对应）：
  *   content-article   —— 公开文章详情快照（仅缓存与用户身份无关的数据）
- *   user-profile      —— 用户公开主页（按 userId 分桶）
- *   content-feed      —— 首页 / 频道列表（按 type+sort+cursor）
+ *   content-feed      —— 首页 / 频道列表（键含 type+sort+size+分级+分类）
+ *   system-config     —— 站点配置
+ *
+ * 新增缓存必须同时在下方 custom 里登记：disableCreateOnMissingCache() 会让未登记的
+ * cacheName 在运行期直接抛异常，而不是悄悄按默认 TTL 建一个新缓存空间。
  *
  * 使用方式：
  *   @Cacheable(cacheNames = "content-article", key = "#articleId")

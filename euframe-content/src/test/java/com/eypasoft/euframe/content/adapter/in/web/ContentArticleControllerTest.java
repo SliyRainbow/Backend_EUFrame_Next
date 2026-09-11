@@ -8,10 +8,14 @@ import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.domain.model.*;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.security.ClientIpResolver;
+import com.eypasoft.euframe.common.security.ViewerKeyResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
@@ -23,6 +27,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,13 +39,26 @@ class ContentArticleControllerTest {
 
     private static final RecordArticleViewUseCase NOOP_VIEW_RECORDER = (articleId, viewKey) -> { };
 
+    /** 默认只信任回环地址转发头，与 app.security.trusted-proxies 的缺省值一致。 */
+    private static final ViewerKeyResolver VIEWER_KEYS = new ViewerKeyResolver(new ClientIpResolver("127.0.0.1,::1"));
+
+    /** 测试工厂：控制器构造参数变化时只需改这一处。 */
+    private static ContentArticleController controller(
+            GetContentArticleDetailUseCase detail,
+            CreateContentArticleUseCase create,
+            GetViewerContentRatingUseCase ratings,
+            RecordArticleViewUseCase recorder
+    ) {
+        return new ContentArticleController(detail, create, ratings, recorder, VIEWER_KEYS);
+    }
+
     @Test
     void exposesStableStringIdsAndTypedVideoContract() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new ContentArticleController(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
+                controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
@@ -58,7 +76,7 @@ class ContentArticleControllerTest {
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(99)).thenReturn(Optional.empty());
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new ContentArticleController(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
+                controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
@@ -77,7 +95,7 @@ class ContentArticleControllerTest {
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new ContentArticleController(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
+                controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
@@ -93,7 +111,7 @@ class ContentArticleControllerTest {
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new ContentArticleController(useCase, createUseCase, fixedRating(ContentRating.ADULT), NOOP_VIEW_RECORDER))
+                controller(useCase, createUseCase, fixedRating(ContentRating.ADULT), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
@@ -111,7 +129,7 @@ class ContentArticleControllerTest {
         AuthenticatedAccount author = mock(AuthenticatedAccount.class);
         when(author.getId()).thenReturn(9L); // detail() 的 authorId 是 "9"
 
-        var response = new ContentArticleController(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER)
+        var response = controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER)
                 .getDetail(7, author, mock(HttpServletRequest.class));
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -126,7 +144,7 @@ class ContentArticleControllerTest {
         AuthenticatedAccount viewer = mock(AuthenticatedAccount.class);
         when(viewer.getId()).thenReturn(42L);
 
-        var response = new ContentArticleController(
+        var response = controller(
                 useCase, mock(CreateContentArticleUseCase.class), fixedRating(ContentRating.GENERAL), viewRecorder)
                 .getDetail(1, viewer, mock(HttpServletRequest.class));
 
@@ -141,7 +159,7 @@ class ContentArticleControllerTest {
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
         when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                new ContentArticleController(useCase, mock(CreateContentArticleUseCase.class),
+                controller(useCase, mock(CreateContentArticleUseCase.class),
                         fixedRating(ContentRating.GENERAL), viewRecorder))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
@@ -153,6 +171,73 @@ class ContentArticleControllerTest {
                 key -> key != null && key.startsWith("ip:") && !key.contains("203.0.113.7")));
     }
 
+    /**
+     * 回归保护：来自非可信地址的请求，伪造的 X-Forwarded-For 不得改变去重 key。
+     *
+     * <p>修复前本控制器内联读取该头的第一段且不做任何来源校验，任何匿名客户端每次换一个
+     * 伪造值就能拿到全新的 key，把同一篇作品的浏览量刷到任意值；论坛热度排序又直接消费
+     * 浏览量，因此这个缺口可被用来操纵热榜。现在统一经 ViewerKeyResolver →
+     * ClientIpResolver，只有直连地址本身在可信代理名单内时才采信转发头。</p>
+     */
+    @Test
+    void ignoresSpoofedForwardedHeaderFromUntrustedClient() throws Exception {
+        GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
+        RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
+        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                controller(useCase, mock(CreateContentArticleUseCase.class),
+                        fixedRating(ContentRating.GENERAL), viewRecorder))
+                .setCustomArgumentResolvers(new GuestPrincipalResolver())
+                .build();
+
+        // 同一个非可信客户端，两次请求带上不同的伪造转发头
+        mvc.perform(get("/api/content/articles/1")
+                .with(clientAddress("198.51.100.4"))
+                .header("X-Forwarded-For", "203.0.113.7")).andExpect(status().isOk());
+        mvc.perform(get("/api/content/articles/1")
+                .with(clientAddress("198.51.100.4"))
+                .header("X-Forwarded-For", "203.0.113.8")).andExpect(status().isOk());
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(viewRecorder, times(2)).recordView(eq(1L), keys.capture());
+        assertEquals(keys.getAllValues().get(0), keys.getAllValues().get(1),
+                "非可信来源伪造 X-Forwarded-For 不应改变浏览去重 key");
+    }
+
+    /** 反向确认：请求确实来自可信代理时，转发头仍然生效，不同真实客户端各自计数。 */
+    @Test
+    void honoursForwardedHeaderFromTrustedProxy() throws Exception {
+        GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
+        RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
+        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                controller(useCase, mock(CreateContentArticleUseCase.class),
+                        fixedRating(ContentRating.GENERAL), viewRecorder))
+                .setCustomArgumentResolvers(new GuestPrincipalResolver())
+                .build();
+
+        // 127.0.0.1 在 VIEWER_KEYS 的可信名单内（对齐 trusted-proxies 缺省值）
+        mvc.perform(get("/api/content/articles/1")
+                .with(clientAddress("127.0.0.1"))
+                .header("X-Forwarded-For", "203.0.113.7")).andExpect(status().isOk());
+        mvc.perform(get("/api/content/articles/1")
+                .with(clientAddress("127.0.0.1"))
+                .header("X-Forwarded-For", "203.0.113.8")).andExpect(status().isOk());
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(viewRecorder, times(2)).recordView(eq(1L), keys.capture());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                keys.getAllValues().get(0), keys.getAllValues().get(1),
+                "可信代理转发的不同客户端应得到不同的去重 key");
+    }
+
+    private static RequestPostProcessor clientAddress(String address) {
+        return request -> {
+            request.setRemoteAddr(address);
+            return request;
+        };
+    }
+
     /** 分级受限（403）与不存在（404）都不是有效浏览，不计数。 */
     @Test
     void doesNotRecordViewWhenDetailIsRestrictedOrMissing() {
@@ -160,7 +245,7 @@ class ContentArticleControllerTest {
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
         when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         when(useCase.getPublicDetail(99)).thenReturn(Optional.empty());
-        ContentArticleController controller = new ContentArticleController(
+        ContentArticleController controller = controller(
                 useCase, mock(CreateContentArticleUseCase.class), fixedRating(ContentRating.GENERAL), viewRecorder);
         HttpServletRequest request = mock(HttpServletRequest.class);
 
@@ -184,7 +269,7 @@ class ContentArticleControllerTest {
         request.setTitle("Draft");
         request.setVideo(new CreateContentArticleRequest.VideoPayload());
 
-        var response = new ContentArticleController(detailUseCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER)
+        var response = controller(detailUseCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER)
                 .create(requestId, user, request);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());

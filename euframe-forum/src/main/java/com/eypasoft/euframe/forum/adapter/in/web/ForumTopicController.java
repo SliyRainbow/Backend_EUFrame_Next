@@ -3,6 +3,7 @@ package com.eypasoft.euframe.forum.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.security.ViewerKeyResolver;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.ReactionStatus;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicFilter;
@@ -28,10 +29,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 
@@ -40,10 +37,12 @@ import java.util.Set;
 public class ForumTopicController {
     private final ForumTopicUseCase topics;
     private final ScoreTopicUseCase scores;
+    private final ViewerKeyResolver viewerKeys;
 
-    public ForumTopicController(ForumTopicUseCase topics, ScoreTopicUseCase scores) {
+    public ForumTopicController(ForumTopicUseCase topics, ScoreTopicUseCase scores, ViewerKeyResolver viewerKeys) {
         this.topics = topics;
         this.scores = scores;
+        this.viewerKeys = viewerKeys;
     }
 
     @GetMapping
@@ -89,7 +88,8 @@ public class ForumTopicController {
             Authentication authentication,
             HttpServletRequest request
     ) {
-        return Result.success(topics.getTopic(topicId, toViewer(user, authentication), viewKey(user, request)));
+        return Result.success(topics.getTopic(topicId, toViewer(user, authentication),
+                viewerKeys.resolve(user == null ? null : user.getId(), request)));
     }
 
     @GetMapping("/{topicId}/related")
@@ -247,28 +247,6 @@ public class ForumTopicController {
         return poll == null
                 ? null
                 : new ForumTopicUseCase.PollSpec(poll.kind(), poll.durationDays(), poll.options());
-    }
-
-    /** 浏览去重 key：登录用户按 id，游客按客户端 IP 哈希（不落明文 IP）。 */
-    private static String viewKey(AuthenticatedUser user, HttpServletRequest request) {
-        if (user != null && user.getId() != null && user.getId() > 0) {
-            return "u" + user.getId();
-        }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        String ip = forwarded != null && !forwarded.isBlank()
-                ? forwarded.split(",")[0].trim()
-                : request.getRemoteAddr();
-        if (ip == null || ip.isBlank()) return null;
-        return "ip:" + sha256Hex(ip).substring(0, 32);
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
     }
 
     /** 应用层不接触安全框架，请求方语境在这里解析成 Viewer。 */

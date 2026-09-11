@@ -26,6 +26,12 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-core</artifactId>
         </dependency>
+        <!-- 帖子浏览去重需要可信代理下的客户端 IP 解析（ViewerKeyResolver / ClientIpResolver），
+             与 euframe-content、euframe-user 使用同一套共享安全工具 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-security</artifactId>
+        </dependency>
         <!-- 举报目标解析 SPI / 举报中心用例；只依赖契约，不依赖 moderation 实现 -->
         <dependency>
             <groupId>com.eypasoft</groupId>

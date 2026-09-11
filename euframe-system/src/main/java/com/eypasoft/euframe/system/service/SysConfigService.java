@@ -110,20 +110,18 @@ public class SysConfigService {
 
     /**
      * 获取指定配置的值 (返回Map)。仅缓存内部配置原值，控制器返回前仍会独立脱敏。
+     *
+     * <p>调用方必须从外部调用本方法（如 RuntimeSettingsProviderImpl、SystemSettingsService），
+     * 缓存才会生效。类内部的其它方法直接调用它会绕过 Spring 代理，{@code @Cacheable} 不起作用 ——
+     * 早先的 {@code getConfigItem(key, itemKey)} 就是这样一个内部包装，已因无人调用而删除。
+     * 若将来确有取单字段的需要，请让调用方自己 {@code getConfig(key).get(itemKey)}，
+     * 而不是在本类里再包一层。</p>
      */
     @Cacheable(cacheNames = "system-config", key = "#key", sync = true)
     public Map<String, Object> getConfig(String key) {
         return sysConfigRepository.findById(key)
                 .map(SysConfig::getConfigValue)
                 .orElse(Collections.emptyMap());
-    }
-
-    /**
-     * 获取指定配置下的某个具体字段 (如只获取 site_basic 下的 siteName)
-     */
-    public Object getConfigItem(String key, String itemKey) {
-        Map<String, Object> config = getConfig(key);
-        return config.get(itemKey);
     }
 
     /**
