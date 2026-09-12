@@ -2,6 +2,8 @@ package com.eypasoft.euframe.common.utils;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.TimeUnit;
 
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class TokenBlacklistService {
 
+    private static final Logger log = LoggerFactory.getLogger(TokenBlacklistService.class);
     private static final String KEY_PREFIX = "jwt:blacklist:";
     private static final String USER_CUTOFF_PREFIX = "jwt:user-cutoff:";
 
@@ -87,7 +90,10 @@ public class TokenBlacklistService {
         try {
             return iatMs < Long.parseLong(cutoff);
         } catch (NumberFormatException e) {
-            return false;
+            // A malformed cutoff means the revocation state cannot be trusted. Fail closed:
+            // the caller leaves the request anonymous until an operator repairs the key.
+            log.error("JWT user cutoff is malformed; rejecting user authentication userId={}", userId);
+            return true;
         }
     }
 }

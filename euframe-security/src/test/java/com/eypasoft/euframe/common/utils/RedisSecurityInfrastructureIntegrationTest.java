@@ -62,6 +62,14 @@ class RedisSecurityInfrastructureIntegrationTest {
         assertThat(blacklist.isUserTokenRevoked(42L, System.currentTimeMillis() + 1_000)).isFalse();
     }
 
+    @Test
+    void malformedUserCutoffFailsClosed() {
+        TokenBlacklistService blacklist = new TokenBlacklistService(REDIS);
+        REDIS.opsForValue().set("jwt:user-cutoff:42", "not-a-timestamp");
+
+        assertThat(blacklist.isUserTokenRevoked(42L, System.currentTimeMillis())).isTrue();
+    }
+
     private static LettuceConnectionFactory connectionFactory() {
         RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(
                 RedisIntegrationServer.host(), RedisIntegrationServer.port());

@@ -29,7 +29,7 @@
 ## 0.1 缺陷台账（截至 2026-09-11）
 
 原始诊断共 50 条（B1–B33 后端 / F1–F10 前端 / E1–E7 工程），修复过程中新发现 4 条
-（F11–F14），合计 **54 条**。截至本批：**已修 17 条、部分完成 4 条、待处理 33 条**。
+（F11–F14），合计 **54 条**。截至本批：**已修 18 条、部分完成 4 条、待处理 32 条**。
 
 验证基线：后端本批 `mvn -DskipTests package` 成功，ArchUnit 10 条通过，弹幕 Controller 单测通过；
 完整 Testcontainers 测试仍需 Docker daemon。前端 902 个单测、typecheck、ESLint 通过，E2E 为 14 通过 / 4 跳过。
@@ -55,6 +55,7 @@
 | B19 | 内容浏览、论坛浏览去重和旧文件上传路径统一使用 `BusinessClock` 的业务时区 |
 | B20 | 18 个 JPA 实体移除 `@Data`，改用 Getter/Setter，避免可变 id 参与相等性和敏感字段进入 `toString` |
 | F11 | 侧栏分类父项拆为直达 `NuxtLink` 与独立展开按钮，补充导航和无障碍测试 |
+| B9 | JWT 用户吊销 cutoff 解析失败时改为 fail-closed，并增加损坏值测试 |
 
 ### 部分完成（4）
 
@@ -81,7 +82,6 @@
 | 编号 | 摘要 |
 | --- | --- |
 | B8 | Redis 不可用时登录用户静默变匿名，仅 DEBUG 日志 |
-| B9 | `isUserTokenRevoked` 遇损坏 cutoff 返回「未吊销」，fail-open |
 | B11 | 中文全文检索无效（`simple` 分词），11 MB GIN 索引 `idx_scan=0`，且索引了整篇 `body_html` |
 | B12 | 论坛搜索对 `content_html` 做 `ILIKE '%kw%'` 全表扫描 |
 | B13 | 「热门」排序无索引，游标翻页不走缓存 |
@@ -310,7 +310,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | B6 | 安全 | **JWT 有效期 7 天，无刷新、无滑动续期** | `application.yml` `jwt.expiration: 604800000`；`AuthController.java:43`；`TokenBlacklistService.java:17` 注释明确「不引入续签」 | cookie 被盗后最长 7 天可用；用户每 7 天被强制登出。已有 jti 黑名单、user-cutoff、tokenVersion 三重吊销缓解 |
 | B7 | 安全 | **授权几乎全靠 100 行顺序敏感的 URL matcher**，44 个 Controller 里只有 6 个 `@PreAuthorize`（5 个在 `AdminSystemController`） | `SecurityConfig.java:54-153`；文件自身注释多次写「必须排在……之前——matcher 顺序敏感」 | 插入/调整一条规则可能静默放开私有接口，没有方法级注解兜底。`anyRequest().denyAll()` 是正确的默认 |
 | B8 | 可用性/可观测 | **Redis 不可用时所有登录用户静默变成匿名**，且只记 DEBUG 日志 | `JwtAuthenticationFilter.java:116-118` 用 `catch (Exception e) { log.debug(...) }` 包住整个校验（含 `tokenBlacklist.isRevoked` 的 Redis 调用） | 安全上是 fail-closed（正确），但生产日志里看不到原因，排障困难 |
-| B9 | 安全 | `TokenBlacklistService.isUserTokenRevoked` 遇到 Redis 中损坏的 cutoff 值返回 `false`（=未吊销），fail-open | `TokenBlacklistService.java:88-90` | 与 B8 叠加：Redis 故障模式可能恢复被强制下线账号的访问 |
+| B9 | 已修复 | Redis 中 cutoff 值损坏时记录错误并返回吊销，过滤器保持匿名状态，fail-closed | `TokenBlacklistService.java` 与 `RedisSecurityInfrastructureIntegrationTest` | 仍需在真实 Redis 故障演练中确认告警和恢复流程 |
 | B10 | 安全 | **三套 Jsoup 净化器 XSS 面不一致**：只有富文本版拦 `.svg` 图片和 URL 控制字符，论坛/评论版都不拦 | `JsoupRichTextSanitizer.java:100-103,129-136` vs `JsoupForumContentSanitizer.java:29-42`、`JsoupCommentSanitizer.java:25-36`（后两者 60% 相同代码） | 同一类输入在三个入口有三种放行策略 |
 
 ### P2（性能与正确性，数据量增长后会暴露）
