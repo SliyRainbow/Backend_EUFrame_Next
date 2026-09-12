@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.Instant;
 
@@ -13,7 +14,8 @@ import java.time.Instant;
  * 应用层的「重复授予改为原行更新」正是为了配合这条约束。
  * 到期（expiresAt 早于当前时间）自动失效但不改行；撤销后该行成为历史。</p>
  */
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "identity", name = "content_access_pass")
 public class ContentAccessPass {

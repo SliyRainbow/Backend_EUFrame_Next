@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.time.Instant;
 
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "identity", name = "user_follow", uniqueConstraints = {
         @UniqueConstraint(columnNames = {"follower_id", "following_id"})

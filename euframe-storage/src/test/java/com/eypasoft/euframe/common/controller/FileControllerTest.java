@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.common.controller;
 
 import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.service.StorageService;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,7 +26,9 @@ class FileControllerTest {
     void setUp() {
         storage = mock(StorageService.class);
         rateLimiter = mock(RateLimiter.class);
-        controller = new FileController(storage, rateLimiter);
+        BusinessClock clock = mock(BusinessClock.class);
+        when(clock.today()).thenReturn(java.time.LocalDate.of(2026, 3, 1));
+        controller = new FileController(storage, rateLimiter, clock);
     }
 
     @Test

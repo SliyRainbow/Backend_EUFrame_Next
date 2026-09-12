@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "growth", name = "sign_in_config")
 public class SignInConfig {

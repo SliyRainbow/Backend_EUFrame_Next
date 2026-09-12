@@ -1,14 +1,16 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 
 /**
  * 任务规则实体类
  * 针对 PostgreSQL 语法进行 DDL 优化
  */
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "growth", name = "task_rule")
 public class TaskRule {

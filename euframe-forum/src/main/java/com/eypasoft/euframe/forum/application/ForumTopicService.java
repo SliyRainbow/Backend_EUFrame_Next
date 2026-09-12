@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
@@ -31,7 +32,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -71,6 +71,8 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final UserSanctionQuery sanctions;
     private final ForumModeratorAuthority authority;
     private final ForumTopicScorePersistencePort scores;
+    /** 「今天」取业务时区（缺省 Asia/Shanghai），不跟随 JVM 默认时区。 */
+    private final BusinessClock clock;
     private final boolean reviewBeforePublish;
 
     public ForumTopicService(ForumBoardPersistencePort boards,
@@ -86,6 +88,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                              UserSanctionQuery sanctions,
                              ForumModeratorAuthority authority,
                              ForumTopicScorePersistencePort scores,
+                             BusinessClock clock,
                              @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish) {
         this.boards = boards;
         this.topics = topics;
@@ -100,6 +103,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         this.sanctions = sanctions;
         this.authority = authority;
         this.scores = scores;
+        this.clock = clock;
         this.reviewBeforePublish = reviewBeforePublish;
     }
 
@@ -140,7 +144,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         TopicRecord topic = requireVisible(topicId, safeViewer);
         if ("PUBLISHED".equals(topic.status()) && viewKey != null && !viewKey.isBlank()
-                && topics.tryMarkViewed(topicId, viewKey, LocalDate.now())) {
+                && topics.tryMarkViewed(topicId, viewKey, clock.today())) {
             topics.increaseViewCount(topicId);
         }
         boolean favorited = safeViewer.present() && topics.hasFavorite(topicId, safeViewer.id());
@@ -151,7 +155,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     /** 浏览去重标记只保留近两天，凌晨清理。 */
     @Scheduled(cron = "${app.forum.view-dedup-cleanup-cron:0 40 4 * * *}")
     public void purgeStaleViewMarks() {
-        topics.purgeViewMarksBefore(LocalDate.now().minusDays(1));
+        topics.purgeViewMarksBefore(clock.today().minusDays(1));
     }
 
     /**

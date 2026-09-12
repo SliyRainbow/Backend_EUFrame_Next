@@ -2,6 +2,7 @@ package com.eypasoft.euframe.common.controller;
 
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.service.StorageService;
 import com.eypasoft.euframe.common.utils.ImageMetadataInspector;
 import com.eypasoft.euframe.common.utils.RateLimiter;
@@ -14,7 +15,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.Set;
@@ -37,10 +37,13 @@ public class FileController {
     private static final int MAX_DIMENSION = 12_000;
 
     private final StorageService storageService;
+    /** 上传目录按日期分桶，用业务时区保证与站点其它「按天」口径一致。 */
+    private final BusinessClock clock;
     private final RateLimiter rateLimiter;
 
-    public FileController(StorageService storageService, RateLimiter rateLimiter) {
+    public FileController(StorageService storageService, RateLimiter rateLimiter, BusinessClock clock) {
         this.storageService = storageService;
+        this.clock = clock;
         this.rateLimiter = rateLimiter;
     }
 
@@ -77,7 +80,7 @@ public class FileController {
         }
 
         try {
-            String folderPath = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
+            String folderPath = clock.today().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
             String fileName = UUID.randomUUID() + "." + extension;
             String fileUrl = storageService.upload(file, folderPath, fileName);
             log.info("图片上传成功 path={}/{} size={} dimensions={}x{}",

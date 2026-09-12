@@ -1,11 +1,13 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.time.LocalDate;
 import java.time.Instant;
 
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "growth", name = "sign_in_state")
 public class UserSignIn {

@@ -7,6 +7,7 @@ import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicTyp
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.UpdateTopic;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.BoardRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -79,6 +80,15 @@ class ForumTopicServiceTest {
         when(polls.findByTopicId(anyLong())).thenReturn(Optional.empty());
     }
 
+    /** 固定的业务「今天」：浏览去重日期不应随运行机器的时区或当天日期漂移。 */
+    private static final java.time.LocalDate BUSINESS_TODAY = java.time.LocalDate.of(2026, 3, 1);
+
+    private static BusinessClock businessClock() {
+        BusinessClock clock = mock(BusinessClock.class);
+        when(clock.today()).thenReturn(BUSINESS_TODAY);
+        return clock;
+    }
+
     private ForumTopicService service(boolean reviewBeforePublish) {
         return service(reviewBeforePublish, mock(ForumModeratorPersistencePort.class));
     }
@@ -90,7 +100,8 @@ class ForumTopicServiceTest {
         return new ForumTopicService(boards, topics, tags, replies, polls, authors,
                 new JsoupForumContentSanitizer(), growth, notifications,
                 new ForumMentionNotifier(authors, notifications), sanctions,
-                new ForumModeratorAuthority(moderators), mock(ForumTopicScorePersistencePort.class), reviewBeforePublish);
+                new ForumModeratorAuthority(moderators), mock(ForumTopicScorePersistencePort.class),
+                businessClock(), reviewBeforePublish);
     }
 
     // ---------- 发帖：草稿 / 先审后发 / 直接发布 ----------
@@ -492,11 +503,16 @@ class ForumTopicServiceTest {
         return org.mockito.ArgumentMatchers.argThat(candidate -> candidate != null && status.equals(candidate.status()));
     }
 
+    /**
+     * cutoff 取自业务时钟而非 {@code LocalDate.now()}：两者在开发机上恰好相同，
+     * 但部署到 UTC 容器时日界线会差 8 小时，可能删掉业务上仍算「今天」的去重标记。
+     * 这里用固定的业务日期断言，才能真正锁住「用的是业务时钟」。
+     */
     @Test
     void purgingViewMarksKeepsOnlyRecentDays() {
         service(false).purgeStaleViewMarks();
 
-        verify(topics).purgeViewMarksBefore(LocalDate.now().minusDays(1));
+        verify(topics).purgeViewMarksBefore(BUSINESS_TODAY.minusDays(1));
     }
 
     @Test

@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.LocalDate;
 import java.time.Instant;
@@ -15,7 +16,8 @@ import java.time.Instant;
  * - rewardPoints / rewardExp 是签到当时实际发放的奖励快照，
  *   与 {@link SignInConfig}（管理员可编辑）解耦，避免"管理员调整奖励配额后历史签到记录被改写"。
  */
-@Data
+@Getter
+@Setter
 @Entity
 @Table(
         schema = "growth",

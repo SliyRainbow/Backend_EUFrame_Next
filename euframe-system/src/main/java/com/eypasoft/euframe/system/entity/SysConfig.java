@@ -2,7 +2,8 @@ package com.eypasoft.euframe.system.entity;
 
 import com.eypasoft.euframe.common.utils.JsonMapConverter;
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.util.Map;
 
@@ -10,7 +11,8 @@ import java.util.Map;
  * 全局系统配置表
  * 存储如: 网站名称, LOGO, SEO关键词, 备案号, 注册开关等
  */
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "system", name = "configuration")
 public class SysConfig {

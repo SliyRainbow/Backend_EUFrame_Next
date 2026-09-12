@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.time.Instant;
 
-@Data
+@Getter
+@Setter
 @Entity
 @Table(schema = "message", name = "chat_message")
 public class ChatMessage {
