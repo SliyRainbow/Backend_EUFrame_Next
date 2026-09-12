@@ -2,6 +2,7 @@ package com.eypasoft.euframe.system.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -31,6 +32,7 @@ public class SystemSettingsService {
      * 组装前台可消费的公开设置。结构稳定，前端按分组读取：
      *   { site, modules, registration, content, announcement }
      */
+    @Transactional(readOnly = true)
     public Map<String, Object> getPublicSettings() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("site", buildSite());

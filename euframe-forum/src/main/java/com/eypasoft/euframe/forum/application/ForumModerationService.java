@@ -72,6 +72,7 @@ public class ForumModerationService implements ManageForumUseCase {
     // ---------- 版块 ----------
 
     @Override
+    @Transactional(readOnly = true)
     public List<ForumAdministrationView.Board> listBoards() {
         return boards.listAll().stream().map(ForumModerationService::toBoardView).toList();
     }
@@ -102,6 +103,7 @@ public class ForumModerationService implements ManageForumUseCase {
     // ---------- 版块分类 ----------
 
     @Override
+    @Transactional(readOnly = true)
     public List<ForumAdministrationView.BoardCategory> listBoardCategories() {
         return boards.listCategories().stream()
                 .map(row -> new ForumAdministrationView.BoardCategory(
@@ -151,6 +153,7 @@ public class ForumModerationService implements ManageForumUseCase {
     // ---------- 帖子 ----------
 
     @Override
+    @Transactional(readOnly = true)
     public PageResult<ForumAdministrationView.TopicItem> listTopics(String status, Long boardId, String keyword,
                                                                     int page, int size) {
         String normalizedStatus = normalizeTopicStatus(status);
