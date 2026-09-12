@@ -8,6 +8,7 @@ import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.UpdateTo
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.BoardRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -101,7 +102,16 @@ class ForumTopicServiceTest {
                 new JsoupForumContentSanitizer(), growth, notifications,
                 new ForumMentionNotifier(authors, notifications), sanctions,
                 new ForumModeratorAuthority(moderators), mock(ForumTopicScorePersistencePort.class),
-                businessClock(), reviewBeforePublish);
+                businessClock(), runImmediatelyTaskLock(), reviewBeforePublish);
+    }
+
+    private static DistributedTaskLock runImmediatelyTaskLock() {
+        DistributedTaskLock lock = mock(DistributedTaskLock.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(2)).run();
+            return true;
+        }).when(lock).tryRun(any(), any(), any(Runnable.class));
+        return lock;
     }
 
     // ---------- 发帖：草稿 / 先审后发 / 直接发布 ----------

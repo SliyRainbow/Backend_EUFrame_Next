@@ -31,6 +31,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<ActiveMute> findActiveMute(long userId) {
         if (userId <= 0) return Optional.empty();
         return sanctions.findActive(userId)
@@ -62,6 +63,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SanctionRecord> history(long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, MAX_HISTORY));
         return sanctions.history(userId, safeLimit).stream().map(UserSanctionService::view).toList();

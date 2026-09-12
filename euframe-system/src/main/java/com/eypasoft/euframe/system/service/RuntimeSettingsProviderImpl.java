@@ -2,18 +2,22 @@ package com.eypasoft.euframe.system.service;
 
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
 
 @Service
 public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     private final SysConfigService configs;
     public RuntimeSettingsProviderImpl(SysConfigService configs) { this.configs = configs; }
+    @Transactional(readOnly = true)
     public boolean allowRegistration() { return bool("user_policy", "allowRegistration", true); }
+    @Transactional(readOnly = true)
     public String defaultAvatarUrl() { return str("user_policy", "defaultAvatarUrl", ""); }
     /**
      * 评论是写操作策略，配置缺失、类型非法或读取失败时必须拒绝。
      * 仅数据库中明确保存的 Boolean.TRUE 才允许发表评论。
      */
+    @Transactional(readOnly = true)
     public boolean allowComments() {
         try {
             Map<String, Object> contentPolicy = configs.getConfig("content_policy");
@@ -22,11 +26,16 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             return false;
         }
     }
+    @Transactional(readOnly = true)
     public boolean allowDanmaku() { return bool("content_policy", "allowDanmaku", true); }
+    @Transactional(readOnly = true)
     public boolean requireReviewBeforePublish() { return bool("content_policy", "requireReviewBeforePublish", true); }
     /** 分级门禁是安全策略：缺省值必须偏严（游客 GENERAL、登录 TEEN），放宽只能来自明确保存的配置。 */
+    @Transactional(readOnly = true)
     public String guestViewerRating() { return str("content_policy", "guestViewerRating", "GENERAL"); }
+    @Transactional(readOnly = true)
     public String defaultViewerRating() { return str("content_policy", "defaultViewerRating", "TEEN"); }
+    @Transactional(readOnly = true)
     public QqOAuthSettings qqOAuth() {
         Map<String, Object> c = configs.getConfig("oauth_config");
         return new QqOAuthSettings(bool(c, "qqEnabled", false), str(c, "qqAppId", ""), str(c, "qqAppKey", ""), str(c, "qqRedirectUri", ""));
@@ -40,6 +49,7 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
      * RateLimiter 把 limit&lt;=0 视为放行，绝不能让误配的 0 或负数变成"下载不限速"。
      * 标准档键 userPerMinute/userPerHour，通行证档键 passPerMinute/passPerHour。
      */
+    @Transactional(readOnly = true)
     public DownloadPolicy downloadPolicy() {
         try {
             Map<String, Object> c = configs.getConfig("download_policy");

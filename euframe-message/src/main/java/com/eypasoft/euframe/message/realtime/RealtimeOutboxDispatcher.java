@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -16,15 +17,18 @@ public class RealtimeOutboxDispatcher {
     private final RealtimeOutboxService outbox;
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
+    private final DistributedTaskLock taskLock;
 
     public RealtimeOutboxDispatcher(
             RealtimeOutboxService outbox,
             RabbitTemplate rabbitTemplate,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            DistributedTaskLock taskLock
     ) {
         this.outbox = outbox;
         this.rabbitTemplate = rabbitTemplate;
         this.objectMapper = objectMapper;
+        this.taskLock = taskLock;
     }
 
     @Scheduled(
@@ -32,6 +36,10 @@ public class RealtimeOutboxDispatcher {
             initialDelayString = "${app.messaging.outbox.initial-delay-ms:3000}"
     )
     public void dispatch() {
+        taskLock.tryRun("message:outbox-dispatch", java.time.Duration.ofMinutes(15), this::dispatchBatch);
+    }
+
+    private void dispatchBatch() {
         for (RealtimeOutboxService.OutboxRecord record : outbox.claimBatch(100)) {
             try {
                 RealtimeEvent event = new RealtimeEvent(

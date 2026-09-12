@@ -68,6 +68,7 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ModeratorScope myScope(long actorId, boolean siteWide) {
         if (siteWide) return new ModeratorScope(true, List.of());
         if (actorId <= 0) return new ModeratorScope(false, List.of());
@@ -82,6 +83,7 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ForumTopicUseCase.TopicPage pendingQueue(long actorId, boolean siteWide, String cursor, int size) {
         List<Long> boardIds = siteWide ? List.of() : authority.moderatedBoards(actorId);
         return forumTopics.listForModeration("PENDING", boardIds, siteWide, cursor, size);
@@ -101,6 +103,7 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<ModeratorMember> listBoardModerators(String boardSlug) {
         var board = boards.findActiveBySlug(normalizeSlug(boardSlug))
                 .orElseThrow(() -> new BusinessException(404, "版块不存在"));

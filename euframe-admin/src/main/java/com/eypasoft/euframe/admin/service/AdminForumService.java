@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -17,6 +18,7 @@ public class AdminForumService {
         this.forum = forum;
     }
 
+    @Transactional(readOnly = true)
     public List<ForumAdministrationView.Board> listBoards() {
         return forum.listBoards();
     }
@@ -29,6 +31,7 @@ public class AdminForumService {
         forum.updateBoard(boardId, toBoardCommand(request), operatorId);
     }
 
+    @Transactional(readOnly = true)
     public PageResult<ForumAdministrationView.TopicItem> listTopics(String status, Long boardId, String keyword,
                                                                     int page, int size) {
         return forum.listTopics(status, boardId, keyword, page, size);
@@ -62,6 +65,7 @@ public class AdminForumService {
         forum.deleteReply(replyId, reason, operatorId);
     }
 
+    @Transactional(readOnly = true)
     public java.util.List<com.eypasoft.euframe.forum.application.query.ForumAdministrationView.BoardCategory> listCategories() {
         return forum.listBoardCategories();
     }

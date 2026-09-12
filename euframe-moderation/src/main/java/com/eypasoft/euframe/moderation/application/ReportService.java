@@ -74,6 +74,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
     // ---------- 管理侧 ----------
 
     @Override
+    @Transactional(readOnly = true)
     public PageResult<ReportView.Item> list(String status, String targetType, int page, int size) {
         String normalizedStatus = normalizeFilter(status, STATUSES, "举报状态无效");
         String normalizedType = normalizeTargetTypeFilter(targetType);
@@ -119,6 +120,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ReportView.Summary summary() {
         Map<String, Long> byType = reports.countOpenByTargetType();
         return new ReportView.Summary(byType.values().stream().mapToLong(Long::longValue).sum(), byType);

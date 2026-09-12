@@ -2,6 +2,7 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
@@ -73,6 +74,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final ForumTopicScorePersistencePort scores;
     /** 「今天」取业务时区（缺省 Asia/Shanghai），不跟随 JVM 默认时区。 */
     private final BusinessClock clock;
+    private final DistributedTaskLock taskLock;
     private final boolean reviewBeforePublish;
 
     public ForumTopicService(ForumBoardPersistencePort boards,
@@ -89,6 +91,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumModeratorAuthority authority,
                              ForumTopicScorePersistencePort scores,
                              BusinessClock clock,
+                             DistributedTaskLock taskLock,
                              @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish) {
         this.boards = boards;
         this.topics = topics;
@@ -104,10 +107,12 @@ public class ForumTopicService implements ForumTopicUseCase {
         this.authority = authority;
         this.scores = scores;
         this.clock = clock;
+        this.taskLock = taskLock;
         this.reviewBeforePublish = reviewBeforePublish;
     }
 
     @Override
+    @Transactional(readOnly = true)
     public TopicPage listTopics(String boardSlug, TopicSort sort, TopicFilter filter, Viewer viewer,
                                 String cursor, int size) {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
@@ -155,7 +160,8 @@ public class ForumTopicService implements ForumTopicUseCase {
     /** 浏览去重标记只保留近两天，凌晨清理。 */
     @Scheduled(cron = "${app.forum.view-dedup-cleanup-cron:0 40 4 * * *}")
     public void purgeStaleViewMarks() {
-        topics.purgeViewMarksBefore(clock.today().minusDays(1));
+        taskLock.tryRun("forum:view-dedup-cleanup", java.time.Duration.ofMinutes(10),
+                () -> topics.purgeViewMarksBefore(clock.today().minusDays(1)));
     }
 
     /**
@@ -165,10 +171,11 @@ public class ForumTopicService implements ForumTopicUseCase {
      */
     @Scheduled(fixedDelayString = "${app.forum.hot-score-refresh-ms:600000}", initialDelay = 60_000)
     public void refreshHotScores() {
-        topics.syncAllHotScores();
+        taskLock.tryRun("forum:hot-score-refresh", java.time.Duration.ofMinutes(15), topics::syncAllHotScores);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<TopicSummary> listRelated(long topicId, int size) {
         TopicRecord topic = topics.findById(topicId)
                 .filter(t -> "PUBLISHED".equals(t.status()))
@@ -307,12 +314,14 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public TopicPage listMine(long authorId, String status, String cursor, int size) {
         Set<String> statuses = normalizeMineStatus(status);
         return authorPage(authorId, statuses, cursor, size);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public TopicPage listForModeration(String status, Collection<Long> boardIds, boolean allBoards,
                                        String cursor, int size) {
         // 不是管理员、又一个版块都不管：直接空列表，避免 IN () 退化成"全站待审"
@@ -331,11 +340,13 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public TopicPage listByAuthor(long authorId, String cursor, int size) {
         return authorPage(authorId, Set.of("PUBLISHED"), cursor, size);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public TopicPage listFavorites(long userId, String cursor, int size) {
         int limit = clampSize(size);
         List<FavoriteRecord> rows = topics.listFavorites(userId, parseTimeCursor(cursor), limit + 1);

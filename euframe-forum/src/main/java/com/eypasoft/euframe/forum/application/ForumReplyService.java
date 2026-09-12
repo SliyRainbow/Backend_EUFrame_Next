@@ -15,6 +15,7 @@ import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -62,6 +63,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     private static final int CHILD_PREVIEW = 3;
 
     @Override
+    @Transactional(readOnly = true)
     public ReplyPage listReplies(long topicId, Long cursor, int size, ReplySort sort, boolean authorOnly, Long viewerId) {
         TopicRecord topic = requireTopic(topicId, false);
         int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
@@ -93,6 +95,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChildPage listChildren(long topicId, long parentReplyId, Long cursor, int size, Long viewerId) {
         requireTopic(topicId, false);
         ReplyRecord parent = replies.findPublishedById(parentReplyId)

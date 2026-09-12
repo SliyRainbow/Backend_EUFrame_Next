@@ -3,6 +3,7 @@ package com.eypasoft.euframe.admin.service;
 import com.eypasoft.euframe.user.api.GrowthAdministration;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -14,6 +15,7 @@ public class AdminGrowthService {
         this.growth = growth;
     }
 
+    @Transactional(readOnly = true)
     public List<GrowthRuleDTO.Level> getAllLevels() {
         return growth.getAllLevels();
     }
@@ -26,6 +28,7 @@ public class AdminGrowthService {
         growth.deleteLevel(id);
     }
 
+    @Transactional(readOnly = true)
     public List<GrowthRuleDTO.Task> getAllTasks() {
         return growth.getAllTasks();
     }
@@ -38,6 +41,7 @@ public class AdminGrowthService {
         growth.deleteTask(id);
     }
 
+    @Transactional(readOnly = true)
     public List<GrowthRuleDTO.SignIn> getSignInConfigs() {
         return growth.getSignInConfigs();
     }

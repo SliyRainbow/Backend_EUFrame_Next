@@ -5,6 +5,7 @@ import com.eypasoft.euframe.forum.application.port.in.ForumBoardUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.BoardRecord;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Set;
@@ -18,6 +19,7 @@ public class ForumBoardService implements ForumBoardUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<BoardView> listBoards(Long viewerId) {
         List<BoardRecord> records = boards.listActive();
         Set<Long> followed = viewerId == null || viewerId <= 0
@@ -29,6 +31,7 @@ public class ForumBoardService implements ForumBoardUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public BoardView getBoard(String slug, Long viewerId) {
         BoardRecord board = requireBoard(slug);
         boolean followed = viewerId != null && viewerId > 0 && boards.isFollowing(board.id(), viewerId);

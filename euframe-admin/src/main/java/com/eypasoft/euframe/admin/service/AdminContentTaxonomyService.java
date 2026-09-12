@@ -5,6 +5,7 @@ import com.eypasoft.euframe.content.application.port.in.ManageContentTaxonomyUse
 import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AdminContentTaxonomyService {
@@ -16,6 +17,7 @@ public class AdminContentTaxonomyService {
         this.management = management;
     }
 
+    @Transactional(readOnly = true)
     public ContentTaxonomyView.Catalog catalog(ArticleType type) {
         return catalog.getCatalog(type, false);
     }

@@ -91,6 +91,7 @@ public class NotificationService {
                 new RealtimeEventPayloads.NotificationCreated(userId, toDTO(row, resolveActors(List.of(row)))));
     }
 
+    @Transactional(readOnly = true)
     public NotificationPageDTO list(long userId, Long cursor, int size) {
         int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
         StringBuilder sql = new StringBuilder("""
@@ -115,6 +116,7 @@ public class NotificationService {
                 nextCursor, hasMore, unreadCount(userId));
     }
 
+    @Transactional(readOnly = true)
     public long unreadCount(long userId) {
         Long count = jdbc.queryForObject("""
                 SELECT count(*) FROM message.notification WHERE user_id = :userId AND read_at IS NULL

@@ -29,7 +29,7 @@
 ## 0.1 缺陷台账（截至 2026-09-11）
 
 原始诊断共 50 条（B1–B33 后端 / F1–F10 前端 / E1–E7 工程），修复过程中新发现 4 条
-（F11–F14），合计 **54 条**。截至本批：**已修 19 条、部分完成 4 条、待处理 31 条**。
+（F11–F14），合计 **54 条**。截至本批：**已修 20 条、部分完成 4 条、待处理 30 条**。
 
 验证基线：后端本批 `mvn -DskipTests package` 成功，ArchUnit 10 条通过，弹幕 Controller 单测通过；
 完整 Testcontainers 测试仍需 Docker daemon。前端 902 个单测、typecheck、ESLint 通过，E2E 为 14 通过 / 4 跳过。
@@ -57,13 +57,14 @@
 | F11 | 侧栏分类父项拆为直达 `NuxtLink` 与独立展开按钮，补充导航和无障碍测试 |
 | B9 | JWT 用户吊销 cutoff 解析失败时改为 fail-closed，并增加损坏值测试 |
 | B21 | `JsonListConverter` 和 `WordPressPasswordEncoder` 的异常路径均记录可定位日志，不再静默吞掉故障 |
+| B5 | 所有会修改共享数据的定时任务接入 Redis 分布式租约；多实例只允许一个实例执行同一任务 |
 
 ### 部分完成（4）
 
 | 编号 | 已做 | 仍欠 |
 | --- | --- | --- |
 | B26 | 两个 Controller 的 `viewKey`/`sha256Hex` 收敛为共享组件 | 4 个 `*ReportTargetResolver`（3 个 70% 相同）、3 个 `*AuthorAdapter`（2 个 95% 相同）、`DEFAULT_PAGE_SIZE` 在 10 个文件各自定义 |
-| B31 | 本次改动的 2 个列表方法补了 `readOnly` | 其余 18 个 `@Service` 读方法仍无事务声明 |
+| B31 | 本批为后台、论坛、互动、用户、系统和搜索读取入口补充 `readOnly` | 仍需逐个审计剩余 adapter/service 读取方法，并避免同类方法重复开启事务 |
 | B3 | outbox 默认轮询间隔由 100ms 调整为 250ms，保留现有可靠投递语义 | 尚未实现基于队列压力的自适应退避，需结合生产指标继续优化 |
 | B4 | Spring 调度线程池默认扩大到 4，避免单个派发循环饿死所有定时任务 | 单次派发仍可能等待 RabbitMQ 确认，后续考虑异步 confirm |
 
@@ -73,7 +74,6 @@
 
 | 编号 | 摘要 | 为何仍未处理 |
 | --- | --- | --- |
-| B5 | 6 个 `@Scheduled` 中 5 个无分布式锁；`syncAllHotScores` 是全表 `UPDATE` | 单实例无影响，水平扩容前必须做 |
 | B6 | JWT 7 天有效期，无刷新、无滑动续期 | 涉及会话策略变更，需前端配合 |
 | B7 | 授权几乎全靠 100 行顺序敏感的 URL matcher，44 个 Controller 仅 6 处 `@PreAuthorize` | 补方法级注解是逐接口的体力活，需配套测试 |
 | B10 | 三套 Jsoup 净化器 XSS 放行策略不一致（只有富文本版拦 `.svg` 与控制字符） | 合并前要确认论坛/评论是否真需要更宽的标签集 |
@@ -307,7 +307,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | B2 | 性能/DoS 面 | 已改为 `(video_time_ms,id)` 游标分页，单页上限 500；匿名访问仍按分集访问策略放行 | `VideoEpisodeDanmakuService.historyPage`；`idx_danmaku_episode_timeline`；前端最多合并 10,000 条 | 服务端单次查询和序列化有明确上限；后续可按播放器时间窗口继续减少客户端总量 |
 | B3 | 可用性 | 默认轮询由 100ms 调整为 250ms；可靠投递和失败重试保持不变 | `application.yml` 的 outbox 配置；`RealtimeOutboxDispatcher` | 空闲扫描仍存在，自适应退避或 `LISTEN/NOTIFY` 尚未实现 |
 | B4 | 可用性 | 调度线程池默认 4 个线程，单次派发等待不会再占住唯一调度线程 | `spring.task.scheduling.pool.size=4`；`RealtimeOutboxDispatcher.java:49` | 单次派发仍可能等待 5 秒 × 100 条；需要异步 confirm 或批量确认进一步降低占用 |
-| B5 | 多实例正确性 | 6 个 `@Scheduled` 任务里 **5 个没有分布式锁**；`syncAllHotScores` 是对 `forum.topic` 的全表 `UPDATE`，每 10 分钟每个节点各跑一次 | `ForumTopicService.java:152,162`；`ArticleViewService.java:30`；`ExpiredMediaUploadReconciler.java:23`；`RealtimeOutboxMaintenance.java:36`；无 ShedLock/advisory lock | 单实例无问题；一旦水平扩容为 N 台，N 个并发全表更新互相争锁 |
+| B5 | 已修复 | 定时清理、上传回收、outbox 派发/清理和论坛热度重算均使用 Redis 分布式租约；Redis 不可用时跳过任务并记录错误 | `DistributedTaskLock`；各 `@Scheduled` 任务 | 租约时长需按生产任务最长耗时监控；热度重算仍是有界频率的全表更新 |
 | B6 | 安全 | **JWT 有效期 7 天，无刷新、无滑动续期** | `application.yml` `jwt.expiration: 604800000`；`AuthController.java:43`；`TokenBlacklistService.java:17` 注释明确「不引入续签」 | cookie 被盗后最长 7 天可用；用户每 7 天被强制登出。已有 jti 黑名单、user-cutoff、tokenVersion 三重吊销缓解 |
 | B7 | 安全 | **授权几乎全靠 100 行顺序敏感的 URL matcher**，44 个 Controller 里只有 6 个 `@PreAuthorize`（5 个在 `AdminSystemController`） | `SecurityConfig.java:54-153`；文件自身注释多次写「必须排在……之前——matcher 顺序敏感」 | 插入/调整一条规则可能静默放开私有接口，没有方法级注解兜底。`anyRequest().denyAll()` 是正确的默认 |
 | B8 | 可用性/可观测 | **Redis 不可用时所有登录用户静默变成匿名**，且只记 DEBUG 日志 | `JwtAuthenticationFilter.java:116-118` 用 `catch (Exception e) { log.debug(...) }` 包住整个校验（含 `tokenBlacklist.isRevoked` 的 Redis 调用） | 安全上是 fail-closed（正确），但生产日志里看不到原因，排障困难 |
@@ -343,7 +343,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | B28 | 3 个从未被引用的端口接口 | `GetContentArticleUseCase`、`ContentArticleStore`、`MediaAssetStore` |
 | B29 | 缓存文档漂移：`RedisCacheConfig.java:36` 描述的 `user-profile` 缓存从未注册；由于 `disableCreateOnMissingCache()`，谁按注释写 `@Cacheable("user-profile")` 会在运行期抛异常 | `RedisCacheConfig.java:36,72` |
 | B30 | `ObjectStorageConfiguration` 在 `ConcurrentHashMap.compute()` 的重映射函数里关闭旧的 S3 客户端（可能阻塞 I/O） | `ObjectStorageConfiguration.java:52-55` |
-| B31 | 20 个 `@Service` 读方法没有 `@Transactional(readOnly = true)`，`getUserProfile` 7 次查询无事务、无一致快照 | `UserService.java:114`；`ForumTopicService.java:106,139,170` 等 |
+| B31 | 读取事务已覆盖本批重点入口；剩余未标注方法需继续按调用链审计 | `UserService`、后台服务、论坛查询、互动/通知/搜索服务已补 `readOnly`；仍需检查 JPA Repository 直读和跨服务自调用 |
 | B32 | `SysConfigService` 白名单用 `Map.of(...)` 声明，已到 10 组上限；新增第 11 个配置组必须换 `Map.ofEntries` | `SysConfigService.java:37` |
 | B33 | 配置类里承载业务规则：`WebSocketConfig`（285 行）内含订阅鉴权、发送鉴权、弹幕限流阈值（`8/10s`、`60/60s`、房间 `30/10s`） | `WebSocketConfig.java:105-280` |
 

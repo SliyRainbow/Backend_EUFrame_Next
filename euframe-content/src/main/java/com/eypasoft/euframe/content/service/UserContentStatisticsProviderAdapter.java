@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.service;
 import com.eypasoft.euframe.content.application.port.out.ContentMetricsReader;
 import com.eypasoft.euframe.user.api.UserContentStatisticsProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class UserContentStatisticsProviderAdapter implements UserContentStatisticsProvider {
@@ -13,6 +14,7 @@ public class UserContentStatisticsProviderAdapter implements UserContentStatisti
     }
 
     @Override
+    @Transactional(readOnly = true)
     public UserContentStatistics getStatistics(Long userId) {
         ContentMetricsReader.UserMetrics values = metrics.getUserMetrics(userId);
         long contentCount = values.videoCount()

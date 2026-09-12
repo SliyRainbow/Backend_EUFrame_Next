@@ -9,6 +9,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ public class ForumSearchQueryService implements SearchForumUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public PageResult<ForumSearchView.Item> search(String keyword, int page, int size) {
         int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
         int pageIndex = Math.max(0, page - 1);

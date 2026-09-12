@@ -69,6 +69,7 @@ public class ForumTopicScoreService implements ScoreTopicUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public long authorTotal(long authorId) {
         return authorId <= 0 ? 0L : scores.sumByAuthor(authorId);
     }

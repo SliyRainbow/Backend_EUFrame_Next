@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import com.eypasoft.euframe.content.application.port.in.RecordArticleViewUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleViewPersistencePort;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -19,10 +20,12 @@ public class ArticleViewService implements RecordArticleViewUseCase {
 
     private final ArticleViewPersistencePort views;
     private final BusinessClock clock;
+    private final DistributedTaskLock taskLock;
 
-    public ArticleViewService(ArticleViewPersistencePort views, BusinessClock clock) {
+    public ArticleViewService(ArticleViewPersistencePort views, BusinessClock clock, DistributedTaskLock taskLock) {
         this.views = views;
         this.clock = clock;
+        this.taskLock = taskLock;
     }
 
     @Override
@@ -39,6 +42,7 @@ public class ArticleViewService implements RecordArticleViewUseCase {
      */
     @Scheduled(cron = "${app.content.view-dedup-cleanup-cron:0 55 4 * * *}")
     public void purgeStaleViewMarks() {
-        views.purgeViewMarksBefore(clock.today().minusDays(1));
+        taskLock.tryRun("content:view-dedup-cleanup", java.time.Duration.ofMinutes(10),
+                () -> views.purgeViewMarksBefore(clock.today().minusDays(1)));
     }
 }

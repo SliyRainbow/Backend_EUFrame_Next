@@ -75,19 +75,23 @@ public class UserService {
     }
 
 
+    @Transactional(readOnly = true)
     public User findByUsername(String username) {
         return userRepository.findByUsername(username).orElse(null);
     }
 
+    @Transactional(readOnly = true)
     public User getById(Long id) {
         return userRepository.findById(id).orElse(null);
     }
 
+    @Transactional(readOnly = true)
     public boolean isFollowing(Long followerId, Long followingId) {
         if (followerId == null || followingId == null) return false;
         return followRepository.existsByFollowerIdAndFollowingId(followerId, followingId);
     }
 
+    @Transactional(readOnly = true)
     public UserProfileResponse getMyProfile(Long userId) {
         User user = getById(userId);
         if (user == null) return null;
@@ -111,6 +115,7 @@ public class UserService {
         return resp;
     }
 
+    @Transactional(readOnly = true)
     public UserProfileResponse getUserProfile(Long targetUserId, Long currentUserId) {
         User user = getById(targetUserId);
         if (user == null) return null;

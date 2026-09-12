@@ -11,6 +11,7 @@ import com.eypasoft.euframe.interaction.application.port.out.InteractionPersiste
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
 
 import java.util.LinkedHashSet;
@@ -56,6 +57,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ArticleStatus getArticleStatus(long articleId, Long actorId) {
         requireAccessible(articleId, actorId);
         return new ArticleStatus(actorId != null && actorId > 0 && persistence.isArticleLiked(articleId, actorId));
@@ -80,6 +82,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public CommentPage getComments(long articleId, Long actorId, Long cursor, int size, CommentSort sort) {
         requireAccessible(articleId, actorId);
         int safeSize = Math.max(1, Math.min(size, 50));
@@ -210,6 +213,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public UserCommentPage getUserComments(long userId, int page, int size) {
         requireActor(userId);
         int safePage = Math.max(1, page);

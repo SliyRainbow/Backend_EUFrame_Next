@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
@@ -14,14 +15,21 @@ import org.springframework.stereotype.Component;
 public class ExpiredMediaUploadReconciler {
     private final MediaUploadSessionPort sessions;
     private final ObjectStorageProviderRegistry providers;
+    private final DistributedTaskLock taskLock;
 
-    public ExpiredMediaUploadReconciler(MediaUploadSessionPort sessions, ObjectStorageProviderRegistry providers) {
+    public ExpiredMediaUploadReconciler(MediaUploadSessionPort sessions, ObjectStorageProviderRegistry providers,
+                                        DistributedTaskLock taskLock) {
         this.sessions = sessions;
         this.providers = providers;
+        this.taskLock = taskLock;
     }
 
     @Scheduled(cron = "${app.content.media-upload.orphan-cleanup-cron:0 */5 * * * *}")
     public void reconcile() {
+        taskLock.tryRun("content:expired-upload-reconcile", java.time.Duration.ofMinutes(10), () -> reconcileBatch());
+    }
+
+    private void reconcileBatch() {
         for (var session : sessions.findExpiredRemoteUploads(50)) {
             try {
                 ObjectStorageProvider provider = providers.require(session.storageProvider());

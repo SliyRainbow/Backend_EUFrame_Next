@@ -4,6 +4,7 @@ import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AdminDashboardService {
@@ -15,6 +16,7 @@ public class AdminDashboardService {
         this.content = content;
     }
 
+    @Transactional(readOnly = true)
     public AdminDTO.DashboardStats getStats() {
         var counts = content.dashboardCounts();
         return new AdminDTO.DashboardStats(

@@ -1,19 +1,20 @@
 package com.eypasoft.euframe.content.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import com.eypasoft.euframe.content.application.port.out.ArticleViewPersistencePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
 
 class ArticleViewServiceTest {
 
@@ -22,7 +23,15 @@ class ArticleViewServiceTest {
 
     private final ArticleViewPersistencePort views = mock(ArticleViewPersistencePort.class);
     private final BusinessClock clock = mock(BusinessClock.class);
-    private final ArticleViewService service = new ArticleViewService(views, clock);
+    private final DistributedTaskLock taskLock = mock(DistributedTaskLock.class);
+    private final ArticleViewService service = new ArticleViewService(views, clock, taskLock);
+
+    ArticleViewServiceTest() {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(2)).run();
+            return true;
+        }).when(taskLock).tryRun(any(), any(), any(Runnable.class));
+    }
 
     @BeforeEach
     void stubBusinessClock() {

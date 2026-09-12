@@ -42,6 +42,7 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<ModeratorEntry> list(long boardId) {
         List<ModeratorRow> rows = moderators.listByBoard(requireBoard(boardId));
         if (rows.isEmpty()) return List.of();
@@ -84,6 +85,7 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
     // ---------- 版主申请 ----------
 
     @Override
+    @Transactional(readOnly = true)
     public List<ApplicationEntry> listApplications(String status) {
         List<ApplicationRow> rows = applications.list(normalizeStatus(status), 200);
         if (rows.isEmpty()) return List.of();

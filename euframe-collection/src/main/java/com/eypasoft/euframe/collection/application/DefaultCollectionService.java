@@ -5,6 +5,7 @@ import com.eypasoft.euframe.collection.application.port.out.ArticleCollectionAcc
 import com.eypasoft.euframe.collection.application.port.out.CollectionPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
 
 @Service
@@ -18,6 +19,7 @@ public class DefaultCollectionService implements DefaultCollectionUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Status getStatus(long articleId, long actorId) {
         requireAccessible(articleId, actorId);
         return new Status(persistence.isInDefaultCollection(articleId, actorId));
