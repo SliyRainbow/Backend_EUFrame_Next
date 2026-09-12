@@ -29,7 +29,7 @@
 ## 0.1 缺陷台账（截至 2026-09-11）
 
 原始诊断共 50 条（B1–B33 后端 / F1–F10 前端 / E1–E7 工程），修复过程中新发现 4 条
-（F11–F14），合计 **54 条**。截至本批：**已修 18 条、部分完成 4 条、待处理 32 条**。
+（F11–F14），合计 **54 条**。截至本批：**已修 19 条、部分完成 4 条、待处理 31 条**。
 
 验证基线：后端本批 `mvn -DskipTests package` 成功，ArchUnit 10 条通过，弹幕 Controller 单测通过；
 完整 Testcontainers 测试仍需 Docker daemon。前端 902 个单测、typecheck、ESLint 通过，E2E 为 14 通过 / 4 跳过。
@@ -56,6 +56,7 @@
 | B20 | 18 个 JPA 实体移除 `@Data`，改用 Getter/Setter，避免可变 id 参与相等性和敏感字段进入 `toString` |
 | F11 | 侧栏分类父项拆为直达 `NuxtLink` 与独立展开按钮，补充导航和无障碍测试 |
 | B9 | JWT 用户吊销 cutoff 解析失败时改为 fail-closed，并增加损坏值测试 |
+| B21 | `JsonListConverter` 和 `WordPressPasswordEncoder` 的异常路径均记录可定位日志，不再静默吞掉故障 |
 
 ### 部分完成（4）
 
@@ -88,7 +89,6 @@
 | B15 | 成长统计对每个任务规则各做一次 `COUNT` |
 | B16 | 9 个接口 `OFFSET` 分页 + 同请求 `COUNT(*)`，其中「用户评论列表」为 `permitAll` |
 | B18 | 搜索总览串行发 10 条查询 |
-| B21 | `JsonListConverter` 已改为记录错误并抛出持久化异常；`WordPressPasswordEncoder` 仍有 3 处吞异常不记日志 |
 | B22 | `UserProfileResponse` 全量拷贝实体后手工逐字段置空，新增列默认外泄 |
 | B30 | `ObjectStorageConfiguration` 在 `ConcurrentHashMap.compute()` 内关闭 S3 客户端（持锁做 I/O） |
 
@@ -328,7 +328,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | B18 | 搜索总览串行发 10 条查询（3 类内容 × (列表 + COUNT) + 论坛 + 用户） | `SearchService.java:36-56` | 目前 20–50 ms；无索引可用的 COUNT 会随数据量放大 |
 | B19 | 已修复：按天语义统一使用业务时区 | `BusinessClock`、`ArticleViewService`、`ForumTopicService`、`FileController` | 仍需在部署环境验证业务时区配置与清理 cron 的运行时区一致 |
 | B20 | 已修复：JPA 实体移除 `@Data`，改用 Getter/Setter | 当前 18 个 `@Entity` 均无 `@Data` | 新增实体必须遵守同一规则，并补实体相等性测试 |
-| B21 | `JsonListConverter` 已记录错误并抛出 `PersistenceException`；WordPress 密码兼容编码器仍有 3 处 `catch (Exception) return false` 不记日志 | `JsonListConverter.java`；`WordPressPasswordEncoder.java:80,127,167` | 列表配置不再静默丢失；密码编码器异常仍需区分“密码错误”和“编码器故障” |
+| B21 | 已修复：JSON 列表转换失败抛出持久化异常，WordPress 密码兼容编码器异常路径记录不含敏感数据的日志 | `JsonListConverter.java`；`WordPressPasswordEncoder.java` | 故障不会再静默变成空值或普通“密码错误”，便于定位数据和兼容哈希问题 |
 | B22 | `UserProfileResponse` 靠 `BeanUtils.copyProperties` 从实体全量拷贝再**手工逐字段置空**敏感项 | `UserService.java:119,125-158` | 「默认暴露、手工遮蔽」——给 `User` 新增一列默认会公开 |
 
 ### P3（一致性与可维护性）

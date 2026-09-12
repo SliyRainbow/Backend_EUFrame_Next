@@ -10,6 +10,8 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.security.crypto.bcrypt.BCrypt;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 兼容 WordPress 历史密码的编码器（数据从 WP+Zibll 迁移而来）。
@@ -23,6 +25,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  * 新密码（encode）一律写成本系统原生 bcrypt（$2a$），登录校验通过后可由上层择机改写为新格式。
  */
 public class WordPressPasswordEncoder implements PasswordEncoder {
+
+    private static final Logger log = LoggerFactory.getLogger(WordPressPasswordEncoder.class);
 
     private static final String ITOA64 =
             "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -78,6 +82,7 @@ public class WordPressPasswordEncoder implements PasswordEncoder {
             String preHash = Base64.getEncoder().encodeToString(digest);
             return BCrypt.checkpw(preHash, bcryptPart);
         } catch (Exception e) {
+            log.warn("WordPress bcrypt password verification failed because the stored hash is invalid", e);
             return false;
         }
     }
@@ -125,6 +130,7 @@ public class WordPressPasswordEncoder implements PasswordEncoder {
             }
             return setting.substring(0, 12) + encode64(hash, 16);
         } catch (Exception e) {
+            log.warn("WordPress phpass password verification failed because the stored hash is invalid", e);
             return fail;
         }
     }
@@ -165,6 +171,7 @@ public class WordPressPasswordEncoder implements PasswordEncoder {
             }
             return sb.toString();
         } catch (Exception e) {
+            log.error("Legacy MD5 password verification could not initialize the digest", e);
             return "";
         }
     }
