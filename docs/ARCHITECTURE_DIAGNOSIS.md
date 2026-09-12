@@ -29,12 +29,12 @@
 ## 0.1 缺陷台账（截至 2026-09-11）
 
 原始诊断共 50 条（B1–B33 后端 / F1–F10 前端 / E1–E7 工程），修复过程中新发现 4 条
-（F11–F14），合计 **54 条**。截至本批：**已修 20 条、部分完成 4 条、待处理 30 条**。
+（F11–F14），合计 **54 条**。截至本批：**已修 21 条、部分完成 3 条、待处理 30 条**。
 
 验证基线：后端本批 `mvn -DskipTests package` 成功，ArchUnit 10 条通过，弹幕 Controller 单测通过；
 完整 Testcontainers 测试仍需 Docker daemon。前端 902 个单测、typecheck、ESLint 通过，E2E 为 14 通过 / 4 跳过。
 
-### 已修复（20）
+### 已修复（21）
 
 | 编号 | 说明 |
 | --- | --- |
@@ -58,14 +58,14 @@
 | B9 | JWT 用户吊销 cutoff 解析失败时改为 fail-closed，并增加损坏值测试 |
 | B21 | `JsonListConverter` 和 `WordPressPasswordEncoder` 的异常路径均记录可定位日志，不再静默吞掉故障 |
 | B5 | 所有会修改共享数据的定时任务接入 Redis 分布式租约；多实例只允许一个实例执行同一任务 |
+| B3 | outbox 改为自适应调度：有积压时快速轮询，空闲时退避到 1.5 秒，避免持续空表扫描 |
 
-### 部分完成（4）
+### 部分完成（3）
 
 | 编号 | 已做 | 仍欠 |
 | --- | --- | --- |
 | B26 | 两个 Controller 的 `viewKey`/`sha256Hex` 收敛为共享组件 | 4 个 `*ReportTargetResolver`（3 个 70% 相同）、3 个 `*AuthorAdapter`（2 个 95% 相同）、`DEFAULT_PAGE_SIZE` 在 10 个文件各自定义 |
 | B31 | 本批为后台、论坛、互动、用户、系统和搜索读取入口补充 `readOnly` | 仍需逐个审计剩余 adapter/service 读取方法，并避免同类方法重复开启事务 |
-| B3 | outbox 默认轮询间隔由 100ms 调整为 250ms，保留现有可靠投递语义 | 尚未实现基于队列压力的自适应退避，需结合生产指标继续优化 |
 | B4 | Spring 调度线程池默认扩大到 4，避免单个派发循环饿死所有定时任务 | 单次派发仍可能等待 RabbitMQ 确认，后续考虑异步 confirm |
 
 ### 待处理（39）
@@ -305,7 +305,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | --- | --- | --- | --- | --- |
 | B1 | 安全/数据完整性 | **直接读取 `X-Forwarded-For` 作为浏览去重 key**，没有经过可信代理校验；项目已有 `ClientIpResolver` 却未使用 | `ContentArticleController.java:93-96`；`ForumTopicController.java:257-260`（两处逐字相同） | 匿名客户端每次换一个伪造头就能无限刷文章/帖子浏览量；`syncAllHotScores` 用浏览量算热度 → **可操纵首页热榜** |
 | B2 | 性能/DoS 面 | 已改为 `(video_time_ms,id)` 游标分页，单页上限 500；匿名访问仍按分集访问策略放行 | `VideoEpisodeDanmakuService.historyPage`；`idx_danmaku_episode_timeline`；前端最多合并 10,000 条 | 服务端单次查询和序列化有明确上限；后续可按播放器时间窗口继续减少客户端总量 |
-| B3 | 可用性 | 默认轮询由 100ms 调整为 250ms；可靠投递和失败重试保持不变 | `application.yml` 的 outbox 配置；`RealtimeOutboxDispatcher` | 空闲扫描仍存在，自适应退避或 `LISTEN/NOTIFY` 尚未实现 |
+| B3 | 已修复 | outbox 使用自适应 Trigger：有积压时 100ms，空闲时 1500ms，并保留失败重试和分布式租约 | `RealtimeOutboxSchedulingConfiguration`；`RealtimeOutboxDispatcher` | 后续继续用生产 backlog/延迟指标调参 |
 | B4 | 可用性 | 调度线程池默认 4 个线程，单次派发等待不会再占住唯一调度线程 | `spring.task.scheduling.pool.size=4`；`RealtimeOutboxDispatcher.java:49` | 单次派发仍可能等待 5 秒 × 100 条；需要异步 confirm 或批量确认进一步降低占用 |
 | B5 | 已修复 | 定时清理、上传回收、outbox 派发/清理和论坛热度重算均使用 Redis 分布式租约；Redis 不可用时跳过任务并记录错误 | `DistributedTaskLock`；各 `@Scheduled` 任务 | 租约时长需按生产任务最长耗时监控；热度重算仍是有界频率的全表更新 |
 | B6 | 安全 | **JWT 有效期 7 天，无刷新、无滑动续期** | `application.yml` `jwt.expiration: 604800000`；`AuthController.java:43`；`TokenBlacklistService.java:17` 注释明确「不引入续签」 | cookie 被盗后最长 7 天可用；用户每 7 天被强制登出。已有 jti 黑名单、user-cutoff、tokenVersion 三重吊销缓解 |

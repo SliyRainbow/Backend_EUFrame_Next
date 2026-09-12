@@ -5,7 +5,6 @@ import com.eypasoft.euframe.common.utils.DistributedTaskLock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.TimeUnit;
@@ -18,6 +17,7 @@ public class RealtimeOutboxDispatcher {
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
     private final DistributedTaskLock taskLock;
+    private volatile int lastBatchSize;
 
     public RealtimeOutboxDispatcher(
             RealtimeOutboxService outbox,
@@ -31,16 +31,16 @@ public class RealtimeOutboxDispatcher {
         this.taskLock = taskLock;
     }
 
-    @Scheduled(
-            fixedDelayString = "${app.messaging.outbox.fixed-delay-ms:100}",
-            initialDelayString = "${app.messaging.outbox.initial-delay-ms:3000}"
-    )
     public void dispatch() {
-        taskLock.tryRun("message:outbox-dispatch", java.time.Duration.ofMinutes(15), this::dispatchBatch);
+        if (!taskLock.tryRun("message:outbox-dispatch", java.time.Duration.ofMinutes(15), this::dispatchBatch)) {
+            lastBatchSize = 0;
+        }
     }
 
     private void dispatchBatch() {
-        for (RealtimeOutboxService.OutboxRecord record : outbox.claimBatch(100)) {
+        var records = outbox.claimBatch(100);
+        lastBatchSize = records.size();
+        for (RealtimeOutboxService.OutboxRecord record : records) {
             try {
                 RealtimeEvent event = new RealtimeEvent(
                         record.id(),
@@ -66,5 +66,9 @@ public class RealtimeOutboxDispatcher {
                 outbox.markFailed(record, e);
             }
         }
+    }
+
+    int lastBatchSize() {
+        return lastBatchSize;
     }
 }

@@ -148,9 +148,9 @@ app:
     enabled: ${APP_CACHE_ENABLED:true}
   messaging:
     outbox:
-      # 250ms keeps realtime delivery responsive while avoiding a 100ms empty
-      # table scan on every instance. Tune this together with outbox metrics.
-      fixed-delay-ms: ${APP_MESSAGING_OUTBOX_FIXED_DELAY_MS:250}
+      # Busy queues poll quickly; idle queues back off to reduce empty table scans.
+      busy-delay-ms: ${APP_MESSAGING_OUTBOX_BUSY_DELAY_MS:100}
+      idle-delay-ms: ${APP_MESSAGING_OUTBOX_IDLE_DELAY_MS:1500}
       initial-delay-ms: ${APP_MESSAGING_OUTBOX_INITIAL_DELAY_MS:3000}
       published-retention: ${APP_MESSAGING_OUTBOX_PUBLISHED_RETENTION:P7D}
       cleanup-cron: ${APP_MESSAGING_OUTBOX_CLEANUP_CRON:0 15 3 * * *}
