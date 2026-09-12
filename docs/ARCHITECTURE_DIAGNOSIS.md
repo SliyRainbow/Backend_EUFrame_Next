@@ -328,7 +328,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | B18 | 搜索总览串行发 10 条查询（3 类内容 × (列表 + COUNT) + 论坛 + 用户） | `SearchService.java:36-56` | 目前 20–50 ms；无索引可用的 COUNT 会随数据量放大 |
 | B19 | 已修复：按天语义统一使用业务时区 | `BusinessClock`、`ArticleViewService`、`ForumTopicService`、`FileController` | 仍需在部署环境验证业务时区配置与清理 cron 的运行时区一致 |
 | B20 | 已修复：JPA 实体移除 `@Data`，改用 Getter/Setter | 当前 18 个 `@Entity` 均无 `@Data` | 新增实体必须遵守同一规则，并补实体相等性测试 |
-| B21 | 异常吞掉：JPA `AttributeConverter` 序列化失败静默存 `"[]"`；WordPress 密码兼容编码器 3 处 `catch (Exception) return false` 不记日志 | `JsonListConverter.java:18,26`；`WordPressPasswordEncoder.java:80,127,167` | 数据静默丢失；「密码错」与「编码器坏了」不可区分 |
+| B21 | `JsonListConverter` 已记录错误并抛出 `PersistenceException`；WordPress 密码兼容编码器仍有 3 处 `catch (Exception) return false` 不记日志 | `JsonListConverter.java`；`WordPressPasswordEncoder.java:80,127,167` | 列表配置不再静默丢失；密码编码器异常仍需区分“密码错误”和“编码器故障” |
 | B22 | `UserProfileResponse` 靠 `BeanUtils.copyProperties` 从实体全量拷贝再**手工逐字段置空**敏感项 | `UserService.java:119,125-158` | 「默认暴露、手工遮蔽」——给 `User` 新增一列默认会公开 |
 
 ### P3（一致性与可维护性）
@@ -446,7 +446,7 @@ content schema 有 **18 个触发器、13 个 PL/pgSQL 函数**（`sync_media_*`
 | F4 | P2 | **i18n 漏网**：模板里仍有 108 行中文硬编码（21/192 个 vue 文件），集中在 `ReviewWorkbench.vue`（28）、`StorageLocationManager.vue`（19）、`ReviewMediaEditor.vue`（16）；`.ts` 里 259 行中文，主要是 `unwrap(promise, '帖子加载失败')` 这类**兜底提示**（`services/forum/forum.ts` 64 处、`message-socket.ts` 54 处、`auth-service.ts` 37 处），它们会直接进 toast | 英文用户在网络错误时看到中文；与后端 838 处中文提示（B24）叠加，「双语」实际只覆盖了界面静态文案 |
 | F5 | P2 | **30 个导出从未被引用**：`useAdminGuard`、`useContentDetail`、`utils/formValidation.ts` 的 `validateEmail/validatePassword/validateNickname`、`useMusicPalette.ts` 的 7 个导出、`theme-cookie.ts` 的 5 个导出、`useAuthSession.AUTH_SESSION_STORAGE_KEY` 等 | 死代码增加阅读与测试负担；`useContentDetail` 与 F1 的重复直接相关（通用详情 composable 写了但没接线） |
 | F6 | P3 | **ID 精度**：`services/admin/forum.ts:342` 把用户 ID `Number(normalizeId(userId))` 后发给后端（bigint 超过 2^53 失真）；`AdminForumBoards.vue:61` 的 `Number(form.categoryId)` 是小整数，安全 | 项目约定 ID 用字符串传递，这是唯一一处违反 |
-| F7 | P3 | **性能模式**：68 个 `<img>` 中 21 个单行标签无 `loading="lazy"`；26 处 `:key="index"`（多为骨架屏，可接受）；`deep: true` 3 处；**无任何虚拟滚动**（评论、弹幕、通知等长列表全量渲染）；5 个文件同时有 `useAsyncData` 与 `onMounted`，需逐个确认是否重复请求 | 配合后端 B2（弹幕无上限），大分集的弹幕列表在前端也会全量渲染 |
+| F7 | P3 | **性能模式**：68 个 `<img>` 中 21 个单行标签无 `loading="lazy"`；26 处 `:key="index"`（多为骨架屏，可接受）；`deep: true` 3 处；**无任何虚拟滚动**（评论、弹幕、通知等长列表全量渲染）；5 个文件同时有 `useAsyncData` 与 `onMounted`，需逐个确认是否重复请求 | 后端 B2 已限制单页和客户端总量，但播放器仍会把已取历史一次交给插件，后续可改成按时间窗口加载 |
 | F8 | P3 | `eslint-disable` 35 处、`as unknown as` 20 处 | 多数是 `vue/no-v-html` 与测试桩的合理绕过，但 20 处双重断言说明部分 DTO 类型边界没有对齐 |
 | F9 | P3 | **两种代码组织并存**：按技术分层的 `services/*`（47 个端点）与按功能切片的 `features/content/*`（8 个端点 + model + presentation）。两者无端点重叠，但新人要先弄清「内容用 features、其它用 services」的隐含规则 | 与后端「三种风格并存」同源：都是渐进重构没有收尾 |
 | F10 | P3 | 测试盲区：`stores/`、`middleware/`、`layouts/` 无任何测试引用；覆盖率阈值（statements 60 / branches 55 / functions 60 / lines 65）排除了 `pages/**` 与 `layouts/**` | 142 个测试文件里 71 个 unit、49 个 components、16 个 pages、4 个 e2e |
