@@ -60,6 +60,19 @@ REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短�
 - 任何缓存键都必须写明身份、分级、租户或权限维度；私有数据不能进入公共缓存键。
 - Redis、RabbitMQ、ClamAV、对象存储失败时，必须明确是 fail-open 还是 fail-closed，并写测试锁定策略。
 - 日志不能打印密码、JWT、Cookie、完整用户对象、存储凭据或原始富文本。异常要保留可定位的事件 ID。
+- JWT 过滤器必须区分无效凭据与认证基础设施故障：前者保持未认证并交由 Spring Security 按端点规则处理，后者返回不可缓存的 503 并记录异常类型，不能把数据库/Redis 故障静默降级成游客。当前 URL 鉴权拒绝默认返回 403，不能把所有 403 都理解为令牌过期。
+
+### 管理端授权边界
+
+管理端授权规则见下表。每个管理 Controller 必须有类级 `@PreAuthorize` 默认权限，敏感方法以更严格的注解覆盖。现有 ADMIN → EDITOR → USER、MERCHANT → USER 层级由 SecurityConfig 定义，禁止把 MERCHANT 纳入后台权限。ArchUnit 检查注解覆盖；实际 Spring 过滤器链与方法代理测试验证层级生效，不能用直接 new Controller 的测试证明安全注解执行。
+
+| 功能 | 最低角色 | 附加限制 |
+| --- | --- | --- |
+| 仪表盘、内容与论坛审核、举报、用户日常管理 | EDITOR | 所属对象、受保护账号和字段权限仍由域用例检查 |
+| 系统运营配置 | EDITOR | 仅公告允许字段；其他配置由管理员操作 |
+| 版主任免与申请、成长配置/调整、钱包、分级通行证写入、存储凭据 | ADMIN | 精确 URL 规则须在宽泛 EDITOR 规则之前 |
+
+前端导航与按钮按相同角色隐藏，权威授权在后端。不要只因接口路径是 /admin 就认为具备管理员保护，也不要直接暴露可绕开原适配层授权的域用例。新增调用入口必须重新明确操作者来源与用例权限。
 
 ### 定时任务与可靠消息
 
@@ -74,12 +87,17 @@ outbox 的业务写入与 `enqueue` 应在同一数据库事务提交。派发�
 - REST 统一通过 `app/services/http.ts`，不要直接调用裸 `fetch` 或绕过 `unwrap`。
 - bigint ID 在 TypeScript 中始终按字符串处理，禁止对 ID 使用 `Number`、`parseInt` 或数学运算。
 - SSR 请求状态使用 `useState`；模块级 `ref`、`Map`、`reactive` 只能存在于明确的 `.client.ts` runtime，或证明不会跨请求共享。
+- 需要在多个组件间共享请求或缓存时，以 `useNuxtApp()` 返回的应用实例作为 WeakMap 归属，并把用户/角色会话键纳入缓存有效性；不要用 `useState` 返回的 ref 对象作为身份键。退出登录、切换账号时必须使未完成请求失效，不能让旧响应回填新会话。
 - `services/*` 是渐进重构遗留组织方式，新内容域功能优先放入 `features/content/{api,model,presentation}`；不要在新代码中再创建第三种目录规则。
 - 页面负责路由和组合，业务请求放 composable/service，展示组件不直接访问后端。
 - 组件命名使用职责 + 领域名，例如 `ContentRatingGate`、`VideoEpisodeList`；不要使用 `CommonX`、`TempPanel`、`NewCard` 等无语义名称。
 - 所有图片声明尺寸；长列表采用分页、虚拟滚动或增量渲染；不要把整个评论、通知或弹幕历史一次性塞进 DOM。
 - 用户可见文本进入 i18n；错误兜底也不能硬编码中文。
 - `v-html` 只能接收已净化的内容，并在组件旁写明净化来源。
+
+会话相关缓存使用 `useAuthSession().sessionKey` 校验请求发起和完成时的身份；它包含会话代次、用户和角色，同一用户退出再登录也会变化。非序列化请求注册表和签名 URL 缓存归属于 `useNuxtApp()` 实例；本人资料等 SSR 展示数据使用 useState。当前媒体 URL 缓存上限 128、滚动历史上限 100，新增缓存同样要说明上限与过期方式。
+
+测试共享状态时须覆盖两个独立 Nuxt 实例、同一实例多个消费者、旧请求晚于新请求完成、退出后再登录同一账号。Nuxt useState 只保证共享值，不能假定包装 ref 的对象身份相同。`session-isolation.test.ts` 使用新 toRef 包装复现真实调用语义。客户端清理只能防止继续复用缓存；签名 URL 的撤销、Cookie 的跨标签同步仍由完整会话/存储协议解决。
 
 ## 5. 数据库和迁移规范
 

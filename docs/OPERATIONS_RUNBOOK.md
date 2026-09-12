@@ -69,6 +69,10 @@ outbox 不使用 Redis 全局锁。RabbitMQ 连接故障会停止当前批次的
 
 ## 发布检查
 
+认证路径依赖 Redis 或账号目录失败时返回 HTTP 503，响应包含 `Cache-Control: no-store` 和 `Retry-After: 5`；日志 `JWT authentication unavailable` 记录异常类型，结合 traceId、数据库/Redis 健康和连接池等待定位。不得把这种响应改为匿名成功或批量清除用户 Cookie。无效令牌保持未认证，当前受保护 URL 默认拒绝为 403；只有 /api/users/me 的会话读取在前端把 401/403 解释为没有会话，业务接口的普通 403 表示无权操作。
+
+前端收到会话查询的网络/5xx 故障会保留已有展示身份，后端仍拒绝无法校验的请求。保持 UI 身份不代表用户具有离线操作权限；不要自动重试不可幂等写入。
+
 1. 确认 Flyway checksum 和数据库备份。
 2. 运行后端 `mvn -B verify` 与 OWASP dependency check。
 3. 运行前端 lint、typecheck、unit、build、E2E。

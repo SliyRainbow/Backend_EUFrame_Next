@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminContentService;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/content")
 @Validated
 public class AdminContentController {

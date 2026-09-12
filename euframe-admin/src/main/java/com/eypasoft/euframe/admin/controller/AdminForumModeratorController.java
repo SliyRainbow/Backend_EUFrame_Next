@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
@@ -21,6 +23,7 @@ import java.util.List;
 
 /** 版主任免。挂在 /api/admin 下，只有管理员可达（版主自己不能发展下线）。 */
 @RestController
+@PreAuthorize("hasRole('ADMIN')")
 @RequestMapping("/api/admin/forum")
 @Validated
 public class AdminForumModeratorController {

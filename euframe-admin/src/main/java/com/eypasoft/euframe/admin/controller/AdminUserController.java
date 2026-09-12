@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminUserService;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -19,6 +21,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/users")
 @Validated
 public class AdminUserController {
@@ -47,6 +50,7 @@ public class AdminUserController {
     }
 
     @PostMapping("/{id}/wallet")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<String> updateWallet(
             @PathVariable @Positive Long id,
             @Valid @RequestBody AdminDTO.WalletUpdateReq req,
@@ -69,6 +73,7 @@ public class AdminUserController {
     }
 
     @PostMapping("/{id}/content-access-pass")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<ContentAccessPassAdministration.PassView> grantContentAccessPass(
             @PathVariable @Positive Long id,
             @Valid @RequestBody GrantAccessPassRequest req,
@@ -78,6 +83,7 @@ public class AdminUserController {
     }
 
     @DeleteMapping("/{id}/content-access-pass")
+    @PreAuthorize("hasRole('ADMIN')")
     public Result<String> revokeContentAccessPass(
             @PathVariable @Positive Long id,
             @AuthenticationPrincipal AuthenticatedAccount operator) {

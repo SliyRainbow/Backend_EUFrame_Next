@@ -32,7 +32,7 @@ public class SecurityConfig {
     /**
      * 后台角色层级：管理员包含审核员权限，审核员包含普通用户权限。
      *
-     * 这样 @PreAuthorize("hasRole('ADMIN')") / requestMatchers().hasRole('ADMIN') 会自动放行
+     * 这样 @PreAuthorize("hasRole('EDITOR')") / requestMatchers().hasRole('EDITOR') 会自动放行
      * ADMIN，避免每个审核接口都重复写 hasAnyRole('ADMIN','EDITOR')。
      *
      * 角色定义（写在 User.role 字段，纯字符串）：
@@ -102,6 +102,11 @@ public class SecurityConfig {
                         // 内容审核：EDITOR 即可（管理员自动包含 EDITOR 权限，依赖 RoleHierarchy）
                         .requestMatchers("/api/admin/content/**").hasRole("EDITOR")
                         // 论坛管理（版块/审核/处置）：EDITOR 即可
+                        // 版主任免及申请包含授权能力，必须先于论坛的 EDITOR 规则。
+                        .requestMatchers("/api/admin/forum/boards/*/moderators",
+                                "/api/admin/forum/boards/*/moderators/**",
+                                "/api/admin/forum/moderator-applications",
+                                "/api/admin/forum/moderator-applications/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/forum/**").hasRole("EDITOR")
                         // 举报中心（跨域：作品/帖子/回复/评论/用户）：EDITOR 即可
                         .requestMatchers("/api/admin/reports/**").hasRole("EDITOR")

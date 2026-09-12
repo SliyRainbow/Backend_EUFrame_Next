@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminDashboardService;
 import com.eypasoft.euframe.common.response.Result;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 负责聚合全站核心数据指标，提供全局统计视图支持
  */
 @RestController
+@PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/dashboard")
 public class AdminDashboardController {
 

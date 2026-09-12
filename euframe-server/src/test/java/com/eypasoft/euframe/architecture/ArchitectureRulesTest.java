@@ -5,13 +5,22 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 @AnalyzeClasses(packages = "com.eypasoft.euframe")
 class ArchitectureRulesTest {
+
+    @ArchTest
+    static final ArchRule adminControllersMustDeclareMethodAuthorization = classes()
+            .that().resideInAPackage("com.eypasoft.euframe.admin.controller")
+            .and().areAnnotatedWith(RestController.class)
+            .should().beAnnotatedWith(PreAuthorize.class)
+            .because("backoffice authorization must survive URL matcher changes");
 
     @ArchTest
     static final ArchRule productionCodeMustNotUseAutowiredFieldInjection = fields()

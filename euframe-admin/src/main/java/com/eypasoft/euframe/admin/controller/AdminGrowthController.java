@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.dto.AdminGrowthDTO;
 import com.eypasoft.euframe.admin.service.AdminGrowthService;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
+@PreAuthorize("hasRole('ADMIN')")
 @RequestMapping("/api/admin/growth")
 @Validated
 public class AdminGrowthController {

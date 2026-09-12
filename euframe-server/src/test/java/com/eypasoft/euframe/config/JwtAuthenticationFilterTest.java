@@ -7,6 +7,12 @@ import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataAccessResourceFailureException;
+import jakarta.servlet.FilterChain;
+import java.io.IOException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -14,10 +20,12 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyString;
 
 class JwtAuthenticationFilterTest {
 
@@ -77,6 +85,73 @@ class JwtAuthenticationFilterTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer " + token);
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+    }
+
+    @Test
+    void redisFailureReturnsServiceUnavailableWithoutExecutingTheRequest() throws Exception {
+        when(blacklist.isRevoked(anyString())).thenThrow(new DataAccessResourceFailureException("private connection detail"));
+        var request = request(jwtUtil.generateToken(42L, 3L));
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(response.getContentAsString()).contains("\"code\":503").doesNotContain("private connection detail");
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(chain, users);
+    }
+
+    @Test
+    void identityLookupFailureIsNotReportedAsAnInvalidToken() throws Exception {
+        when(users.findById(42L)).thenThrow(new DataAccessResourceFailureException("database unavailable"));
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+
+        filter.doFilter(request(jwtUtil.generateToken(42L, 3L)), response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(503);
+        org.mockito.Mockito.verifyNoInteractions(chain);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void malformedTokenRemainsUnauthenticatedWithoutQueryingInfrastructure() throws Exception {
+        var chain = new MockFilterChain();
+        var request = request("not-a-jwt");
+        var response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chain.getRequest()).isSameAs(request);
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(blacklist, users);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"websocket", "revoked", "user-revoked", "valid"})
+    void downstreamFailurePropagatesOnce(String scenario) throws Exception {
+        String token = scenario.equals("websocket")
+                ? jwtUtil.generateShortLivedTicket(42L, 3L) : jwtUtil.generateToken(42L, 3L);
+        when(blacklist.isRevoked(anyString())).thenReturn(scenario.equals("revoked"));
+        when(blacklist.isUserTokenRevoked(org.mockito.ArgumentMatchers.eq(42L),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(scenario.equals("user-revoked"));
+        when(users.findById(42L)).thenReturn(java.util.Optional.of(account(3L)));
+        var calls = new AtomicInteger();
+        var failure = new IOException("downstream");
+        FilterChain chain = (request, response) -> { calls.incrementAndGet(); throw failure; };
+
+        assertThatThrownBy(() -> filter.doFilter(request(token), new MockHttpServletResponse(), chain))
+                .isSameAs(failure);
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    private MockHttpServletRequest request(String token) {
+        var request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        return request;
     }
 
     private IdentityAccountView account(long tokenVersion) {

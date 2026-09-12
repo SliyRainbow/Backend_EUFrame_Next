@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.service.AdminContentTaxonomyService;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.content.application.port.in.ManageContentTaxonomyUseCase;
@@ -13,6 +15,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/content/taxonomy")
 public class AdminContentTaxonomyController {
     private final AdminContentTaxonomyService taxonomy;

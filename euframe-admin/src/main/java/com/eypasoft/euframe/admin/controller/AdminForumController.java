@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.eypasoft.euframe.admin.dto.AdminForumDTO;
 import com.eypasoft.euframe.admin.service.AdminForumService;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -26,6 +28,7 @@ import java.util.List;
 
 /** 论坛管理端：版块 CRUD、帖子审核/处置/回收站、回复删除、举报处置。SecurityConfig 已限 EDITOR。 */
 @RestController
+@PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/forum")
 @Validated
 public class AdminForumController {

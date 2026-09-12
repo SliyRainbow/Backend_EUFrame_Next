@@ -2,6 +2,7 @@ package com.eypasoft.euframe.common.utils;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
@@ -32,6 +33,7 @@ public class JwtUtil {
     private String audience;
 
     private Key key;
+    private JwtParser parser;
 
     @PostConstruct
     public void init() {
@@ -39,6 +41,8 @@ public class JwtUtil {
         if (audience == null || audience.isBlank()) throw new IllegalStateException("jwt.audience must not be blank");
         if (expirationTime <= 0) throw new IllegalStateException("jwt.expiration must be positive");
         this.key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
+        this.parser = Jwts.parserBuilder().setSigningKey(key)
+                .requireIssuer(issuer).requireAudience(audience).build();
     }
 
     /**
@@ -118,12 +122,18 @@ public class JwtUtil {
     }
 
     private Claims extractClaims(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(key)
-                .requireIssuer(issuer)
-                .requireAudience(audience)
-                .build()
-                .parseClaimsJws(token.replace("Bearer ", ""))
-                .getBody();
+        return parser.parseClaimsJws(token.startsWith("Bearer ") ? token.substring(7) : token).getBody();
     }
+
+    /** Verify the signature and standard claims once for the HTTP authentication path. */
+    public VerifiedToken verifyToken(String token) {
+        Claims claims = extractClaims(token);
+        Number version = claims.get("tokenVersion", Number.class);
+        Date issuedAt = claims.getIssuedAt();
+        return new VerifiedToken(claims.get("userId", Long.class),
+                version == null ? -1 : version.longValue(), claims.get("scope", String.class),
+                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime());
+    }
+
+    public record VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis) { }
 }
