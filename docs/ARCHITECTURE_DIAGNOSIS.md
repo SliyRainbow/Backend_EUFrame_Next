@@ -34,7 +34,7 @@
 验证基线：后端本批 `mvn -DskipTests package` 成功，ArchUnit 10 条通过，弹幕 Controller 单测通过；
 完整 Testcontainers 测试仍需 Docker daemon。前端 902 个单测、typecheck、ESLint 通过，E2E 为 14 通过 / 4 跳过。
 
-### 已修复（18）
+### 已修复（20）
 
 | 编号 | 说明 |
 | --- | --- |
