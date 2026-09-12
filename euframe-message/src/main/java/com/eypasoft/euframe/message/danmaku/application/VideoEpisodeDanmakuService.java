@@ -37,15 +37,7 @@ public class VideoEpisodeDanmakuService {
         this.outbox = outbox;
     }
 
-    /**
-     * 保留给内部旧调用方的第一页读取方法。Web API 使用 {@link #historyPage(long, String, int)}，
-     * 防止把整段弹幕历史一次性加载进内存。
-     */
-    @Deprecated(forRemoval = false)
-    public List<VideoEpisodeDanmakuView> history(long episodeId) {
-        return historyPage(episodeId, null, DEFAULT_HISTORY_PAGE_SIZE).items();
-    }
-
+    @Transactional(readOnly = true)
     public VideoEpisodeDanmakuPage historyPage(long episodeId, String cursor, int requestedLimit) {
         int limit = Math.max(1, Math.min(requestedLimit, MAX_HISTORY_PAGE_SIZE));
         Cursor decodedCursor = decodeCursor(cursor);

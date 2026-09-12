@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.realtime;
 
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -21,7 +21,7 @@ class RealtimeOutboxMaintenanceTest {
         when(outbox.deletePublishedBefore(any(Instant.class), eq(1_000)))
                 .thenReturn(1_000)
                 .thenReturn(25);
-        DistributedTaskLock taskLock = mock(DistributedTaskLock.class);
+        ScheduledTaskRunner taskLock = mock(ScheduledTaskRunner.class);
         doAnswer(invocation -> {
             ((Runnable) invocation.getArgument(2)).run();
             return true;

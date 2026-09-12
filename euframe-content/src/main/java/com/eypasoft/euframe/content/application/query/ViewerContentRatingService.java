@@ -6,7 +6,6 @@ import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUs
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 分级门禁的唯一判定实现。规则见 {@link GetViewerContentRatingUseCase} 的契约说明。
@@ -29,7 +28,6 @@ public class ViewerContentRatingService implements GetViewerContentRatingUseCase
     }
 
     @Override
-    @Transactional(readOnly = true)
     public ContentRating viewerRating(AuthenticatedAccount viewer) {
         if (viewer == null || viewer.getId() == null) {
             return ContentRating.parse(settings.guestViewerRating()).orElse(GUEST_FALLBACK);

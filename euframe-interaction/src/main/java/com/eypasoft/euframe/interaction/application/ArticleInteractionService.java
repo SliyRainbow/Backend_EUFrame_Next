@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.interaction.application;
 
+import com.eypasoft.euframe.common.model.AuthorSummary;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
@@ -90,7 +92,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         long queryActorId = actorId == null || actorId <= 0 ? -1 : actorId;
         InteractionPersistencePort.CommentSlice slice = persistence.findComments(
                 articleId, queryActorId, cursor, safeSize, sort == CommentSort.HOT);
-        Map<Long, CommentAuthorDirectoryPort.AuthorSummary> directory = authors.findByIds(collectUserIds(slice));
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(slice));
         return new CommentPage(
                 slice.roots().stream().map(comment -> view(comment, directory)).toList(),
                 slice.nextCursor() == null ? null : Long.toString(slice.nextCursor()),
@@ -130,7 +132,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         InteractionPersistencePort.CommentRecord created = persistence.createComment(
                 articleId, actorId, rootId, replyToUserId, contentText, contentHtml, mentions
         );
-        Map<Long, CommentAuthorDirectoryPort.AuthorSummary> directory = authors.findByIds(collectUserIds(created));
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(created));
         notifyMentions(articleId, actorId, created, directory);
         return view(created, directory);
     }
@@ -148,7 +150,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             if (candidates.size() >= MAX_MENTIONS) break;
         }
         if (candidates.isEmpty()) return List.of();
-        Map<Long, CommentAuthorDirectoryPort.AuthorSummary> known = authors.findByIds(candidates);
+        Map<Long, AuthorSummary> known = authors.findByIds(candidates);
         return candidates.stream().filter(known::containsKey).toList();
     }
 
@@ -156,7 +158,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             long articleId,
             long actorId,
             InteractionPersistencePort.CommentRecord created,
-            Map<Long, CommentAuthorDirectoryPort.AuthorSummary> directory
+            Map<Long, AuthorSummary> directory
     ) {
         if (created.mentionUserIds().isEmpty()) return;
         InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId).orElse(null);
@@ -278,10 +280,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
 
     private static CommentView view(
             InteractionPersistencePort.CommentRecord comment,
-            Map<Long, CommentAuthorDirectoryPort.AuthorSummary> directory
+            Map<Long, AuthorSummary> directory
     ) {
-        CommentAuthorDirectoryPort.AuthorSummary author = directory.get(comment.userId());
-        CommentAuthorDirectoryPort.AuthorSummary reply = comment.replyToUserId() == null
+        AuthorSummary author = directory.get(comment.userId());
+        AuthorSummary reply = comment.replyToUserId() == null
                 ? null : directory.get(comment.replyToUserId());
         return new CommentView(
                 Long.toString(comment.id()), Long.toString(comment.userId()),
@@ -298,7 +300,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     /** 提及的用户可能已注销：目录里查不到就不回显，前端那段文本保持普通文字。 */
     private static List<CommentMention> mentions(
             InteractionPersistencePort.CommentRecord comment,
-            Map<Long, CommentAuthorDirectoryPort.AuthorSummary> directory
+            Map<Long, AuthorSummary> directory
     ) {
         if (comment.mentionUserIds().isEmpty()) return List.of();
         return comment.mentionUserIds().stream()

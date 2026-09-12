@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
 import lombok.extern.slf4j.Slf4j;
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -18,13 +18,13 @@ public class RealtimeOutboxMaintenance {
     private final RealtimeOutboxService outbox;
     private final Duration publishedRetention;
     private final int maxBatches;
-    private final DistributedTaskLock taskLock;
+    private final ScheduledTaskRunner taskLock;
 
     public RealtimeOutboxMaintenance(
             RealtimeOutboxService outbox,
             @Value("${app.messaging.outbox.published-retention:P7D}") Duration publishedRetention,
             @Value("${app.messaging.outbox.cleanup-max-batches:100}") int maxBatches,
-            DistributedTaskLock taskLock
+            ScheduledTaskRunner taskLock
     ) {
         if (publishedRetention == null
                 || publishedRetention.compareTo(Duration.ofHours(1)) < 0

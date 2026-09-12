@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
@@ -21,8 +23,6 @@ import java.util.Map;
 
 @Service
 public class ContentSearchQueryService implements SearchContentUseCase {
-    private static final int DEFAULT_SIZE = 20;
-    private static final int MAX_SIZE = 50;
 
     private final ContentSearchReader reader;
     private final MediaAssetReader assets;
@@ -57,7 +57,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     ) {
         if (keyword == null || keyword.isBlank()) return PageResult.empty(0, Math.max(1, size));
         int pageIndex = Math.max(0, page - 1);
-        int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         Page<ContentSearchReader.SearchRow> rows = reader.search(
                 keyword.trim(), type, PageRequest.of(pageIndex, pageSize), popularFirst, viewerRating
         );
@@ -84,7 +84,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
 
     private PageRequest pageRequest(int page, int size) {
         int pageIndex = Math.max(0, page - 1);
-        int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         return PageRequest.of(pageIndex, pageSize);
     }
 

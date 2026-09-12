@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.message.notification.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.message.notification.adapter.in.web.dto.NotificationDTO;
 import com.eypasoft.euframe.message.notification.adapter.in.web.dto.NotificationPageDTO;
 import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
@@ -31,8 +33,6 @@ import java.util.Set;
  */
 @Service
 public class NotificationService {
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 50;
     private static final TypeReference<Map<String, String>> PAYLOAD_TYPE = new TypeReference<>() { };
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -93,7 +93,7 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public NotificationPageDTO list(long userId, Long cursor, int size) {
-        int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         StringBuilder sql = new StringBuilder("""
                 SELECT id, user_id, type, actor_id, target_type, target_id, payload, read_at, created_at
                 FROM message.notification

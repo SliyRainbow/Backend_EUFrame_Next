@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.AuthorSummary;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase.CreateReply;
@@ -265,7 +267,7 @@ class ForumReplyServiceTest {
         stubTopic("PUBLISHED");
         long mentioned = 33L;
         when(authors.findByIds(any())).thenReturn(Map.of(
-                mentioned, new ForumAuthorDirectoryPort.AuthorSummary(mentioned, "被提及的人", "")));
+                mentioned, new AuthorSummary(mentioned, "被提及的人", "")));
         when(replies.insertFloor(eq(TOPIC_ID), eq(REPLIER), any()))
                 .thenReturn(Optional.of(reply(11L, REPLIER, null)));
 
@@ -284,7 +286,7 @@ class ForumReplyServiceTest {
     void doesNotSendAMentionToSomeoneAlreadyGettingTheReplyNotification() {
         stubTopic("PUBLISHED");
         when(authors.findByIds(any())).thenReturn(Map.of(
-                TOPIC_AUTHOR, new ForumAuthorDirectoryPort.AuthorSummary(TOPIC_AUTHOR, "楼主", "")));
+                TOPIC_AUTHOR, new AuthorSummary(TOPIC_AUTHOR, "楼主", "")));
         when(replies.insertFloor(eq(TOPIC_ID), eq(REPLIER), any()))
                 .thenReturn(Optional.of(reply(11L, REPLIER, null)));
 

@@ -1,13 +1,12 @@
 package com.eypasoft.euframe.user.identity.adapter.out.moderation;
 
 import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.application.query.ReportTargetLinks;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -33,17 +32,8 @@ public class UserReportTargetResolver implements ReportTargetResolver {
     @Override
     public Map<Long, ReportTarget> resolve(Collection<Long> targetIds) {
         if (targetIds.isEmpty()) return Map.of();
-        Map<Long, ReportTarget> result = new HashMap<>();
-        for (IdentityAccountView account : accounts.findByIds(targetIds).values()) {
-            long id = account.id();
-            result.put(id, new ReportTarget(id, id, displayName(account, id), "/user/" + id));
-        }
-        return result;
-    }
-
-    private static String displayName(IdentityAccountView account, long fallbackId) {
-        if (account.nickname() != null && !account.nickname().isBlank()) return account.nickname().trim();
-        if (account.username() != null && !account.username().isBlank()) return account.username().trim();
-        return "用户" + fallbackId;
+        return ReportTargetResolver.index(accounts.findByIds(targetIds).values().stream()
+                .map(account -> new ReportTarget(account.id(), account.id(), account.displayName(),
+                        ReportTargetLinks.user(account.id()))).toList());
     }
 }

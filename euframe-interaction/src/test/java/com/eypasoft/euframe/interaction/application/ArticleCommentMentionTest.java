@@ -6,7 +6,7 @@ import com.eypasoft.euframe.interaction.adapter.out.sanitization.JsoupCommentSan
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase.CreateComment;
 import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentAuthorDirectoryPort;
-import com.eypasoft.euframe.interaction.application.port.out.CommentAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.interaction.application.port.out.CommentNotificationPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentNotificationPort.CommentNotification;
 import com.eypasoft.euframe.interaction.application.port.out.InteractionPersistencePort;

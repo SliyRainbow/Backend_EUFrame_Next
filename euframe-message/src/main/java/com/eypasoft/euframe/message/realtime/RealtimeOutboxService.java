@@ -74,13 +74,13 @@ public class RealtimeOutboxService {
     }
 
     @Transactional
-    public void markPublished(UUID id) {
+    public void markPublished(OutboxRecord record) {
         jdbc.update("""
                 UPDATE message.outbox_event
                 SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP,
                     locked_at = NULL, last_error = NULL
-                WHERE id = :id AND status = 'PROCESSING'
-                """, Map.of("id", id));
+                WHERE id = :id AND status = 'PROCESSING' AND attempts = :attempts
+                """, Map.of("id", record.id(), "attempts", record.attempts()));
     }
 
     @Transactional
@@ -97,12 +97,13 @@ public class RealtimeOutboxService {
                     available_at = CURRENT_TIMESTAMP + make_interval(secs => :delaySeconds),
                     locked_at = NULL,
                     last_error = :lastError
-                WHERE id = :id AND status = 'PROCESSING'
+                WHERE id = :id AND status = 'PROCESSING' AND attempts = :attempts
                 """, new MapSqlParameterSource()
                 .addValue("status", dead ? "DEAD" : "PENDING")
                 .addValue("delaySeconds", delaySeconds)
                 .addValue("lastError", message)
-                .addValue("id", record.id()));
+                .addValue("id", record.id())
+                .addValue("attempts", record.attempts()));
     }
 
     @Transactional

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.AuthorSummary;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.CreateTopic;
@@ -8,7 +10,7 @@ import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.UpdateTo
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.BoardRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -105,8 +107,8 @@ class ForumTopicServiceTest {
                 businessClock(), runImmediatelyTaskLock(), reviewBeforePublish);
     }
 
-    private static DistributedTaskLock runImmediatelyTaskLock() {
-        DistributedTaskLock lock = mock(DistributedTaskLock.class);
+    private static ScheduledTaskRunner runImmediatelyTaskLock() {
+        ScheduledTaskRunner lock = mock(ScheduledTaskRunner.class);
         org.mockito.Mockito.doAnswer(invocation -> {
             ((Runnable) invocation.getArgument(2)).run();
             return true;
@@ -407,7 +409,7 @@ class ForumTopicServiceTest {
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED")));
         long mentioned = 31L;
         when(authors.findByIds(any())).thenReturn(Map.of(
-                mentioned, new ForumAuthorDirectoryPort.AuthorSummary(mentioned, "被提及的人", "")));
+                mentioned, new AuthorSummary(mentioned, "被提及的人", "")));
         CreateTopic command = new CreateTopic("chat", "标题",
                 "<p>问问 <span data-mention=\"31\">@某人</span></p>",
                 TopicType.DISCUSSION, null, null, List.of(), null, null, false);

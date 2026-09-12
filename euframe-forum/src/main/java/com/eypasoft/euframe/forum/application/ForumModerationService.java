@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.AdminBoardRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
@@ -30,8 +32,6 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ForumModerationService implements ManageForumUseCase {
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> BOARD_STATUSES = Set.of("ACTIVE", "HIDDEN");
     /** 与 V28 的 CHECK 约束一致 */
     private static final Set<String> BOARD_VIEW_ACCESS = Set.of("PUBLIC", "SIGNIN", "VIP");
@@ -364,8 +364,7 @@ public class ForumModerationService implements ManageForumUseCase {
     }
 
     private static int clampSize(int size) {
-        if (size <= 0) return DEFAULT_PAGE_SIZE;
-        return Math.min(size, MAX_PAGE_SIZE);
+        return PageSizePolicy.BACKOFFICE.resolve(size);
     }
 
     private static <T> PageResult<T> pageResult(List<T> items, long total, int pageIndex, int pageSize) {

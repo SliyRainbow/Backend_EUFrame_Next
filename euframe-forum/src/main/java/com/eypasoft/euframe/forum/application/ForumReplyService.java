@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
@@ -26,8 +28,6 @@ import java.util.Set;
 
 @Service
 public class ForumReplyService implements ForumReplyUseCase {
-    private static final int MAX_PAGE_SIZE = 50;
-    private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int NOTIFY_EXCERPT_LENGTH = 80;
 
     private final ForumTopicPersistencePort topics;
@@ -66,7 +66,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     @Transactional(readOnly = true)
     public ReplyPage listReplies(long topicId, Long cursor, int size, ReplySort sort, boolean authorOnly, Long viewerId) {
         TopicRecord topic = requireTopic(topicId, false);
-        int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
 
         Long authorFilter = authorOnly ? topic.authorId() : null;
         ReplySort sortMode = sort == null ? ReplySort.OLDEST : sort;
@@ -103,7 +103,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (parent.topicId() != topicId || parent.parentReplyId() != null) {
             throw new BusinessException(400, "只能展开本帖主楼下的回复");
         }
-        int limit = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         List<ReplyRecord> rows = replies.listChildrenPage(parentReplyId, cursor, limit + 1);
         boolean hasMore = rows.size() > limit;
         List<ReplyRecord> page = hasMore ? rows.subList(0, limit) : rows;

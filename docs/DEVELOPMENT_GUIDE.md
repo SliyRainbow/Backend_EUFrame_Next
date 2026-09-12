@@ -38,9 +38,20 @@ REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短�
 
 构造器注入是默认规则。禁止字段注入。每个新模块边界都必须补 ArchUnit 规则或模块级测试，不要通过扩大规则排除范围来“修复”架构测试。
 
+### 已有共享契约的使用方式
+
+作者读取仍由各域定义所需端口：`ArticleAuthorPort`、`ForumAuthorDirectoryPort`、`CommentAuthorDirectoryPort`。server 的 `AuthorDirectoryAdapter` 实现这三个端口，通过 `IdentityAccountDirectory.findByIds` 一次批量取账号；返回 core 的不可变 `AuthorSummary`，只包含 ID、显示名、头像 URL。新增列表应先收集并去重作者 ID，再批量查询，不能在逐条映射或端口默认方法里调用单条查找。显示名由 `IdentityAccountView.displayName()` 定义为昵称、用户名、`用户{id}` 的依次回退，不能在每个适配器复制一遍。
+
+公开列表和后台列表分别复用 `PageSizePolicy.PUBLIC`（默认 20，上限 50）与 `BACKOFFICE`（默认 20，上限 100）。弹幕、上传分片等具有独立容量契约的接口继续使用专用上限；不要为了消除常量重复而改变 API 行为。
+
+举报目标解析器仍由所属域维护查询 SQL、删除状态和可见性规则，公共部分仅为 moderation-contract 的 `ReportTargetResolver.index` 和 `ReportTargetLinks`。contract 可以包含无框架依赖的值对象与纯映射函数，不能包含 Spring Bean、数据库访问或通用动态 SQL。core 只收纳多个域确实共享的稳定概念，不用作杂项工具目录。
+
 ## 3. Spring Boot 编码规范
 
-- 写操作明确声明 `@Transactional`；只读聚合查询使用 `@Transactional(readOnly = true)`。
+- 事务由用例拥有；仅委托一个已提供事务边界的服务时，通常不再添加外层事务。读取入口逐项对照 [事务边界审计](TRANSACTION_BOUNDARIES.md)，不能只按 get/list 方法名添加只读注解。
+- 普通展示查询使用 `@Transactional(readOnly = true)`，默认 READ COMMITTED 不保证多条 SELECT 共享快照。需要一致快照时说明不变量并选择隔离级别；当前公开/本人资料聚合显式使用 REPEATABLE_READ。
+- Spring 事务基于代理；同类自调用不会触发内层注解。每个可外部调用的重载都必须有正确的边界，REQUIRED 加入已有事务时沿用外层隔离级别及只读属性。
+- 缓存 advice 必须先于事务 advice；缓存命中不打开新的数据库事务，缓存未命中才进入数据库读取。组合缓存结果的 provider 不要再提前开启事务。
 - 事务内不要做网络 I/O、对象存储上传、RabbitMQ 阻塞确认或长时间文件处理。
 - `@Scheduled` 任务必须有：最大执行量、失败重试边界、并发策略和水平扩容策略。长任务不能依赖默认单线程调度器。
 - SQL 全部使用命名参数。动态排序只能来自枚举白名单，不能拼接用户输入。
@@ -49,6 +60,14 @@ REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短�
 - 任何缓存键都必须写明身份、分级、租户或权限维度；私有数据不能进入公共缓存键。
 - Redis、RabbitMQ、ClamAV、对象存储失败时，必须明确是 fail-open 还是 fail-closed，并写测试锁定策略。
 - 日志不能打印密码、JWT、Cookie、完整用户对象、存储凭据或原始富文本。异常要保留可定位的事件 ID。
+
+### 定时任务与可靠消息
+
+`TaskSchedulingConfiguration` 显式创建默认 `taskScheduler`，维护任务默认使用 4 个线程。WebSocket 声明的 scheduler 会使 Boot 自动配置退让，不能仅修改 `spring.task.scheduling.pool.size` 就认定调度隔离生效。outbox 使用 `RealtimeOutboxSchedulingConfiguration` 中的单线程专用 scheduler，互不占用维护任务和 broker relay 的调度线程。
+
+outbox 的业务写入与 `enqueue` 应在同一数据库事务提交。派发流程为：短事务 `FOR UPDATE SKIP LOCKED` 认领 → 事务外向 RabbitMQ 发出最多 100 条 → 共用一次确认等待期限 → 短事务记录每条结果。默认确认等待为 5 秒，整个派发耗时还包括网络发送和数据库写入。每次认领增加 attempts，完成和重试必须同时匹配 PROCESSING 状态及该 attempts，防止租约恢复后旧执行者覆盖新状态。ACK 成功仍可能因落库失败重发，消费者必须按事件 ID 幂等；该协议不提供恰好一次处理或跨事件全局顺序。
+
+`RealtimeOutboxSchedule` 根据上次完成结果选择下一次延迟：成功处理非空批次 100ms，空闲或故障 1500ms。新增阻塞任务需要明确线程归属，不能放进 outbox scheduler。维护任务通过 core 的 `ScheduledTaskRunner` 调用 Redis 租约实现，并自行提供幂等性、批量上限和可恢复性；固定 TTL 不提供自动续约。配置、运行检查和故障恢复见 [运维手册](OPERATIONS_RUNBOOK.md)。
 
 ## 4. Nuxt/Vue 编码规范
 
@@ -82,11 +101,13 @@ REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短�
 后端最低检查：
 
 ```text
-mvn -B verify
+mvn -B clean verify
 mvn -B dependency-check:check
 ```
 
 需要 Docker 的 Testcontainers 测试必须在 CI 和本地都能明确识别 Docker 不可用的原因。纯单元测试不能替代迁移、索引、事务和并发集成测试。
+
+删除或重命名类后使用 `clean verify`，防止残留 class 被 Spring 扫描。事务行为使用真实 PostgreSQL 并通过 Spring 代理调用服务，缓存测试同时检查事务是否实际开启；并发派发至少验证行锁竞争、陈旧认领、确认超时及重试。测试不能为了导入其他域的 Repository 而破坏模块边界，依赖身份持久化的测试应放在 user 模块。
 
 前端最低检查：
 

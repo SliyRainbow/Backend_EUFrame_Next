@@ -8,6 +8,7 @@ import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.Declarable;
@@ -46,6 +47,33 @@ class RabbitRealtimeTopologyIntegrationTest {
     @AfterAll
     static void closeConnectionFactory() {
         CONNECTION_FACTORY.destroy();
+    }
+
+    @BeforeEach
+    void purgeTestQueues() {
+        RabbitAdmin admin = new RabbitAdmin(CONNECTION_FACTORY);
+        admin.purgeQueue(RealtimeMessagingTopology.QUEUE, false);
+        admin.purgeQueue(RealtimeMessagingTopology.DEAD_LETTER_QUEUE, false);
+    }
+
+    @Test
+    void dispatcherPublishesDatabaseEventsOnlyAfterRealBrokerConfirms() {
+        var source = com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase.dataSource();
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(source);
+        var outbox = new RealtimeOutboxService(
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(source), OBJECT_MAPPER);
+        UUID id = outbox.enqueue("TEST", "broker-roundtrip", RealtimeEventConsumer.DANMAKU_CREATED,
+                java.util.Map.of("episodeId", 7));
+        try {
+            new RealtimeOutboxDispatcher(outbox, RABBIT, OBJECT_MAPPER, Duration.ofSeconds(5)).dispatch();
+            assertThat(jdbc.queryForObject("SELECT status FROM message.outbox_event WHERE id = ?",
+                    String.class, id)).isEqualTo("PUBLISHED");
+            Object received = RABBIT.receiveAndConvert(RealtimeMessagingTopology.QUEUE, 5000);
+            assertThat(received).isInstanceOf(RealtimeEvent.class);
+            assertThat(((RealtimeEvent) received).eventId()).isEqualTo(id);
+        } finally {
+            jdbc.update("DELETE FROM message.outbox_event WHERE id = ?", id);
+        }
     }
 
     @Test

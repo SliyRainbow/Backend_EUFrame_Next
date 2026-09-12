@@ -118,6 +118,7 @@ public class SysConfigService {
      * 而不是在本类里再包一层。</p>
      */
     @Cacheable(cacheNames = "system-config", key = "#key", sync = true)
+    @Transactional(readOnly = true)
     public Map<String, Object> getConfig(String key) {
         return sysConfigRepository.findById(key)
                 .map(SysConfig::getConfigValue)

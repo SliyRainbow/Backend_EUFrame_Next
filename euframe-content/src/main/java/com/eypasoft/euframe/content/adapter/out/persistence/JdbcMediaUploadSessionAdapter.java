@@ -96,6 +96,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public SessionView get(UUID sessionId, long ownerId) {
         return requireOwned(sessionId, ownerId, false);
     }
@@ -167,6 +168,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<StoredPart> listRecordedParts(UUID sessionId, long ownerId) {
         requireOwned(sessionId, ownerId, false);
         return jdbc.query("""

@@ -16,6 +16,8 @@ java -Dspring.profiles.active=dev -jar euframe-server/target/euframe-server-1.0.
 
 `dev` 会启用 Swagger、关闭 ClamAV 扫描并允许本地 HTTP Cookie。默认 profile 刻意不等于 dev；缺失 profile 时 Cookie 保持 Secure，恶意文件扫描保持 ClamAV fail-closed。
 
+需要验证扫描链路时，在命令尾追加 `--app.content.media-upload.malware-scan.mode=clamav`，并确认 ClamAV 健康。本地反复构建时，先停止正在运行的构建产物，或复制 JAR 到独立验证目录后启动；不要在 Windows 上让 `clean/package` 覆盖正在被 JVM 使用的 JAR。验证结束只停止本次创建的进程。
+
 前端：
 
 ```text
@@ -38,7 +40,32 @@ npm run dev
 
 `.env`、Redis ACL 和 `EUFRAME_CONFIGURATION_MASTER_KEY` 都是本地运行状态，不应提交。生产环境通过部署平台注入：数据库、Redis、RabbitMQ、STOMP、JWT secret、对象存储凭据和配置加密主密钥。
 
+Redis ACL 必须允许 `euframe:cache:v1:*`。任务租约使用其中的 `euframe:cache:v1:task-lock:*` 子空间；如果 ACL 未同步，应用会安全跳过定时任务并记录 `NOPERM`，应把这视为部署错误处理，而不是关闭分布式锁。
+
+任务锁不是可随时清除的缓存。运行中禁止按整个 `euframe:cache:v1:*` 批量清理；缓存失效应限定到具体缓存名称前缀，避免删除仍有效的任务租约。ACL 还需允许 Redis 租约实现所需的 SET、GET、DEL 和 Lua 执行命令，按部署配置验证。
+
 配置加密主密钥一旦丢失，已经保存的对象存储凭据无法恢复。更换机器或环境前必须先完成密钥托管和恢复演练。
+
+## 调度与 outbox
+
+| 配置/组件 | 默认行为 | 调整与验证 |
+| --- | --- | --- |
+| `spring.task.scheduling.pool.size` | 4 个维护线程，前缀 `euframe-scheduler-` | 显式 `taskScheduler` 由 TaskSchedulingConfiguration 创建；并行线程数不能替代任务幂等性 |
+| `realtimeOutboxScheduler` | 1 个线程，前缀 `euframe-outbox-` | 与维护和 WebSocket 的 scheduler 分开；不要承载其他任务 |
+| `app.messaging.outbox.busy-delay-ms` | 100ms | 有工作且本批无失败；允许 25ms–10s |
+| `app.messaging.outbox.idle-delay-ms` | 1500ms | 空闲/失败退避；不得小于 busy，最大 60s |
+| `app.messaging.outbox.initial-delay-ms` | 3000ms | 首次派发等待；允许 0–5min |
+| `app.messaging.outbox.confirm-timeout` | `PT5S` | 整批最多 100 条共用确认等待期限；允许大于 0、最多 30s，不是整批执行总超时 |
+| outbox 数据库认领 | PROCESSING 超过 2 分钟可恢复 | PostgreSQL SKIP LOCKED 协调实例，按 attempts 防止旧执行者覆盖新认领状态 |
+| 维护任务 Redis 租约 | 按各任务固定 TTL，无续约 | 正常执行应短于 TTL；过期或故障切换仍可能重叠，必须保留幂等及批量限制 |
+
+outbox 不使用 Redis 全局锁。RabbitMQ 连接故障会停止当前批次的后续发送尝试；NACK、路由退回和未按时确认的记录重试，成功 ACK 的记录分别提交状态。失败按 attempts 的平方秒退避（上限 300 秒），第 10 次失败转 DEAD。进程中止或状态写入失败留下的 PROCESSING 记录由后续认领恢复，不需要手工清空。
+
+发布语义为至少一次：RabbitMQ 已收到但数据库尚未记录 PUBLISHED 时，重试可能重复发送。消费者必须以事件 ID 幂等；多实例并行认领不保证全局顺序。商城订单/支付事件需要单独设计业务幂等和状态约束，不能把现有实时通知消费逻辑直接当作交易事件处理器。
+
+上线复核至少查看线程转储、PENDING/PROCESSING/DEAD 数量、最老待发布事件年龄、确认耗时和数据库连接等待。开发验证中已观察到 `euframe-outbox-1`、`euframe-scheduler-1..4` 与 `MessageBroker-1`；不能仅根据配置存在或小样本空表扫描量推断生产容量。
+
+读取事务及隔离级别见 [事务边界审计](TRANSACTION_BOUNDARIES.md)。readOnly 不代表可重复读，也不能降低慢查询持有连接的成本。
 
 ## 发布检查
 

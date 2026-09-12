@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.interaction.adapter.out.moderation;
 
 import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.application.query.ReportTargetLinks;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -17,13 +17,6 @@ import java.util.Map;
  */
 @Component
 public class CommentReportTargetResolver implements ReportTargetResolver {
-
-    private static final Map<String, String> ROUTE_BY_TYPE = Map.of(
-            "VIDEO", "/video/",
-            "MUSIC", "/music/",
-            "GALLERY", "/gallery/",
-            "GAME", "/games/",
-            "LITERATURE", "/literature/");
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -39,20 +32,17 @@ public class CommentReportTargetResolver implements ReportTargetResolver {
     @Override
     public Map<Long, ReportTarget> resolve(Collection<Long> targetIds) {
         if (targetIds.isEmpty()) return Map.of();
-        Map<Long, ReportTarget> result = new HashMap<>();
-        jdbc.query("""
+        return ReportTargetResolver.index(jdbc.query("""
                 SELECT c.id, c.user_id, c.article_id, a.article_type,
                        left(c.content_text, 120) AS excerpt
                 FROM interaction.comment c
                 LEFT JOIN content.article a ON a.id = c.article_id
                 WHERE c.id IN (:ids) AND c.status = 'VISIBLE'
-                """, Map.of("ids", targetIds), rs -> {
+                """, Map.of("ids", targetIds), (rs, row) -> {
             long id = rs.getLong("id");
-            String route = ROUTE_BY_TYPE.getOrDefault(rs.getString("article_type"), "");
-            result.put(id, new ReportTarget(
+            return new ReportTarget(
                     id, rs.getLong("user_id"), rs.getString("excerpt"),
-                    route.isEmpty() ? "" : route + rs.getLong("article_id")));
-        });
-        return result;
+                    ReportTargetLinks.article(rs.getString("article_type"), rs.getLong("article_id")));
+        }));
     }
 }

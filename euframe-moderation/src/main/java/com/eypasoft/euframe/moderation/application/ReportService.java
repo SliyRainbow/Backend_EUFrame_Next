@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.moderation.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
@@ -36,8 +38,6 @@ import java.util.stream.Collectors;
 public class ReportService implements SubmitReportUseCase, ManageReportsUseCase {
 
     private static final int MAX_DETAIL = 500;
-    private static final int MAX_PAGE_SIZE = 100;
-    private static final int DEFAULT_PAGE_SIZE = 20;
     private static final Set<String> STATUSES = Set.of("OPEN", "RESOLVED", "DISMISSED");
 
     private final ReportPersistencePort reports;
@@ -78,7 +78,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
     public PageResult<ReportView.Item> list(String status, String targetType, int page, int size) {
         String normalizedStatus = normalizeFilter(status, STATUSES, "举报状态无效");
         String normalizedType = normalizeTargetTypeFilter(targetType);
-        int pageSize = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
         int pageIndex = Math.max(0, page - 1);
 
         long total = reports.count(normalizedStatus, normalizedType);

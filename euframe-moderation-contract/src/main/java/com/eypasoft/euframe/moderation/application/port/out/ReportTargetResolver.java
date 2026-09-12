@@ -22,6 +22,11 @@ public interface ReportTargetResolver {
      */
     Map<Long, ReportTarget> resolve(Collection<Long> targetIds);
 
+    /** Common batch indexing; selection and visibility rules remain in each domain adapter. */
+    static Map<Long, ReportTarget> index(Collection<ReportTarget> targets) {
+        return targets.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(ReportTarget::targetId, target -> target));
+    }
+
     /**
      * 被举报对象的展示快照。
      *

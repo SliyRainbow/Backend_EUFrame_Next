@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.port.out.CreatorDashboardReader;
@@ -16,8 +18,6 @@ import java.util.Map;
 
 @Service
 public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase {
-    private static final int DEFAULT_SIZE = 20;
-    private static final int MAX_SIZE = 100;
 
     private final CreatorDashboardReader reader;
 
@@ -50,7 +50,7 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
             int size
     ) {
         int pageIndex = Math.max(0, page - 1);
-        int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
         Page<CreatorDashboardView.Item> result = reader.works(
                 ownerId, type, status, sort == null ? WorkSort.UPDATED : sort,
                 PageRequest.of(pageIndex, pageSize));

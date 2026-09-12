@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
@@ -23,8 +25,6 @@ import java.util.Set;
 
 @Service
 public class ContentAdministrationService implements ManageContentUseCase {
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 100;
 
     private final ContentAdministrationPort content;
     private final RichTextSanitizerPort sanitizer;
@@ -58,7 +58,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
     @Transactional(readOnly = true)
     public PageResult<ContentAdministrationView.Item> list(ArticleStatus status, String keyword, int page, int size) {
         int pageIndex = Math.max(0, page - 1);
-        int pageSize = size < 1 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
         Page<ContentAdministrationView.Item> result = content.find(status, keyword, PageRequest.of(pageIndex, pageSize,
                 Sort.by(Sort.Direction.DESC, "createdAt")));
         return new PageResult<>(result.getContent(), result.getTotalElements(), result.getTotalPages(),

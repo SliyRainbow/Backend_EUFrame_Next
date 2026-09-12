@@ -39,7 +39,7 @@ class DistributedTaskLockIntegrationTest {
 
     @Test
     void aLeaseHeldByAnotherInstanceSkipsTheTask() {
-        REDIS.opsForValue().set("euframe:task-lock:integration-task", "other", Duration.ofMinutes(1));
+        REDIS.opsForValue().set(DistributedTaskLock.KEY_PREFIX + "integration-task", "other", Duration.ofMinutes(1));
         AtomicInteger runs = new AtomicInteger();
 
         assertThat(new DistributedTaskLock(REDIS)
@@ -53,5 +53,37 @@ class DistributedTaskLockIntegrationTest {
         LettuceConnectionFactory factory = new LettuceConnectionFactory(configuration);
         factory.afterPropertiesSet();
         return factory;
+    }
+
+    @Test
+    void lockWorksWithTheSameKeyRestrictionAsTheApplicationAcl() {
+        try (var connection = REDIS.getConnectionFactory().getConnection()) {
+            String[] arguments = {"SETUSER", "task_test", "on", ">temporary-test-secret", "~euframe:cache:v1:*",
+                    "+@connection", "+get", "+set", "+del", "+eval", "+evalsha", "+script"};
+            byte[][] bytes = java.util.Arrays.stream(arguments)
+                    .map(value -> value.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toArray(byte[][]::new);
+            connection.execute("ACL", bytes);
+        }
+        RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(
+                RedisIntegrationServer.host(), RedisIntegrationServer.port());
+        configuration.setUsername("task_test");
+        configuration.setPassword("temporary-test-secret");
+        LettuceConnectionFactory factory = new LettuceConnectionFactory(configuration);
+        factory.afterPropertiesSet();
+        try {
+            AtomicInteger runs = new AtomicInteger();
+            var restricted = new DistributedTaskLock(new StringRedisTemplate(factory));
+            assertThat(restricted.tryRun("acl-test", Duration.ofMinutes(1), runs::incrementAndGet)).isTrue();
+            assertThat(restricted.tryRun("acl-test", Duration.ofMinutes(1), runs::incrementAndGet)).isTrue();
+            assertThat(runs).hasValue(2);
+        } finally { factory.destroy(); }
+    }
+
+    @Test
+    void oldOwnerDoesNotDeleteAReplacementLease() {
+        DistributedTaskLock lock = new DistributedTaskLock(REDIS);
+        lock.tryRun("replacement-test", Duration.ofMinutes(1), () ->
+                REDIS.opsForValue().set(DistributedTaskLock.KEY_PREFIX + "replacement-test", "replacement", Duration.ofMinutes(1)));
+        assertThat(REDIS.opsForValue().get(DistributedTaskLock.KEY_PREFIX + "replacement-test")).isEqualTo("replacement");
     }
 }

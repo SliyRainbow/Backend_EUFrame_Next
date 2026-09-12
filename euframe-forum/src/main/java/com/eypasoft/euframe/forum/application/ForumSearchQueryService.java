@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.forum.application.port.in.SearchForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
@@ -18,8 +20,6 @@ import java.util.stream.Collectors;
 /** 论坛搜索投影实现（euframe-search 经 contract 调用）。 */
 @Service
 public class ForumSearchQueryService implements SearchForumUseCase {
-    private static final int DEFAULT_SIZE = 20;
-    private static final int MAX_SIZE = 50;
     private static final int EXCERPT_LENGTH = 160;
 
     private final ForumTopicPersistencePort topics;
@@ -37,7 +37,7 @@ public class ForumSearchQueryService implements SearchForumUseCase {
     @Override
     @Transactional(readOnly = true)
     public PageResult<ForumSearchView.Item> search(String keyword, int page, int size) {
-        int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         int pageIndex = Math.max(0, page - 1);
         if (keyword == null || keyword.isBlank()) {
             return PageResult.empty(pageIndex, pageSize);

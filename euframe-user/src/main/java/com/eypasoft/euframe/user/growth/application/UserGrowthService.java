@@ -261,6 +261,7 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 reason == null || reason.isBlank() ? "管理员人工调整" : reason);
     }
 
+    @Transactional(readOnly = true)
     public List<com.eypasoft.euframe.user.dto.GrowthRuleDTO.Level> getLevelRules() {
         return levelRules.findAllByOrderByLevelAsc().stream()
                 .map(rule -> new com.eypasoft.euframe.user.dto.GrowthRuleDTO.Level(

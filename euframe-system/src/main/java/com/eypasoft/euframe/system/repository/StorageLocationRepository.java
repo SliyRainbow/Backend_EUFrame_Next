@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface StorageLocationRepository extends JpaRepository<StorageLocationEntity, Long> {
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
     Optional<StorageLocationEntity> findByLocationCode(String code);
     Optional<StorageLocationEntity> findFirstByEnabledTrueAndDefaultUploadTrue();
     List<StorageLocationEntity> findAllByEnabledTrueOrderByDisplayNameAsc();

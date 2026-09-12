@@ -36,8 +36,8 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
                         domain/model（仅 content 模块）
 ```
 
-跨模块协作走 `*-contract` 契约模块（只含接口、record、enum，不含任何持久化类型），
-具体桥接在 `euframe-server/config/*Adapter` 中装配。
+跨模块协作走 `*-contract` 或 core 的稳定契约（接口、不可变值对象及无框架依赖的纯映射，
+不含持久化类型），具体桥接在 `euframe-server/config/*Adapter` 中装配。
 
 `ArchitectureRulesTest`（ArchUnit）在构建期强制：构造器注入、Controller 不碰仓储、
 公开契约不泄漏 JPA 类型、应用层不依赖适配器、存储 SPI 不依赖业务模块与厂商 SDK。
@@ -45,7 +45,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 > **如实说明**：上述六边形结构目前覆盖 content / forum / interaction / collection / moderation
 > 五个模块。`euframe-user` 与 `euframe-message` 沿用了六边形的目录命名但尚未抽出端口，
 > 应用层直接依赖适配器；`admin` / `system` / `search` / `storage` / `security` 是传统三层。
-> ArchUnit 的依赖方向规则当前只覆盖已合规的模块。开发边界、数据库变更和运行维护规范见本仓库 `docs/DEVELOPMENT_GUIDE.md`、`docs/DATABASE_CHANGE_GUIDE.md`、`docs/OPERATIONS_RUNBOOK.md`；缺陷状态见 `docs/ARCHITECTURE_DIAGNOSIS.md`。
+> ArchUnit 的依赖方向规则当前只覆盖已合规的模块。开发边界见 [开发规范](docs/DEVELOPMENT_GUIDE.md) 与 [事务边界审计](docs/TRANSACTION_BOUNDARIES.md)，数据库与运行说明见 [数据库变更规范](docs/DATABASE_CHANGE_GUIDE.md)、[运维手册](docs/OPERATIONS_RUNBOOK.md)；当前缺陷状态见 [修复台账](docs/ARCHITECTURE_DIAGNOSIS.md)。
 
 ### 模块一览
 
@@ -123,12 +123,13 @@ java -Dspring.profiles.active=dev -jar euframe-server/target/euframe-server-1.0.
 ### 4. 构建与测试
 
 ```bash
-mvn -B verify          # 编译 + 全部测试 + 打包
+mvn -B clean verify    # 清除旧 class + 全部测试 + 打包
 mvn -B test            # 只跑测试
 ```
 
 集成测试通过 Testcontainers 启动临时 PostgreSQL 16 / Redis / RabbitMQ，**不会读写开发数据库**，
-因此需要本机 Docker 可用。当前基线：515 个测试。
+因此需要本机 Docker 可用。2026-09-12 本批完整验证：108 个测试套件、550 个测试，0 失败、0 错误、0 跳过。
+与最新后端联调的桌面/移动 E2E 四个场景全部通过；范围和复核命令见修复台账，不能据此推断容量或安全审计已经完成。
 
 `mvn -B dependency-check:check` 可执行 OWASP 依赖漏洞扫描（CVSS ≥ 7.0 阻断构建）；
 首次运行需下载 NVD 数据库，耗时较长，因此未接入默认 CI 流水线。

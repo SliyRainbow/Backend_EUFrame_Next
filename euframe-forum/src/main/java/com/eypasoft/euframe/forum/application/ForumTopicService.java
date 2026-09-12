@@ -1,11 +1,13 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -47,8 +49,6 @@ import java.util.stream.Stream;
 
 @Service
 public class ForumTopicService implements ForumTopicUseCase {
-    private static final int MAX_PAGE_SIZE = 50;
-    private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int EXCERPT_LENGTH = 160;
     private static final int MAX_TAGS = 5;
     private static final int MIN_POLL_OPTIONS = 2;
@@ -74,7 +74,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final ForumTopicScorePersistencePort scores;
     /** 「今天」取业务时区（缺省 Asia/Shanghai），不跟随 JVM 默认时区。 */
     private final BusinessClock clock;
-    private final DistributedTaskLock taskLock;
+    private final ScheduledTaskRunner taskLock;
     private final boolean reviewBeforePublish;
 
     public ForumTopicService(ForumBoardPersistencePort boards,
@@ -91,7 +91,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumModeratorAuthority authority,
                              ForumTopicScorePersistencePort scores,
                              BusinessClock clock,
-                             DistributedTaskLock taskLock,
+                             ScheduledTaskRunner taskLock,
                              @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish) {
         this.boards = boards;
         this.topics = topics;
@@ -145,6 +145,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     @Override
+    @Transactional
     public TopicDetail getTopic(long topicId, Viewer viewer, String viewKey) {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         TopicRecord topic = requireVisible(topicId, safeViewer);
@@ -387,6 +388,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     @Override
+    @Transactional
     public void acceptReply(long topicId, long replyId, long actorId) {
         acceptReply(topicId, replyId, actorId, false);
     }
@@ -803,8 +805,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private static int clampSize(int size) {
-        if (size <= 0) return DEFAULT_PAGE_SIZE;
-        return Math.min(size, MAX_PAGE_SIZE);
+        return PageSizePolicy.PUBLIC.resolve(size);
     }
 
     private static StreamSort toStreamSort(TopicSort sort) {

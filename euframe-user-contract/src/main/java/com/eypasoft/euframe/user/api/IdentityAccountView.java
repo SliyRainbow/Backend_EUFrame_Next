@@ -7,6 +7,11 @@ public record IdentityAccountView(
         Long id, String username, String nickname, String avatar, String bio,
         String role, Integer status, Long tokenVersion, Integer level
 ) implements AuthenticatedAccount {
+    public String displayName() {
+        if (nickname != null && !nickname.isBlank()) return nickname.trim();
+        if (username != null && !username.isBlank()) return username.trim();
+        return "用户" + id;
+    }
     @Override public Long getId() { return id; }
     @Override public String getUsername() { return username; }
     @Override public String getNickname() { return nickname; }

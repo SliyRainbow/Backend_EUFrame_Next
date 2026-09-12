@@ -6,7 +6,7 @@ import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ModerateBoardUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort.AuthorSummary;
+import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.content.application.port.in.RecordArticleViewUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleViewPersistencePort;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,9 +20,9 @@ public class ArticleViewService implements RecordArticleViewUseCase {
 
     private final ArticleViewPersistencePort views;
     private final BusinessClock clock;
-    private final DistributedTaskLock taskLock;
+    private final ScheduledTaskRunner taskLock;
 
-    public ArticleViewService(ArticleViewPersistencePort views, BusinessClock clock, DistributedTaskLock taskLock) {
+    public ArticleViewService(ArticleViewPersistencePort views, BusinessClock clock, ScheduledTaskRunner taskLock) {
         this.views = views;
         this.clock = clock;
         this.taskLock = taskLock;

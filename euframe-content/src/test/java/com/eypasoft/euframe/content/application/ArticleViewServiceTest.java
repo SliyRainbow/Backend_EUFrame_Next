@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.common.utils.DistributedTaskLock;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.content.application.port.out.ArticleViewPersistencePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ class ArticleViewServiceTest {
 
     private final ArticleViewPersistencePort views = mock(ArticleViewPersistencePort.class);
     private final BusinessClock clock = mock(BusinessClock.class);
-    private final DistributedTaskLock taskLock = mock(DistributedTaskLock.class);
+    private final ScheduledTaskRunner taskLock = mock(ScheduledTaskRunner.class);
     private final ArticleViewService service = new ArticleViewService(views, clock, taskLock);
 
     ArticleViewServiceTest() {

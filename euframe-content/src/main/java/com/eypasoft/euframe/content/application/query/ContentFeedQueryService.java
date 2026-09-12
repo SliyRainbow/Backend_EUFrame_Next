@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+
+import com.eypasoft.euframe.common.model.AuthorSummary;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.in.GetContentFeedUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
@@ -29,8 +33,6 @@ import java.util.Set;
 
 @Service
 public class ContentFeedQueryService implements GetContentFeedUseCase {
-    private static final int DEFAULT_SIZE = 20;
-    private static final int MAX_SIZE = 50;
     private static final String CURSOR_VERSION = "1";
 
     private final ContentFeedReader reader;
@@ -71,7 +73,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase {
     ) {
         ArticleType articleType = normalizeType(type);
         ContentFeedReader.FeedSort feedSort = normalizeSort(sort);
-        int pageSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         String normalizedCategory = normalizeCategory(category);
         List<Long> termIds = List.of();
         if (normalizedCategory != null) {
@@ -101,7 +103,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase {
             authorIds.add(row.authorId());
             if (row.coverAssetId() != null) assetIds.add(row.coverAssetId());
         });
-        Map<Long, ArticleAuthorPort.AuthorSummary> authorDirectory = authors
+        Map<Long, AuthorSummary> authorDirectory = authors
                 .map(port -> port.findByIds(authorIds)).orElseGet(Map::of);
         Map<Long, MediaAsset> coverAssets = assets.findAllById(assetIds);
         List<ContentFeedView.Item> items = rows.stream()
@@ -115,7 +117,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase {
     public static String cacheKey(String type, String sort, int size, ContentRating viewerRating, String category) {
         String normalizedType = type == null || type.isBlank() ? "all" : type.trim().toLowerCase(Locale.ROOT);
         String normalizedSort = sort == null || sort.isBlank() ? "latest" : sort.trim().toLowerCase(Locale.ROOT);
-        int normalizedSize = size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+        int normalizedSize = PageSizePolicy.PUBLIC.resolve(size);
         String normalizedCategory = category == null || category.isBlank()
                 ? "all" : category.trim().toLowerCase(Locale.ROOT);
         return normalizedType + ':' + normalizedSort + ':' + normalizedSize + ':'
@@ -129,10 +131,10 @@ public class ContentFeedQueryService implements GetContentFeedUseCase {
 
     private ContentFeedView.Item item(
             ContentFeedReader.FeedRow row,
-            Map<Long, ArticleAuthorPort.AuthorSummary> authorDirectory,
+            Map<Long, AuthorSummary> authorDirectory,
             Map<Long, MediaAsset> coverAssets
     ) {
-        ArticleAuthorPort.AuthorSummary author = authorDirectory.get(row.authorId());
+        AuthorSummary author = authorDirectory.get(row.authorId());
         MediaAsset cover = row.coverAssetId() == null ? null : coverAssets.get(row.coverAssetId());
         ContentFeedView.CoverView coverView = cover == null
                 || cover.status() != MediaAssetStatus.READY || cover.kind() != MediaKind.IMAGE

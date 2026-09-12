@@ -77,7 +77,7 @@ public class StorageLocationService implements StorageLocationCatalog {
         return view(repository.save(entity));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public void testConnection(String code, SaveLocation draft) {
         StorageLocationDefinition definition;
         if (draft == null) {

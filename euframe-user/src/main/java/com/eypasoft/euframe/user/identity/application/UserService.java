@@ -28,6 +28,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.List;
 import java.util.Map;
@@ -91,7 +92,7 @@ public class UserService {
         return followRepository.existsByFollowerIdAndFollowingId(followerId, followingId);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public UserProfileResponse getMyProfile(Long userId) {
         User user = getById(userId);
         if (user == null) return null;
@@ -115,7 +116,7 @@ public class UserService {
         return resp;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public UserProfileResponse getUserProfile(Long targetUserId, Long currentUserId) {
         User user = getById(targetUserId);
         if (user == null) return null;

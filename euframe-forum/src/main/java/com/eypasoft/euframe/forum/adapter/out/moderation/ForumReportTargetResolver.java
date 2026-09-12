@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.forum.adapter.out.moderation;
 
 import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.application.query.ReportTargetLinks;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -24,14 +24,12 @@ abstract class ForumReportTargetResolver implements ReportTargetResolver {
 
     protected Map<Long, ReportTarget> query(String sql, Collection<Long> targetIds) {
         if (targetIds.isEmpty()) return Map.of();
-        Map<Long, ReportTarget> result = new HashMap<>();
-        jdbc.query(sql, Map.of("ids", targetIds), rs -> {
+        return ReportTargetResolver.index(jdbc.query(sql, Map.of("ids", targetIds), (rs, row) -> {
             long id = rs.getLong("id");
-            result.put(id, new ReportTarget(
+            return new ReportTarget(
                     id, rs.getLong("author_id"), rs.getString("excerpt"),
-                    "/community/topic/" + rs.getLong("topic_id")));
-        });
-        return result;
+                    ReportTargetLinks.topic(rs.getLong("topic_id")));
+        }));
     }
 
     @org.springframework.stereotype.Component
