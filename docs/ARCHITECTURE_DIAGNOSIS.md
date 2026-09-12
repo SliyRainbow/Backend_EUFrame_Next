@@ -88,7 +88,7 @@
 | B15 | 成长统计对每个任务规则各做一次 `COUNT` |
 | B16 | 9 个接口 `OFFSET` 分页 + 同请求 `COUNT(*)`，其中「用户评论列表」为 `permitAll` |
 | B18 | 搜索总览串行发 10 条查询 |
-| B21 | `JsonListConverter` 序列化失败静默存 `"[]"`；`WordPressPasswordEncoder` 3 处吞异常不记日志 |
+| B21 | `JsonListConverter` 已改为记录错误并抛出持久化异常；`WordPressPasswordEncoder` 仍有 3 处吞异常不记日志 |
 | B22 | `UserProfileResponse` 全量拷贝实体后手工逐字段置空，新增列默认外泄 |
 | B30 | `ObjectStorageConfiguration` 在 `ConcurrentHashMap.compute()` 内关闭 S3 客户端（持锁做 I/O） |
 
@@ -152,6 +152,7 @@ SSR 数据，CI 环境（`NUXT_API_PROXY_TARGET` 为不可达占位地址）结�
 - B2 已使用 `(video_time_ms, id)` 游标分页。服务端单页最多 500 条，前端最多合并 10,000 条；数据库沿用既有时间线索引，无需新增表或索引。
 - B3/B4 先完成低风险缓解：outbox 默认轮询间隔由 100ms 调整为 250ms，调度线程池默认 4 个线程。自适应退避和异步 broker confirm 仍需运行指标支持。
 - B19/B20/F11 已在后端和前端仓库提交，后续缺陷修复从干净基线开始。
+- B9 已改为吊销状态解析失败时 fail-closed；`JsonListConverter` 也不再把序列化失败静默写成空数组。
 - 文档重构：新增 `DEVELOPMENT_GUIDE.md`、`OPERATIONS_RUNBOOK.md`、`DATABASE_CHANGE_GUIDE.md`；删除重复且已损坏的旧说明文档，保留机器可读数据库快照。
 
 
