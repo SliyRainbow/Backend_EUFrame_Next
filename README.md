@@ -45,7 +45,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 > **如实说明**：上述六边形结构目前覆盖 content / forum / interaction / collection / moderation
 > 五个模块。`euframe-user` 与 `euframe-message` 沿用了六边形的目录命名但尚未抽出端口，
 > 应用层直接依赖适配器；`admin` / `system` / `search` / `storage` / `security` 是传统三层。
-> ArchUnit 的依赖方向规则当前只覆盖已合规的模块。迁移计划见工作区 `docs/ARCHITECTURE_DIAGNOSIS.md`。
+> ArchUnit 的依赖方向规则当前只覆盖已合规的模块。开发边界、数据库变更和运行维护规范见本仓库 `docs/DEVELOPMENT_GUIDE.md`、`docs/DATABASE_CHANGE_GUIDE.md`、`docs/OPERATIONS_RUNBOOK.md`；缺陷状态见 `docs/ARCHITECTURE_DIAGNOSIS.md`。
 
 ### 模块一览
 

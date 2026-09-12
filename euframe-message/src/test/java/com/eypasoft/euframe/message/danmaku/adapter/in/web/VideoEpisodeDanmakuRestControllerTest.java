@@ -2,7 +2,7 @@ package com.eypasoft.euframe.message.danmaku.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuView;
+import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPage;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService;
 import org.junit.jupiter.api.Test;
@@ -27,14 +27,14 @@ class VideoEpisodeDanmakuRestControllerTest {
         when(viewer.getId()).thenReturn(42L);
         // A logged-in pass-holder must be resolved by id; the previous null hardcode denied them.
         when(access.canAccess(42L, 11L)).thenReturn(true);
-        List<VideoEpisodeDanmakuView> history = List.of();
-        when(danmaku.history(11L)).thenReturn(history);
+        VideoEpisodeDanmakuPage history = new VideoEpisodeDanmakuPage(List.of(), null, false);
+        when(danmaku.historyPage(11L, "", 200)).thenReturn(history);
 
-        var result = new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer);
+        var result = new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer, "", 200);
 
         assertSame(history, result.getData());
         verify(access).canAccess(42L, 11L);
-        verify(danmaku).history(11L);
+        verify(danmaku).historyPage(11L, "", 200);
     }
 
     @Test
@@ -42,9 +42,10 @@ class VideoEpisodeDanmakuRestControllerTest {
         VideoEpisodeDanmakuService danmaku = mock(VideoEpisodeDanmakuService.class);
         VideoEpisodeAccessGuard access = mock(VideoEpisodeAccessGuard.class);
         when(access.canAccess(null, 11L)).thenReturn(true);
-        when(danmaku.history(11L)).thenReturn(List.of());
+        when(danmaku.historyPage(11L, "", 200))
+                .thenReturn(new VideoEpisodeDanmakuPage(List.of(), null, false));
 
-        new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, null);
+        new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, null, "", 200);
 
         verify(access).canAccess(null, 11L);
     }
@@ -58,7 +59,7 @@ class VideoEpisodeDanmakuRestControllerTest {
         when(access.canAccess(42L, 11L)).thenReturn(false);
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer));
+                () -> new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer, "", 200));
 
         assertEquals(404, error.getCode());
         verifyNoInteractions(danmaku);

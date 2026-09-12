@@ -66,13 +66,41 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
         payload.setMode(1);
 
         var saved = service.save(EPISODE_ID, USER_ID, payload);
-        var history = service.history(EPISODE_ID);
+        var history = service.historyPage(EPISODE_ID, null, 1);
 
-        assertEquals(saved.messageId(), history.getFirst().messageId());
-        assertEquals(Long.toString(EPISODE_ID), history.getFirst().episodeId());
-        assertEquals(1.25, history.getFirst().time());
-        assertEquals("#FF00AA", history.getFirst().color());
-        assertEquals("&lt;hello&gt;", history.getFirst().text());
+        assertEquals(saved.messageId(), history.items().getFirst().messageId());
+        assertEquals(Long.toString(EPISODE_ID), history.items().getFirst().episodeId());
+        assertEquals(1.25, history.items().getFirst().time());
+        assertEquals("#FF00AA", history.items().getFirst().color());
+        assertEquals("&lt;hello&gt;", history.items().getFirst().text());
+        assertEquals(false, history.hasMore());
+    }
+
+    @Test
+    void readsHistoryWithStableTimelineCursor() {
+        VideoEpisodeDanmakuPayload first = payload("first", 1.0);
+        VideoEpisodeDanmakuPayload second = payload("second", 2.0);
+        service.save(EPISODE_ID, USER_ID, first);
+        service.save(EPISODE_ID, USER_ID, second);
+
+        var firstPage = service.historyPage(EPISODE_ID, null, 1);
+        assertEquals(1, firstPage.items().size());
+        assertEquals("first", firstPage.items().getFirst().text());
+        assertEquals(true, firstPage.hasMore());
+
+        var secondPage = service.historyPage(EPISODE_ID, firstPage.nextCursor(), 1);
+        assertEquals(1, secondPage.items().size());
+        assertEquals("second", secondPage.items().getFirst().text());
+        assertEquals(false, secondPage.hasMore());
+    }
+
+    private static VideoEpisodeDanmakuPayload payload(String text, double time) {
+        VideoEpisodeDanmakuPayload payload = new VideoEpisodeDanmakuPayload();
+        payload.setText(text);
+        payload.setTime(time);
+        payload.setColor("#FFFFFF");
+        payload.setMode(0);
+        return payload;
     }
 
     private void cleanup() {

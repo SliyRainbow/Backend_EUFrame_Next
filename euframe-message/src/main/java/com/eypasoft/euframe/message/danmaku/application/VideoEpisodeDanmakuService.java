@@ -3,6 +3,7 @@ package com.eypasoft.euframe.message.danmaku.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.HtmlEscapeUtil;
 import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPayload;
+import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPage;
 import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuView;
 import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
 import com.eypasoft.euframe.message.realtime.RealtimeEventPayloads;
@@ -17,10 +18,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 @Service
 public class VideoEpisodeDanmakuService {
 
+    public static final int DEFAULT_HISTORY_PAGE_SIZE = 200;
+    public static final int MAX_HISTORY_PAGE_SIZE = 500;
     private static final java.util.regex.Pattern FORBIDDEN = java.util.regex.Pattern.compile(
             "[\\x00-\\x1F\\x7F-\\x9F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]"
     );
@@ -32,17 +37,46 @@ public class VideoEpisodeDanmakuService {
         this.outbox = outbox;
     }
 
+    /**
+     * 保留给内部旧调用方的第一页读取方法。Web API 使用 {@link #historyPage(long, String, int)}，
+     * 防止把整段弹幕历史一次性加载进内存。
+     */
+    @Deprecated(forRemoval = false)
     public List<VideoEpisodeDanmakuView> history(long episodeId) {
-        return jdbc.query("""
-                SELECT message_id, episode_id, user_id, video_time_ms, content_text, color, mode
+        return historyPage(episodeId, null, DEFAULT_HISTORY_PAGE_SIZE).items();
+    }
+
+    public VideoEpisodeDanmakuPage historyPage(long episodeId, String cursor, int requestedLimit) {
+        int limit = Math.max(1, Math.min(requestedLimit, MAX_HISTORY_PAGE_SIZE));
+        Cursor decodedCursor = decodeCursor(cursor);
+        String cursorPredicate = decodedCursor == null
+                ? ""
+                : " AND (video_time_ms, id) > (:cursorTimeMs, :cursorId)";
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("episodeId", episodeId)
+                .addValue("limit", limit + 1);
+        if (decodedCursor != null) {
+            parameters.addValue("cursorTimeMs", decodedCursor.videoTimeMs())
+                    .addValue("cursorId", decodedCursor.id());
+        }
+
+        List<HistoryRow> rows = jdbc.query("""
+                SELECT id, message_id, episode_id, user_id, video_time_ms, content_text, color, mode
                 FROM message.danmaku
-                WHERE episode_id = :episodeId AND status = 'VISIBLE'
+                WHERE episode_id = :episodeId AND status = 'VISIBLE'""" + cursorPredicate + """
                 ORDER BY video_time_ms ASC, id ASC
-                """, Map.of("episodeId", episodeId), (rs, rowNumber) -> new VideoEpisodeDanmakuView(
-                rs.getObject("message_id", UUID.class).toString(), Long.toString(rs.getLong("episode_id")),
-                nullableId(rs.getObject("user_id", Long.class)), rs.getString("content_text"),
-                rs.getInt("video_time_ms") / 1000.0d, rs.getString("color"), rs.getInt("mode")
-        ));
+                LIMIT :limit
+                """, parameters, (rs, rowNumber) -> new HistoryRow(
+                rs.getLong("video_time_ms"), rs.getLong("id"), new VideoEpisodeDanmakuView(
+                        rs.getObject("message_id", UUID.class).toString(), Long.toString(rs.getLong("episode_id")),
+                        nullableId(rs.getObject("user_id", Long.class)), rs.getString("content_text"),
+                        rs.getInt("video_time_ms") / 1000.0d, rs.getString("color"), rs.getInt("mode")
+                )));
+
+        boolean hasMore = rows.size() > limit;
+        List<HistoryRow> page = hasMore ? rows.subList(0, limit) : rows;
+        String nextCursor = hasMore ? encodeCursor(page.getLast()) : null;
+        return new VideoEpisodeDanmakuPage(page.stream().map(HistoryRow::view).toList(), nextCursor, hasMore);
     }
 
     @Transactional
@@ -103,4 +137,28 @@ public class VideoEpisodeDanmakuService {
     private static String nullableId(Long value) {
         return value == null ? null : Long.toString(value);
     }
+
+    private static String encodeCursor(HistoryRow row) {
+        String raw = row.videoTimeMs() + ":" + row.id();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Cursor decodeCursor(String encoded) {
+        if (encoded == null || encoded.isBlank()) return null;
+        try {
+            String raw = new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8);
+            String[] parts = raw.split(":", -1);
+            if (parts.length != 2) throw new IllegalArgumentException();
+            long videoTimeMs = Long.parseLong(parts[0]);
+            long id = Long.parseLong(parts[1]);
+            if (videoTimeMs < 0 || id <= 0) throw new IllegalArgumentException();
+            return new Cursor(videoTimeMs, id);
+        } catch (RuntimeException exception) {
+            throw new BusinessException(400, "弹幕游标无效");
+        }
+    }
+
+    private record Cursor(long videoTimeMs, long id) { }
+
+    private record HistoryRow(long videoTimeMs, long id, VideoEpisodeDanmakuView view) { }
 }

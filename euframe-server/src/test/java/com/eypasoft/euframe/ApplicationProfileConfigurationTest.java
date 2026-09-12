@@ -25,6 +25,8 @@ class ApplicationProfileConfigurationTest {
             assertThat(context.getEnvironment().getProperty("app.security.cookie-secure", Boolean.class)).isTrue();
             assertThat(context.getEnvironment().getProperty("app.content.media-upload.malware-scan.mode"))
                     .isEqualTo("clamav");
+            assertThat(context.getEnvironment().getProperty("spring.task.scheduling.pool.size", Integer.class))
+                    .isEqualTo(4);
         });
     }
 

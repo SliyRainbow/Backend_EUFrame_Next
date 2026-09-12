@@ -7,6 +7,16 @@ spring:
     import: optional:file:../../.env[.properties],optional:file:../.env[.properties],optional:file:./.env[.properties]
   application:
     name: euframe_next
+  task:
+    scheduling:
+      # Outbox confirms can wait for the broker. A pool prevents that wait from
+      # starving view cleanup, media reconciliation and score refresh jobs.
+      pool:
+        size: ${APP_TASK_SCHEDULING_POOL_SIZE:4}
+      thread-name-prefix: euframe-scheduler-
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
   # === Profile 分发 ===
   # Development must be selected explicitly. A missing profile must never turn a production
   # deployment into an HTTP / Swagger-enabled development instance.
@@ -138,7 +148,9 @@ app:
     enabled: ${APP_CACHE_ENABLED:true}
   messaging:
     outbox:
-      fixed-delay-ms: ${APP_MESSAGING_OUTBOX_FIXED_DELAY_MS:100}
+      # 250ms keeps realtime delivery responsive while avoiding a 100ms empty
+      # table scan on every instance. Tune this together with outbox metrics.
+      fixed-delay-ms: ${APP_MESSAGING_OUTBOX_FIXED_DELAY_MS:250}
       initial-delay-ms: ${APP_MESSAGING_OUTBOX_INITIAL_DELAY_MS:3000}
       published-retention: ${APP_MESSAGING_OUTBOX_PUBLISHED_RETENTION:P7D}
       cleanup-cron: ${APP_MESSAGING_OUTBOX_CLEANUP_CRON:0 15 3 * * *}
