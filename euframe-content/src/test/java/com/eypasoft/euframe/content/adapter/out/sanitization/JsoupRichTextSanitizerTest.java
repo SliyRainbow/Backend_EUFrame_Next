@@ -121,20 +121,33 @@ class JsoupRichTextSanitizerTest {
         assertFalse(clean.contains("onerror"));
     }
 
+    /** 站内相对地址不再限定 media-assets 前缀：与论坛/评论统一为"同源相对地址放行、svg 除外"。 */
+    @Test
+    void keepsSiteRelativeImagesFromAnySameOriginPath() {
+        String clean = sanitizer.sanitize("""
+                <img src="/other/image.png" alt="a">
+                <img src="/api/content/media-assets/42/content?download=1" alt="b">
+                """);
+
+        assertTrue(clean.contains("src=\"/other/image.png\""));
+        assertTrue(clean.contains("src=\"/api/content/media-assets/42/content?download=1\""));
+        assertEquals(2, occurrences(clean, IMAGE_LOADING));
+        assertEquals(2, occurrences(clean, IMAGE_REFERRER_POLICY));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
-            "/api/content/media-assets/abc/content",
-            "/api/content/media-assets/42/content?download=1",
-            "/other/image.png",
             "//evil.test/image.png",
             "ftp://evil.test/image.png",
             "javascript:alert(1)",
             "data:image/png;base64,AAAA",
             "data:image/svg+xml,%3Csvg%3E",
             "https://cdn.example.com/vector.svg",
-            "https://cdn.example.com/vector.SVG?download=1"
+            "https://cdn.example.com/vector.SVG?download=1",
+            "https://cdn.example.com/vector.svgz",
+            "/api/uploads/2026/08/inline.svg"
     })
-    void removesUncontrolledOrSvgImagesButKeepsAltText(String src) {
+    void removesSvgAndUncontrolledImagesButKeepsAltText(String src) {
         String clean = sanitizer.sanitize("<img src=\"" + src + "\" alt=\"image description\">");
 
         assertEquals("image description", clean);

@@ -293,7 +293,8 @@ public class Pan123StorageProvider implements ObjectStorageProvider {
         }
     }
 
-    /** 定时兜底：回收超过延迟窗口仍未登记的远端上传（由装配层调度）。 */
+    /** 定时兜底：回收超过延迟窗口仍未登记的远端上传（由装配层经任务租约调度）。 */
+    @Override
     public void recoverOrphanedUploads() {
         if (!Files.isDirectory(orphanJournalRoot)) return;
         try (var journals = Files.list(orphanJournalRoot)) {

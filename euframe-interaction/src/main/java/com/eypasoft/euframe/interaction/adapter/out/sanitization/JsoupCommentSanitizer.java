@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.interaction.adapter.out.sanitization;
 
 import com.eypasoft.euframe.common.utils.SafeHtml;
+import com.eypasoft.euframe.common.utils.SafeHtmlUrls;
 import com.eypasoft.euframe.interaction.application.port.out.CommentContentSanitizerPort;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -15,6 +16,7 @@ import java.util.regex.Pattern;
  * 比论坛正文更窄：评论没有内联隐藏块（付费/回复可见那一套是帖子和作品正文的能力），
  * 只保留讨论真正用得上的排版 —— 段落、换行、基础强调、列表、引用、代码块、链接、贴图，
  * 外加 @ 提及标记。放行范围与论坛回复一致，这样两边评论区的能力是对齐的。
+ * URL 安全策略（协议、相对地址、svg、出站加固）全站统一，见 {@link SafeHtmlUrls}。
  */
 @Component
 public class JsoupCommentSanitizer implements CommentContentSanitizerPort {
@@ -28,11 +30,10 @@ public class JsoupCommentSanitizer implements CommentContentSanitizerPort {
             .addAttributes("a", "href")
             .addAttributes("img", "src", "alt")
             .addAttributes("span", "data-mention")
-            .addProtocols("a", "href", "http", "https")
+            .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https")
-            .addEnforcedAttribute("a", "rel", "nofollow noopener noreferrer")
-            .addEnforcedAttribute("a", "target", "_blank")
-            // 站内上传返回的是相对地址（/api/uploads/…），不保留就会被协议白名单判掉
+            // 站内上传返回的是相对地址（/api/uploads/…），不保留就会被协议白名单判掉；
+            // 精确规则由 SafeHtmlUrls 统一把关。
             .preserveRelativeLinks(true);
 
     @Override
@@ -45,6 +46,7 @@ public class JsoupCommentSanitizer implements CommentContentSanitizerPort {
             if (MENTION_ID.matcher(mentionId).matches()) span.attr("data-mention", mentionId);
             else span.unwrap();
         }
+        SafeHtmlUrls.enforceSafeUrls(document);
         return SafeHtml.render(document);
     }
 

@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -76,6 +77,59 @@ class WebSocketConfigTest {
         assertThat(accessor.getFirstNativeHeader("auto-delete")).isEqualTo("true");
         assertThat(accessor.getFirstNativeHeader("exclusive")).isEqualTo("true");
         assertThat(accessor.getFirstNativeHeader("x-expires")).isEqualTo("600000");
+    }
+
+    @Test
+    void connectWithValidWsTicketSetsPrincipalAndSessionAttributes() {
+        JwtUtil jwtUtil = mock(JwtUtil.class);
+        IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
+        WebSocketConfig wsConfig = new WebSocketConfig(
+                "localhost", 61613, "guest", "guest", "http://localhost:3000",
+                jwtUtil, accounts, rateLimiter, Optional.of(episodeAccessGuard));
+        when(jwtUtil.verifyToken("good"))
+                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.WEBSOCKET_SCOPE, "jti", 0L));
+        when(accounts.findById(42L)).thenReturn(Optional.of(
+                new IdentityAccountView(42L, "u", "nick", null, null, "EDITOR", 1, 7L, 1)));
+
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setNativeHeader("Authorization", "Bearer good");
+        java.util.Map<String, Object> sessionAttributes = new java.util.HashMap<>();
+        accessor.setHeader("simpSessionAttributes", sessionAttributes);
+
+        preSendConnect(wsConfig, accessor);
+
+        assertThat(accessor.getUser()).isNotNull();
+        assertThat(accessor.getUser().getName()).isEqualTo("42");
+        assertThat(sessionAttributes.get("user-id")).isEqualTo(42L);
+        assertThat(sessionAttributes.get("user-role")).isEqualTo("EDITOR");
+    }
+
+    @Test
+    void connectWithAccessScopeTicketGetsNoPrincipal() {
+        JwtUtil jwtUtil = mock(JwtUtil.class);
+        WebSocketConfig wsConfig = new WebSocketConfig(
+                "localhost", 61613, "guest", "guest", "http://localhost:3000",
+                jwtUtil, mock(IdentityAccountDirectory.class), rateLimiter,
+                Optional.of(episodeAccessGuard));
+        when(jwtUtil.verifyToken("access-token"))
+                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.ACCESS_SCOPE, "jti", 0L));
+
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setNativeHeader("Authorization", "Bearer access-token");
+
+        preSendConnect(wsConfig, accessor);
+
+        assertThat(accessor.getUser()).isNull();
+    }
+
+    private void preSendConnect(WebSocketConfig wsConfig, StompHeaderAccessor accessor) {
+        try {
+            var handleConnect = WebSocketConfig.class.getDeclaredMethod("handleConnect", StompHeaderAccessor.class);
+            handleConnect.setAccessible(true);
+            handleConnect.invoke(wsConfig, accessor);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private StompHeaderAccessor sendAccessor(String destination, String userId) {

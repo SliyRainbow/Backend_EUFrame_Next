@@ -138,13 +138,14 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String jwt = authHeader.substring(7);
             try {
-                if (!JwtUtil.WEBSOCKET_SCOPE.equals(jwtUtil.extractScope(jwt))) {
+                // 与 HTTP 认证路径一致：验签与声明读取一次解析完成（B8 的同一契约）。
+                JwtUtil.VerifiedToken ticket = jwtUtil.verifyToken(jwt);
+                if (!JwtUtil.WEBSOCKET_SCOPE.equals(ticket.scope())) {
                     log.warn("Reject STOMP CONNECT: token scope is not ws");
                 } else {
-                    Long userId = jwtUtil.extractUserId(jwt);
-                    long tokenVersion = jwtUtil.extractTokenVersion(jwt);
-                    IdentityAccountView user = accounts.findById(userId).orElse(null);
-                    if (user != null && user.active() && user.currentTokenVersion() == tokenVersion) {
+                    Long userId = ticket.userId();
+                    IdentityAccountView user = userId == null ? null : accounts.findById(userId).orElse(null);
+                    if (user != null && user.active() && user.currentTokenVersion() == ticket.tokenVersion()) {
                         final String userIdStr = String.valueOf(user.id());
                         final String role = user.role() != null ? user.role() : "USER";
                         accessor.setUser(() -> userIdStr);

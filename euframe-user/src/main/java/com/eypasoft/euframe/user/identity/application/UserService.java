@@ -18,7 +18,6 @@ import com.eypasoft.euframe.user.ledger.adapter.out.persistence.UserWallet;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollowRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -121,29 +120,12 @@ public class UserService {
         User user = getById(targetUserId);
         if (user == null) return null;
 
-        UserProfileResponse resp = new UserProfileResponse();
-        BeanUtils.copyProperties(user, resp);
-        resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
-        UserGrowthService.GrowthAccountSnapshot growth = growthService.getAccountSnapshot(targetUserId);
-        resp.setLevel(growth.level());
-        resp.setExperience(growth.experience());
+        UserProfileResponse resp = toPublicProfile(user, growthService.getAccountSnapshot(targetUserId));
 
-        // 脱敏
-        resp.setBalance(null);
-        resp.setPoints(null);
-        resp.setEmail(null);
-        resp.setPhone(null);
-        resp.setQqId(null);
-        // 资料卡：私密字段不下发；可见字段按 privacy 控制
-        resp.setBirthday(null);
-        // ipLocation 是后台根据 IP 推算的归属地——比 location 字段更敏感（可定位到地区运营商），
-        // 一律不向他人暴露。仅本人 /api/users/me 才看到（getMyProfile 不会经过这里）。
-        resp.setIpLocation(null);
         // 隐私三档：
         //   PUBLIC   —— 资料卡字段全部对登录/匿名用户可见
         //   FRIENDS  —— 仅"双向关注（互关）"用户可见（本人 + 互关者，其他人当作 PRIVATE）
         //   PRIVATE  —— 仅本人可见，其他人一律隐藏
-        // 先按隐私级别判定能否看资料卡，能看就保留 gender/race/location，不能看就 null 化。
         String privacy = user.getPrivacy() == null ? "PUBLIC" : user.getPrivacy();
         boolean isSelf = currentUserId != null && currentUserId.equals(targetUserId);
         boolean profileVisible;
@@ -154,15 +136,11 @@ public class UserService {
         } else {
             profileVisible = false; // PRIVATE 或未知值兜底
         }
-        if (!profileVisible) {
-            resp.setGender(null);
-            resp.setRace(null);
-            resp.setLocation(null);
+        if (profileVisible) {
+            resp.setGender(user.getGender());
+            resp.setRace(user.getRace());
+            resp.setLocation(user.getLocation());
         }
-        // 不向外暴露 privacy 与三方绑定状态
-        resp.setPrivacy(null);
-        resp.setQqBound(false);
-        resp.setWxBound(false);
 
         // 基础计数
         long fCount = followRepository.countByFollowingId(targetUserId);
@@ -263,20 +241,27 @@ public class UserService {
         return snapshots.getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty());
     }
 
-    private UserProfileResponse mapUserToSimpleProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
+    /**
+     * 公开资料的显式投影（B22）：只映射对他人可见的字段，实体与 DTO 以后同增字段也不会被缺省复制。
+     * 一律不下发：username、email、phone、qqId、balance、points、birthday、privacy、ipLocation
+     * （按 IP 推算的归属地，比 location 更敏感）与三方绑定状态；gender/race/location 由调用方按隐私档位补。
+     */
+    private static UserProfileResponse toPublicProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
         UserProfileResponse resp = new UserProfileResponse();
-        BeanUtils.copyProperties(user, resp);
+        resp.setId(user.getId());
+        resp.setNickname(user.getNickname());
         resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
-        resp.setBalance(null);
-        resp.setPoints(null);
-        resp.setEmail(null);
-        resp.setPhone(null);
-        resp.setQqId(null);
-        resp.setBirthday(null);
-        resp.setPrivacy(null);
+        resp.setBanner(user.getBanner());
+        resp.setBio(user.getBio());
+        resp.setRole(user.getRole());
+        resp.setCreatedAt(user.getCreatedAt());
         resp.setLevel(growth.level());
         resp.setExperience(growth.experience());
         return resp;
+    }
+
+    private UserProfileResponse mapUserToSimpleProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
+        return toPublicProfile(user, growth);
     }
 
     @Transactional

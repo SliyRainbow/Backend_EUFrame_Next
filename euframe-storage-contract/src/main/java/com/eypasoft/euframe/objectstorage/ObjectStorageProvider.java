@@ -101,6 +101,14 @@ public interface ObjectStorageProvider {
     default void confirmRegistration(StorageObjectRef object) {
     }
 
+    /**
+     * 周期性兜底回收进程崩溃/中断遗留的上传临时状态（本地暂存、孤儿日志等），
+     * 这部分状态不体现在业务数据库会话里。默认无操作；持有本地恢复状态的 provider 应覆盖。
+     * 由装配层调度器在任务租约下定时调用，实现必须幂等、单次执行有界。
+     */
+    default void recoverOrphanedUploads() {
+    }
+
     /** 删除对象。必须幂等：对象不存在时静默成功。 */
     void deleteObject(StorageObjectRef object);
 }

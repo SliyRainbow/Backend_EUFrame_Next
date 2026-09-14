@@ -34,8 +34,53 @@ class JsoupForumContentSanitizerTest {
     void forcesNofollowAndNewTabOnSurvivingLinks() {
         String cleaned = sanitizer.sanitize("<a href=\"https://example.com\">site</a>");
 
-        assertTrue(cleaned.contains("rel=\"nofollow noopener noreferrer\""));
+        assertTrue(cleaned.contains("rel=\"noopener noreferrer nofollow ugc\""));
         assertTrue(cleaned.contains("target=\"_blank\""));
+    }
+
+    /** 全站统一 URL 策略（B10）：mailto 与站内相对地址在三个域里行为一致。 */
+    @Test
+    void keepsMailtoAndSiteRelativeLinks() {
+        String cleaned = sanitizer.sanitize(
+                "<a href=\"mailto:writer@example.com\">mail</a><a href=\"/api/uploads/2026/08/a.png\">file</a>");
+
+        assertTrue(cleaned.contains("href=\"mailto:writer@example.com\""));
+        assertTrue(cleaned.contains("href=\"/api/uploads/2026/08/a.png\""));
+    }
+
+    /** 非法 URL 的链接摊平成纯文本，不能留一个没有 href 的死 <a>。 */
+    @Test
+    void unwrapsLinksWithInvalidUrls() {
+        String cleaned = sanitizer.sanitize(
+                "<a href=\"javascript:alert(1)\">bad</a><a href=\"//evil.test/x\">proto-relative</a>");
+
+        assertFalse(cleaned.contains("<a"));
+        assertTrue(cleaned.contains("bad"));
+        assertTrue(cleaned.contains("proto-relative"));
+    }
+
+    /** svg 一律拒绝（同源 SVG 直接打开可执行脚本），被移除图片的 alt 留在原地。 */
+    @Test
+    void removesSvgAndProtocolRelativeImagesButKeepsAltText() {
+        String cleaned = sanitizer.sanitize(
+                "<p><img src=\"https://cdn.evil.test/x.svg\" alt=\"vector\"></p>"
+                        + "<p><img src=\"//cdn.evil.test/y.png\" alt=\"proto\"></p>"
+                        + "<p><img src=\"/api/uploads/2026/08/inline.svg\" alt=\"rel-svg\"></p>");
+
+        assertFalse(cleaned.contains("<img"));
+        assertTrue(cleaned.contains("vector"));
+        assertTrue(cleaned.contains("proto"));
+        assertTrue(cleaned.contains("rel-svg"));
+    }
+
+    /** 存活图片统一出站加固。 */
+    @Test
+    void hardensSurvivingImages() {
+        String cleaned = sanitizer.sanitize("<p><img src=\"https://cdn.eqmemory.cn/a.png\" alt=\"pic\"></p>");
+
+        assertTrue(cleaned.contains("loading=\"lazy\""));
+        assertTrue(cleaned.contains("decoding=\"async\""));
+        assertTrue(cleaned.contains("referrerpolicy=\"no-referrer\""));
     }
 
     @Test

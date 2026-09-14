@@ -37,8 +37,34 @@ class JsoupCommentSanitizerTest {
     void forcesNofollowAndNewTabOnSurvivingLinks() {
         String cleaned = sanitizer.sanitize("<a href=\"https://example.com\">site</a>");
 
-        assertTrue(cleaned.contains("rel=\"nofollow noopener noreferrer\""));
+        assertTrue(cleaned.contains("rel=\"noopener noreferrer nofollow ugc\""));
         assertTrue(cleaned.contains("target=\"_blank\""));
+    }
+
+    /** 全站统一 URL 策略（B10）：mailto 放行，非法链接摊平，svg 拒绝。 */
+    @Test
+    void appliesTheUnifiedUrlPolicy() {
+        String cleaned = sanitizer.sanitize(
+                "<a href=\"mailto:writer@example.com\">mail</a>"
+                        + "<a href=\"//evil.test/x\">proto</a>"
+                        + "<p><img src=\"https://cdn.evil.test/x.svg\" alt=\"vector\"></p>"
+                        + "<p><img src=\"/api/uploads/2026/08/inline.svg\" alt=\"rel-svg\"></p>");
+
+        assertTrue(cleaned.contains("href=\"mailto:writer@example.com\""));
+        assertTrue(cleaned.contains("proto"));
+        assertFalse(cleaned.contains("<img"));
+        assertTrue(cleaned.contains("vector"));
+        assertTrue(cleaned.contains("rel-svg"));
+    }
+
+    /** 存活图片统一出站加固。 */
+    @Test
+    void hardensSurvivingImages() {
+        String cleaned = sanitizer.sanitize("<p><img src=\"https://cdn.eqmemory.cn/a.png\" alt=\"pic\"></p>");
+
+        assertTrue(cleaned.contains("loading=\"lazy\""));
+        assertTrue(cleaned.contains("decoding=\"async\""));
+        assertTrue(cleaned.contains("referrerpolicy=\"no-referrer\""));
     }
 
     /** 贴图：绝对地址与站内上传返回的相对地址都要留下，否则评论区插图等于没插。 */

@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.out.sanitization;
 
 import com.eypasoft.euframe.common.utils.SafeHtml;
+import com.eypasoft.euframe.common.utils.SafeHtmlUrls;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -14,10 +15,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 论坛富文本白名单。比 content 域更窄：只保留讨论所需的基础排版，
- * 链接强制 nofollow，图片仅允许 http(s) 绝对地址。
+ * 论坛富文本白名单。比 content 域更窄：只保留讨论所需的基础排版。
  * div[data-hide] 是内联隐藏块容器（signin/reply/vip/pay），读路径按查看者权限裁剪；
  * span[data-mention] 是 @ 提及标记，值为用户 id，非数字的一律摊平成普通文本。
+ * URL 安全策略（协议、相对地址、svg、出站加固）全站统一，见 {@link SafeHtmlUrls}。
  */
 @Component
 public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
@@ -32,13 +33,11 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
             .addAttributes("img", "src", "alt")
             .addAttributes("div", "data-hide")
             .addAttributes("span", "data-mention")
-            .addProtocols("a", "href", "http", "https")
+            .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https")
-            .addEnforcedAttribute("a", "rel", "nofollow noopener noreferrer")
-            .addEnforcedAttribute("a", "target", "_blank")
             // 站内上传返回的是相对地址（/api/uploads/…）。不保留相对链接的话，Jsoup 会把它
             // 按空 baseUri 解析成空串、再被协议白名单判掉——自家图片一贴就消失。
-            // 相对地址天然带不了 javascript: 这类协议，与 content 域的处理保持一致。
+            // 相对地址天然带不了 javascript: 这类协议；精确规则由 SafeHtmlUrls 统一把关。
             .preserveRelativeLinks(true);
 
     @Override
@@ -63,6 +62,7 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
                 span.unwrap();
             }
         }
+        SafeHtmlUrls.enforceSafeUrls(document);
         return SafeHtml.render(document);
     }
 

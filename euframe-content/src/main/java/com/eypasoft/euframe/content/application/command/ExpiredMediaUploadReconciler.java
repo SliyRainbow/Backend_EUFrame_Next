@@ -46,5 +46,18 @@ public class ExpiredMediaUploadReconciler {
                         session.sessionId(), session.storageProvider(), exception);
             }
         }
+        recoverProviderLocalOrphans();
+    }
+
+    /** 进程崩溃遗留的本地恢复状态（如 123pan 孤儿日志）不体现在数据库会话里，按 provider 逐个兜底。 */
+    private void recoverProviderLocalOrphans() {
+        for (ObjectStorageProvider provider : providers.all()) {
+            try {
+                provider.recoverOrphanedUploads();
+            } catch (RuntimeException exception) {
+                log.warn("Failed to recover orphaned uploads for storage provider {}",
+                        provider.describe().providerId(), exception);
+            }
+        }
     }
 }
