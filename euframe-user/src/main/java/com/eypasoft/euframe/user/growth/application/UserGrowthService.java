@@ -99,13 +99,20 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 .map(rule -> rule.getMinExp().longValue())
                 .orElse(currentExp);
 
+        // B15：完成度不再逐任务 COUNT（任务数 N = 查询数 N），改为两条分组查询——
+        // 日任务统计当天零点起的完成数，一次性任务统计全历史；窗口外自然计 0。
+        Instant startOfToday = time.startOfDay(time.today());
+        Map<String, Long> doneToday = completionMap(rewardFacts.countByTaskSince(userId, startOfToday));
+        Map<String, Long> doneEver = completionMap(rewardFacts.countByTaskSince(userId, FAR_PAST));
+
         List<UserGrowthDTO.TaskProgressVO> dailyTasks = new ArrayList<>();
         List<UserGrowthDTO.TaskProgressVO> onceTasks = new ArrayList<>();
         for (TaskRule task : taskRules.findAll()) {
             if (!Boolean.TRUE.equals(task.getIsActive())) continue;
             boolean once = "ONCE".equalsIgnoreCase(task.getType());
-            Instant since = once ? FAR_PAST : time.startOfDay(time.today());
-            long done = rewardFacts.countByUserIdAndTaskCodeAndCreatedAtAfter(userId, task.getTaskCode(), since);
+            long done = once
+                    ? doneEver.getOrDefault(task.getTaskCode(), 0L)
+                    : doneToday.getOrDefault(task.getTaskCode(), 0L);
             boolean finished = task.getDailyLimit() > 0 && done >= task.getDailyLimit();
             UserGrowthDTO.TaskProgressVO view = UserGrowthDTO.TaskProgressVO.builder()
                     .name(task.getName())
@@ -349,5 +356,14 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
 
     private static int nullToZero(Integer value) {
         return value == null ? 0 : value;
+    }
+
+    /** 分组结果转 taskCode → 完成数；同码多行（理论不出现）取最大值保守处理。 */
+    private static Map<String, Long> completionMap(List<RewardFactRepository.TaskCompletion> rows) {
+        Map<String, Long> result = new HashMap<>();
+        for (RewardFactRepository.TaskCompletion row : rows) {
+            result.merge(row.getTaskCode(), row.getDone(), Math::max);
+        }
+        return result;
     }
 }
