@@ -40,6 +40,14 @@ npm run dev
 
 `.env`、Redis ACL 和 `EUFRAME_CONFIGURATION_MASTER_KEY` 都是本地运行状态，不应提交。生产环境通过部署平台注入：数据库、Redis、RabbitMQ、STOMP、JWT secret、对象存储凭据和配置加密主密钥。
 
+### 会话与刷新令牌（B6）
+
+- access JWT 7 天 + 刷新令牌 30 天（`app.auth.refresh-lifetime-days`）；活跃用户每次刷新续 30 天，30 天不活跃须重新登录。
+- `identity.auth_session` 每日 04:17 清理任务删除"已轮换且早于保留窗"的历史行（`app.auth.session-cleanup-cron`）；多实例经 Redis 租约幂等。
+- 盗用响应：已轮换令牌重用或 verifier 不匹配 → 整个 family 撤销并记录 `Refresh token reuse detected` / `Refresh verifier mismatch` 警告日志。看到该日志应视为凭据泄露信号，结合 traceId 与 IP 排查。
+- 排查会话问题看三个入口：`auth_session` 表（family/轮换/撤销状态）、Redis `jwt:user-cutoff:*`（改密/封禁 cutoff）、`jwt:blacklist:*`（单 jti 登出黑名单）。
+- refresh 端点限流 30 次/分/IP；超过返回 429。
+
 Redis ACL 必须允许 `euframe:cache:v1:*`。任务租约使用其中的 `euframe:cache:v1:task-lock:*` 子空间；如果 ACL 未同步，应用会安全跳过定时任务并记录 `NOPERM`，应把这视为部署错误处理，而不是关闭分布式锁。
 
 任务锁不是可随时清除的缓存。运行中禁止按整个 `euframe:cache:v1:*` 批量清理；缓存失效应限定到具体缓存名称前缀，避免删除仍有效的任务租约。ACL 还需允许 Redis 租约实现所需的 SET、GET、DEL 和 Lua 执行命令，按部署配置验证。

@@ -1,6 +1,6 @@
 # EUFrame 架构缺陷核对与修复台账
 
-更新日期：2026-09-13。后端 Java 21 / Spring Boot 3.5.16，21 个 Maven 子模块（含 server，连父 POM 的 reactor 为 22 项）；前端 Nuxt 4；数据库迁移 V1–V40。
+更新日期：2026-09-14。后端 Java 21 / Spring Boot 3.5.16，21 个 Maven 子模块（含 server，连父 POM 的 reactor 为 22 项）；前端 Nuxt 4；数据库迁移 V1–V41。
 
 本报告以代码和实际执行为依据。历史诊断和修复证据可通过 Git 历史追溯。表内“已修”表示所列缺陷范围闭环，不表示系统已经通过企业级容量、安全或可用性认证。
 
@@ -8,25 +8,31 @@
 
 系统是模块化单体。content、forum、interaction、collection、moderation 采用端口与适配器结构；user/message 的其他应用逻辑仍存在直接依赖 Web DTO 和持久化实现的情况。ArchUnit 覆盖已规定的边界，未把未迁移模块视为全部合规。管理端 Controller 已有方法级授权，但业务对象归属、字段权限、会话撤销仍需由各用例保证。
 
-54 个历史条目：**已修 28、部分完成 0、待处理 26**，剩余后端 15、前端 8、工程运维 3。本轮关闭 **B7、B8、F2、F6**；B3、B4、B26、B31 是上一轮关闭项。待处理项包含需要性能基线或进一步核实的维护事项，不应全部视为已证实漏洞。
+58 个条目：**已修 37、部分完成 0、待处理 21**（本批追加关闭 B6、B15、B30），剩余后端 10、前端 8、工程运维 3。待处理项包含需要性能基线或进一步核实的维护事项，不应全部视为已证实漏洞。
 
 ## 本轮修复与发现
 
-- **B7 授权**：补齐 10 个管理 Controller 的类级权限和高敏感方法的 ADMIN 权限。实际发现 EDITOR 通过宽泛的论坛 URL 规则可以任免版主，服务内也无角色校验；现由具体 URL 和方法权限共同限制，前端隐藏不允许操作的入口。管理员继承审核员权限，商户不能进入后台。
-- **B8 认证故障**：JWT 验签和声明读取合为一次，复用初始化后的不可变解析器。签名/声明错误保持未认证；Redis、账号目录等认证路径异常返回不可缓存的 503。下游请求只执行一次，其异常向外传播，避免原代码在提前拒绝分支捕获下游异常后重入请求链。
-- **F2 会话状态**：举报角标、签名媒体 URL、站点设置请求及滚动历史以 Nuxt 实例划定共享范围。会话用代次与用户/角色共同标识，资料、角标、媒体和 WS ticket 拒绝旧会话的迟到响应；缓存资料按当前用户 ID 校验。Nuxt 的 useState 可返回不同的 toRef 包装，原测试桩总返回同一个 ref，掩盖了请求去重缺陷，本次按实际语义补回归。
-- **F6 ID**：版主任免保留字符串 ID，并一并修复板块分类表单的 Number 转换。公共 ID 转换拒绝已失真的数字，不尝试把丢失精度的数据补回。
+- **B6 会话生命周期（本轮主项）**：新增 `identity.auth_session`（V41）与刷新令牌会话机制。登录/QQ 绑定/QQ 回调签发“selector.verifier”刷新令牌（HttpOnly cookie `euframe_refresh`，path=/api/auth），`POST /api/auth/refresh` 一次性轮换并重写双 cookie；旧令牌重用或 verifier 不匹配即撤销整个 family（盗用响应），logout 撤销 family 而非单 jti，改密/封禁经 token_version 前进终止刷新资格。撤销走 `noRollbackFor(BusinessException)` 提交（拒绝是业务结果，撤销必须活过异常回滚）。过期信号：40101（access 过期可刷新）/40102（刷新被拒须重登）。前端：`refresh-coordinator` 单飞刷新 + 请求重放恰好一次 + BroadcastChannel 跨标签代次广播；`unwrap` 新增工厂形态接入重放，成功恢复不触发全局 401 登出。已轮换且过保留窗的会话行由每日清理任务物理删除。限制：refresh 端点限流 30 次/分/IP；多实例部署时清理任务经 Redis 租约幂等；现有存量登录（无刷新 cookie）在 access 过期后需重新登录一次，不做静默补发。
+- **B10 净化器**：三个富文本净化器的 URL 规则收口到 core 的 `SafeHtmlUrls`：链接允许 http/https/mailto 与站内相对地址（拒绝协议相对 `//host`），图片允许 http/https 与相对地址且一律拒绝 svg/svgz，URL 含控制字符/空白/反斜杠即判非法；非法链接摊平为纯文本、非法图片移除并保留 alt，存活链接/图片统一出站加固（target/rel、loading/decoding/referrerpolicy）。复核时发现差异不止协议：content 的自写 URI 校验、图片内部路径与宽高处理其余两域都没有。统一后 content 的相对图片从"仅 media-assets 前缀"放宽为任意同源相对地址，与论坛/评论既有行为对齐；标签与各域特有属性（隐藏块、提及、宽高）仍由各域白名单自持。
+- **B22 显式投影**：公开资料改为 `toPublicProfile` 显式字段投影，实体与 DTO 以后同增字段不再缺省复制。复核时发现修复前的 BeanUtils 缺省复制在关注/粉丝列表实际泄露 `username`、`ipLocation`、gender/race/location（公开资料接口也曾下发 username）；显式投影一并收拢，新增 3 个用例锁定不下发字段与三档隐私。
+- **B34 123pan 孤儿上传（上轮新发现）**：`Pan123StorageProvider.recoverOrphanedUploads()` 此前全仓无调用方，崩溃遗留的远端上传永不回收。SPI 增加默认无操作的 `recoverOrphanedUploads`，`ExpiredMediaUploadReconciler` 在同一租约任务内对所有 provider 逐个调用，单 provider 失败不连坐。本地磁盘与 S3 实现无本地恢复状态，走默认无操作。
+- **B35 WS 票据解析（上轮新发现）**：B8 把 HTTP 认证路径改为单次解析后，WebSocket CONNECT 仍对同一票据调用三个 extract 方法、解析三遍。现统一走 `verifyToken` 单次验签；logout 路径保留 `extractJti`/`extractExpirationMillis`（黑名单 TTL 需要 exp，非高频路径）。
+- **B36 会话策略（上轮新发现）**：SecurityConfig 此前未声明会话策略（默认 IF_REQUIRED）。全主代码无 HttpSession 使用（QQ OAuth state 存 Redis），现显式 `STATELESS`，将来误引入依赖会话的组件会立刻失败而不是静默降级。
+- **F15 EDITOR 导航（上轮新发现）**：后端举报中心本就是 EDITOR 级（`/api/admin/reports/**` 与 AdminReportController），前端导航白名单却漏了 `/admin/reports`，审核员只能手敲 URL。已补齐并加角色导航测试；权威授权仍在后端。
+- **F1 进展（未关闭）**：`useContentDetail` 此前为零引用状态，上轮扩展延迟分区机制（deferredSections 并行拉取、分区独立 pending、失败只告警；mapLoadedDetail 防止旧分区拼回新详情），gallery/games 两个相似度最高的详情 composable 已迁移且页面对外 API 不变。music/video/literature 含音轨、调色板、剧集等域特有逻辑，仍待迁移。
+- **工程顺手修复（不在台账编号内）**：父 POM surefire `argLine` 的 mockito agent 路径未整体引号包裹，本地仓库路径含空格/中文时 fork JVM 直接崩溃（`Agent_OnLoad: instrument` 失败），已修复并实测带空格仓库路径可用。
+- **B15 成长统计批量查询（本批）**：`getUserGrowthStats` 的逐任务 COUNT（N 个任务 = N 次数据库往返）改为两条分组查询——日任务统计当天零点起的完成数、一次性任务统计全历史，`countByTaskSince` 单语句按 taskCode 分组；查询数与任务规则数量解耦。`UserGrowthStatsBatchQueryTest` 锁定"查询恒为 2 次"与两窗口语义。
+- **B30 存储客户端生命周期（本批）**：`ObjectStorageConfiguration` 的 `ConcurrentHashMap.compute` 内执行工厂创建（含网络初始化）与旧客户端关闭，两个问题：持锁 I/O 阻塞同位置并发请求；配置热更新立即关闭旧客户端导致在途请求失败。现改为：锁外创建 + compute 内 CAS 收敛（并发创建只有一个实例入驻，输家立即关闭自己的实例）；旧客户端进入 5 分钟宽限期由单线程守护调度器延迟关闭，在途请求期间保持可用；进程关闭同步清理全部活跃与待关闭实例。`ObjectStorageConfigurationTest` 覆盖缓存复用、宽限期语义、8 线程竞态收敛。
 
-本轮没有数据库 DDL、索引或迁移变更。Spring 安全注解仅放在 Web 适配层，未把 Spring Security 依赖引入已分离的领域契约。
+本轮数据库变更：V41 新增 `identity.auth_session`（含唯一 selector、family/过期部分索引、replaced_by FK 索引与轮换/撤销 CHECK 约束），集成测试 schema 快照已再生。Spring 安全注解仍仅放在 Web 适配层。
 
 ## 本轮验证
 
-- 后端 `clean verify`：**109 个测试套件、564 个测试，0 失败、0 错误、0 跳过**，约 2 分 41 秒；包含 PostgreSQL/Redis/RabbitMQ Testcontainers、Flyway 迁移和 11 条 ArchUnit 规则。
-- `AdminAuthorizationIntegrationTest` 使用实际 SecurityConfig、JWT filter、Spring MVC 和方法代理，业务服务为 mock；验证五类身份的访问矩阵、高敏感方法直接调用拒绝、字符串大整数绑定。JWT 异常测试注入 Redis/目录失败并断言请求未执行，另验证下游异常只传播一次。它们不是生产故障注入或渗透测试。
-- 前端全量单测 **140 个文件、929 个测试通过**；lint、typecheck 均通过。新增 12 个会话隔离测试、8 个 ID 契约用例，另补会话故障分类和登出竞态测试。隔离测试模拟两个独立 Nuxt 实例，并为每次 useState 调用创建新 toRef；这类测试验证状态归属，不替代多租户生产验收。
-- 最新后端 JAR 复制到验证目录，以 dev profile、显式 ClamAV、127.0.0.1:18080 启动，健康状态 UP。完整 Nuxt 构建及 Playwright **18/18 通过**（桌面/移动、单 worker，约 1 分钟），其中 4 个场景使用真实后端列表/详情/音乐数据，其他场景含浏览器 mock；不能据此宣称实际管理写接口全部完成端到端测试。
-- 本轮未执行 OWASP/NVD、npm audit、压测、长期故障注入或远端 CI。Nuxt 构建仍有依赖导出规则弃用和 chunk 体积告警。上一轮 outbox 线程转储和空表扫描观察保留在历史记录，本轮不重复作为容量结论。
-- Testcontainers 使用临时数据库；真实详情访问会按业务规则增加去重浏览计数。验证进程在完成后停止，Docker 依赖保留运行。
+- 后端 `clean verify`：**116 个测试套件、630 个测试，0 失败、0 错误、0 跳过**；包含 PostgreSQL/Redis/RabbitMQ Testcontainers、Flyway 迁移（空库 + pre-Flyway 双路径，含 V41 索引与 CHECK 断言）和 11 条 ArchUnit 规则。
+- B6 新增：`RefreshSessionServiceTest`（7 用例：签发形态、轮换、重用撤销、verifier 盗用、版本前进、过期、畸形令牌）、`RefreshSessionPersistenceIntegrationTest`（4 用例：真实 PG 上的轮换链持久化、重用撤销全族落库、过期成员不阻塞家族撤销、CHECK 拦截非法轮换状态）、`AuthControllerSecurityTest` 扩展（刷新 cookie 双写与 path 限定、无 cookie 拒绝、refresh 轮换双 cookie）、`DatabaseMigrationTest`/`DatabaseBaselineConsistencyTest` 补 V41 结构断言。
+- B15/B30 新增：`UserGrowthStatsBatchQueryTest`（3 用例：查询恒为 2 次与任务数解耦、日/一次性窗口语义、无完成记录默认 0）、`ObjectStorageConfigurationTest`（3 用例：缓存复用、配置更新宽限期内旧客户端不关闭/进程关闭补关闭、8 线程并发创建竞态收敛且输家实例立即回收）。
+- 前端全量单测 **143 个文件、951 个测试通过**；lint、typecheck 均通过。新增 `refresh-coordinator.test.ts`（7 用例：单飞、重放一次、二次 40101 不递归、拒绝回调、非 40101 不触发、基础设施故障不登出、40102 识别）与 http.test 的工厂重放 4 用例（重放成功不触发全局钩子为关键回归锁）。
+- 本轮未执行 Playwright E2E、OWASP/NVD、npm audit、压测或远端 CI；刷新链路的浏览器级验收（真实 cookie 往返）待 E2E 补充。
 
 复核命令（分别在后端/前端仓库执行，Java 21、Docker、Node 及依赖需就绪）：
 
@@ -47,7 +53,7 @@ $env:NUXT_PUBLIC_WS_BASE = 'http://127.0.0.1:18080'
 npm run test:e2e -- --workers=1
 ```
 
-后端权限和认证测试位于 `euframe-server/src/test/java/com/eypasoft/euframe/config/`；前端重点测试为 `tests/unit/session-isolation.test.ts`、`admin-forum-id-contract.test.ts`、`auth-service-browser-contract.test.ts`、`use-auth-session.test.ts`。
+后端权限和认证测试位于 `euframe-server/src/test/java/com/eypasoft/euframe/config/`；本轮重点测试为 `euframe-core/src/test/java/com/eypasoft/euframe/common/utils/SafeHtmlUrlsTest.java`、`euframe-user/src/test/java/com/eypasoft/euframe/user/identity/application/UserPublicProfileProjectionTest.java`、`euframe-content/src/test/java/com/eypasoft/euframe/content/application/command/ExpiredMediaUploadReconcilerTest.java`、`euframe-message/src/test/java/com/eypasoft/euframe/message/realtime/config/WebSocketConfigTest.java`；前端为 `tests/unit/admin-navigation.test.ts`、`tests/unit/use-content-detail.test.ts`。
 
 ## 全量条目
 
@@ -58,23 +64,23 @@ npm run test:e2e -- --workers=1
 | B3 | 已修 | outbox 空闲高频轮询 | RealtimeOutboxSchedule 根据最近批次结果选择 100ms/1500ms；空批次和错误均退避，参数校验及 Trigger 时钟测试通过。 |
 | B4 | 已修 | outbox 阻塞共享调度 | 批内并行等待确认，共用默认 5s 确认期限；单独 outbox 调度器，维护调度器明确 4 线程，WebSocket 独立。总耗时还包括网络发送及数据库操作。 |
 | B5 | 已修 | 多实例维护任务 | ScheduledTaskRunner 接口与 Redis 租约实现保护维护任务；锁前缀 ACL 回归测试通过。outbox 采用 PostgreSQL SKIP LOCKED 加 attempts 校验，允许多实例并行认领。租约到期后的长任务重叠仍需由幂等操作与执行时长治理。 |
-| B6 | 待处理 | 会话生命周期 | 7 天访问令牌及无刷新机制仍在；需要会话轮换、撤销与客户端重试的整体方案，不能仅修改 TTL。 |
+| B6 | 已修 | 会话生命周期 | V41 auth_session + 刷新令牌轮换：登录签发、refresh 一次性轮换、重用检测撤销 family、logout 家族撤销、token_version 前进终止；前端单飞刷新+重放一次+跨标签代次广播。存量登录（无刷新 cookie）access 过期后需重登一次；浏览器级 E2E 待补。 |
 | B7 | 已修 | 方法级授权覆盖 | 10 个管理 Controller 均有类级 PreAuthorize；钱包、通行证、成长、存储及版主任免按 ADMIN 收紧。发现并修复 EDITOR 可任免版主的实际越权；真实 Spring 过滤器链和方法代理验证匿名/USER/MERCHANT/EDITOR/ADMIN 权限矩阵，ArchUnit 防止新增无注解 Controller。域内对象和字段权限仍由用例校验。 |
 | B8 | 已修 | 认证基础设施故障诊断 | 令牌验签与声明只解析一次；无效令牌与认证基础设施异常分开，后者返回 no-store 的 503 和 Retry-After。仅记录异常类型；下游执行移出认证 catch，修复旧拒绝分支可能重复执行请求链的问题。 |
 | B9 | 已修 | 吊销 cutoff 损坏 | 格式无法解析时返回已吊销并记录错误，Redis 集成测试验证；尚未改变全部认证错误策略。 |
-| B10 | 待处理 | 富文本安全策略 | 三个净化器的 URL 策略仍不一致；差异本身不等于已证明可利用 XSS，需统一安全 URL 规则并保留域特有标签。 |
+| B10 | 已修 | 富文本安全策略 | 三域 URL 规则收口到 core 的 SafeHtmlUrls：链接 http/https/mailto 与站内相对地址（拒绝协议相对），图片 http/https 与相对地址且拒绝 svg/svgz；非法链接摊平、非法图片移除留 alt、存活元素统一出站加固。content 相对图片放宽为任意同源相对地址，与论坛/评论对齐；标签与域特有属性仍各域自持。SafeHtmlUrlsTest 与三域净化器回归通过。 |
 | B11 | 待处理 | 中文搜索与全文索引 | simple 分词缺少中文词语切分；title ILIKE 有兜底。不能把历史 idx_scan=0 当作永久无用证据或直接删除 GIN。 |
 | B12 | 待处理 | 论坛正文搜索 | content_html ILIKE 仍在；应索引可搜索纯文本并维护隐藏内容可见性。 |
 | B13 | 待处理 | 热门查询计划 | 已有 idx_article_stat_popular，问题是 COALESCE、跨表过滤及排序的实际索引利用；后续用生产规模执行计划验证。 |
 | B14 | 已修 | 关注列表 N+1 | 批量查作者与成长账户，查询数不随页内人数线性增长；分页 COUNT 仍可能增加一次查询，原报告固定 3 次不严谨。 |
-| B15 | 待处理 | 成长统计逐任务 COUNT | 仍按任务规则分别统计；应按任务与周期分组读取。 |
+| B15 | 已修 | 成长统计逐任务 COUNT | getUserGrowthStats 改为两条分组查询（当日窗口 + 全历史窗口），查询数与任务规则数解耦；executeTask 的单任务 COUNT 保持不变（写路径天然单任务）。 |
 | B16 | 待处理 | OFFSET 与总数成本 | 后台/用户查询仍有 OFFSET+COUNT；需结合 UI 契约、最大页深和性能数据逐项调整。 |
 | B17 | 已修 | 缓存自调用历史判断 | 无调用者的 getConfigItem 已移除；不需要注入自身代理。 |
 | B18 | 待处理 | 搜索总览串行查询 | 内容、论坛、用户串行聚合仍在，作者目录查询还会增加成本；原报告 10 条仅为估计，不能等同实际 SQL 数量。 |
 | B19 | 已修 | 按天业务时区 | 浏览去重、清理 cutoff、上传目录使用 BusinessClock；cron 触发时区仍按配置/JVM，不影响 cutoff 日期口径。 |
 | B20 | 已修 | JPA @Data | 原有 13 个 @Data 实体已改 Getter/Setter，18 个实体均不再使用 @Data；相等性需要按实体用途设计，不能一律生成基于可变 ID 的 hashCode。 |
 | B21 | 已修 | 转换与密码异常 | JsonListConverter 不再静默写空数组；兼容密码编码器增加诊断日志。后续需持续约束异常日志的敏感信息和体积。 |
-| B22 | 待处理 | 公开资料投影 | BeanUtils 复制后逐字段清空仍在。新增实体字段不会自动进入不存在该字段的 DTO，但实体与 DTO 同增字段时会缺省复制，仍应改显式映射。 |
+| B22 | 已修 | 公开资料投影 | toPublicProfile 显式字段投影，实体与 DTO 同增字段不再缺省复制；一并收拢 BeanUtils 时代关注/粉丝列表对 username、ipLocation、gender/race/location 的实际泄露。UserPublicProfileProjectionTest 锁定不下发字段与三档隐私。 |
 | B23 | 待处理 | JSON 响应信封 | 媒体 access-url/download-url 裸 JSON 与 Result 并存；二进制流、304/重定向使用 ResponseEntity 是正常行为。 |
 | B24 | 待处理 | 后端 i18n | 错误提示仍主要为中文，MessageSource 未接入；需要业务错误码与国际化参数契约。 |
 | B25 | 待处理 | 双存储实现 | 头像/横幅 StorageService 与媒体 ObjectStorageProvider 两套实现仍在。 |
@@ -82,11 +88,14 @@ npm run test:e2e -- --workers=1
 | B27 | 已修 | 空目录 | 已清理历史重构遗留空目录；Git 不追踪空目录，旧报告数量仅代表当时工作区。 |
 | B28 | 已修 | 无引用端口 | GetContentArticleUseCase、ContentArticleStore、MediaAssetStore 已删除。 |
 | B29 | 已修 | 缓存注释漂移 | 登记缓存名称与实现已对齐。 |
-| B30 | 待处理 | 存储客户端生命周期 | ConcurrentHashMap.compute 中关闭客户端仍在；需兼顾持锁 I/O 与在途请求使用旧客户端的生命周期。 |
+| B30 | 已修 | 存储客户端生命周期 | 工厂创建移出 map 桶锁（持锁 I/O 消除），compute 内 CAS 收敛竞态；配置热更新旧客户端走 5 分钟宽限期延迟关闭（在途请求不再撞已关闭客户端），单线程守护调度器执行；进程关闭同步清理。 |
 | B31 | 已修 | 读取事务边界 | 完成用例/代理/缓存/远端 I/O 审计，详见 TRANSACTION_BOUNDARIES.md。补必要只读入口、资料 REPEATABLE_READ；有写副作用的读取使用写事务，远端连接测试在事务外。 |
 | B32 | 待处理 | 配置登记扩展性 | Map.of 当前合法，超过十组需改 Map.ofEntries；属于维护事项，不是当前运行故障。 |
 | B33 | 待处理 | WebSocket 规则归属 | 订阅/发送鉴权和限流仍集中在 WebSocketConfig，后续拆为有测试的入站安全策略。 |
-| F1 | 待处理 | 详情页重复 | 详情页面和 composable 的共同行为仍需提取，保留类型特有展示。 |
+| B34 | 已修 | 123pan 孤儿上传回收 | recoverOrphanedUploads 此前无调用方；SPI 增加默认无操作方法，ExpiredMediaUploadReconciler 在同一租约任务内对所有 provider 调用，单 provider 失败不连坐。本地/S3 实现无本地恢复状态，默认无操作。 |
+| B35 | 已修 | WS 票据重复解析 | CONNECT 对同一票据三次解析已统一为 verifyToken 单次验签；logout 保留 extractJti/extractExpirationMillis（黑名单 TTL 需要 exp）。WebSocketConfigTest 覆盖 ws scope 建立 Principal 与 access scope 拒绝。 |
+| B36 | 已修 | 会话策略未显式 | SecurityConfig 显式 STATELESS；全主代码无 HttpSession 使用（QQ OAuth state 存 Redis），euframe-server 58 个测试通过。 |
+| F1 | 待处理 | 详情页重复 | useContentDetail 已扩展延迟分区机制（deferredSections/mapLoadedDetail），gallery/games 已迁移且页面 API 不变，use-content-detail.test.ts 8 用例；music/video/literature 含域特有逻辑仍待迁移。 |
 | F2 | 已修 | 共享状态生命周期 | 审计会话、举报角标、签名媒体 URL、本人资料、站点设置、滚动历史及浏览器专用缓存。请求注册表按 Nuxt 实例隔离，私有响应按会话代次校验，媒体缓存上限 128；用独立实例和新 toRef 包装测试请求去重、切换账号、登出后迟到响应。设备 ID、调色板、设置广播只在浏览器使用，保留其边界。 |
 | F3 | 待处理 | 组件职责过多 | 上传 runtime、论坛编辑器、评论面板等仍较大；行数不能替代职责分析。 |
 | F4 | 待处理 | 前端 i18n | 部分后台文案和错误兜底未国际化。 |
@@ -100,6 +109,7 @@ npm run test:e2e -- --workers=1
 | F12 | 已修 | E2E hydration | 关键交互等待 hydration；测试等待页面全部外部资源仍可能受 CDN 影响，不能将单 worker 成功当作并发性能结论。 |
 | F13 | 已修 | 音乐样本分级 | 匿名音乐样本使用 GENERAL 的 593；用例验证 UI 队列/迷你条与沉浸层，不验证外部音源一定可播放。 |
 | F14 | 已修 | 真实后端 E2E | 显式 LIVE_BACKEND 开关；本批完整 18 个场景通过，其中 4 个场景依赖最新真实后端数据。CI 默认仍跳过这 4 个场景。 |
+| F15 | 已修 | EDITOR 导航缺举报入口 | 后端举报中心为 EDITOR 级，前端导航白名单漏 /admin/reports；已补齐并加 navigationGroupsForAdmin 角色用例。权威授权仍在后端。 |
 | E1 | 已修 | 后端版本管理 | 后端 main 已建立 Git 历史与远端跟踪；提交、推送状态以 git status/log 与远端分支核对，不能只依据文档判断。 |
 | E2 | 已修 | 前端版本管理 | 历史工作已提交；当前分支和远端状态由 git status/log 确认。 |
 | E3 | 已修 | CI | 前后端质量工作流存在；存在配置不等于远端已执行通过。 |
@@ -110,7 +120,7 @@ npm run test:e2e -- --workers=1
 
 ## 后续顺序与关闭标准
 
-先处理 B10 富文本 URL 安全策略、B22 公开资料显式投影，再完善 B6 会话生命周期；搜索和索引优化须先有性能基线，再处理 B11/B12/B13/B15/B16/B18。商城需要独立验证订单、库存、支付幂等和事件一致性，不能直接沿用展示型缓存与实时通知的保证。
+先完善 B6 会话生命周期（轮换、撤销与客户端重试的整体方案）；搜索和索引优化须先有性能基线，再处理 B11/B12/B13/B15/B16/B18。商城需要独立验证订单、库存、支付幂等和事件一致性，不能直接沿用展示型缓存与实时通知的保证。
 
 F2 本轮覆盖上述共享状态及其响应回填边界，不表示跨标签页认证刷新、并行登录/退出时浏览器 Set-Cookie 顺序或所有媒体上传 runtime 已完成审计；前两项归入 B6 的完整会话方案，复杂 runtime 的职责与生命周期继续按 F3 处理。清理客户端签名 URL 缓存也不等于撤销已经交付的 URL，其服务端有效期仍由存储策略决定。
 

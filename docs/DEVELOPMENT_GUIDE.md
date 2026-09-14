@@ -4,7 +4,7 @@
 
 ## 1. 系统边界
 
-EUFrame NEXT 是一个模块化单体：一个 Spring Boot 进程装配 21 个 Maven 子模块，前端是一个 Nuxt SSR 应用，数据库由 Flyway V1–V40 管理。Maven 模块是编译期边界，不能把它们当成已经独立部署的微服务。
+EUFrame NEXT 是一个模块化单体：一个 Spring Boot 进程装配 21 个 Maven 子模块，前端是一个 Nuxt SSR 应用，数据库由 Flyway V1–V41 管理。Maven 模块是编译期边界，不能把它们当成已经独立部署的微服务。
 
 后端的组合根是 `euframe-server`。跨模块调用必须通过 contract 模块或 core 中的框架无关接口完成，具体适配器放在业务模块或 server 组合根中。业务模块不应导入另一个模块的 JPA Entity、Repository、Controller 或 DTO。
 
@@ -18,6 +18,8 @@ Browser → Nuxt SSR/Nitro → /api 白名单代理 → Spring Security
 ```
 
 REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短期 STOMP ticket，不能把长期 JWT 暴露给浏览器脚本。
+
+会话凭据是双 cookie（B6）：`euframe_token`（access JWT，7 天，path=/）+ `euframe_refresh`（刷新令牌，30 天，path=/api/auth）。刷新令牌是"selector.verifier"两段式，服务端只存 SHA-256(verifier)，每次 refresh 一次性轮换并重写双 cookie；旧令牌重用或 verifier 不匹配撤销整个会话 family。业务码：40101 = access 过期可刷新（前端单飞刷新后重放一次），40102 = 刷新被拒须重新登录。改密/封禁后 `token_version` 前进即终止旧会话的刷新资格。新代码不得绕过该机制另设会话存储。
 
 ## 2. 后端模块规则
 
@@ -35,6 +37,8 @@ REST 使用 HttpOnly Cookie，会话状态由后端决定。WebSocket 使用短�
 | `euframe-server` | Spring Boot 启动、组合适配器、配置、迁移 | 只做装配和基础设施，不承载新的业务规则 |
 
 六边形架构的最低约束是：`application`/`domain` 不依赖 `adapter`；Controller 依赖入站端口；应用服务通过出站端口访问外部系统。端口不得暴露 Spring Data 的 `Pageable`、JPA Entity 或 Web 类型；跨模块分页使用 `euframe-core` 的 `PageResult` 或模块自己的纯 Java 游标契约。
+
+富文本净化的 URL 安全策略全站统一在 core 的 `SafeHtmlUrls`（协议白名单、站内相对地址、svg 拒绝、非法元素处置与出站加固）；各域净化器只保留自己的标签/属性白名单。新增内容域时复用该策略，不要再写一套 URL 校验。
 
 构造器注入是默认规则。禁止字段注入。每个新模块边界都必须补 ArchUnit 规则或模块级测试，不要通过扩大规则排除范围来“修复”架构测试。
 
@@ -101,7 +105,7 @@ outbox 的业务写入与 `enqueue` 应在同一数据库事务提交。派发�
 
 ## 5. 数据库和迁移规范
 
-数据库修改只能新增 Flyway migration，不得修改已执行的 V1–V40。运行期 Hibernate 使用 `ddl-auto=validate`，禁止自动建表或改表。
+数据库修改只能新增 Flyway migration，不得修改已执行的 V1–V41。运行期 Hibernate 使用 `ddl-auto=validate`，禁止自动建表或改表。
 
 设计表结构时遵循以下顺序：
 
