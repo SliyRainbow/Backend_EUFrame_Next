@@ -15,7 +15,8 @@ class AuthServiceRuntimePolicyTest {
         AuthService service = new AuthService(mock(com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository.class),
                 mock(org.springframework.security.crypto.password.PasswordEncoder.class),
                 mock(com.eypasoft.euframe.common.utils.JwtUtil.class), settings,
-                mock(UserGrowthService.class), mock(UserWalletService.class));
+                mock(UserGrowthService.class), mock(UserWalletService.class),
+                mock(RefreshSessionService.class));
         when(settings.allowRegistration()).thenReturn(false);
         assertThrows(BusinessException.class,()->service.register(new RegisterRequest()));
     }

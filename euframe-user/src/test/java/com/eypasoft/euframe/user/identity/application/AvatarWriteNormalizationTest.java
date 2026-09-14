@@ -33,7 +33,8 @@ class AvatarWriteNormalizationTest {
         RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
         UserGrowthService growth = mock(UserGrowthService.class);
         UserWalletService wallet = mock(UserWalletService.class);
-        AuthService service = new AuthService(users, passwords, mock(JwtUtil.class), settings, growth, wallet);
+        AuthService service = new AuthService(users, passwords, mock(JwtUtil.class), settings, growth, wallet,
+                mock(RefreshSessionService.class));
 
         when(settings.allowRegistration()).thenReturn(true);
         when(settings.defaultAvatarUrl()).thenReturn("http://q.qlogo.cn/g?b=qq&nk=1&s=100");

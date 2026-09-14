@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.JwtUtil;
@@ -10,27 +11,42 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.LoginResult;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
+import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AuthControllerSecurityTest {
 
+    private static RefreshSessionService.IssuedSession refresh(long sessionId) {
+        return new RefreshSessionService.IssuedSession(sessionId, "selector-value", "verifier-value",
+                Instant.now().plusSeconds(1800));
+    }
+
     @Test
-    void browserLoginKeepsLongLivedTokenOutOfBodyAndSetsHttpOnlyCookie() throws Exception {
+    void browserLoginKeepsLongLivedTokenOutOfBodyAndSetsHttpOnlyCookies() throws Exception {
         AuthService authService = mock(AuthService.class);
         RateLimiter rateLimiter = mock(RateLimiter.class);
         ClientIpResolver clientIpResolver = mock(ClientIpResolver.class);
@@ -41,6 +57,7 @@ class AuthControllerSecurityTest {
                 rateLimiter,
                 mock(QqOAuthService.class),
                 clientIpResolver,
+                mock(RefreshSessionService.class),
                 false
         );
 
@@ -49,7 +66,7 @@ class AuthControllerSecurityTest {
         browserResponse.setUsername("demo");
         browserResponse.setNickname("Demo");
         when(authService.login(any(LoginRequest.class)))
-                .thenReturn(new LoginResult("long-lived-jwt", browserResponse));
+                .thenReturn(new LoginResult("long-lived-jwt", browserResponse, refresh(9L)));
         when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong()))
                 .thenReturn(true);
         when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
@@ -66,11 +83,85 @@ class AuthControllerSecurityTest {
         assertEquals(42L, result.getData().getId());
         String responseJson = new ObjectMapper().writeValueAsString(result);
         assertFalse(responseJson.contains("\"token\""), "browser response body must not contain token");
+        assertFalse(responseJson.contains("verifier-value"), "refresh verifier must never be serialized");
 
-        String setCookie = response.getHeader(HttpHeaders.SET_COOKIE);
-        assertNotNull(setCookie);
-        assertTrue(setCookie.contains(AuthController.AUTH_COOKIE_NAME + "=long-lived-jwt"));
-        assertTrue(setCookie.toLowerCase().contains("httponly"));
+        List<String> setCookies = response.getHeaders(HttpHeaders.SET_COOKIE);
+        assertEquals(2, setCookies.size(), "login must set access and refresh cookies");
+        String accessCookie = setCookies.stream()
+                .filter(c -> c.startsWith(AuthController.AUTH_COOKIE_NAME + "=")).findFirst().orElse(null);
+        String refreshCookie = setCookies.stream()
+                .filter(c -> c.startsWith(AuthController.REFRESH_COOKIE_NAME + "=")).findFirst().orElse(null);
+        assertNotNull(accessCookie);
+        assertNotNull(refreshCookie);
+        assertTrue(accessCookie.contains(AuthController.AUTH_COOKIE_NAME + "=long-lived-jwt"));
+        assertTrue(accessCookie.toLowerCase().contains("httponly"));
+        assertTrue(refreshCookie.contains(AuthController.REFRESH_COOKIE_NAME + "=selector-value.verifier-value"));
+        assertTrue(refreshCookie.toLowerCase().contains("httponly"));
+        assertTrue(refreshCookie.contains("Path=/api/auth"),
+                "refresh cookie must be scoped to auth endpoints only");
     }
 
+    @Test
+    void refreshRejectsMissingCookieWithoutTouchingSessionStore() {
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        ClientIpResolver clientIpResolver = mock(ClientIpResolver.class);
+        RefreshSessionService refreshSessions = mock(RefreshSessionService.class);
+        AuthController controller = new AuthController(
+                mock(AuthService.class),
+                mock(JwtUtil.class),
+                mock(TokenBlacklistService.class),
+                rateLimiter,
+                mock(QqOAuthService.class),
+                clientIpResolver,
+                refreshSessions,
+                false
+        );
+        when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
+        when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> controller.refresh(new MockHttpServletRequest(), new MockHttpServletResponse()));
+
+        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        verify(refreshSessions, never()).rotate(anyString(), anyLong());
+    }
+
+    @Test
+    void refreshRotatesSessionAndWritesBothCookies() {
+        RateLimiter rateLimiter = mock(RateLimiter.class);
+        ClientIpResolver clientIpResolver = mock(ClientIpResolver.class);
+        AuthService authService = mock(AuthService.class);
+        JwtUtil jwtUtil = mock(JwtUtil.class);
+        RefreshSessionService refreshSessions = mock(RefreshSessionService.class);
+        AuthController controller = new AuthController(
+                authService,
+                jwtUtil,
+                mock(TokenBlacklistService.class),
+                rateLimiter,
+                mock(QqOAuthService.class),
+                clientIpResolver,
+                refreshSessions,
+                false
+        );
+        when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
+        when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
+        when(authService.currentTokenVersionForRefresh("sel-old.ver-old")).thenReturn(3L);
+        when(jwtUtil.generateToken(42L, 3L)).thenReturn("fresh-access-jwt");
+        when(refreshSessions.rotate("sel-old.ver-old", 3L)).thenReturn(
+                new RefreshSessionService.RotatedSession(42L, 3L, refresh(11L)));
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new Cookie(AuthController.REFRESH_COOKIE_NAME, "sel-old.ver-old"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        Result<Map<String, Object>> result = controller.refresh(request, response);
+
+        assertEquals(200, result.getCode());
+        assertEquals(Boolean.TRUE, result.getData().get("refreshed"));
+        List<String> setCookies = response.getHeaders(HttpHeaders.SET_COOKIE);
+        assertTrue(setCookies.stream().anyMatch(c ->
+                c.startsWith(AuthController.AUTH_COOKIE_NAME + "=fresh-access-jwt")));
+        assertTrue(setCookies.stream().anyMatch(c ->
+                c.startsWith(AuthController.REFRESH_COOKIE_NAME + "=selector-value.verifier-value")));
+    }
 }

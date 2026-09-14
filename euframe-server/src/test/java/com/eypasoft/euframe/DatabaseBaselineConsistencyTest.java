@@ -46,7 +46,14 @@ class DatabaseBaselineConsistencyTest {
                 .contains("'READY'::text")
                 .contains("CREATE INDEX idx_article_author_status_updated")
                 .contains("(author_id, status, updated_at DESC, id DESC)")
-                .contains("WHERE (deleted_at IS NULL)");
+                .contains("WHERE (deleted_at IS NULL)")
+                // V41 刷新会话：迁移与 Testcontainers 快照必须同构，否则集成测试假绿。
+                .contains("CREATE TABLE identity.auth_session")
+                .contains("refresh_selector character varying(43)")
+                .contains("refresh_verifier_hash character varying(64)")
+                .contains("CREATE UNIQUE INDEX uq_auth_session_selector")
+                .contains("idx_auth_session_user_family")
+                .contains("idx_auth_session_expired");
     }
 
     private static String normalizedResource(String name) throws Exception {

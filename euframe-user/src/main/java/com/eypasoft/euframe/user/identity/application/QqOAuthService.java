@@ -40,6 +40,7 @@ public class QqOAuthService {
     private final ExternalAccountRepository externalAccounts;
     private final PasswordEncoder passwords;
     private final JwtUtil jwt;
+    private final RefreshSessionService refreshSessions;
     private final OkHttpClient http;
     private final ObjectMapper json;
 
@@ -48,13 +49,15 @@ public class QqOAuthService {
                           UserRepository users,
                           ExternalAccountRepository externalAccounts,
                           PasswordEncoder passwords,
-                          JwtUtil jwt) {
+                          JwtUtil jwt,
+                          RefreshSessionService refreshSessions) {
         this.settings = settings;
         this.redis = redis;
         this.users = users;
         this.externalAccounts = externalAccounts;
         this.passwords = passwords;
         this.jwt = jwt;
+        this.refreshSessions = refreshSessions;
         this.http = new OkHttpClient();
         this.json = new ObjectMapper();
     }
@@ -156,7 +159,9 @@ public class QqOAuthService {
         BeanUtils.copyProperties(user, response);
         response.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
         long tokenVersion = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
-        return new LoginResult(jwt.generateToken(user.getId(), tokenVersion), response);
+        // QQ 登录/绑定与密码登录同样打开刷新会话（B6）。
+        return new LoginResult(jwt.generateToken(user.getId(), tokenVersion), response,
+                refreshSessions.openSession(user.getId(), tokenVersion));
     }
 
     private String consume(String key) {

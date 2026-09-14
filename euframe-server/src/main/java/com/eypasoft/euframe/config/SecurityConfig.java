@@ -10,6 +10,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -55,6 +56,10 @@ public class SecurityConfig {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
+                // 纯 JWT 无状态架构：认证只来自 Bearer/cookie 里的令牌（QQ OAuth state 存 Redis），
+                // 显式 STATELESS 防止将来误引入依赖 HttpSession 的组件时静默降级。
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/error").permitAll()
@@ -64,7 +69,8 @@ public class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // ws-ticket 必须已登录；先于 /api/auth/** 的 permitAll 匹配
                         .requestMatchers("/api/auth/ws-ticket", "/api/auth/logout").authenticated()
-                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/qq/start", "/api/auth/qq/callback", "/api/auth/qq/bind").permitAll()
+                        // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie（B6）
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/qq/start", "/api/auth/qq/callback", "/api/auth/qq/bind").permitAll()
                         .requestMatchers("/api/search/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/content/articles/*/edit").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/content/authors/me/articles").authenticated()

@@ -14,6 +14,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.QqBindRequest;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.LoginResult;
+import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -25,6 +26,8 @@ import org.springframework.http.ResponseEntity;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
@@ -38,6 +41,8 @@ public class AuthController {
      * Cookie 名要跟 [JwtAuthenticationFilter#AUTH_COOKIE_NAME](../../../../../../../../../../euframe-server/src/main/java/com/eypasoft/euframe/config/JwtAuthenticationFilter.java) 保持一致。
      */
     public static final String AUTH_COOKIE_NAME = "euframe_token";
+    /** 刷新令牌 cookie（B6）：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
+    public static final String REFRESH_COOKIE_NAME = "euframe_refresh";
 
     /** Cookie 有效期：与 JwtUtil 里 token 过期时间对齐，单位秒 */
     private static final long AUTH_COOKIE_MAX_AGE = 7L * 24 * 60 * 60; // 7 天
@@ -48,6 +53,7 @@ public class AuthController {
     private final RateLimiter rateLimiter;
     private final QqOAuthService qqOAuthService;
     private final ClientIpResolver clientIpResolver;
+    private final RefreshSessionService refreshSessions;
 
     /**
      * 生产建议设置为 true（仅 https 下传输）；本地 docker / dev 关闭以便 http 调试。
@@ -62,6 +68,7 @@ public class AuthController {
             RateLimiter rateLimiter,
             QqOAuthService qqOAuthService,
             ClientIpResolver clientIpResolver,
+            RefreshSessionService refreshSessions,
             @Value("${app.security.cookie-secure:false}") boolean cookieSecure
     ) {
         this.authService = authService;
@@ -70,6 +77,7 @@ public class AuthController {
         this.rateLimiter = rateLimiter;
         this.qqOAuthService = qqOAuthService;
         this.clientIpResolver = clientIpResolver;
+        this.refreshSessions = refreshSessions;
         this.cookieSecure = cookieSecure;
     }
 
@@ -115,19 +123,58 @@ public class AuthController {
             throw new BusinessException(429, "登录过于频繁，请稍后再试");
         }
         LoginResult login = authService.login(request);
-        response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie(login.token(), AUTH_COOKIE_MAX_AGE).toString());
+        writeSessionCookies(response, login);
         return Result.success(login.response(), "登录成功");
     }
 
     /**
-     * 登出：清掉 token cookie + 把当前 token 的 jti 加入服务端黑名单。
+     * 刷新访问令牌（B6）：用 HttpOnly 刷新 cookie 换新 access + 轮换后的刷新令牌。
+     *
+     * 端点匿名可达（access 已过期时拿不到认证态）；CSRF 由 CookieCsrfFilter 的
+     * X-EUFrame-CSRF 头防线覆盖——刷新 cookie 也是 cookie 认证面。
+     * 旧令牌重用会被 RefreshSessionService 撤销整个 family 并返回 40102，
+     * 客户端据此丢弃会话重新登录。
+     */
+    @PostMapping("/refresh")
+    public Result<Map<String, Object>> refresh(HttpServletRequest httpRequest, HttpServletResponse response) {
+        String ip = clientIpResolver.resolve(httpRequest);
+        if (!rateLimiter.tryAcquire("auth:refresh:ip:" + ip, 30, 60)) {
+            throw new BusinessException(429, "刷新过于频繁，请稍后再试");
+        }
+        String presented = readCookie(httpRequest, REFRESH_COOKIE_NAME);
+        if (presented == null) {
+            throw new BusinessException(RefreshSessionService.REFRESH_REJECTED_CODE, "登录状态已失效，请重新登录");
+        }
+        // token_version 以数据库当前值为准：改密/封禁后旧会话的刷新立即失效。
+        long currentTokenVersion = authService.currentTokenVersionForRefresh(presented);
+        RefreshSessionService.RotatedSession rotated =
+                refreshSessions.rotate(presented, currentTokenVersion);
+        String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion());
+        writeAccessCookie(response, accessToken);
+        writeRefreshCookie(response, rotated.next());
+        // refreshed 字段是给客户端的显式契约；拒绝路径以 40102 业务码抛出，不进本分支。
+        return Result.success(Map.of("refreshed", true), null);
+    }
+
+    /**
+     * 登出：清掉两个会话 cookie + 撤销整个刷新会话 family + 把当前 access jti 加黑名单。
      *
      * 安全意义：仅删 cookie 不够——攻击者如果之前已经偷过这条 cookie（XSS 偷不到 HttpOnly
-     * 但 server log / 中间代理日志可能泄漏），即便用户 logout 也能继续用最长 7 天。加入
-     * jti 黑名单后，filter 会拒绝任何携带这条 jti 的请求，吊销立即生效。
+     * 但 server log / 中间代理日志可能泄漏），即便用户 logout 也能继续用最长 7 天。B6 起
+     * logout 撤销的是整个 family：同族已轮换出的所有历史令牌与派生会话一并失效，
+     * 比单 jti 黑名单覆盖面更完整。
      */
     @PostMapping("/logout")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        // 撤销刷新会话家族（B6）：有刷新 cookie 才撤销；没有则保持旧行为（仅 jti 黑名单）。
+        String refreshToken = readCookie(request, REFRESH_COOKIE_NAME);
+        if (refreshToken != null) {
+            try {
+                refreshSessions.revokeByRefreshToken(refreshToken);
+            } catch (Exception ignored) {
+                // 撤销失败不阻断登出：access jti 黑名单与 cookie 清除仍会执行。
+            }
+        }
         // 拿到当前 cookie / 头里的 token，登记黑名单
         String token = readCurrentToken(request);
         if (token != null) {
@@ -140,6 +187,7 @@ public class AuthController {
             }
         }
         response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie("", 0).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, buildRefreshCookie("", 0).toString());
         return Result.success(null, "已退出登录");
     }
 
@@ -191,7 +239,7 @@ public class AuthController {
     public ResponseEntity<Void> qqCallback(@RequestParam String code, @RequestParam String state, HttpServletResponse response) {
         QqOAuthService.CallbackResult result = qqOAuthService.callback(code, state);
         if (result.login() != null) {
-            response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie(result.login().token(), AUTH_COOKIE_MAX_AGE).toString());
+            writeSessionCookies(response, result.login());
             return ResponseEntity.status(302).location(URI.create(result.returnTo())).build();
         }
         String target = "/auth/qq/bind?ticket=" + URLEncoder.encode(result.ticket(), StandardCharsets.UTF_8)
@@ -207,8 +255,37 @@ public class AuthController {
             throw new BusinessException(429, "操作过于频繁，请稍后再试");
         }
         LoginResult login = qqOAuthService.bind(request.getTicket(), request.getAccount(), request.getPassword());
-        response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie(login.token(), AUTH_COOKIE_MAX_AGE).toString());
+        writeSessionCookies(response, login);
         return Result.success(login.response(), "绑定并登录成功");
+    }
+
+    /** 登录/绑定/QQ 回调的统一出口：access 与刷新令牌各写一条 HttpOnly cookie。 */
+    private void writeSessionCookies(HttpServletResponse response, LoginResult login) {
+        writeAccessCookie(response, login.token());
+        writeRefreshCookie(response, login.refresh());
+    }
+
+    private void writeAccessCookie(HttpServletResponse response, String accessToken) {
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                buildAuthCookie(accessToken, AUTH_COOKIE_MAX_AGE).toString());
+    }
+
+    private void writeRefreshCookie(HttpServletResponse response, RefreshSessionService.IssuedSession refresh) {
+        long maxAge = Math.max(1, Duration.between(Instant.now(), refresh.expiresAt()).toSeconds());
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                buildRefreshCookie(refresh.cookieValue(), maxAge).toString());
+    }
+
+    private String readCookie(HttpServletRequest request, String name) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) return null;
+        for (Cookie cookie : cookies) {
+            if (name.equals(cookie.getName())) {
+                String value = cookie.getValue();
+                return value == null || value.isEmpty() ? null : value;
+            }
+        }
+        return null;
     }
 
     private ResponseCookie buildAuthCookie(String value, long maxAgeSeconds) {
@@ -230,6 +307,22 @@ public class AuthController {
                 //
                 // 注意：logout 清 cookie 时也用同一个 path，否则浏览器认为是另一条 cookie。
                 .path("/")
+                .maxAge(maxAgeSeconds)
+                .build();
+    }
+
+    /**
+     * 刷新令牌 cookie（B6）。与 access cookie 的差异：
+     * - path 限定 /api/auth——只有认证端点会携带，缩小刷新令牌的传输面；
+     *   access cookie 必须保持 path=/（SSR 页面请求需要登录态，见上），两者不能混用。
+     * - maxAge 与服务端 auth_session.expires_at 对齐，过期后浏览器自行删除。
+     */
+    private ResponseCookie buildRefreshCookie(String value, long maxAgeSeconds) {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .sameSite("Lax")
+                .path("/api/auth")
                 .maxAge(maxAgeSeconds)
                 .build();
     }

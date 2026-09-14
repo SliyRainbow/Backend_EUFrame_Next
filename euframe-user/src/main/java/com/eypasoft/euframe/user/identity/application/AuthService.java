@@ -25,19 +25,22 @@ public class AuthService {
     private final RuntimeSettingsProvider runtimeSettings;
     private final UserGrowthService userGrowthService;
     private final UserWalletService userWalletService;
+    private final RefreshSessionService refreshSessions;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        JwtUtil jwtUtil,
                        RuntimeSettingsProvider runtimeSettings,
                        UserGrowthService userGrowthService,
-                       UserWalletService userWalletService) {
+                       UserWalletService userWalletService,
+                       RefreshSessionService refreshSessions) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.runtimeSettings = runtimeSettings;
         this.userGrowthService = userGrowthService;
         this.userWalletService = userWalletService;
+        this.refreshSessions = refreshSessions;
     }
 
     /**
@@ -136,7 +139,7 @@ public class AuthService {
         // 4. 【关键】重新获取最新用户数据 (包含刚加的积分)
         User updatedUser = userRepository.findById(user.getId()).orElse(user);
 
-        // 5. 生成 Token
+        // 5. 生成 Token + 打开会话（B6：登录即签发刷新令牌，与登录同事务）
         String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser));
 
         // 6. 构建浏览器可见的用户响应。长期 token 只保留在内部结果中，
@@ -145,7 +148,24 @@ public class AuthService {
         BeanUtils.copyProperties(updatedUser, resp);
         resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(updatedUser.getAvatar()));
 
-        return new LoginResult(token, resp);
+        return new LoginResult(token, resp,
+                refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser)));
+    }
+
+    /**
+     * 刷新端点取当前 token_version：先按刷新令牌 selector 查会话归属用户，
+     * 再读该用户当前 token_version。selector 不存在或用户已删除时返回 0，
+     * 由 RefreshSessionService 的版本比对拒绝刷新。
+     */
+    @Transactional(readOnly = true)
+    public long currentTokenVersionForRefresh(String presentedRefreshToken) {
+        int dot = presentedRefreshToken.indexOf('.');
+        if (dot <= 0) return 0L;
+        Long userId = refreshSessions.userIdOfSelector(presentedRefreshToken.substring(0, dot));
+        if (userId == null) return 0L;
+        return userRepository.findById(userId)
+                .map(user -> user.getTokenVersion() == null ? 0L : user.getTokenVersion())
+                .orElse(0L);
     }
 
     // ==================== 输入校验 ====================

@@ -9,6 +9,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
+import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -36,6 +37,7 @@ class AuthRegistrationSecurityTest {
                 rateLimiter,
                 mock(QqOAuthService.class),
                 clientIpResolver,
+                mock(RefreshSessionService.class),
                 false
         );
 

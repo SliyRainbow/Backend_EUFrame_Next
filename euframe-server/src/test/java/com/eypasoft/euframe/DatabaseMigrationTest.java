@@ -221,6 +221,35 @@ class DatabaseMigrationTest {
                       AND indexdef LIKE '%(owner_id, media_kind, created_at DESC, id DESC)%'
                       AND indexdef LIKE '%WHERE ((status)::text = ''READY''::text)%'
                     """)).isEqualTo(1);
+            // V41 刷新会话表：唯一 selector、家族撤销与清理路径的索引、轮换/撤销 CHECK。
+            assertThat(singleLong(statement, """
+                    SELECT count(*)
+                    FROM pg_tables
+                    WHERE (schemaname, tablename) = ('identity', 'auth_session')
+                    """)).isEqualTo(1);
+            assertThat(singleLong(statement, """
+                    SELECT count(*)
+                    FROM pg_indexes
+                    WHERE schemaname = 'identity' AND tablename = 'auth_session'
+                      AND indexname IN ('uq_auth_session_selector',
+                                        'idx_auth_session_user_family',
+                                        'idx_auth_session_expired',
+                                        'idx_auth_session_replaced_by')
+                    """)).isEqualTo(4);
+            assertThat(singleLong(statement, """
+                    SELECT count(*)
+                    FROM pg_constraint
+                    WHERE conrelid = 'identity.auth_session'::regclass
+                      AND contype = 'c'
+                      AND conname IN ('ck_auth_session_rotation', 'ck_auth_session_revocation')
+                    """)).isEqualTo(2);
+            assertThat(singleLong(statement, """
+                    SELECT count(*)
+                    FROM pg_constraint
+                    WHERE conrelid = 'identity.auth_session'::regclass
+                      AND contype = 'f'
+                      AND conname IN ('fk_auth_session_user', 'fk_auth_session_replaced_by')
+                    """)).isEqualTo(2);
         }
     }
 
