@@ -8,7 +8,7 @@
 
 系统是模块化单体。content、forum、interaction、collection、moderation 采用端口与适配器结构；user/message 的其他应用逻辑仍存在直接依赖 Web DTO 和持久化实现的情况。ArchUnit 覆盖已规定的边界，未把未迁移模块视为全部合规。管理端 Controller 已有方法级授权，但业务对象归属、字段权限、会话撤销仍需由各用例保证。
 
-58 个条目：**已修 37、部分完成 0、待处理 21**（本批追加关闭 B6、B15、B30），剩余后端 10、前端 8、工程运维 3。待处理项包含需要性能基线或进一步核实的维护事项，不应全部视为已证实漏洞。
+58 个条目：**已修 38、部分完成 0、待处理 20**，剩余后端 9、前端 8、工程运维 3（本批追加关闭 B33；前三批已关闭 B6、B10、B15、B22、B30、B34、B35、B36、F15）。待处理项包含需要性能基线或进一步核实的维护事项，不应全部视为已证实漏洞。
 
 ## 本轮修复与发现
 
@@ -22,15 +22,17 @@
 - **F1 进展（未关闭）**：`useContentDetail` 此前为零引用状态，上轮扩展延迟分区机制（deferredSections 并行拉取、分区独立 pending、失败只告警；mapLoadedDetail 防止旧分区拼回新详情），gallery/games 两个相似度最高的详情 composable 已迁移且页面对外 API 不变。music/video/literature 含音轨、调色板、剧集等域特有逻辑，仍待迁移。
 - **工程顺手修复（不在台账编号内）**：父 POM surefire `argLine` 的 mockito agent 路径未整体引号包裹，本地仓库路径含空格/中文时 fork JVM 直接崩溃（`Agent_OnLoad: instrument` 失败），已修复并实测带空格仓库路径可用。
 - **B15 成长统计批量查询（本批）**：`getUserGrowthStats` 的逐任务 COUNT（N 个任务 = N 次数据库往返）改为两条分组查询——日任务统计当天零点起的完成数、一次性任务统计全历史，`countByTaskSince` 单语句按 taskCode 分组；查询数与任务规则数量解耦。`UserGrowthStatsBatchQueryTest` 锁定"查询恒为 2 次"与两窗口语义。
-- **B30 存储客户端生命周期（本批）**：`ObjectStorageConfiguration` 的 `ConcurrentHashMap.compute` 内执行工厂创建（含网络初始化）与旧客户端关闭，两个问题：持锁 I/O 阻塞同位置并发请求；配置热更新立即关闭旧客户端导致在途请求失败。现改为：锁外创建 + compute 内 CAS 收敛（并发创建只有一个实例入驻，输家立即关闭自己的实例）；旧客户端进入 5 分钟宽限期由单线程守护调度器延迟关闭，在途请求期间保持可用；进程关闭同步清理全部活跃与待关闭实例。`ObjectStorageConfigurationTest` 覆盖缓存复用、宽限期语义、8 线程竞态收敛。
+- **B30 存储客户端生命周期（上批）**：`ObjectStorageConfiguration` 的 `ConcurrentHashMap.compute` 内执行工厂创建（含网络初始化）与旧客户端关闭，两个问题：持锁 I/O 阻塞同位置并发请求；配置热更新立即关闭旧客户端导致在途请求失败。现改为：锁外创建 + compute 内 CAS 收敛（并发创建只有一个实例入驻，输家立即关闭自己的实例）；旧客户端进入 5 分钟宽限期由单线程守护调度器延迟关闭，在途请求期间保持可用；进程关闭同步清理全部活跃与待关闭实例。`ObjectStorageConfigurationTest` 覆盖缓存复用、宽限期语义、8 线程竞态收敛。
+- **B33 WebSocket 入站规则归属（本批）**：`WebSocketConfig` 里的 CONNECT 鉴权、SUBSCRIBE 白名单、SEND 限流全部拆到 `realtime/security/StompInboundSecurity`（@Component ChannelInterceptor），配置类只留端点注册、broker relay 与拦截器接线；弹幕三级限流阈值与队列 TTL 提为命名常量。行为零变化（纯结构重构）；测试从"配置类 + 反射调私有方法"改为直接方法断言，并补齐此前缺失的 SUBSCRIBE 分支（匿名 /user/、/topic/admin 角色、剧集分级门禁含 stats 变体）、限流器故障 fail-closed、票据 token_version 过期共 5 个新用例。
 
 本轮数据库变更：V41 新增 `identity.auth_session`（含唯一 selector、family/过期部分索引、replaced_by FK 索引与轮换/撤销 CHECK 约束），集成测试 schema 快照已再生。Spring 安全注解仍仅放在 Web 适配层。
 
 ## 本轮验证
 
-- 后端 `clean verify`：**116 个测试套件、630 个测试，0 失败、0 错误、0 跳过**；包含 PostgreSQL/Redis/RabbitMQ Testcontainers、Flyway 迁移（空库 + pre-Flyway 双路径，含 V41 索引与 CHECK 断言）和 11 条 ArchUnit 规则。
+- 后端 `clean verify`：**117 个测试套件、640 个测试，0 失败、0 错误、0 跳过**；包含 PostgreSQL/Redis/RabbitMQ Testcontainers、Flyway 迁移（空库 + pre-Flyway 双路径，含 V41 索引与 CHECK 断言）和 11 条 ArchUnit 规则。
 - B6 新增：`RefreshSessionServiceTest`（7 用例：签发形态、轮换、重用撤销、verifier 盗用、版本前进、过期、畸形令牌）、`RefreshSessionPersistenceIntegrationTest`（4 用例：真实 PG 上的轮换链持久化、重用撤销全族落库、过期成员不阻塞家族撤销、CHECK 拦截非法轮换状态）、`AuthControllerSecurityTest` 扩展（刷新 cookie 双写与 path 限定、无 cookie 拒绝、refresh 轮换双 cookie）、`DatabaseMigrationTest`/`DatabaseBaselineConsistencyTest` 补 V41 结构断言。
 - B15/B30 新增：`UserGrowthStatsBatchQueryTest`（3 用例：查询恒为 2 次与任务数解耦、日/一次性窗口语义、无完成记录默认 0）、`ObjectStorageConfigurationTest`（3 用例：缓存复用、配置更新宽限期内旧客户端不关闭/进程关闭补关闭、8 线程并发创建竞态收敛且输家实例立即回收）。
+- B33 新增：`StompInboundSecurityTest`（14 用例：SEND 三级限流与 fail-closed、SUBSCRIBE 白名单全分支、CONNECT 票据鉴权/版本过期/设备 ID）；`WebSocketConfigTest` 改为装配测试（拦截器接线、握手白名单解析）。
 - 前端全量单测 **143 个文件、951 个测试通过**；lint、typecheck 均通过。新增 `refresh-coordinator.test.ts`（7 用例：单飞、重放一次、二次 40101 不递归、拒绝回调、非 40101 不触发、基础设施故障不登出、40102 识别）与 http.test 的工厂重放 4 用例（重放成功不触发全局钩子为关键回归锁）。
 - 本轮未执行 Playwright E2E、OWASP/NVD、npm audit、压测或远端 CI；刷新链路的浏览器级验收（真实 cookie 往返）待 E2E 补充。
 
@@ -91,7 +93,7 @@ npm run test:e2e -- --workers=1
 | B30 | 已修 | 存储客户端生命周期 | 工厂创建移出 map 桶锁（持锁 I/O 消除），compute 内 CAS 收敛竞态；配置热更新旧客户端走 5 分钟宽限期延迟关闭（在途请求不再撞已关闭客户端），单线程守护调度器执行；进程关闭同步清理。 |
 | B31 | 已修 | 读取事务边界 | 完成用例/代理/缓存/远端 I/O 审计，详见 TRANSACTION_BOUNDARIES.md。补必要只读入口、资料 REPEATABLE_READ；有写副作用的读取使用写事务，远端连接测试在事务外。 |
 | B32 | 待处理 | 配置登记扩展性 | Map.of 当前合法，超过十组需改 Map.ofEntries；属于维护事项，不是当前运行故障。 |
-| B33 | 待处理 | WebSocket 规则归属 | 订阅/发送鉴权和限流仍集中在 WebSocketConfig，后续拆为有测试的入站安全策略。 |
+| B33 | 已修 | WebSocket 规则归属 | 入站规则拆出 WebSocketConfig：新增 `realtime/security/StompInboundSecurity`（CONNECT 票据鉴权、SUBSCRIBE 目的地白名单、SEND 三级限流 fail-closed、临时队列头覆盖），配置类只剩端点/broker/拦截器装配。测试从反射调用改为直接方法断言，新增 SUBSCRIBE 分支（匿名 user 队列、admin 前缀角色、剧集分级门禁）、限流器故障 fail-closed 与 token_version 过期用例。 |
 | B34 | 已修 | 123pan 孤儿上传回收 | recoverOrphanedUploads 此前无调用方；SPI 增加默认无操作方法，ExpiredMediaUploadReconciler 在同一租约任务内对所有 provider 调用，单 provider 失败不连坐。本地/S3 实现无本地恢复状态，默认无操作。 |
 | B35 | 已修 | WS 票据重复解析 | CONNECT 对同一票据三次解析已统一为 verifyToken 单次验签；logout 保留 extractJti/extractExpirationMillis（黑名单 TTL 需要 exp）。WebSocketConfigTest 覆盖 ws scope 建立 Principal 与 access scope 拒绝。 |
 | B36 | 已修 | 会话策略未显式 | SecurityConfig 显式 STATELESS；全主代码无 HttpSession 使用（QQ OAuth state 存 Redis），euframe-server 58 个测试通过。 |
