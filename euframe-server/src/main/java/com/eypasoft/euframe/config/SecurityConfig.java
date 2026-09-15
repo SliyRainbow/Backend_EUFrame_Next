@@ -56,6 +56,9 @@ public class SecurityConfig {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
+                // 未认证访问受保护 URL：过期令牌 → 401 + 40101（客户端静默刷新），
+                // 其余 → 403（与历史默认一致）。见 ExpiredTokenAwareEntryPoint。
+                .exceptionHandling(handling -> handling.authenticationEntryPoint(new ExpiredTokenAwareEntryPoint()))
                 // 纯 JWT 无状态架构：认证只来自 Bearer/cookie 里的令牌（QQ OAuth state 存 Redis），
                 // 显式 STATELESS 防止将来误引入依赖 HttpSession 的组件时静默降级。
                 .sessionManagement(session ->
@@ -67,10 +70,12 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
                         // Springdoc / Swagger 端点放行；生产环境可在 application.yml 关掉 springdoc 自身。
                         .requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        // ws-ticket 必须已登录；先于 /api/auth/** 的 permitAll 匹配
-                        .requestMatchers("/api/auth/ws-ticket", "/api/auth/logout").authenticated()
+                        // ws-ticket 必须已登录（短期票据换取）。
+                        // logout 匿名可达（B6）：access 过期时请求没有认证态，撤销会话 family
+                        // 依赖刷新 cookie 而非认证——否则过期会话无法真正登出（family 残活 30 天）。
+                        .requestMatchers("/api/auth/ws-ticket").authenticated()
                         // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie（B6）
-                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/qq/start", "/api/auth/qq/callback", "/api/auth/qq/bind").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout", "/api/auth/qq/start", "/api/auth/qq/callback", "/api/auth/qq/bind").permitAll()
                         .requestMatchers("/api/search/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/content/articles/*/edit").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/content/authors/me/articles").authenticated()

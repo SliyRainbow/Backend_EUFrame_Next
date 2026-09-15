@@ -43,6 +43,11 @@ public class AuthController {
     public static final String AUTH_COOKIE_NAME = "euframe_token";
     /** 刷新令牌 cookie（B6）：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
     public static final String REFRESH_COOKIE_NAME = "euframe_refresh";
+    /**
+     * 会话存在性提示 cookie（B6）：非 HttpOnly、无任何敏感值，仅标记"浏览器里有刷新会话"。
+     * SSR 渲染为匿名（access 过期）时，客户端据此先静默刷新再取会话，恢复登录态展示。
+     */
+    public static final String SESSION_HINT_COOKIE_NAME = "euframe_session_hint";
 
     /** Cookie 有效期：与 JwtUtil 里 token 过期时间对齐，单位秒 */
     private static final long AUTH_COOKIE_MAX_AGE = 7L * 24 * 60 * 60; // 7 天
@@ -133,7 +138,8 @@ public class AuthController {
      * 端点匿名可达（access 已过期时拿不到认证态）；CSRF 由 CookieCsrfFilter 的
      * X-EUFrame-CSRF 头防线覆盖——刷新 cookie 也是 cookie 认证面。
      * 旧令牌重用会被 RefreshSessionService 撤销整个 family 并返回 40102，
-     * 客户端据此丢弃会话重新登录。
+     * 客户端据此丢弃会话重新登录；拒绝响应同时清除提示 cookie，
+     * 避免客户端 boot 恢复反复撞无效刷新。
      */
     @PostMapping("/refresh")
     public Result<Map<String, Object>> refresh(HttpServletRequest httpRequest, HttpServletResponse response) {
@@ -143,17 +149,29 @@ public class AuthController {
         }
         String presented = readCookie(httpRequest, REFRESH_COOKIE_NAME);
         if (presented == null) {
+            clearSessionHint(response);
             throw new BusinessException(RefreshSessionService.REFRESH_REJECTED_CODE, "登录状态已失效，请重新登录");
         }
-        // token_version 以数据库当前值为准：改密/封禁后旧会话的刷新立即失效。
-        long currentTokenVersion = authService.currentTokenVersionForRefresh(presented);
-        RefreshSessionService.RotatedSession rotated =
-                refreshSessions.rotate(presented, currentTokenVersion);
-        String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion());
-        writeAccessCookie(response, accessToken);
-        writeRefreshCookie(response, rotated.next());
-        // refreshed 字段是给客户端的显式契约；拒绝路径以 40102 业务码抛出，不进本分支。
-        return Result.success(Map.of("refreshed", true), null);
+        try {
+            // token_version 以数据库当前值为准：改密/封禁后旧会话的刷新立即失效。
+            long currentTokenVersion = authService.currentTokenVersionForRefresh(presented);
+            RefreshSessionService.RotatedSession rotated =
+                    refreshSessions.rotate(presented, currentTokenVersion);
+            String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion());
+            writeAccessCookie(response, accessToken);
+            writeRefreshCookie(response, rotated.next());
+            // refreshed 字段是给客户端的显式契约；拒绝路径以 40102 业务码抛出，不进本分支。
+            return Result.success(Map.of("refreshed", true), null);
+        } catch (BusinessException rejection) {
+            if (rejection.getCode() != null && rejection.getCode() == RefreshSessionService.REFRESH_REJECTED_CODE) {
+                clearSessionHint(response);
+            }
+            throw rejection;
+        }
+    }
+
+    private void clearSessionHint(HttpServletResponse response) {
+        response.addHeader(HttpHeaders.SET_COOKIE, buildHintCookie(0).toString());
     }
 
     /**
@@ -188,6 +206,7 @@ public class AuthController {
         }
         response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie("", 0).toString());
         response.addHeader(HttpHeaders.SET_COOKIE, buildRefreshCookie("", 0).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, buildHintCookie(0).toString());
         return Result.success(null, "已退出登录");
     }
 
@@ -274,6 +293,19 @@ public class AuthController {
         long maxAge = Math.max(1, Duration.between(Instant.now(), refresh.expiresAt()).toSeconds());
         response.addHeader(HttpHeaders.SET_COOKIE,
                 buildRefreshCookie(refresh.cookieValue(), maxAge).toString());
+        // 提示 cookie 与刷新令牌同寿命：客户端 boot 时"SSR 匿名 + 有提示"→ 静默恢复。
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                buildHintCookie(maxAge).toString());
+    }
+
+    private ResponseCookie buildHintCookie(long maxAgeSeconds) {
+        return ResponseCookie.from(SESSION_HINT_COOKIE_NAME, "1")
+                .httpOnly(false) // 刻意可读：值无敏感信息，只是"存在刷新会话"的标记
+                .secure(cookieSecure)
+                .sameSite("Lax")
+                .path("/")
+                .maxAge(maxAgeSeconds)
+                .build();
     }
 
     private String readCookie(HttpServletRequest request, String name) {

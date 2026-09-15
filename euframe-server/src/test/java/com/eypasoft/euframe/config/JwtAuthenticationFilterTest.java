@@ -81,6 +81,38 @@ class JwtAuthenticationFilterTest {
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
+    @Test
+    void expiredTokenStaysAnonymousButMarksTheRequestForTheEntryPoint() throws Exception {
+        String expired = expiredToken();
+
+        MockHttpServletRequest request = request(expired);
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        // 过期 ≠ 无效：请求按游客放行（公开 URL 不受影响），但留下 40101 信号。
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getAttribute(JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE))
+                .isEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void tamperedTokenSetsNoExpiredMarker() throws Exception {
+        String tampered = jwtUtil.generateToken(42L, 3L) + "x";
+
+        MockHttpServletRequest request = request(tampered);
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getAttribute(JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE)).isNull();
+    }
+
+    /** 用真实签名密钥生成"签名有效但已过期"的令牌：exp 在签发前。 */
+    private String expiredToken() {
+        ReflectionTestUtils.setField(jwtUtil, "expirationTime", -60_000L);
+        String token = jwtUtil.generateToken(42L, 3L);
+        ReflectionTestUtils.setField(jwtUtil, "expirationTime", 60_000L);
+        return token;
+    }
+
     private void run(String token) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer " + token);

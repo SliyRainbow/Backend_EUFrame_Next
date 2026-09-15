@@ -147,6 +147,22 @@ public class GlobalExceptionHandler {
         return Result.error(400, "请求参数校验失败");
     }
 
+    /**
+     * ResponseStatusException 必须先于 Exception 兜底匹配（B38）：控制器用它表达
+     * 400/404 等精确语义（如媒体 disposition 参数非法、legacy URL 不可用），
+     * 落进兜底会变成 500 + 错误文案，契约语义被改写并制造告警噪音。
+     * 响应体统一为 Result 信封，保留原始状态码与 reason。
+     */
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<Result<?>> handleResponseStatus(org.springframework.web.server.ResponseStatusException e) {
+        HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
+        String reason = e.getReason();
+        log.warn("ResponseStatusException status={} reason={}", e.getStatusCode().value(), reason);
+        return ResponseEntity.status(status != null ? status : HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(Result.error(e.getStatusCode().value(),
+                        reason == null || reason.isBlank() ? "请求无法处理" : reason));
+    }
+
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR) // 标记为 500
     public Result<?> handleException(Exception e) {

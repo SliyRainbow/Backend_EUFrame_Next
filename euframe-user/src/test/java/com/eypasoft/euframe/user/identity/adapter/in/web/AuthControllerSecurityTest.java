@@ -86,23 +86,29 @@ class AuthControllerSecurityTest {
         assertFalse(responseJson.contains("verifier-value"), "refresh verifier must never be serialized");
 
         List<String> setCookies = response.getHeaders(HttpHeaders.SET_COOKIE);
-        assertEquals(2, setCookies.size(), "login must set access and refresh cookies");
+        assertEquals(3, setCookies.size(), "login must set access, refresh and hint cookies");
         String accessCookie = setCookies.stream()
                 .filter(c -> c.startsWith(AuthController.AUTH_COOKIE_NAME + "=")).findFirst().orElse(null);
         String refreshCookie = setCookies.stream()
                 .filter(c -> c.startsWith(AuthController.REFRESH_COOKIE_NAME + "=")).findFirst().orElse(null);
+        String hintCookie = setCookies.stream()
+                .filter(c -> c.startsWith(AuthController.SESSION_HINT_COOKIE_NAME + "=")).findFirst().orElse(null);
         assertNotNull(accessCookie);
         assertNotNull(refreshCookie);
+        assertNotNull(hintCookie);
         assertTrue(accessCookie.contains(AuthController.AUTH_COOKIE_NAME + "=long-lived-jwt"));
         assertTrue(accessCookie.toLowerCase().contains("httponly"));
         assertTrue(refreshCookie.contains(AuthController.REFRESH_COOKIE_NAME + "=selector-value.verifier-value"));
         assertTrue(refreshCookie.toLowerCase().contains("httponly"));
         assertTrue(refreshCookie.contains("Path=/api/auth"),
                 "refresh cookie must be scoped to auth endpoints only");
+        // 提示 cookie 刻意非 HttpOnly 且 path=/：客户端 boot 恢复要读它。
+        assertTrue(hintCookie.contains(AuthController.SESSION_HINT_COOKIE_NAME + "=1"));
+        assertTrue(!hintCookie.toLowerCase().contains("httponly"));
     }
 
     @Test
-    void refreshRejectsMissingCookieWithoutTouchingSessionStore() {
+    void refreshRejectsMissingCookieWithoutTouchingSessionStoreAndClearsHint() {
         RateLimiter rateLimiter = mock(RateLimiter.class);
         ClientIpResolver clientIpResolver = mock(ClientIpResolver.class);
         RefreshSessionService refreshSessions = mock(RefreshSessionService.class);
@@ -118,12 +124,17 @@ class AuthControllerSecurityTest {
         );
         when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
         when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
+        MockHttpServletResponse response = new MockHttpServletResponse();
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> controller.refresh(new MockHttpServletRequest(), new MockHttpServletResponse()));
+                () -> controller.refresh(new MockHttpServletRequest(), response));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
         verify(refreshSessions, never()).rotate(anyString(), anyLong());
+        // 拒绝时清提示 cookie：客户端 boot 不再反复撞无效刷新。
+        assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).stream()
+                .anyMatch(c -> c.startsWith(AuthController.SESSION_HINT_COOKIE_NAME + "=")
+                        && c.contains("Max-Age=0")));
     }
 
     @Test

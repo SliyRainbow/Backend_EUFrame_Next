@@ -47,6 +47,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void preservesResponseStatusExceptionSemanticsInsteadOfSwallowingAs500() {
+        var response = new GlobalExceptionHandler().handleResponseStatus(
+                new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Legacy media URL is unavailable")
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals(404, response.getBody().getCode());
+        assertEquals("Legacy media URL is unavailable", response.getBody().getMessage());
+    }
+
+    @Test
     void mapsUnknownApiPathToNotFound() throws Exception {
         Result<?> result = new GlobalExceptionHandler().handleNoResourceFound(
                 new NoResourceFoundException(HttpMethod.GET, "/api/content/resources/1")
