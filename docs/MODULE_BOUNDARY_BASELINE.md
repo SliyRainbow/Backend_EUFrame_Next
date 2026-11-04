@@ -19,7 +19,7 @@
 | 通信 | message | chat、notification、danmaku、realtime 各有自己的用例和生命周期；投递实现不定义作品访问权限或财务事实 |
 | 平台设置 | system | 配置、存储位置与密钥；用例保护并发、不可变字段和密钥生命周期，不作为杂项业务容器 |
 | 组合入口 | admin、search、feed、server | 管理端组合已授权用例；search 汇总可见查询结果；feed 合并关注动态；server 接线、运行配置与迁移。不得放入新的内容/资金规则 |
-| 基础设施 | core、security、storage、storage-adapter | core 只放已有跨域稳定协议；security 处理凭据/信任；storage 保留旧公开小图协议；storage-adapter 实现厂商协议与恢复 |
+| 基础设施 | core、security、storage-contract、storage-adapter | core 只放已有跨域稳定协议；security 处理凭据/信任；storage-contract 提供统一存储协议；storage-adapter 实现厂商协议与恢复 |
 | 契约与测试 | 各模块的 contract、testkit | 契约不暴露 JPA/Servlet/SDK；testkit 只为测试共享容器/快照，不进入运行包 |
 
 角色和主键必须表达业务事实，不能用表名或模块名替代权限判断。原创与整理搬运统一为创作者；contributor/credit 是内容元数据，不是登录或编辑授权主体。
@@ -65,7 +65,7 @@ ESLint 约束传输/模型不能引用 UI 状态，生产不能引用 tests/targ
 - admin 直接依赖 system 是登记的例外；新增资金/发布/商户规则不能借这个入口落在管理 Controller。
 - user/message 目前 13 个顶层应用类直接引用适配器，共 77 条已登记边。类名单和具体边均受 ArchUnit 门禁保护；允许减少，禁止在原例外类内悄悄新增。notification 已完成持久化/事件端口化，应用投影不再依赖 Web DTO；不得重新引入 JDBC、Web 或 realtime 实现依赖。
 - identity → growth/ledger 的既有方向保留，子域无环检查持续生效。端口迁移以降低真实变化耦合为目的，不以领域对象数量为验收。
-- 旧 storage 小图入口仍被账号等功能使用；禁止新增消费者，不能以“旧”字直接删除导致历史资源失效。
+- V96 起站内小图和作品素材共用媒体上传与存储协议，旧 StorageService/FileController 已退役；历史资源仍通过正式媒体交付链路访问。
 - 测试快照生成、容量测试、临时库恢复、浏览器夹具是验证工具；不属于应删除的测试残留。生成的历史报告和一次性验证包可以清理。
 
 ## 6. 允许恢复业务开发的标准

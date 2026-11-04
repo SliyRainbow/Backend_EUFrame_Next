@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { assessExposure } from './dependency-exposure.mjs'
 
 const [bomPath = 'target/bom.json', outputPath = 'target/osv-audit.json'] = process.argv.slice(2)
 const bom = JSON.parse(await fs.readFile(bomPath, 'utf8'))
@@ -31,11 +32,15 @@ const details = []
 for (let offset = 0; offset < ids.length; offset += 4) {
   details.push(...await Promise.all(ids.slice(offset, offset + 4).map(id => json(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`))))
 }
+const { assessments } = JSON.parse(await fs.readFile('config/dependency-exposure.json', 'utf8'))
+const exposure = await assessExposure(matches, assessments, suite => fs.readFile(
+  `euframe-server/target/surefire-reports/TEST-${suite}.xml`, 'utf8'))
 const report = { source: 'https://api.osv.dev', queriedAt: new Date().toISOString(),
-  components: components.length, matches, details }
+  components: components.length, matches, details, ...exposure }
 await fs.mkdir(path.dirname(outputPath), { recursive: true })
 await fs.writeFile(outputPath, JSON.stringify(report, null, 2) + '\n')
 console.log(`OSV checked ${components.length} Maven components: ${matches.length} affected components, ${ids.length} advisories`)
 for (const match of matches) console.log(match.component, match.vulnerabilities.map(item => item.id).join(', '))
+console.log(`${exposure.notAffected.length} verified not-affected assessments; ${exposure.blocking.length} blocking advisories`)
 // Do not convert scanner errors or unknown severity into a successful gate.
-if (matches.length) process.exitCode = 1
+if (exposure.blocking.length) process.exitCode = 1

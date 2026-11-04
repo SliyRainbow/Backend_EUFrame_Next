@@ -58,6 +58,22 @@ class SessionHttpIntegrationTest {
     @LocalServerPort int port;
 
     @Test
+    void mvcRoutesDoNotRenderViews(@Autowired org.springframework.context.ApplicationContext context) {
+        var mapping = context.getBean("requestMappingHandlerMapping",
+                org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping.class);
+        var handlers = mapping.getHandlerMethods().values().stream()
+                .filter(handler -> handler.getBeanType().getName().startsWith("com.eypasoft.euframe."))
+                .toList();
+        assertThat(handlers).isNotEmpty().allSatisfy(handler -> assertThat(
+                org.springframework.core.annotation.AnnotatedElementUtils.hasAnnotation(handler.getBeanType(),
+                        org.springframework.web.bind.annotation.ResponseBody.class)
+                        || handler.hasMethodAnnotation(org.springframework.web.bind.annotation.ResponseBody.class))
+                .as("application HTTP routes must write response bodies: %s", handler).isTrue());
+        assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltView.class)).isEmpty();
+        assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltViewResolver.class)).isEmpty();
+    }
+
+    @Test
     void loginRotateLogoutRejectsBothOldAndNewAccessTokens() throws Exception {
         var mapper = new ObjectMapper();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();

@@ -1,12 +1,12 @@
 # EUFrame NEXT · 后端
 
 小马同人内容收录与整理平台的后端服务。提供五类作品（视频 / 音乐 / 图集 / 文学 / 游戏）的
-浏览与已开放的视频/音乐投稿、论坛、评论收藏、账号成长、私信通知与弹幕、媒体分片上传与对象存储交付，
-以及一套运营后台。
+浏览与投稿、论坛、评论收藏、账号成长、私信通知与弹幕、媒体分片上传与对象存储交付，
+以及推荐、商城与商户经营、运营后台。
 
 配套前端：[Frontend_EUFrame_Next](https://github.com/SliyRainbow/Frontend_EUFrame_Next)
 
-文档从 [docs/README.md](docs/README.md) 进入，包含当前规范、业务设计、缺陷台账和实施路线图。当前职责及允许依赖由 euframe-server/src/test/resources/architecture/module-boundaries.json 与自动化门禁共同约束。
+文档从 [docs/README.md](docs/README.md) 进入，包含当前规范、业务设计和缺陷台账。当前职责及允许依赖由 euframe-server/src/test/resources/architecture/module-boundaries.json 与自动化门禁共同约束。
 
 ---
 
@@ -27,8 +27,8 @@
 
 ## 架构说明
 
-这是一个**模块化单体**：21 个 Maven 模块包含业务实现、公开契约、基础设施、组合入口和测试支持，
-数据库按业务域分 10 个 schema。模块边界是编译期约束，不是部署边界。
+这是一个**模块化单体**：27 个 Maven 子模块包含业务实现、公开契约、基础设施、组合入口和测试支持，
+数据库按业务域分 14 个 schema。模块边界是编译期约束，不是部署边界。
 
 内容、论坛、互动、收藏、审核这几个核心模块采用**端口-适配器（六边形）**风格：
 
@@ -55,8 +55,8 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 | --- | --- |
 | `euframe-core` | `Result` / `PageResult` / 业务异常 / 认证主体接口 / 运行策略 SPI |
 | `euframe-security` | JWT 签发与校验、吊销黑名单、Redis 限流、可信代理 IP 解析 |
-| `euframe-storage-contract` / `-adapter` | 对象存储 SPI（含交付方式 `DeliveryMode` 与适配器注册表）与 Local / S3 / 123pan / R2（只读，经媒体网关）实现；所有上传（作品素材与头像、配图等站内小图）都经它存进后台配置的存储位置。新增厂商只加适配器，并让它通过公共测试 `ObjectStorageProviderContract` |
-| `euframe-*-contract` | user / content / forum / moderation 的跨模块公开契约 |
+| `euframe-storage-contract` / `-adapter` | 对象存储 SPI、Local / S3 / 123pan 实现；R2 使用统一 S3 适配器，媒体网关属于交付方式。所有上传使用后台配置的存储位置，新增适配器须通过 `ObjectStorageProviderContract` |
+| `euframe-*-contract` | user / content / forum / interaction / collection / recommendation / moderation / commerce 的跨模块公开契约 |
 | `euframe-user` | identity 账号与关注与内容通行证、growth 签到任务经验、ledger 钱包流水 |
 | `euframe-content` | 五类作品、feed 与搜索、创作与审核、分类体系、媒体资产与分片上传交付 |
 | `euframe-interaction` | 作品点赞、评论与回复、评论点赞、提及通知 |
@@ -65,8 +65,10 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 | `euframe-moderation` | 跨域举报与用户处罚 |
 | `euframe-message` | 私信、通知、弹幕、在看人数、outbox 派发、WebSocket |
 | `euframe-search` | 汇总内容 / 论坛 / 用户搜索 |
+| `euframe-feed` / `euframe-recommendation` | 关注动态、兴趣与反馈、浏览历史、推荐召回排序与解释 |
+| `euframe-commerce` | 商户、商品与库存、结算下单、支付、售后、结算提现 |
 | `euframe-admin` | 运营后台入口与编排 |
-| `euframe-system` | 站点配置、主题、存储位置与凭据加密 |
+| `euframe-system` | 站点配置、存储位置与凭据加密；用户主题和装扮归 user |
 | `euframe-server` | 启动类、安全与缓存配置、跨模块组合适配器、Flyway 迁移、健康检查 |
 | `euframe-testkit` | Testcontainers 共享测试基座 |
 
@@ -128,9 +130,12 @@ mvn -B clean verify    # 清除旧 class + 全部测试 + 打包
 mvn -B test            # 只跑测试
 ```
 
-集成测试通过 Testcontainers 启动临时 PostgreSQL 16 / Redis / RabbitMQ，**不会读写开发数据库**，
-因此需要本机 Docker 可用。2026-09-13 本批完整验证：109 个测试套件、564 个测试，0 失败、0 错误、0 跳过。
-本批前端 929 个单测、lint/typecheck 通过，Nuxt 构建及 18 个桌面/移动 E2E 全部通过，其中 4 个场景依赖真实后端数据；范围和复核命令见修复台账，不能据此推断容量或安全审计已经完成。
+集成测试通过 Testcontainers 启动临时 PostgreSQL 16 / Redis / RabbitMQ / MinIO，**不会读写开发数据库**，
+因此需要本机 Docker 可用。MinIO 根据固定上游源码构建，要求和验收命令见
+[测试镜像说明](euframe-storage-adapter/src/test/resources/minio/README.md)。测试数量以本次 Surefire 报告为准，不能把缺少 Docker 而跳过的测试计为通过。
+
+GitHub `quality` 工作流执行构建、测试、生产依赖 SBOM 生成与 OSV 漏洞审计。
+扫描规则、Spring 公告的适用性证据和复核期限见 [依赖审计](docs/DEPENDENCY_AUDIT.md)。
 
 `mvn -B dependency-check:check` 可执行 OWASP 依赖漏洞扫描（CVSS ≥ 7.0 阻断构建）；
 首次运行需下载 NVD 数据库，耗时较长，因此未接入默认 CI 流水线。
@@ -139,13 +144,14 @@ mvn -B test            # 只跑测试
 
 ## 数据库
 
-结构由 Flyway 版本化管理（`euframe-server/src/main/resources/db/migration`），当前到 V40。
+结构由 Flyway 版本化管理，源码当前到 V101。SQL 位于 `euframe-server/src/main/resources/db/migration`，
+V42、V48、V65、V68 是 `euframe-server/src/main/java/db/migration` 下的 Java migration。实际部署版本须查询该环境的 Flyway 历史。
 运行期 `ddl-auto: validate`，**绝不允许 Hibernate 自动改表**。
 
-10 个业务 schema：`identity` `growth` `ledger` `content` `interaction` `collection`
-`forum` `moderation` `message` `system`。
+14 个业务 schema：`identity` `growth` `ledger` `content` `interaction` `collection`
+`forum` `moderation` `message` `system` `commerce` `recommendation` `decoration` `theme`。
 
-注意：`content` schema 有 18 个触发器与 13 个 PL/pgSQL 函数承载完整性规则
+注意：`content` schema 的触发器与 PL/pgSQL 函数承载完整性规则
 （媒体引用登记 `article_media` 的同步、分类维度单选与父子成环校验、扩展表类型一致性）。
 修改相关逻辑时只改 Java 聚合是不够的，必须同步迁移脚本。
 
@@ -154,8 +160,8 @@ mvn -B test            # 只跑测试
 ## 目录
 
 ```
-euframe-*/            21 个业务与基础模块
+euframe-*/            27 个业务、契约与基础模块
 infrastructure/
-  cloudflare/media-gateway/   R2 私有桶签名读取网关（Cloudflare Worker，尚未部署）
+  cloudflare/media-gateway/   R2 私有桶签名读取网关（Cloudflare Worker，独立部署）
 .github/workflows/    CI
 ```

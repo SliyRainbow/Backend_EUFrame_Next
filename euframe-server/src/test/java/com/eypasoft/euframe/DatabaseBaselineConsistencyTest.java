@@ -8,9 +8,9 @@ import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Testcontainers 的集成 schema 是正式迁移结果的 schema-only 快照。
+ * Testcontainers 的集成 schema 是正式迁移结果的结构与种子数据快照。
  * 完整迁移可执行性由 DatabaseMigrationTest 在空库与 pre-Flyway 数据库上验证；
- * 本测试守住 V7 上传结构、V8 媒体目录索引与 V9 创作者查询索引，防止测试 schema 漂移。
+ * 本测试守住上传结构与后续字段演进、媒体目录索引和创作者查询索引，防止测试 schema 漂移。
  */
 class DatabaseBaselineConsistencyTest {
 
@@ -19,6 +19,7 @@ class DatabaseBaselineConsistencyTest {
         String multipart = normalizedResource("db/migration/V7__object_storage_multipart.sql");
         String mediaCatalogIndex = normalizedResource("db/migration/V8__media_asset_catalog_ready_index.sql");
         String creatorDashboardIndex = normalizedResource("db/migration/V9__creator_dashboard_index.sql");
+        String uploadIdExpansion = normalizedResource("db/migration/V100__provider_multipart_upload_id_text.sql");
         String integrationSchema = normalizedResource("euframe-integration-schema.sql");
 
         assertThat(multipart)
@@ -34,10 +35,15 @@ class DatabaseBaselineConsistencyTest {
                 .contains("CREATE INDEX idx_article_author_status_updated")
                 .contains("(author_id, status, updated_at DESC, id DESC)")
                 .contains("WHERE deleted_at IS NULL");
+        assertThat(uploadIdExpansion)
+                .contains("ALTER TABLE content.media_upload_session ALTER COLUMN provider_upload_id TYPE text");
+        assertThat(tableDefinition(integrationSchema, "content.media_upload_session"))
+                .as("V100 preserves opaque provider upload IDs longer than 255 characters")
+                .contains("provider_upload_id text")
+                .doesNotContain("provider_upload_id character varying(255)");
         assertThat(integrationSchema)
                 .contains("CREATE TABLE content.media_upload_part")
                 .contains("upload_strategy character varying(32)")
-                .contains("provider_upload_id character varying(255)")
                 .contains("idempotency_key uuid")
                 .contains("'ABORTED'::character varying")
                 .contains("ADD CONSTRAINT fk_media_upload_part_session FOREIGN KEY (session_id)")

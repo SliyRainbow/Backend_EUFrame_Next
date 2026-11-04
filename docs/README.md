@@ -6,14 +6,14 @@
 | --- | --- |
 | 新成员先读什么、如何实现与测试 | [开发规范](DEVELOPMENT_GUIDE.md) |
 | 模块归属、允许依赖、架构/模型选择 | [模块边界基线](MODULE_BOUNDARY_BASELINE.md) |
-| 五品类、统一创作者、未来商户的业务语义 | [业务与模块适配](BUSINESS_MODULE_FIT.md) |
-| 接下来按什么顺序优化、当前已实施什么 | [架构路线图](ARCHITECTURE_ROADMAP.md) |
-| 缺陷是否已修、还有哪些验收缺口 | [缺陷台账](ARCHITECTURE_DIAGNOSIS.md) |
+| 五品类、统一创作者、商户的业务语义 | [业务与模块适配](BUSINESS_MODULE_FIT.md) |
+| 缺陷是否已修、后续优先级与验收缺口 | [缺陷台账](ARCHITECTURE_DIAGNOSIS.md) |
 | 表结构、索引、Flyway 和测试快照怎么改 | [数据库变更规范](DATABASE_CHANGE_GUIDE.md) |
 | 事务边界和提交后副作用 | [事务规则](TRANSACTION_BOUNDARIES.md) |
 | 媒体崩溃补偿与恢复不变量 | [媒体恢复设计](MEDIA_RECOVERY_DESIGN.md) |
 | 配置哪些有效、哪些只是展示/计划 | [策略与取舍](POLICY_AND_ARCHITECTURE_DECISIONS.md) |
 | 启动、密钥、部署、备份和故障处理 | [运行手册](OPERATIONS_RUNBOOK.md) |
+| CI 漏洞门禁、适用性证据与复核日期 | [依赖审计](DEPENDENCY_AUDIT.md) |
 
 目录用途：
 

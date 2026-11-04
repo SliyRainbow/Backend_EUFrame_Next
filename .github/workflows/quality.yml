@@ -28,11 +28,9 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # 集成测试用 Testcontainers 起临时 PostgreSQL 16 / Redis / RabbitMQ，
-      # ubuntu-latest runner 自带可用的 Docker daemon，无需额外 service 容器。
-      # 应用配置不依赖工作区的 .env：唯一启动 Spring 上下文的测试
-      # （ApplicationProfileConfigurationTest）用 ApplicationContextRunner
-      # 显式注入属性，其余为纯单元测试或 JDBC 集成测试。
+      # Testcontainers 管理 PostgreSQL / Redis / RabbitMQ / MinIO 测试容器；
+      # ubuntu-latest 自带 Docker，无需额外 service 容器。
+      # 配置与 HTTP/STOMP 集成测试显式注入环境，不依赖开发机的 .env。
       - name: Build and test
         run: mvn -B --no-transfer-progress verify
 
@@ -43,6 +41,9 @@ jobs:
 
       - name: Generate production dependency SBOM
         run: mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
+
+      - name: Verify dependency assessment guard
+        run: node --test scripts/dependency-exposure.test.mjs
 
       - name: Audit Maven dependencies against OSV
         run: node scripts/audit-maven-sbom.mjs

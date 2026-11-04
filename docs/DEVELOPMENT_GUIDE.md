@@ -12,7 +12,7 @@
 
 ## 1. 系统边界
 
-EUFrame NEXT 是一个模块化单体：后端 reactor 有父 POM 和 21 个子模块，其中 testkit 仅供测试；前端是一个 Nuxt SSR 应用，工作区迁移已至 Flyway V50（本地保留库本轮已验证为 V50，其他部署版本必须独立核验）。Maven 模块是编译期边界，不能当作已经独立部署的微服务。实际边界、设计取舍和待验证项见 [本次架构复核](ARCHITECTURE_ROADMAP.md) 与 [配置/取舍决策](POLICY_AND_ARCHITECTURE_DECISIONS.md)。
+EUFrame NEXT 是一个模块化单体：后端 reactor 有父 POM 和 27 个子模块，其中 testkit 仅供测试；前端是一个 Nuxt SSR 应用，源码迁移已至 Flyway V101，实际数据库版本必须独立核验。Maven 模块是编译期边界，不能当作已经独立部署的微服务。实际边界、设计取舍和待验证项见 [模块基线](MODULE_BOUNDARY_BASELINE.md)、[缺陷台账](ARCHITECTURE_DIAGNOSIS.md) 与 [配置/取舍决策](POLICY_AND_ARCHITECTURE_DECISIONS.md)。
 
 后端的组合根是 `euframe-server`。跨模块调用必须通过 contract 模块或 core 中的框架无关接口完成，具体适配器放在业务模块或 server 组合根中。业务模块不应导入另一个模块的 JPA Entity、Repository、Controller 或 DTO。
 
@@ -123,7 +123,7 @@ outbox 的业务写入与 `enqueue` 应在同一数据库事务提交。派发�
 
 ## 5. 数据库和迁移规范
 
-数据库修改以新增 Flyway migration 为原则，不得修改已发布或已执行的迁移。只有核实从未用于需保留环境的未发布草稿才可修订，并保留核验依据。运行期 Hibernate 使用 `ddl-auto=validate`，禁止自动建表或改表。SQL 迁移位于 server resources，V42、V48 为 `src/main/java/db/migration` 下带固定 checksum 的 Java migration；新增版本必须同时检查这两个目录。
+数据库修改以新增 Flyway migration 为原则，不得修改已发布或已执行的迁移。只有核实从未用于需保留环境的未发布草稿才可修订，并保留核验依据。运行期 Hibernate 使用 `ddl-auto=validate`，禁止自动建表或改表。SQL 迁移位于 server resources，V42、V48、V65、V68 为 `src/main/java/db/migration` 下带固定 checksum 的 Java migration；新增版本必须同时检查这两个目录。
 
 设计表结构时遵循以下顺序：
 
@@ -164,7 +164,7 @@ E2E 使用 mock 的测试必须模拟真实 `Result` 信封和分页结构；依
 
 ## 7. 面向商城的扩展边界
 
-商城功能不能直接塞进 `system`、`collection` 或 `user.ledger`。建议新增明确的 `commerce` 限界上下文，至少区分商品目录、库存、购物车、订单、支付意图、履约和售后。
+商城功能归现有 `euframe-commerce` 及其契约模块，不能直接塞进 `system`、`collection` 或 `user.ledger`。商品目录、库存、购物车、订单、支付、履约和售后保持各自责任。
 
 - 钱包余额不是订单支付事实；支付必须有不可变的支付尝试和账务流水。
 - 订单状态只能通过明确的状态机迁移，不能由 Controller 直接修改状态字段。

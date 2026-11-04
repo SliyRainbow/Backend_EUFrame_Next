@@ -2,9 +2,8 @@ server:
   port: 8080
 
 spring:
-  config:
-    # Support launching from the workspace root, backend reactor root, or this server module.
-    import: optional:file:../../.env[.properties],optional:file:../.env[.properties],optional:file:./.env[.properties]
+  # EuframeApplication loads workspace .env values as low-priority defaults.
+  # Keep config-data loading independent of the developer's working directory.
   application:
     name: euframe_next
   task:

@@ -5,7 +5,8 @@
 | 配置 | 实际消费与处理 |
 | --- | --- |
 | user_policy.allowRegistration/defaultAvatarUrl | AuthService 注册前执行；注册角色固定 USER，不能由可配置默认角色提升权限。 |
-| user_policy.requireEmailVerification/allowChangeUsername/defaultRole/usernameMinLength/passwordMinLength | 尚无相应动态协议。后台只读 planned；用户名 3–32、密码 8–64 且字母数字由注册用例固定验证。 |
+| user_policy.requireEmailVerification | AuthService 注册时核验邮箱验证码；启用前必须配置可用邮件服务。 |
+| user_policy.allowChangeUsername/defaultRole/usernameMinLength/passwordMinLength | 尚无相应动态协议。后台只读 planned；用户名 3–32、密码 8–64 且字母数字由注册用例固定验证。 |
 | user_policy.allowGuestBrowse | 未作为后端授权条件，不作为关闭访客访问的方法；后台只读 presentation。 |
 | content_policy.requireReviewBeforePublish/allowComments/allowDanmaku | 分别由发表、评论、弹幕用例执行；正文/媒体能否读取另外受内容分级与发布状态约束。 |
 | content_policy.guestViewerRating/defaultViewerRating | ViewerContentRatingService 权威读取，缺省 GENERAL/TEEN；通行证另行校验。 |
@@ -13,7 +14,9 @@
 | upload_policy | 每类文件（image/video/audio/subtitle/lyrics/archive/document/siteImage）允许的扩展名与单个大小上限，经 RuntimeSettingsProvider 读取：媒体上传与站内小图（上传用途 PUBLIC_IMAGE / PRIVATE_IMAGE）都在创建会话时执行（MediaUploadService）。格式只能从 core 的 UploadCategory 目录里选——目录只收服务端能按文件头或文本编码核验的格式，MIME 按扩展名取目录里的规范值，完成时 UploadedMediaInspector 仍核验真实内容；大小受每类上限约束（siteImage 最多 20MB）。某类存了坏值只回落这一类的缺省，读取故障整体回落目录缺省，不会变成放开；勾空即关闭这类上传。规则只作用于新建的上传会话，已开始的上传按创建时的规则完成；单个上限与每用户每日配额（max-daily-bytes-per-user）是两道独立的闸。公开设置下发 `upload` 供前端 accept 与预检，预检不是安全边界。原 content_policy.maxUploadSizeMb/allowedFileTypes 是从未生效的展示字段，已退役，下次保存 content_policy 时从存量配置里去掉。 |
 | download_policy | DownloadRateGuard 强制执行；正整数上限验证，读取故障保守默认，既有签名 URL 的有效期不等于立即撤销。 |
 | feature_modules | 导航展示配置，不作为后端授权；不宣称关闭导航即可禁止 API。后台 presentation。 |
-| community_policy/mall_policy/mail_config | 对应全局动态策略/商城交易/邮件发送尚未实现，后台 planned。mail 密钥仍须加密。论坛板块规则独立存在并生效。 |
+| community_policy | 全局动态策略尚未完整接入；论坛板块自身的规则独立生效。 |
+| mall_policy | RuntimeSettingsProvider 提供商城开关、积分支付开关、商品审核和最低提现额，由商城用例执行。 |
+| mail_config | 邮件配置与发送已实现，用于邮箱验证等流程；SMTP 密码单独加密，不进入公开设置。 |
 | announcement.announcement* | GlobalAnnouncement 消费；EDITOR 仅可改这些字段。 |
 | announcement.maintenance* | 全站维护网关尚未实现，后台 planned；运维维护模式使用入口代理。 |
 | oauth_config | QQ 启用、回调配置由 OAuth 用例读取；秘密不进公开配置/缓存。 |

@@ -30,15 +30,13 @@ npm run dev
 
 必须配置 `NUXT_API_PROXY_TARGET`、`NUXT_PUBLIC_WS_BASE` 和站点地址。WebSocket 不经过 Nitro HTTP proxy，必须直连后端地址。
 
-## 本地启动与本轮升级
+## 本地运行与恢复材料
 
-本地恢复材料保存在工作区 db-export/recovery/foundation-20260916-210917/：原 V41 数据库 dump、原 .env、既有配置密钥、SHA256 清单和定向维护 SQL。目录限制为本机用户/SYSTEM，含敏感信息，不提交或分享。升级后账号 3425、作品 1000、分集 855、字幕 30、曲目 172、图集图片 417、游戏包 112、媒体资产 6939 数量保持。
+开发环境可运行 `scripts/start-dev.ps1`，传入构建得到的 JAR 和工作区 `.env`。IDE 可直接运行 EuframeApplication。生产配置必须由部署平台显式注入。配置主密钥随实例保管，不因清理或换机重新生成。
 
-IDE 若出现 hs_err/replay 文件中的 native memory allocation failed，应检查本机虚拟内存与 IDE 使用的 JDK；项目采用 JDK 21。本轮新日志为 JBR 25 启动期系统内存申请失败，与先前 V41 校验差异不同。测试默认 -Xms64m -Xmx512m，可用 test.jvm.args 显式覆盖；不要把关闭校验或删除业务数据当作内存修复。
+`db-export/recovery/` 保存受保护的数据库与配置恢复材料，不能当缓存删除或提交。检查数据库状态时查询实际 Flyway 历史；历史 V41/V50 修复记录不代表当前版本，禁止把 repair 变成常规启动步骤。
 
-本地 euframe_next 已由 V41 顺序升级至 V50。V41 checksum=0 的故障在原库备份、结构核验、临时副本演练之后定向修正；禁止把该修正变成每次启动自动 repair。恢复材料位置见上文，当前实施顺序见 [路线图](ARCHITECTURE_ROADMAP.md)。
-
-开发环境可运行 scripts/start-dev.ps1，传入构建得到的 JAR 和工作区 .env。本地 .env 已明确 dev profile，并绑定原有配置主密钥；不要重置密钥。IDE 可直接运行 EuframeApplication，主类会定位已识别工作区的 .env。生产仍通过部署平台显式注入配置。
+发生 JVM native memory allocation failed 时检查系统虚拟内存和所用 JDK。项目使用 Java 21，测试 JVM 默认 `-Xms64m -Xmx512m`，可用 `test.jvm.args` 覆盖；不能通过关闭迁移校验解决内存不足。
 
 ## 健康检查
 

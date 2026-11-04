@@ -4,7 +4,9 @@
 
 ## 当前结构
 
-工作区正式迁移已至 Flyway V50，本地保留数据库已在备份、结构核验与副本演练后顺序升级到 V50，包含 identity、growth、ledger、content、interaction、collection、forum、moderation、message、system 十个业务 schema。此后的迁移另增 commerce（商城）与 recommendation（V66：浏览历史、推荐隐私开关；V69：不感兴趣三表、兴趣选项、用户选的兴趣、引导答过；V70：浏览历史按作品取最近看客的索引），content 增加标签同义词表（V67 content.tag_alias）；V71 让封禁账号的作品对别人不可见（identity.user_account 不正常账号的部分索引，封禁/解封同事务推进作品缓存版本）；V72 账号状态加上系统占位（2），老站游客评论的署名表 interaction.legacy_guest_attribution，作品评论两层结构由触发器守住；V73 下线按累计播放量排序的索引；V74 标题相近（content.bare_title 函数与 pg_trgm 的 GiST 索引）；V75 首页推荐的线上指标表 recommendation.home_feed_daily_stat；V76 审核修订的审计动作 REVISE 与正文插图角色 BODY_IMAGE；V77 老站图集的正文图片转成图集图片（数据迁移）；V78 已有图集图片的老图集清掉正文里重复的图（数据迁移）；V79 游戏资源分成版本（content.game_release）与其下的资源文件、网盘链接（content.game_download_link），老资源包挂到每个游戏的未标注版本下；V80 小说分章节（content.literature_chapter、修改稿 content.literature_chapter_revision、章节插图 content.literature_chapter_image），审核记录加上针对的章节，老作品的正文各自成为第一章。V81 把章节并回作品（去掉按章审核的状态、修改稿表与逐行字数触发器），五类作品发布后的修改走作品修订稿 content.article_revision，审核记录的 target 改为 ARTICLE / REVISION，并加上下架退回、删除两种动作。V82 给后台删除评论留下记录（interaction.comment 的 deleted_by / deleted_at / delete_reason，检查约束限定只有已删除的评论才带这三项；删除人账号注销时置空、记录保留），并加上全站最新评论的列表索引。V83 邮箱验证码（identity 下只存带服务端密钥的 HMAC 摘要，同一用途、邮箱、账号一行，十分钟过期、错五次作废）。V84 商户只卖实物、一家店只由店主管理：删掉虚拟商品的形态与发放列和 commerce.merchant_member。V85 现金支付加固：支付尝试的 CLOSED / UNAPPLIED 两个状态、订单的付款方式 payment_method、数量与价格上限，见下文「商城的支付」。正式结构以迁移和自动生成的集成测试快照为准，已删除过期静态 JSON 快照。V42、V48、V65、V68 位于 `euframe-server/src/main/java/db/migration`，版本检查不能只扫描 SQL 目录。
+源码正式迁移已至 Flyway V101，共 97 个 SQL migration 和 4 个 Java migration。14 个业务 schema 为 identity、growth、ledger、content、interaction、collection、forum、moderation、message、system、commerce、recommendation、decoration、theme。实际数据库版本必须查询对应环境的 Flyway 历史，不能从旧验证记录推断。
+
+V42、V48、V65、V68 位于 `euframe-server/src/main/java/db/migration`；SQL 位于 `src/main/resources/db/migration`。版本检查必须覆盖两处。正式结构以迁移和自动生成的集成测试快照为准。作品修订稿与小说章节、游戏版本、评论删除审计、邮箱验证、商城支付/售后/结算、统一媒体存储等规则见下面各节，不在此重复维护逐版本流水账。
 
 标签同义词的约定：合并时在同一事务里锁住两个标签行、把挂别名的作品改挂规范标签、登记别名；此后没有作品再挂别名，读作品标签的查询不解析别名。别名不成链（规范标签自身不能是别名，旧别名改指向新规范标签），撤销别名只删这一行。跨模块存下的标签 id（推荐的屏蔽标签、兴趣选项、用户选的兴趣）可能早于合并，读取时经 `ContentTagQuery.canonicalTags` 换成规范标签再用。
 

@@ -1,0 +1,30 @@
+{
+  "assessments": [
+    {
+      "component": "pkg:maven/org.springframework/spring-webmvc@6.2.19?type=jar",
+      "id": "GHSA-pc63-qcmh-9cmg",
+      "status": "not_affected",
+      "reviewedAt": "2026-11-05T00:00:00+08:00",
+      "reviewBy": "2027-02-02",
+      "reason": "The vulnerable XsltView feature is not used: application HTTP mappings return response bodies, no XSLT view/resolver beans exist, and production bytecode cannot depend on the XSLT package.",
+      "reference": "https://spring.io/security/cve-2026-47884",
+      "evidence": [
+        { "suite": "com.eypasoft.euframe.architecture.MvcDependencyExposureTest", "test": "doesNotUseXsltViews" },
+        { "suite": "com.eypasoft.euframe.SessionHttpIntegrationTest", "test": "mvcRoutesDoNotRenderViews" }
+      ]
+    },
+    {
+      "component": "pkg:maven/org.springframework/spring-webmvc@6.2.19?type=jar",
+      "id": "GHSA-j9f9-w8pj-32f8",
+      "status": "not_affected",
+      "reviewedAt": "2026-11-05T00:00:00+08:00",
+      "reviewBy": "2027-02-02",
+      "reason": "The vulnerable SSE view-fragment feature is not used: application HTTP mappings return response bodies and production bytecode cannot use SseEmitter or FragmentsRendering. Real-time communication uses STOMP.",
+      "reference": "https://spring.io/security/cve-2026-47890",
+      "evidence": [
+        { "suite": "com.eypasoft.euframe.architecture.MvcDependencyExposureTest", "test": "doesNotRenderSseFragments" },
+        { "suite": "com.eypasoft.euframe.SessionHttpIntegrationTest", "test": "mvcRoutesDoNotRenderViews" }
+      ]
+    }
+  ]
+}
