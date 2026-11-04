@@ -7,7 +7,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.MinIOContainer;
-import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -35,8 +34,7 @@ class S3CompatibleStorageProviderContractTest extends ObjectStorageProviderContr
     @BeforeAll
     void startMinio() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for MinIO integration tests");
-        minio = new MinIOContainer(DockerImageName.parse("quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z")
-                .asCompatibleSubstituteFor("minio/minio"))
+        minio = MinioTestContainer.create()
                 .withUserName(USER)
                 .withPassword(PASSWORD);
         minio.start();
