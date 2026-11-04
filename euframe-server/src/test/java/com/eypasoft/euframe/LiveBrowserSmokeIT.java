@@ -1,5 +1,10 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
+import com.eypasoft.euframe.objectstorage.StorageObjectRef;
+import com.eypasoft.euframe.system.service.StorageLocationAdminService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -8,22 +13,33 @@ import org.springframework.core.env.Environment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.context.TestPropertySource;
 
 /** Explicit opt-in browser suite: mvn -Dtest=LiveBrowserSmokeIT -Deuframe.frontend=... test. */
-@TestPropertySource(properties = "app.security.allowed-origins=http://127.0.0.1:3198")
+@TestPropertySource(properties = "app.security.allowed-origins=http://127.0.0.1:3198,http://127.0.0.1:3000")
 class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
+    private static final String R2_LOCATION = "r2-browser-smoke";
     @TempDir Path mediaRoot;
     private final JdbcTemplate jdbc;
     private final Environment environment;
+    private final StorageLocationAdminService locations;
+    private final ObjectStorageProviderRegistry providers;
+    private final MediaUploadSessionPort uploads;
 
     @Autowired
-    LiveBrowserSmokeIT(JdbcTemplate jdbc, Environment environment) {
+    LiveBrowserSmokeIT(JdbcTemplate jdbc, Environment environment, StorageLocationAdminService locations,
+                       ObjectStorageProviderRegistry providers, MediaUploadSessionPort uploads) {
         this.jdbc = jdbc;
         this.environment = environment;
+        this.locations = locations;
+        this.providers = providers;
+        this.uploads = uploads;
     }
 
     @Test
@@ -34,19 +50,30 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         assertThat(Files.isRegularFile(frontend.resolve("package.json"))).isTrue();
         Files.createDirectories(frontend.resolve("target"));
         seed();
+        boolean r2Smoke = "true".equals(System.getenv("EUFRAME_R2_SMOKE"));
+        String browserPort = r2Smoke ? "3000" : "3198";
         boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
-        var command = windows ? List.of("cmd.exe", "/d", "/c", "npm.cmd", "run", "test:e2e", "--", "--workers=1")
-                : List.of("npm", "run", "test:e2e", "--", "--workers=1");
+        var command = new ArrayList<>(windows
+                ? List.of("cmd.exe", "/d", "/c", "npm.cmd", "run", "test:e2e", "--", "--workers=1")
+                : List.of("npm", "run", "test:e2e", "--", "--workers=1"));
+        if (r2Smoke) command.addAll(List.of("tests/e2e/r2-publication.spec.ts", "--retries=0"));
         var builder = new ProcessBuilder(command).directory(frontend.toFile()).redirectErrorStream(true)
                 .redirectOutput(frontend.resolve("target/live-browser.log").toFile());
         builder.environment().remove("EUFRAME_E2E_BASE_URL");
         builder.environment().put("CI", "1");
         builder.environment().put("PLAYWRIGHT_JSON_OUTPUT_FILE", frontend.resolve("target/live-browser-results.json").toString());
         builder.environment().put("EUFRAME_E2E_LIVE_BACKEND", "1");
-        builder.environment().put("EUFRAME_E2E_PORT", "3198");
+        builder.environment().put("EUFRAME_E2E_PORT", browserPort);
         builder.environment().put("NUXT_API_PROXY_TARGET", "http://127.0.0.1:" + port);
         builder.environment().put("NUXT_PUBLIC_WS_BASE", "http://127.0.0.1:" + port);
-        builder.environment().put("NUXT_PUBLIC_SITE_URL", "http://127.0.0.1:3198");
+        builder.environment().put("NUXT_PUBLIC_SITE_URL", "http://127.0.0.1:" + browserPort);
+        if (r2Smoke) {
+            Path probeImage = configureR2();
+            Files.copy(probeImage, frontend.resolve("target/r2-browser-smoke.png"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            builder.environment().put("EUFRAME_E2E_R2_MEDIA_FILE", probeImage.toString());
+            builder.environment().put("EUFRAME_E2E_R2_PUBLICATION", "1");
+            builder.environment().keySet().removeIf(name -> name.startsWith("EUFRAME_R2_"));
+        }
         var process = builder.start();
         try {
             assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
@@ -59,8 +86,62 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
             if (process.isAlive()) {
                 process.descendants().forEach(ProcessHandle::destroy);
                 process.destroy();
+                process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            if (r2Smoke) cleanupR2(frontend);
+        }
+    }
+
+    private Path configureR2() throws Exception {
+        locations.save(new StorageLocationAdminService.SaveLocation(R2_LOCATION, "Disposable R2 browser fixture", "s3",
+                true, true, "provider-presign", "", Map.of("endpoint", requiredEnvironment("EUFRAME_R2_ENDPOINT"),
+                "region", "auto", "bucket", requiredEnvironment("EUFRAME_R2_BUCKET")),
+                Map.of("accessKeyId", requiredEnvironment("EUFRAME_R2_ACCESS_KEY_ID"),
+                        "secretAccessKey", requiredEnvironment("EUFRAME_R2_SECRET_ACCESS_KEY"))));
+        jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE id=975001");
+        var image = new java.awt.image.BufferedImage(2048, 2048, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var random = new java.util.Random(20261105);
+        for (int row = 0; row < image.getHeight(); row++) {
+            for (int column = 0; column < image.getWidth(); column++) image.setRGB(column, row, random.nextInt());
+        }
+        Path file = mediaRoot.resolve("r2-browser-smoke.png");
+        assertThat(javax.imageio.ImageIO.write(image, "png", file.toFile())).isTrue();
+        assertThat(Files.size(file)).isGreaterThan(10L * 1024 * 1024);
+        return file;
+    }
+
+    private static String requiredEnvironment(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("Missing explicit test setting: " + name);
+        return value;
+    }
+
+    private void cleanupR2(Path frontend) throws Exception {
+        var provider = providers.require(R2_LOCATION);
+        var records = new ArrayList<Map<String, Object>>();
+        var identifiers = jdbc.queryForList("SELECT session_id FROM content.media_upload_session "
+                + "WHERE owner_id=975001 AND storage_location_code=?", UUID.class, R2_LOCATION);
+        for (UUID identifier : identifiers) {
+            var session = uploads.get(identifier, 975001);
+            assertThat(session.storageKey()).startsWith("content/975001/").contains("/" + identifier + ".");
+            try {
+                if (session.providerUploadId() == null) {
+                    provider.cleanupUninitializedUpload(new InitiateUploadCommand(session.storageKey(),
+                            session.expectedSize(), session.expectedMimeType(), session.originalFilename()));
+                } else {
+                    provider.cleanupUpload(session.uploadContext(), null);
+                }
+                records.add(Map.of("sessionId", identifier.toString(), "key", session.storageKey(),
+                        "bytes", session.expectedSize(), "parts", session.totalParts() == null ? 0 : session.totalParts(),
+                        "cleaned", provider.headObject(StorageObjectRef.ofKey(session.storageKey())).isEmpty()));
+            } catch (RuntimeException failure) {
+                records.add(Map.of("sessionId", identifier.toString(), "key", session.storageKey(),
+                        "cleaned", false, "errorType", failure.getClass().getSimpleName()));
             }
         }
+        new com.fasterxml.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
+                .writeValue(frontend.resolve("target/r2-browser-cleanup.json").toFile(), records);
+        assertThat(records).allSatisfy(record -> assertThat(record.get("cleaned")).isEqualTo(true));
     }
 
     private void seed() throws Exception {

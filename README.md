@@ -6,7 +6,7 @@
 
 配套前端：[Frontend_EUFrame_Next](https://github.com/SliyRainbow/Frontend_EUFrame_Next)
 
-文档从 [docs/README.md](docs/README.md) 进入，包含当前规范、业务设计和缺陷台账。当前职责及允许依赖由 euframe-server/src/test/resources/architecture/module-boundaries.json 与自动化门禁共同约束。
+团队内部规范、业务设计和缺陷台账仅保留在本地 `docs/`，不纳入 Git 跟踪，也不随克隆分发。当前职责及允许依赖由 `euframe-server/src/test/resources/architecture/module-boundaries.json` 与自动化门禁共同约束。
 
 ---
 
@@ -47,7 +47,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 > **如实说明**：上述六边形结构目前覆盖 content / forum / interaction / collection / moderation
 > 五个模块。`euframe-user` 与 `euframe-message` 仍有应用层直接依赖适配器的迁移区，
 > ledger 与 notification 已完成出站端口化；admin/search 采用薄组合，system 等按具体职责组织，不要求统一层数。
-> 已合规模块保持依赖方向规则；user/message 现有 13 类、77 条适配器依赖按具体边冻结，只能减少，不能悄悄扩大。ledger 已使用出站端口。开发边界见 [模块基线](docs/MODULE_BOUNDARY_BASELINE.md)，数据与运行见 [数据库变更规范](docs/DATABASE_CHANGE_GUIDE.md)、[运维手册](docs/OPERATIONS_RUNBOOK.md)。
+> 已合规模块保持依赖方向规则；user/message 现有 13 类、77 条适配器依赖按具体边冻结，只能减少，不能悄悄扩大。ledger 已使用出站端口。模块依赖规则由架构测试验证，数据库变更通过 Flyway 迁移并在真实数据库上测试。
 
 ### 模块一览
 
@@ -135,7 +135,7 @@ mvn -B test            # 只跑测试
 [测试镜像说明](euframe-storage-adapter/src/test/resources/minio/README.md)。测试数量以本次 Surefire 报告为准，不能把缺少 Docker 而跳过的测试计为通过。
 
 GitHub `quality` 工作流执行构建、测试、生产依赖 SBOM 生成与 OSV 漏洞审计。
-扫描规则、Spring 公告的适用性证据和复核期限见 [依赖审计](docs/DEPENDENCY_AUDIT.md)。
+扫描规则见 `scripts/audit-maven-sbom.mjs`；Spring 公告的适用性条件、证据与复核期限在 `config/dependency-exposure.json` 中维护，由测试和审计脚本强制验证。
 
 `mvn -B dependency-check:check` 可执行 OWASP 依赖漏洞扫描（CVSS ≥ 7.0 阻断构建）；
 首次运行需下载 NVD 数据库，耗时较长，因此未接入默认 CI 流水线。
@@ -164,4 +164,11 @@ euframe-*/            27 个业务、契约与基础模块
 infrastructure/
   cloudflare/media-gateway/   R2 私有桶签名读取网关（Cloudflare Worker，独立部署）
 .github/workflows/    CI
+config/              Checkstyle 规则与依赖漏洞适用性条件
+scripts/             本地启动与 CI 漏洞审计
+docs/                团队本地资料（不跟踪、不上传）
 ```
+
+媒体网关是独立的边缘运行时，不属于 Spring Boot 进程：上传由后端签发绑定大小的 S3 分片许可，浏览器直接传对象存储；读取由应用先做业务授权，再交给 Worker 验证媒体许可与会话，验证后共享规范对象路径的 CDN 缓存。Java 签名器与 Worker 的协议向量在两端都有测试。因此 JavaScript 放在 `infrastructure/` 是部署边界的体现，删除目录前必须先完成对应交付模式的迁移，而不能只看后端登录鉴权是否使用它。
+
+`LiveBrowserSmokeIT` 可在一次性 PostgreSQL、Redis 和 RabbitMQ 容器中联动前端执行真实浏览器测试。通过 `-Dtest=LiveBrowserSmokeIT -Dsurefire.failIfNoSpecifiedTests=false -Deuframe.frontend=<前端绝对路径>` 显式选择它；默认使用本地临时媒体。需要真实 R2 时，仅向后端测试进程注入 `EUFRAME_R2_SMOKE=true`、`EUFRAME_R2_ENDPOINT`、`EUFRAME_R2_BUCKET`、`EUFRAME_R2_ACCESS_KEY_ID`、`EUFRAME_R2_SECRET_ACCESS_KEY`。此模式只运行隔离的 R2 投稿用例，使用 `http://127.0.0.1:3000`（须已在桶 CORS 中允许），不修改桶配置；凭据不传给前端进程，测试结束只清理该临时数据库生成的确切对象。不得指向生产数据库或真实站点运行。

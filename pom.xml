@@ -330,9 +330,6 @@
                     <retireJsAnalyzerEnabled>false</retireJsAnalyzerEnabled>
                     <!-- High/critical findings are release blockers; lower severities remain visible in reports. -->
                     <failBuildOnCVSS>7.0</failBuildOnCVSS>
-                    <suppressionFiles>
-                        <suppressionFile>${maven.multiModuleProjectDirectory}/dependency-check-suppressions.xml</suppressionFile>
-                    </suppressionFiles>
                 </configuration>
             </plugin>
         </plugins>
