@@ -1,13 +1,15 @@
 package com.eypasoft.euframe.common.exception;
 
-import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.context.support.ReloadableResourceBundleMessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.core.io.DefaultResourceLoader;
 
-/** Locale is request-bound. The resource bundle is immutable and holds no request/session data. */
+/** Locale is request-bound; translation resources use the application loader and an isolated cache. */
 final class ApiMessages {
-    private static final ResourceBundleMessageSource MESSAGES = new ResourceBundleMessageSource();
+    private static final ReloadableResourceBundleMessageSource MESSAGES = new ReloadableResourceBundleMessageSource();
     static {
-        MESSAGES.setBasename("i18n/messages");
+        MESSAGES.setResourceLoader(new DefaultResourceLoader(ApiMessages.class.getClassLoader()));
+        MESSAGES.setBasename("classpath:/i18n/messages");
         MESSAGES.setDefaultEncoding("UTF-8");
         MESSAGES.setFallbackToSystemLocale(false);
         MESSAGES.setDefaultLocale(java.util.Locale.SIMPLIFIED_CHINESE);
