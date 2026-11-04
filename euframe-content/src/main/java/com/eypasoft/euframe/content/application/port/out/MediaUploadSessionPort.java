@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.application.port.out;
 
 import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StoredPart;
@@ -59,7 +60,7 @@ public interface MediaUploadSessionPort {
     record NewSession(
             UUID sessionId,
             long ownerId,
-            String storageProvider,
+            String storageLocationCode,
             String bucketName,
             String storageKey,
             String originalFilename,
@@ -67,12 +68,34 @@ public interface MediaUploadSessionPort {
             String expectedMimeType,
             long expectedSize,
             Instant expiresAt,
-            UUID idempotencyKey
+            UUID idempotencyKey,
+            UploadPurpose purpose
     ) {
+        public NewSession {
+            if (purpose == null) purpose = UploadPurpose.WORK;
+        }
+
         public NewSession(
                 UUID sessionId,
                 long ownerId,
-                String storageProvider,
+                String storageLocationCode,
+                String bucketName,
+                String storageKey,
+                String originalFilename,
+                MediaKind mediaKind,
+                String expectedMimeType,
+                long expectedSize,
+                Instant expiresAt,
+                UUID idempotencyKey
+        ) {
+            this(sessionId, ownerId, storageLocationCode, bucketName, storageKey, originalFilename,
+                    mediaKind, expectedMimeType, expectedSize, expiresAt, idempotencyKey, UploadPurpose.WORK);
+        }
+
+        public NewSession(
+                UUID sessionId,
+                long ownerId,
+                String storageLocationCode,
                 String bucketName,
                 String storageKey,
                 String originalFilename,
@@ -81,7 +104,7 @@ public interface MediaUploadSessionPort {
                 long expectedSize,
                 Instant expiresAt
         ) {
-            this(sessionId, ownerId, storageProvider, bucketName, storageKey, originalFilename,
+            this(sessionId, ownerId, storageLocationCode, bucketName, storageKey, originalFilename,
                     mediaKind, expectedMimeType, expectedSize, expiresAt, null);
         }
     }
@@ -97,7 +120,7 @@ public interface MediaUploadSessionPort {
     record SessionView(
             UUID sessionId,
             long ownerId,
-            String storageProvider,
+            String storageLocationCode,
             String bucketName,
             String storageKey,
             String originalFilename,
@@ -115,8 +138,26 @@ public interface MediaUploadSessionPort {
             Long assetId,
             String failureCode,
             String failureReason,
-            Instant abortedAt
+            Instant abortedAt,
+            UploadPurpose purpose
     ) {
+        public SessionView {
+            if (purpose == null) purpose = UploadPurpose.WORK;
+        }
+
+        public SessionView(
+                UUID sessionId, long ownerId, String storageLocationCode, String bucketName, String storageKey,
+                String originalFilename, MediaKind mediaKind, String expectedMimeType, long expectedSize,
+                Instant expiresAt, UploadStrategy uploadStrategy, Long partSize, Integer totalParts,
+                String providerUploadId, UUID idempotencyKey, Instant lastActivityAt, MediaUploadStatus status,
+                Long assetId, String failureCode, String failureReason, Instant abortedAt
+        ) {
+            this(sessionId, ownerId, storageLocationCode, bucketName, storageKey, originalFilename, mediaKind,
+                    expectedMimeType, expectedSize, expiresAt, uploadStrategy, partSize, totalParts, providerUploadId,
+                    idempotencyKey, lastActivityAt, status, assetId, failureCode, failureReason, abortedAt,
+                    UploadPurpose.WORK);
+        }
+
         public UploadContext uploadContext() {
             if (providerUploadId == null || partSize == null || totalParts == null) {
                 throw new IllegalStateException("上传会话尚未初始化 provider 上传上下文");
@@ -129,7 +170,7 @@ public interface MediaUploadSessionPort {
     record ClaimedSession(
             UUID sessionId,
             long ownerId,
-            String storageProvider,
+            String storageLocationCode,
             String bucketName,
             String storageKey,
             String originalFilename,

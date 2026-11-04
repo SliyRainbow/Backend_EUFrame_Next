@@ -11,4 +11,6 @@ public interface StorageLocationCatalog {
     Optional<StorageLocationDefinition> findAny(String locationCode);
     Optional<StorageLocationDefinition> defaultUploadLocation();
     List<StorageLocationDefinition> allEnabled();
+    /** Codes only: includes disabled locations and does not decrypt/initialize other locations. */
+    List<String> allLocationCodes();
 }

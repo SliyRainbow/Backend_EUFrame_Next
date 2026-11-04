@@ -1,8 +1,11 @@
 package com.eypasoft.euframe.content.adapter.out.sanitization;
 
+import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -170,6 +173,38 @@ class JsoupRichTextSanitizerTest {
     void blankInputReturnsAnEmptyString() {
         assertEquals("", sanitizer.sanitize(null));
         assertEquals("", sanitizer.sanitize("  \n"));
+    }
+
+    @Test
+    void listsSiteImagesInOrderOfAppearanceAndCountsExternalOnes() {
+        String clean = sanitizer.sanitize("""
+                <p><img src="/api/content/media-assets/42/content" alt="a"></p>
+                <p><img src="https://cdn.eqmemory.cn/uploads/a.png" alt="老站图片"></p>
+                <p><img src="/api/content/media-assets/7/content?download=1" alt="c"></p>
+                <p><img src="/api/content/media-assets/42/content" alt="同一张图再用一次"></p>
+                <p><img src="/other/42/content" alt="别的站内路径"></p>
+                """);
+
+        RichTextSanitizerPort.EmbeddedImages images = sanitizer.embeddedImages(clean);
+
+        assertEquals(5, images.count());
+        assertEquals(List.of(42L, 7L), images.siteAssetIds());
+    }
+
+    @Test
+    void reportsNoImagesForBlankOrImageFreeBodies() {
+        assertEquals(RichTextSanitizerPort.EmbeddedImages.NONE, sanitizer.embeddedImages(""));
+        assertEquals(RichTextSanitizerPort.EmbeddedImages.NONE, sanitizer.embeddedImages("<p>只有文字</p>"));
+    }
+
+    @Test
+    void doesNotTreatIdsBeyondTheLongRangeAsSiteAssets() {
+        String clean = sanitizer.sanitize("<img src=\"/api/content/media-assets/99999999999999999999/content\" alt=\"x\">");
+
+        RichTextSanitizerPort.EmbeddedImages images = sanitizer.embeddedImages(clean);
+
+        assertEquals(1, images.count());
+        assertEquals(List.of(), images.siteAssetIds());
     }
 
     private static int occurrences(String value, String needle) {

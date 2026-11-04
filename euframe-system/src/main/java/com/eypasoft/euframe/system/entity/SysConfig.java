@@ -1,7 +1,11 @@
 package com.eypasoft.euframe.system.entity;
 
 import com.eypasoft.euframe.common.utils.JsonMapConverter;
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -40,6 +44,9 @@ public class SysConfig {
     @Convert(converter = JsonMapConverter.class)
     @Column(name = "config_value", columnDefinition = "TEXT")
     private Map<String, Object> configValue;
+
+    @Column(name = "encrypted_secrets", nullable = false, columnDefinition = "TEXT")
+    private String encryptedSecrets = "";
 
     /**
      * 备注说明

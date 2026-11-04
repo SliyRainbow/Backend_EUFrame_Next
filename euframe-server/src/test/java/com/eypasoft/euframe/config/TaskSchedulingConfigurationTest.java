@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.message.realtime.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -12,14 +11,22 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import com.eypasoft.euframe.message.realtime.RealtimeOutboxDispatcher;
+import com.eypasoft.euframe.message.realtime.RealtimeOutboxSchedulingConfiguration;
 
 class TaskSchedulingConfigurationTest {
     @Test
     void blockedOutboxDoesNotOccupyMaintenanceOrBrokerScheduler() {
-        var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
         var dispatcher = mock(RealtimeOutboxDispatcher.class);
-        doAnswer(call -> { entered.countDown(); release.await(5, TimeUnit.SECONDS); return null; }).when(dispatcher).dispatch();
+        doAnswer(call -> {
+            entered.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return null;
+        }).when(dispatcher).dispatch();
         new ApplicationContextRunner()
                 .withUserConfiguration(TaskSchedulingConfiguration.class, RealtimeOutboxSchedulingConfiguration.class, BrokerScheduler.class)
                 .withBean(RealtimeOutboxDispatcher.class, () -> dispatcher)
@@ -54,6 +61,9 @@ class TaskSchedulingConfigurationTest {
         final CountDownLatch ran = new CountDownLatch(1);
         volatile String thread;
         @Scheduled(fixedDelay = 100)
-        public void tick() { thread = Thread.currentThread().getName(); ran.countDown(); }
+        public void tick() {
+            thread = Thread.currentThread().getName();
+            ran.countDown();
+        }
     }
 }

@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -13,6 +14,7 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -34,6 +36,7 @@ class StompInboundSecurityTest {
     private IdentityAccountDirectory accounts;
     private RateLimiter rateLimiter;
     private VideoEpisodeAccessGuard episodeAccessGuard;
+    private AccessSessionVerifier sessions;
 
     @BeforeEach
     void setUp() {
@@ -41,7 +44,13 @@ class StompInboundSecurityTest {
         accounts = mock(IdentityAccountDirectory.class);
         rateLimiter = mock(RateLimiter.class);
         episodeAccessGuard = mock(VideoEpisodeAccessGuard.class);
-        security = new StompInboundSecurity(jwtUtil, accounts, rateLimiter,
+        sessions = mock(AccessSessionVerifier.class);
+        when(sessions.authenticate(anyLong(), anyLong(), anyLong())).thenAnswer(call -> accounts.findById(call.getArgument(0))
+                .filter(account -> account.active() && account.currentTokenVersion() == call.<Long>getArgument(2))
+                .map(account -> new com.eypasoft.euframe.common.security.AuthenticatedSession(account, call.getArgument(1))));
+        when(accounts.findById(anyLong())).thenAnswer(invocation -> Optional.of(
+                new IdentityAccountView(invocation.getArgument(0), "u", "nick", null, null, "USER", 1, 7L, 1)));
+        security = new StompInboundSecurity(jwtUtil, sessions, new RealtimeSessionRegistry(), rateLimiter,
                 Optional.of(episodeAccessGuard));
     }
 
@@ -129,7 +138,56 @@ class StompInboundSecurityTest {
 
         assertThat(security.authorizeSubscribe(subscribeAccessor("/topic/video-episode.stats.1", null, null)))
                 .isTrue();
-        assertThat(security.authorizeSubscribe(subscribeAccessor(null, null, null))).isTrue();
+        assertThat(security.authorizeSubscribe(subscribeAccessor(null, null, null))).isFalse();
+    }
+
+    @Test
+    void clientsCannotPublishDirectlyToBrokerDestinations() {
+        for (String destination : List.of("/topic/video-episode.12", "/topic/admin.reports",
+                "/queue/private", "/exchange/euframe.realtime/events", "/user/42/queue/messages",
+                "/app/unknown")) {
+            assertThat(security.authorizeSend(sendAccessor(destination, null))).as(destination).isFalse();
+            assertThat(security.authorizeSend(sendAccessor(destination, "42"))).as(destination).isFalse();
+        }
+        assertThat(security.authorizeSend(sendAccessor(null, "42"))).isFalse();
+    }
+
+    @Test
+    void subscriptionsCannotUseWildcardsOrRawBrokerDestinations() {
+        for (String destination : List.of("/topic/#", "/topic/*", "/topic/admin.#", "/queue/private",
+                "/exchange/amq.topic/video-episode.12", "/user/42/queue/messages",
+                "/user/exchange/amq.direct/arbitrary", "/topic/video-episode.999999999999999999999",
+                "/topic/video-episode.0")) {
+            assertThat(security.authorizeSubscribe(subscribeAccessor(destination, "42", "ADMIN")))
+                    .as(destination).isFalse();
+        }
+    }
+
+    @Test
+    void privateMessagesAndAcknowledgementsRequireAuthenticationAndRateLimits() {
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
+        for (String destination : List.of("/app/private-message", "/app/ack")) {
+            assertThat(security.authorizeSend(sendAccessor(destination, null))).isFalse();
+            assertThat(security.authorizeSend(sendAccessor(destination, "42"))).isTrue();
+        }
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(false);
+        assertThat(security.authorizeSend(sendAccessor("/app/private-message", "42"))).isFalse();
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenThrow(new IllegalStateException());
+        assertThat(security.authorizeSend(sendAccessor("/app/ack", "42"))).isFalse();
+    }
+
+    @Test
+    void oversizedEpisodeIdsAreRejectedWithoutThrowing() {
+        assertThat(security.authorizeSend(sendAccessor("/app/video-episode.send.999999999999999999999", "42")))
+                .isFalse();
+    }
+
+    @Test
+    void handshakePrincipalDoesNotSubstituteForAValidWebSocketTicket() {
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setUser(() -> "42");
+        security.handleConnect(accessor);
+        assertThat(accessor.getUser()).isNull();
     }
 
     @Test
@@ -153,7 +211,7 @@ class StompInboundSecurityTest {
     @Test
     void connectWithValidWsTicketSetsPrincipalAndSessionAttributes() {
         when(jwtUtil.verifyToken("good"))
-                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.WEBSOCKET_SCOPE, "jti", 0L));
+                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.WEBSOCKET_SCOPE, "jti", 0L, 10L));
         when(accounts.findById(42L)).thenReturn(Optional.of(
                 new IdentityAccountView(42L, "u", "nick", null, null, "EDITOR", 1, 7L, 1)));
 
@@ -173,7 +231,7 @@ class StompInboundSecurityTest {
     @Test
     void connectWithAccessScopeTicketGetsNoPrincipal() {
         when(jwtUtil.verifyToken("access-token"))
-                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.ACCESS_SCOPE, "jti", 0L));
+                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.ACCESS_SCOPE, "jti", 0L, 10L));
 
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
         accessor.setNativeHeader("Authorization", "Bearer access-token");
@@ -187,7 +245,7 @@ class StompInboundSecurityTest {
     void connectWithStaleTokenVersionGetsNoPrincipal() {
         // 票据签发后用户改密（token_version 7 → 8）：票据本身未过期也必须失效。
         when(jwtUtil.verifyToken("stale"))
-                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.WEBSOCKET_SCOPE, "jti", 0L));
+                .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.WEBSOCKET_SCOPE, "jti", 0L, 10L));
         when(accounts.findById(42L)).thenReturn(Optional.of(
                 new IdentityAccountView(42L, "u", "nick", null, null, "USER", 1, 8L, 1)));
 
@@ -217,6 +275,7 @@ class StompInboundSecurityTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SEND);
         accessor.setDestination(destination);
         if (userId != null) accessor.setUser(() -> userId);
+        accessor.setHeader("simpSessionAttributes", new HashMap<>(Map.of("auth-session-id", 10L, "token-version", 7L)));
         return accessor;
     }
 
@@ -224,11 +283,21 @@ class StompInboundSecurityTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         if (destination != null) accessor.setDestination(destination);
         if (userId != null) accessor.setUser(() -> userId);
+        Map<String, Object> sessionAttributes = new HashMap<>(Map.of("auth-session-id", 10L, "token-version", 7L));
         if (role != null) {
-            Map<String, Object> sessionAttributes = new HashMap<>();
             sessionAttributes.put("user-role", role);
-            accessor.setHeader("simpSessionAttributes", sessionAttributes);
+            when(accounts.findById(Long.parseLong(userId))).thenReturn(Optional.of(
+                    new IdentityAccountView(Long.parseLong(userId), "u", "nick", null, null, role, 1, 7L, 1)));
         }
+        accessor.setHeader("simpSessionAttributes", sessionAttributes);
         return accessor;
+    }
+
+    @Test
+    void existingConnectionCannotSendOrSubscribeAfterSessionRevocation() {
+        when(sessions.authenticate(42L, 10L, 7L)).thenReturn(Optional.empty());
+        assertThat(security.authorizeSend(sendAccessor("/app/private-message", "42"))).isFalse();
+        assertThat(security.authorizeSubscribe(subscribeAccessor("/user/exchange/amq.direct/messages", "42", null)))
+                .isFalse();
     }
 }

@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
-import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,8 +30,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     );
 
     /**
-     * 会话列表：每个对话方仅返回最近一条消息。
-     * 使用 native query + window 友好的子查询，单查询拿全。
+     * 会话分页：每个对话方仅返回最近一条消息，应用服务限制单页最多 100。
+     * 先分组再分页；SQL 聚合成本仍随历史消息增长，需要容量基线。
      */
     @Query(value = """
         SELECT m.* FROM message.chat_message m
@@ -48,8 +47,10 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
                 END
         ) latest ON m.id = latest.max_id
         ORDER BY m.id DESC
+        LIMIT :limit OFFSET :offset
         """, nativeQuery = true)
-    List<ChatMessage> findRecentConversations(@Param("userId") Long userId);
+    List<ChatMessage> findRecentConversations(@Param("userId") Long userId,
+                                            @Param("offset") long offset, @Param("limit") int limit);
 
     /**
      * 一次性把当前用户与多个对方的未读数全部拿回（聚合）。
@@ -84,21 +85,4 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     @Query("UPDATE ChatMessage m SET m.status = 2 WHERE m.id = :messageId AND m.receiverId = :receiverId AND m.status < 2")
     int markMessageAsRead(@Param("messageId") Long messageId, @Param("receiverId") Long receiverId);
 
-    /**
-     * 取出某会话内当前用户「作为接收方」尚未读的所有消息 id。
-     * 用途：批量已读前先把待变更的消息 id 拉出来，便于事务提交后通过 WebSocket
-     * 把每一条 id 推回给原发送方，让发送方 UI 把这些消息升级为「已读」。
-     */
-    @Query("""
-        SELECT m.id FROM ChatMessage m
-        WHERE m.senderId = :senderId AND m.receiverId = :receiverId AND m.status < 2
-        """)
-    List<Long> findUnreadIdsBySenderAndReceiver(
-            @Param("senderId") Long senderId,
-            @Param("receiverId") Long receiverId
-    );
-
-    @Modifying
-    @Query("UPDATE ChatMessage m SET m.status = 2 WHERE m.senderId = :senderId AND m.receiverId = :receiverId AND m.status < 2")
-    int markConversationAsRead(@Param("senderId") Long senderId, @Param("receiverId") Long receiverId);
 }

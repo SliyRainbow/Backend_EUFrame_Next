@@ -1,0 +1,21 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <artifactId>euframe-commerce-contract</artifactId>
+    <name>EUFrame commerce module contracts</name>
+
+    <dependencies>
+        <!-- 契约模块只允许依赖 core：它被 admin 等外部模块引用，一旦拖进 web/JPA，
+             调用方就会连带绑上 commerce 的实现技术。 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,98 @@
+package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
+
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Component;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+/** 支付尝试存储端口的 JPA 实现。职责只有实体与领域互转。 */
+@Component
+class JpaPaymentAttemptStorageAdapter implements PaymentAttemptStoragePort {
+
+    private static final List<String> OPEN = List.of(PaymentAttemptStatus.CREATED.name());
+    private static final List<String> UNPAID =
+            List.of(PaymentAttemptStatus.CREATED.name(), PaymentAttemptStatus.CLOSED.name());
+
+    private final PaymentAttemptRepository attempts;
+
+    JpaPaymentAttemptStorageAdapter(PaymentAttemptRepository attempts) {
+        this.attempts = attempts;
+    }
+
+    @Override
+    public PaymentAttempt save(PaymentAttempt attempt) {
+        PaymentAttemptEntity entity = attempt.id() == PaymentAttempt.UNSAVED_ID
+                ? new PaymentAttemptEntity(attempt.payNo(), attempt.orderId(), attempt.channel(),
+                        attempt.amount())
+                : loadForUpdate(attempt.id());
+        entity.setStatus(attempt.status().name());
+        entity.setChannelTradeNo(attempt.channelTradeNo());
+        entity.setRawNotify(attempt.rawNotify());
+        entity.setNotifyCount(attempt.notifyCount());
+        entity.setPaidAt(attempt.paidAt());
+        return toDomain(attempts.save(entity));
+    }
+
+    @Override
+    public Optional<PaymentAttempt> findByPayNo(String payNo) {
+        return attempts.findByPayNo(payNo).map(JpaPaymentAttemptStorageAdapter::toDomain);
+    }
+
+    @Override
+    public List<PaymentAttempt> findAllByIds(Collection<Long> attemptIds) {
+        if (attemptIds == null || attemptIds.isEmpty()) return List.of();
+        return attempts.findAllById(attemptIds).stream().map(JpaPaymentAttemptStorageAdapter::toDomain).toList();
+    }
+
+    @Override
+    public List<PaymentAttempt> findOpenByOrder(long orderId) {
+        return findByOrder(orderId, OPEN, Limit.unlimited());
+    }
+
+    @Override
+    public List<PaymentAttempt> findUnpaidByOrder(long orderId, int limit) {
+        return findByOrder(orderId, UNPAID, Limit.of(limit));
+    }
+
+    @Override
+    public List<PaymentAttempt> findByOrder(long orderId) {
+        return attempts.findByOrderIdOrderByIdDesc(orderId).stream()
+                .map(JpaPaymentAttemptStorageAdapter::toDomain)
+                .toList();
+    }
+
+    @Override
+    public PageResult<PaymentAttempt> findByStatus(PaymentAttemptStatus status, PageWindow window) {
+        Page<PaymentAttemptEntity> page = attempts.findByStatusOrderByCreatedAtAscIdAsc(status.name(),
+                PageRequest.of(window.number(), window.size()));
+        return PageResult.of(page.getContent().stream().map(JpaPaymentAttemptStorageAdapter::toDomain).toList(),
+                window, page.getTotalElements());
+    }
+
+    private List<PaymentAttempt> findByOrder(long orderId, List<String> statuses, Limit limit) {
+        return attempts.findByOrderIdAndStatusInOrderByIdDesc(orderId, statuses, limit).stream()
+                .map(JpaPaymentAttemptStorageAdapter::toDomain)
+                .toList();
+    }
+
+    private PaymentAttemptEntity loadForUpdate(long id) {
+        return attempts.findById(id).orElseThrow(() ->
+                new IllegalStateException("payment attempt disappeared before save: " + id));
+    }
+
+    private static PaymentAttempt toDomain(PaymentAttemptEntity entity) {
+        return PaymentAttempt.rehydrate(entity.getId(), entity.getPayNo(), entity.getOrderId(),
+                entity.getChannel(), entity.getAmount(), PaymentAttemptStatus.valueOf(entity.getStatus()),
+                entity.getChannelTradeNo(), entity.getRawNotify(),
+                entity.getNotifyCount() == null ? 0 : entity.getNotifyCount(), entity.getPaidAt());
+    }
+}

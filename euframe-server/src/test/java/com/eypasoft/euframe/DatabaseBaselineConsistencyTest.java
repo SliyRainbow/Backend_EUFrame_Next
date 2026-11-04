@@ -54,6 +54,21 @@ class DatabaseBaselineConsistencyTest {
                 .contains("CREATE UNIQUE INDEX uq_auth_session_selector")
                 .contains("idx_auth_session_user_family")
                 .contains("idx_auth_session_expired");
+        // V42 的公开搜索投影列。快照现在由 pg_dump 从迁移结果重建，新增列会渲染进 CREATE TABLE，
+        // 不会留下 ALTER 语句——所以断言列定义本身，而不是某条特定语句。
+        assertThat(tableDefinition(integrationSchema, "forum.topic"))
+                .as("V42 给 forum.topic 加的搜索投影列必须出现在集成快照里")
+                .contains("search_text text DEFAULT ''::text NOT NULL");
+    }
+
+    /** 取出 {@code CREATE TABLE <name> (...)} 的列定义块，用于把断言限定在某一张表上。 */
+    private static String tableDefinition(String schema, String qualifiedTable) {
+        String header = "CREATE TABLE " + qualifiedTable + " (";
+        int start = schema.indexOf(header);
+        assertThat(start).as("快照里应有 %s", header).isNotNegative();
+        int end = schema.indexOf("\n);", start);
+        assertThat(end).as("%s 的定义应当闭合", qualifiedTable).isNotNegative();
+        return schema.substring(start, end);
     }
 
     private static String normalizedResource(String name) throws Exception {

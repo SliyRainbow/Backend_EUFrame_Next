@@ -19,7 +19,7 @@ public interface ForumTopicUseCase {
      */
     TopicDetail getTopic(long topicId, Viewer viewer, String viewKey);
     /** 同版块的最新活跃帖（排除自身），用于详情页推荐。 */
-    List<TopicSummary> listRelated(long topicId, int size);
+    List<TopicSummary> listRelated(long topicId, int size, Viewer viewer);
     /** draft=true 存草稿（仅作者可见，不计数）；否则按先审后发判定 PENDING/PUBLISHED。 */
     /** vip 用于版块发帖门槛（post_access=VIP 的版块）。 */
     TopicDetail createTopic(long authorId, CreateTopic command, boolean canBypassReview, boolean vip);
@@ -35,9 +35,9 @@ public interface ForumTopicUseCase {
     /** 我的帖子：全部状态（不含 DELETED），可按单一状态过滤；游标 (created_at, id)。 */
     TopicPage listMine(long authorId, String status, String cursor, int size);
     /** 某作者公开发布的帖子（个人主页）；游标 (created_at, id)。 */
-    TopicPage listByAuthor(long authorId, String cursor, int size);
+    TopicPage listByAuthor(long authorId, String cursor, int size, Viewer viewer);
     /** 我收藏的帖子，按收藏时间倒序；游标 (favorited_at, topic_id)。 */
-    TopicPage listFavorites(long userId, String cursor, int size);
+    TopicPage listFavorites(long userId, String cursor, int size, Viewer viewer);
     ReactionStatus toggleFavorite(long topicId, long userId);
     /** 提问帖作者采纳一条主楼回复为最佳答案。 */
     /**
@@ -176,7 +176,11 @@ public interface ForumTopicUseCase {
             int scoreTotal,
             /** 当前访客给这帖打的净分，未登录或没打过是 0 */
             int myScore,
-            Instant createdAt
+            Instant createdAt,
+            /** 作者账号已被封禁：版主和管理员看到原文与提示，别人看到的是屏蔽提示 */
+            boolean authorBanned,
+            /** 这位查看者看到的是屏蔽提示：标题、正文、标签、投票都已去掉（见 BannedAuthorContent） */
+            boolean contentMasked
     ) {
         public TopicDetail { labels = List.copyOf(labels); }
     }

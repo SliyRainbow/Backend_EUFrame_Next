@@ -42,7 +42,19 @@ public final class PartStagingArea {
 
     /** 创建一次上传的暂存目录，返回新的 uploadId。 */
     public String initiate() {
-        String uploadId = UUID.randomUUID().toString();
+        return initiateWithId(UUID.randomUUID().toString());
+    }
+
+    /** Stable identity lets a terminal DB session recover a lost initialization response. */
+    public String initiateForKey(String storageKey) {
+        return initiateWithId(uploadIdForKey(storageKey));
+    }
+
+    public static String uploadIdForKey(String storageKey) {
+        return UUID.nameUUIDFromBytes(storageKey.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    private String initiateWithId(String uploadId) {
         try {
             Files.createDirectories(dir(uploadId));
         } catch (IOException e) {
@@ -59,7 +71,7 @@ public final class PartStagingArea {
         }
         Path staging = existingDir(uploadId);
         Path partFile = staging.resolve(partNumber + ".part");
-        Path temporary = staging.resolve(partNumber + ".writing");
+        Path temporary = staging.resolve(partNumber + "." + UUID.randomUUID() + ".writing");
         try {
             long copied;
             try (OutputStream out = Files.newOutputStream(temporary,
@@ -71,6 +83,7 @@ public final class PartStagingArea {
                 throw new ObjectStorageException(ObjectStorageException.ErrorKind.PARTS_INCONSISTENT,
                         "part " + partNumber + " received " + copied + " bytes, expected " + contentLength);
             }
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("upload execution cancelled");
             moveAtomically(temporary, partFile);
             return new StoredPart(partNumber, contentLength, null, Instant.now());
         } catch (ObjectStorageException e) {
@@ -112,12 +125,16 @@ public final class PartStagingArea {
         Path staging = existingDir(upload.providerUploadId());
         List<StoredPart> parts = listParts(upload.providerUploadId(), upload.totalParts());
         PartVerification.verify(upload, parts);
-        Path assembled = staging.resolve("assembled.tmp");
+        Path assembled = staging.resolve("assembled-" + UUID.randomUUID() + ".tmp");
         try {
             try (OutputStream out = Files.newOutputStream(assembled,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
                 for (StoredPart part : parts) {
-                    Files.copy(staging.resolve(part.partNumber() + ".part"), out);
+                    try (InputStream input = Files.newInputStream(staging.resolve(part.partNumber() + ".part"))) {
+                        if (transferBounded(input, out, part.byteSize()) != part.byteSize()) {
+                            throw new IOException("staged part size changed during assembly");
+                        }
+                    }
                 }
             }
             if (Files.size(assembled) != upload.byteSize()) {
@@ -142,9 +159,10 @@ public final class PartStagingArea {
         Path staging = dir(uploadId);
         if (!Files.isDirectory(staging)) return;
         try (var stream = Files.walk(staging)) {
-            stream.sorted(Comparator.reverseOrder()).forEach(PartStagingArea::deleteQuietly);
+            for (Path path : stream.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
         } catch (IOException | UncheckedIOException e) {
-            log.warn("failed to clean staging directory {}", staging, e);
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "failed to clean staging directory", e);
         }
     }
 
@@ -171,6 +189,7 @@ public final class PartStagingArea {
         long total = 0;
         int read;
         while ((read = in.read(buffer)) >= 0) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("upload execution cancelled");
             total += read;
             if (total > limit) {
                 throw new ObjectStorageException(ObjectStorageException.ErrorKind.PARTS_INCONSISTENT,

@@ -9,7 +9,10 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.springframework.dao.DataIntegrityViolationException;
 import java.util.List;
 
 class JdbcInteractionPersistenceIntegrationTest {
@@ -73,6 +76,45 @@ class JdbcInteractionPersistenceIntegrationTest {
     }
 
     @Test
+    void likedArticleIdsOnlyReportTheViewersOwnLikesAmongTheAskedIds() {
+        persistence.addArticleLike(ARTICLE_ID, USER_ID);
+
+        assertEquals(java.util.Set.of(ARTICLE_ID), persistence.findLikedArticleIds(USER_ID, List.of(ARTICLE_ID, 1L)));
+        assertEquals(java.util.Set.of(), persistence.findLikedArticleIds(REPLY_USER_ID, List.of(ARTICLE_ID)));
+    }
+
+    /**
+     * 封禁账号的评论：楼层照留（别人对它的回复还要有着落），带着作者不正常的标记，由应用层换成屏蔽提示；
+     * 也不再列在他的主页上。解封后原样回来。
+     */
+    @Test
+    void marksCommentsOfBannedAccountsAndDropsThemFromTheirProfile() {
+        var root = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "Spam", "<p>Spam</p>", List.of());
+        persistence.createComment(ARTICLE_ID, USER_ID, root.id(), REPLY_USER_ID, "Reply", "<p>Reply</p>", List.of());
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", REPLY_USER_ID);
+
+        var page = persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false);
+        assertEquals(1, page.roots().size());
+        assertFalse(page.roots().getFirst().authorInGoodStanding());
+        assertTrue(page.roots().getFirst().children().getFirst().authorInGoodStanding());
+        assertFalse(persistence.findVisibleComment(ARTICLE_ID, root.id()).orElseThrow().authorInGoodStanding());
+        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+
+        jdbc.update("UPDATE identity.user_account SET status = 1 WHERE id = ?", REPLY_USER_ID);
+        assertTrue(persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst().authorInGoodStanding());
+        assertEquals(1L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+    }
+
+    /** 作品作者被封禁后作品打不开了：评在下面的评论也不再列在评论者的主页上。 */
+    @Test
+    void dropsCommentsOnWorksOfBannedAuthorsFromTheCommentersProfile() {
+        persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "On a work", "", List.of());
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", USER_ID);
+
+        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+    }
+
+    @Test
     void readsOnlyVisibleCommentsFromPublishedArticlesForUserProfile() {
         persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Visible profile comment", "", List.of());
         var slice = persistence.findUserComments(USER_ID, 0, 20);
@@ -89,6 +131,46 @@ class JdbcInteractionPersistenceIntegrationTest {
                 "SELECT " + column + " FROM content.article_stat WHERE article_id = ?",
                 Long.class, ARTICLE_ID
         );
+    }
+
+    /**
+     * 老站游客的评论挂在系统占位账号名下：占位账号没被封禁，内容照常显示；
+     * 游客各自的署名从 legacy_guest_attribution 读出——游客写的记作者名，回复游客的记被回复者的名字。
+     */
+    @Test
+    void readsLegacyGuestNamesAndKeepsTheSystemAccountsCommentsVisible() {
+        jdbc.update("UPDATE identity.user_account SET status = 2 WHERE id = ?", REPLY_USER_ID);
+        var guestComment = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "游客留言", "", List.of());
+        var answer = persistence.createComment(ARTICLE_ID, USER_ID, guestComment.id(), REPLY_USER_ID, "回游客", "", List.of());
+        jdbc.update("INSERT INTO interaction.legacy_guest_attribution (comment_id, author_name) VALUES (?, '游客甲')",
+                guestComment.id());
+        jdbc.update("INSERT INTO interaction.legacy_guest_attribution (comment_id, reply_to_name) VALUES (?, '游客甲')",
+                answer.id());
+
+        var root = persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst();
+        assertTrue(root.authorInGoodStanding());
+        assertEquals("游客甲", root.guestAuthorName());
+        assertNull(root.guestReplyToName());
+        var reply = root.children().getFirst();
+        assertTrue(reply.authorInGoodStanding());
+        assertNull(reply.guestAuthorName());
+        assertEquals("游客甲", reply.guestReplyToName());
+        assertTrue(persistence.findVisibleComment(ARTICLE_ID, guestComment.id()).orElseThrow().authorInGoodStanding());
+    }
+
+    /** 作品评论只有两层（V72 的触发器守着）：绕过应用直接写进来的深层回复也不行，页面上它们根本显示不出来。 */
+    @Test
+    void refusesRepliesThatWouldHideBelowAnotherReply() {
+        var root = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root", "", List.of());
+        var reply = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root.id(), USER_ID, "Reply", "", List.of());
+
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO interaction.comment (article_id, user_id, parent_id, content_text)
+                VALUES (?, ?, ?, 'too deep')
+                """, ARTICLE_ID, USER_ID, reply.id()));
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE interaction.comment SET parent_id = ? WHERE id = ?", reply.id(), root.id()));
+        assertEquals(1, persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst().children().size());
     }
 
     private void seedUser(long userId, String prefix) {

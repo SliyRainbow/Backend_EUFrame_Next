@@ -1,0 +1,111 @@
+package com.eypasoft.euframe.commerce.product.application;
+
+import com.eypasoft.euframe.commerce.application.port.in.AdministerProductUseCase;
+import com.eypasoft.euframe.commerce.application.port.in.ProductView;
+import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.domain.ProductListing;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+
+/**
+ * 商品的平台处置编排层：取出聚合、调用一次意图方法、写回。
+ *
+ * <p>业务规则在 {@link Product} 里，这里只负责事务边界、存储协作与视图转换。</p>
+ *
+ * <p><strong>本类不读 {@code requireProductReview}，这是刻意的。</strong>
+ * 审核开关只影响商户提交后落到哪个状态（见 {@link MerchantProductService}）；
+ * 管理员的修改、驳回、强制下架与删除能力，无论开关开还是关都必须成立。
+ * 若哪天有人在这里加上一句"开关关闭时跳过"，那就是把便利开关改成了权限开关。</p>
+ */
+@Service
+public class ProductAdministrationService implements AdministerProductUseCase {
+
+    private final ProductStoragePort products;
+    private final Clock clock;
+
+    @Autowired
+    public ProductAdministrationService(ProductStoragePort products) {
+        // 仓库不注册 Clock bean：生产走系统时钟，测试用另一个构造器注入固定时钟。
+        this(products, Clock.systemUTC());
+    }
+
+    ProductAdministrationService(ProductStoragePort products, Clock clock) {
+        this.products = products;
+        this.clock = clock;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<ProductView> list(ProductStatus status, PageWindow window) {
+        return products.findByStatus(status, window).map(ProductViews::of);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProductView get(long productId) {
+        return ProductViews.of(load(productId));
+    }
+
+    @Override
+    @Transactional
+    public ProductView approve(long productId, long adminUserId, String note) {
+        Product product = load(productId);
+        product.approve(adminUserId, note, clock.instant());
+        return ProductViews.of(products.save(product));
+    }
+
+    @Override
+    @Transactional
+    public ProductView reject(long productId, long adminUserId, String reason) {
+        Product product = load(productId);
+        product.reject(adminUserId, reason, clock.instant());
+        return ProductViews.of(products.save(product));
+    }
+
+    @Override
+    @Transactional
+    public ProductView suspend(long productId, long adminUserId, String reason) {
+        Product product = load(productId);
+        product.suspend(adminUserId, reason, clock.instant());
+        return ProductViews.of(products.save(product));
+    }
+
+    @Override
+    @Transactional
+    public ProductView reinstate(long productId, long adminUserId, String note) {
+        Product product = load(productId);
+        product.reinstate(adminUserId, note, clock.instant());
+        return ProductViews.of(products.save(product));
+    }
+
+    @Override
+    @Transactional
+    public ProductView edit(long productId, String title, String subtitle, String description,
+                            String coverUrl, Long categoryId) {
+        Product product = load(productId);
+        product.editByAdmin(new ProductListing(title, subtitle, description, coverUrl, categoryId));
+        return ProductViews.of(products.save(product));
+    }
+
+    @Override
+    @Transactional
+    public void delete(long productId) {
+        // 先确认存在再删：直接 delete 找不到行时 Spring Data 会抛
+        // EmptyResultDataAccessException（500），而这本该是一个 404。
+        load(productId);
+        products.deleteById(productId);
+    }
+
+    private Product load(long productId) {
+        return products.findById(productId).orElseThrow(() ->
+                new BusinessException(404, "commerce.product.not_found", "商品不存在"));
+    }
+}

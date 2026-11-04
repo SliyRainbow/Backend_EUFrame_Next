@@ -1,0 +1,58 @@
+package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
+
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+/** Spring Data 仓储。只被同包的适配器调用。 */
+interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
+
+    /**
+     * 按主键取并加行锁（{@code SELECT … FOR UPDATE}），锁到事务结束。
+     *
+     * <p>订单支付状态的每次迁移都先经过它，同一张单上的发起现金支付、结算、钱包付款与取消因此排队执行，
+     * 而不是各自读到「还是待支付」然后都往下走。</p>
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from ShopOrderEntity o where o.id = :id")
+    Optional<ShopOrderEntity> findByIdForUpdate(@Param("id") Long id);
+
+    Page<ShopOrderEntity> findByBuyerUserIdOrderByIdDesc(Long buyerUserId, Pageable pageable);
+
+    /** 商户后台的全部订单。走 {@code idx_shop_order_merchant} 的前缀列。 */
+    Page<ShopOrderEntity> findByMerchantIdOrderByIdDesc(Long merchantId, Pageable pageable);
+
+    /** 商户后台按状态筛选，如「待发货」。正好命中 {@code idx_shop_order_merchant} 全部三列。 */
+    Page<ShopOrderEntity> findByMerchantIdAndStatusOrderByIdDesc(Long merchantId, String status, Pageable pageable);
+
+    /** 后台全站订单，走主键倒序。 */
+    Page<ShopOrderEntity> findAllByOrderByIdDesc(Pageable pageable);
+
+    /** 后台按状态筛：走 {@code idx_shop_order_pending_timeout (status, created_at, id)}，创建时间倒序即新的在前。 */
+    Page<ShopOrderEntity> findByStatusOrderByCreatedAtDescIdDesc(String status, Pageable pageable);
+
+    /**
+     * 商户各状态订单数。
+     *
+     * <p>一次 GROUP BY 取齐，而不是每个状态发一条 count——工作台要显示五个数字，
+     * 逐个查就是五次往返，且五个数字来自五个时点、彼此对不上。</p>
+     */
+    @Query("select o.status, count(o) from ShopOrderEntity o where o.merchantId = :merchantId group by o.status")
+    List<Object[]> countByMerchantGroupedByStatus(@Param("merchantId") Long merchantId);
+
+    List<ShopOrderEntity> findByBuyerUserIdAndIdempotencyKeyOrderByIdAsc(Long buyerUserId, String idempotencyKey);
+
+    Optional<ShopOrderEntity> findByOrderNo(String orderNo);
+
+    /** 超时取消扫描：待支付且创建时间早于阈值的订单，最老的先处理，每轮至多取 {@code limit} 张。 */
+    List<ShopOrderEntity> findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(String status, Instant before, Limit limit);
+}

@@ -6,7 +6,10 @@ import java.util.List;
 public interface ForumBoardUseCase {
     List<BoardView> listBoards(Long viewerId);
     BoardView getBoard(String slug, Long viewerId);
-    FollowStatus toggleFollow(String slug, long userId);
+    /** 关注版块（幂等）：已经关注时照样返回当前关注数。 */
+    FollowStatus follow(String slug, long userId);
+    /** 取消关注版块（幂等）：本来没关注时照样返回当前关注数。 */
+    FollowStatus unfollow(String slug, long userId);
 
     record BoardView(
             String id,

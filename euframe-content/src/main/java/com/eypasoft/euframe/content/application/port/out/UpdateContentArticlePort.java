@@ -6,19 +6,42 @@ import com.eypasoft.euframe.content.domain.model.ArticleType;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 
 public interface UpdateContentArticlePort {
 
     Optional<ArticleEditState> findState(long articleId);
 
-    long update(long articleId, long actorId, long expectedVersion, ContentArticleWriteModel model);
+    /**
+     * 把写模型落到作品本身（作品行与全部组成），作品版本加一。
+     *
+     * @param authorId 作品作者：作者自己编辑时是当前用户，修订稿审核通过时是修订稿的作者
+     */
+    long update(long articleId, long authorId, long expectedVersion, ContentArticleWriteModel model);
 
+    /**
+     * 作者删除自己的作品（软删除）：读者、列表、搜索、媒体门禁从此都看不到它。
+     *
+     * @return 作品不在、不归这位作者或版本已变时为 false
+     */
+    boolean softDelete(long articleId, long authorId, long expectedVersion);
+
+    /**
+     * @param blankChapterIds 小说里正文为空（没有文字也没有本站插图）的章节；其它品类恒为空
+     * @param hasRevision     作品有没有修订稿
+     */
     record ArticleEditState(
             long articleId,
             long authorId,
             ArticleType type,
             ArticleStatus status,
             Instant publishedAt,
-            long version
-    ) { }
+            long version,
+            Set<Long> blankChapterIds,
+            boolean hasRevision
+    ) {
+        public ArticleEditState {
+            blankChapterIds = Set.copyOf(blankChapterIds);
+        }
+    }
 }

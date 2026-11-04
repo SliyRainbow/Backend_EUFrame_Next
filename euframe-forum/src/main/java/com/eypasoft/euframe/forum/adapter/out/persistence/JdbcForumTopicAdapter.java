@@ -1,9 +1,14 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.model.TimelineBound;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
+import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
+import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
+import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,6 +21,12 @@ import java.util.Optional;
 
 @Repository
 public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
+    /** 作者账号没被封禁（判定归用户模块）。封禁账号的帖子不进任何公开列表；打开链接时由应用层换成屏蔽提示。 */
+    private static final String AUTHOR_IN_GOOD_STANDING = AccountStandingSql.inGoodStanding("t.author_id");
+
+    /** 公开列出的帖子：已发布，且作者没被封禁。列表、搜索、收藏、主页计数都用这一条。 */
+    private static final String LISTED = "t.status = 'PUBLISHED' AND " + AUTHOR_IN_GOOD_STANDING;
+
     /** 流查询只取正文前 500 字符供摘要，避免整页大字段搬运。 */
     private static final String SUMMARY_SELECT = """
             SELECT t.id, t.board_id, b.slug AS board_slug, b.name AS board_name,
@@ -24,20 +35,25 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                    t.status, t.view_access, t.locked, t.pinned_scope, t.featured,
                    t.view_count, t.reply_count, t.favorite_count, t.score_total, t.hot_score,
                    b.view_access AS board_view_access,
-                   t.last_reply_at, t.created_at
+                   t.last_reply_at, t.created_at, t.published_at, t.preview_images,
+                   %s AS author_in_good_standing
             FROM forum.topic t
             JOIN forum.board b ON b.id = t.board_id
-            """;
+            """.formatted(AUTHOR_IN_GOOD_STANDING);
 
     private static final String DETAIL_SELECT = SUMMARY_SELECT
             .replace("LEFT(t.content_html, 500) AS content_html", "t.content_html");
 
     private static final RowMapper<TopicRecord> ROW_MAPPER = JdbcForumTopicAdapter::mapRow;
+    /** 与 forum.topic 的 ck_forum_topic_preview_images 一致。 */
+    private static final int PREVIEW_IMAGE_LIMIT = 9;
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ForumContentSanitizerPort sanitizer;
 
-    public JdbcForumTopicAdapter(NamedParameterJdbcTemplate jdbc) {
+    public JdbcForumTopicAdapter(NamedParameterJdbcTemplate jdbc, ForumContentSanitizerPort sanitizer) {
         this.jdbc = jdbc;
+        this.sanitizer = sanitizer;
     }
 
     @Override
@@ -51,10 +67,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .addValue("viewerVip", viewerVip);
         // 置顶区同样受栏目筛选约束：在「精华」栏目里不该冒出非精华的置顶帖
         return jdbc.query(SUMMARY_SELECT + """
-                        WHERE t.status = 'PUBLISHED' AND %s%s%s
+                        WHERE %s AND %s%s%s
                         ORDER BY CASE t.pinned_scope WHEN 'GLOBAL' THEN 0 ELSE 1 END, t.last_reply_at DESC
                         LIMIT 10
-                        """.formatted(scopeCondition, filterClause(filter), BOARD_ACCESS_CLAUSE),
+                        """.formatted(LISTED, scopeCondition, filterClause(filter), BOARD_ACCESS_CLAUSE),
                 params, ROW_MAPPER);
     }
 
@@ -103,7 +119,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
             case SCORE -> "t.score_total";
             case LATEST_REPLY -> "t.last_reply_at";
         };
-        StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append(" WHERE t.status = 'PUBLISHED'");
+        StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append(" WHERE ").append(LISTED);
         MapSqlParameterSource params = new MapSqlParameterSource("limit", limit)
                 .addValue("viewerId", viewerId)
                 .addValue("viewerVip", viewerVip);
@@ -136,10 +152,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     @Override
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
         return jdbc.query(SUMMARY_SELECT + """
-                WHERE t.status = 'PUBLISHED' AND t.board_id = :boardId AND t.id <> :excludeId
+                WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId
                 ORDER BY t.last_reply_at DESC, t.id DESC
                 LIMIT :limit
-                """, Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
+                """.formatted(LISTED), Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
     }
 
     @Override
@@ -147,8 +163,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     public long insertTopic(NewTopic topic) {
         Long id = jdbc.queryForObject("""
                 WITH created AS (
-                    INSERT INTO forum.topic (board_id, author_id, type, title, content_html, cover_image, status, view_access)
-                    VALUES (:boardId, :authorId, :type, :title, :contentHtml, :coverImage, :status, :viewAccess)
+                    INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, preview_images,
+                                             cover_image, status, view_access, published_at)
+                    VALUES (:boardId, :authorId, :type, :title, :contentHtml, :searchText, :previewImages,
+                            :coverImage, :status, :viewAccess, CASE WHEN :status = 'PUBLISHED' THEN CURRENT_TIMESTAMP END)
                     RETURNING id, board_id, status
                 ), board_touch AS (
                     UPDATE forum.board b
@@ -166,6 +184,8 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .addValue("type", topic.type())
                 .addValue("title", topic.title())
                 .addValue("contentHtml", topic.contentHtml())
+                .addValue("searchText", searchText(topic.contentHtml()))
+                .addValue("previewImages", previewImages(topic.contentHtml()))
                 .addValue("coverImage", topic.coverImage())
                 .addValue("status", topic.status())
                 .addValue("viewAccess", topic.viewAccess()), Long.class);
@@ -174,10 +194,11 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public List<TopicRecord> listByAuthor(long authorId, java.util.Collection<String> statuses,
-                                          StreamCursor cursor, int limit) {
+                                          StreamCursor cursor, int limit, ForumSearchViewer viewer) {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT)
-                .append(" WHERE t.author_id = :authorId AND t.status IN (:statuses)");
-        MapSqlParameterSource params = new MapSqlParameterSource("limit", limit)
+                .append(" WHERE t.author_id = :authorId AND t.status IN (:statuses) AND ").append(AUTHOR_IN_GOOD_STANDING)
+                .append(" AND ").append(SEARCH_BOARD_ACCESS);
+        MapSqlParameterSource params = searchParameters("", viewer).addValue("limit", limit)
                 .addValue("authorId", authorId)
                 .addValue("statuses", statuses);
         if (cursor != null) {
@@ -189,13 +210,43 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 
+    /**
+     * 关注动态：对每位作者沿 idx_forum_topic_author_published 各取最新的 limit 条，归并后只对最终的
+     * limit 条回表取摘要字段。成本只和「关注人数 × 页大小」有关，与各人发过多少帖无关
+     * （同 JdbcContentFeedReader 的作者时间线，理由见那里）。
+     */
     @Override
-    public List<FavoriteRecord> listFavorites(long userId, StreamCursor cursor, int limit) {
+    public List<TopicRecord> listPublishedByAuthors(Collection<Long> authorIds, TimelineBound before,
+                                                    int limit, ForumSearchViewer viewer) {
+        ForumSearchViewer current = viewer == null ? ForumSearchViewer.anonymous() : viewer;
+        MapSqlParameterSource params = new MapSqlParameterSource("authorIds", authorIds)
+                .addValue("viewerId", current.userId())
+                .addValue("viewerVip", current.vip())
+                .addValue("limit", limit);
+        String bound = "";
+        if (before != null) {
+            bound = " AND (t.published_at, t.id) < (:beforeAt, :beforeId)";
+            params.addValue("beforeAt", java.sql.Timestamp.from(before.at()));
+            params.addValue("beforeId", before.idBelow());
+        }
+        String sql = "WITH picked AS MATERIALIZED ("
+                + " SELECT p.id FROM unnest(CAST(ARRAY[:authorIds] AS bigint[])) AS followed(author_id)"
+                + " CROSS JOIN LATERAL (SELECT t.id, t.published_at FROM forum.topic t"
+                + " JOIN forum.board b ON b.id = t.board_id"
+                + " WHERE " + LISTED + " AND t.author_id = followed.author_id" + BOARD_ACCESS_CLAUSE + bound
+                + " ORDER BY t.published_at DESC, t.id DESC LIMIT :limit) p"
+                + " ORDER BY p.published_at DESC, p.id DESC LIMIT :limit) "
+                + SUMMARY_SELECT + " JOIN picked ON picked.id = t.id ORDER BY t.published_at DESC, t.id DESC";
+        return jdbc.query(sql, params, ROW_MAPPER);
+    }
+
+    @Override
+    public List<FavoriteRecord> listFavorites(long userId, StreamCursor cursor, int limit, ForumSearchViewer viewer) {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT
                 .replace("FROM forum.topic t", "FROM forum.topic_favorite f JOIN forum.topic t ON t.id = f.topic_id")
                 .replace("t.created_at", "t.created_at, f.created_at AS favorited_at"))
-                .append(" WHERE f.user_id = :userId AND t.status = 'PUBLISHED'");
-        MapSqlParameterSource params = new MapSqlParameterSource("limit", limit)
+                .append(" WHERE f.user_id = :userId AND ").append(LISTED).append(" AND ").append(SEARCH_BOARD_ACCESS);
+        MapSqlParameterSource params = searchParameters("", viewer).addValue("limit", limit)
                 .addValue("userId", userId);
         if (cursor != null) {
             sql.append(" AND (f.created_at, f.topic_id) < (:cursorAt, :cursorId)");
@@ -209,9 +260,23 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public long countPublishedByAuthor(long authorId) {
+        Long count = jdbc.queryForObject(
+                "SELECT count(*) FROM forum.topic t WHERE t.author_id = :authorId AND " + LISTED,
+                Map.of("authorId", authorId), Long.class);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countFavoritesByUser(long userId) {
+        // 与 listFavorites 同一条可见性口径（已发布、作者正常），否则「收藏 5 个」点进去只有 3 个。
+        // 走 idx_forum_topic_favorite_user 取该用户的收藏，再逐条确认帖子还在。
         Long count = jdbc.queryForObject("""
-                SELECT count(*) FROM forum.topic WHERE author_id = :authorId AND status = 'PUBLISHED'
-                """, Map.of("authorId", authorId), Long.class);
+                SELECT count(*)
+                FROM forum.topic_favorite f
+                JOIN forum.topic t ON t.id = f.topic_id
+                WHERE f.user_id = :userId AND %s
+                """.formatted(LISTED), Map.of("userId", userId), Long.class);
         return count == null ? 0 : count;
     }
 
@@ -224,6 +289,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         appendSet(set, params, "type", "type", patch.type());
         appendSet(set, params, "title", "title", patch.title());
         appendSet(set, params, "content_html", "contentHtml", patch.contentHtml());
+        if (patch.contentHtml() != null) {
+            appendSet(set, params, "search_text", "searchText", searchText(patch.contentHtml()));
+            appendSet(set, params, "preview_images", "previewImages", previewImages(patch.contentHtml()));
+        }
         appendSet(set, params, "cover_image", "coverImage", patch.coverImage());
         appendSet(set, params, "view_access", "viewAccess", patch.viewAccess());
         if (set.isEmpty()) return true;
@@ -249,7 +318,13 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                             FOR UPDATE
                         ), updated AS (
                             UPDATE forum.topic t
-                            SET status = :toStatus, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                            SET status = :toStatus,
+                                -- 只在第一次发布时记时间：隐藏后恢复、删除后恢复都留在原来的位置，
+                                -- 不会被当成新帖顶到粉丝的关注动态最前面
+                                published_at = CASE WHEN :toStatus = 'PUBLISHED'
+                                                    THEN COALESCE(t.published_at, CURRENT_TIMESTAMP)
+                                                    ELSE t.published_at END,
+                                updated_at = CURRENT_TIMESTAMP, version = version + 1
                             FROM target
                             WHERE t.id = target.id
                             RETURNING target.old_status, target.board_id, target.reply_count
@@ -341,27 +416,58 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
-    public List<TopicRecord> searchPublished(String keyword, int offset, int limit) {
-        return jdbc.query(SUMMARY_SELECT + """
-                        WHERE t.status = 'PUBLISHED'
-                          AND (t.title ILIKE :keyword ESCAPE '\\' OR t.content_html ILIKE :keyword ESCAPE '\\')
+    public List<TopicRecord> searchPublished(String keyword, long offset, int limit, ForumSearchViewer viewer) {
+        return jdbc.query(SUMMARY_SELECT.replace("LEFT(t.content_html, 500)",
+                "CASE WHEN " + SEARCH_BODY_ACCESS + " THEN LEFT(t.search_text, 500) ELSE '' END")
+                + SEARCH_WHERE + """
                         ORDER BY t.last_reply_at DESC, t.id DESC
                         LIMIT :limit OFFSET :offset
                         """,
-                new MapSqlParameterSource("keyword", "%" + escapeLike(keyword) + "%")
+                searchParameters(keyword, viewer)
                         .addValue("limit", limit).addValue("offset", offset),
                 ROW_MAPPER);
     }
 
     @Override
-    public long countPublishedByKeyword(String keyword) {
-        Long count = jdbc.queryForObject("""
-                        SELECT count(*) FROM forum.topic t
-                        WHERE t.status = 'PUBLISHED'
-                          AND (t.title ILIKE :keyword ESCAPE '\\' OR t.content_html ILIKE :keyword ESCAPE '\\')
-                        """,
-                Map.of("keyword", "%" + escapeLike(keyword) + "%"), Long.class);
+    public long countPublishedByKeyword(String keyword, ForumSearchViewer viewer) {
+        Long count = jdbc.queryForObject("SELECT count(*) FROM forum.topic t JOIN forum.board b ON b.id = t.board_id"
+                + SEARCH_WHERE, searchParameters(keyword, viewer), Long.class);
         return count == null ? 0 : count;
+    }
+
+    private static final String SEARCH_PRIVILEGED = """
+            (:moderator OR t.author_id = :viewerId OR EXISTS (
+                SELECT 1 FROM forum.board_moderator bm WHERE bm.board_id = t.board_id AND bm.user_id = :viewerId))
+            """;
+    private static final String SEARCH_BODY_ACCESS = "(" + SEARCH_PRIVILEGED + " OR " + """
+            (t.view_access = 'PUBLIC'
+             OR (t.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
+             OR (t.view_access = 'VIP' AND :vip)
+             OR (t.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r
+                 WHERE r.topic_id = t.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
+            """;
+    private static final String SEARCH_BOARD_ACCESS = "(" + SEARCH_PRIVILEGED + " OR " + """
+            (b.view_access = 'PUBLIC' OR (b.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
+             OR (b.view_access = 'VIP' AND :vip)))
+            """;
+    private static final String SEARCH_WHERE = "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + """
+            AND (t.title ILIKE :keyword ESCAPE '\\' OR (
+            """ + SEARCH_BODY_ACCESS + " AND t.search_text ILIKE :keyword ESCAPE '\\'))\n";
+
+    private static MapSqlParameterSource searchParameters(String keyword, ForumSearchViewer viewer) {
+        ForumSearchViewer current = viewer == null ? ForumSearchViewer.anonymous() : viewer;
+        return new MapSqlParameterSource("keyword", "%" + escapeLike(keyword) + "%")
+                .addValue("viewerId", current.userId()).addValue("vip", current.vip())
+                .addValue("moderator", current.moderator());
+    }
+
+    private String searchText(String html) {
+        return sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(html), Integer.MAX_VALUE);
+    }
+
+    /** 与 search_text 同一类可重建投影，随正文在同一条 SQL 里重算（存量由 V65 回填）。 */
+    private SqlArrayValue previewImages(String html) {
+        return new SqlArrayValue("text", sanitizer.previewImages(html, PREVIEW_IMAGE_LIMIT).toArray());
     }
 
     private static String escapeLike(String keyword) {
@@ -379,7 +485,13 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public int purgeViewMarksBefore(java.time.LocalDate day) {
-        return jdbc.update("DELETE FROM forum.topic_view_dedup WHERE viewed_on < :day", Map.of("day", day));
+        return jdbc.update("""
+                WITH batch AS (
+                    SELECT ctid FROM forum.topic_view_dedup WHERE viewed_on < :day
+                    ORDER BY viewed_on LIMIT 5000 FOR UPDATE SKIP LOCKED
+                )
+                DELETE FROM forum.topic_view_dedup WHERE ctid IN (SELECT ctid FROM batch)
+                """, Map.of("day", day));
     }
 
     @Override
@@ -393,6 +505,14 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     @Override
     public boolean hasFavorite(long topicId, long userId) {
         return exists("forum.topic_favorite", topicId, userId);
+    }
+
+    @Override
+    public java.util.Set<Long> findFavoritedTopicIds(long userId, Collection<Long> topicIds) {
+        return java.util.Set.copyOf(jdbc.queryForList("""
+                SELECT topic_id FROM forum.topic_favorite
+                WHERE user_id = :userId AND topic_id IN (:topicIds)
+                """, new MapSqlParameterSource("userId", userId).addValue("topicIds", topicIds), Long.class));
     }
 
     @Override
@@ -469,6 +589,11 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .stream().findFirst();
     }
 
+    private static List<String> textArray(ResultSet rs, String column) throws SQLException {
+        java.sql.Array value = rs.getArray(column);
+        return value == null ? List.of() : List.of((String[]) value.getArray());
+    }
+
     private static TopicRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
         long acceptedReplyId = rs.getLong("accepted_reply_id");
         boolean hasAccepted = !rs.wasNull();
@@ -495,7 +620,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 rs.getInt("hot_score"),
                 rs.getString("board_view_access"),
                 JdbcForumBoardAdapter.instant(rs, "last_reply_at"),
-                JdbcForumBoardAdapter.instant(rs, "created_at")
+                JdbcForumBoardAdapter.instant(rs, "created_at"),
+                JdbcForumBoardAdapter.instant(rs, "published_at"),
+                textArray(rs, "preview_images"),
+                rs.getBoolean("author_in_good_standing")
         );
     }
 
@@ -519,15 +647,15 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     private static final String HOT_SCORE_UPDATE = """
             WITH scored AS (
                 SELECT id, created_at,
-                       (view_count * 1 + favorite_count * 10 + reply_count * 5
-                        + score_total * 10)::numeric AS static_score
+                       (view_count::numeric + favorite_count::numeric * 10 + reply_count::numeric * 5
+                        + score_total::numeric * 10) AS static_score
                   FROM forum.topic
-                 WHERE status = 'PUBLISHED'
+                 WHERE status = 'PUBLISHED' AND id IN (:topicIds)
             ), peak AS (
-                SELECT COALESCE(MAX(static_score), 0) + 10 AS value FROM scored
+                SELECT CAST(:peak AS numeric) AS value
             )
             UPDATE forum.topic t
-               SET hot_score = ROUND(s.static_score + CASE
+               SET hot_score = LEAST(2147483647, GREATEST(-2147483648, ROUND(s.static_score + CASE
                      WHEN FLOOR(EXTRACT(EPOCH FROM (now() - s.created_at)) / 3600) <= 24
                          THEN p.value - FLOOR(EXTRACT(EPOCH FROM (now() - s.created_at)) / 3600)
                                         * (p.value * 0.10 / 24)
@@ -540,7 +668,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                               - FLOOR(EXTRACT(EPOCH FROM (now() - INTERVAL '7 days' - s.created_at)) / 2592000)
                                 * (p.value * 0.45 / 3)
                      ELSE 0
-                   END)
+                   END)))
               FROM scored s, peak p
              WHERE t.id = s.id
             """;
@@ -591,11 +719,38 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public void syncHotScore(long topicId) {
-        jdbc.update(HOT_SCORE_UPDATE + " AND t.id = :topicId", Map.of("topicId", topicId));
+        var peak = jdbc.queryForObject("SELECT peak FROM forum.hot_score_refresh WHERE singleton=1", Map.of(), java.math.BigDecimal.class);
+        jdbc.update(HOT_SCORE_UPDATE, Map.of("topicIds", List.of(topicId), "peak", peak));
     }
 
     @Override
+    @Transactional
     public int syncAllHotScores() {
-        return jdbc.update(HOT_SCORE_UPDATE, Map.of());
+        var state = jdbc.query("""
+                SELECT cursor_id,peak FROM forum.hot_score_refresh
+                WHERE singleton=1 AND next_run_at<=CURRENT_TIMESTAMP FOR UPDATE SKIP LOCKED
+                """, Map.of(), (row, index) -> new HotScoreRefresh(row.getLong(1), row.getBigDecimal(2)));
+        if (state.isEmpty()) return 0;
+        var current = state.getFirst();
+        var peak = current.cursorId() == 0 ? jdbc.queryForObject("""
+                SELECT COALESCE((SELECT view_count::numeric + favorite_count::numeric * 10
+                    + reply_count::numeric * 5 + score_total::numeric * 10
+                    FROM forum.topic WHERE status='PUBLISHED'
+                    ORDER BY (view_count::numeric + favorite_count::numeric * 10
+                        + reply_count::numeric * 5 + score_total::numeric * 10) DESC LIMIT 1),0) + 10
+                """, Map.of(), java.math.BigDecimal.class) : current.peak();
+        var ids = jdbc.queryForList("""
+                SELECT id FROM forum.topic WHERE status='PUBLISHED' AND id>:cursor ORDER BY id LIMIT 2000
+                """, Map.of("cursor", current.cursorId()), Long.class);
+        int updated = ids.isEmpty() ? 0 : jdbc.update(HOT_SCORE_UPDATE, Map.of("topicIds", ids, "peak", peak));
+        boolean finished = ids.size() < 2000;
+        jdbc.update("""
+                UPDATE forum.hot_score_refresh SET cursor_id=:cursor,peak=:peak,
+                    next_run_at=CASE WHEN :finished THEN CURRENT_TIMESTAMP + interval '10 minutes' ELSE CURRENT_TIMESTAMP END,
+                    score_at=CURRENT_TIMESTAMP WHERE singleton=1
+                """, Map.of("cursor", finished ? 0L : ids.getLast(), "peak", peak, "finished", finished));
+        return updated;
     }
+
+    private record HotScoreRefresh(long cursorId, java.math.BigDecimal peak) { }
 }

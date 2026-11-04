@@ -5,6 +5,8 @@ import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort.SanctionRow;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -12,7 +14,9 @@ import org.mockito.ArgumentCaptor;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -33,12 +37,17 @@ class UserSanctionServiceTest {
     private static final long OPERATOR = 7L;
 
     private UserSanctionPersistencePort sanctions;
+    private IdentityAccountDirectory accounts;
     private UserSanctionService service;
 
     @BeforeEach
     void setUp() {
         sanctions = mock(UserSanctionPersistencePort.class);
-        service = new UserSanctionService(sanctions);
+        accounts = mock(IdentityAccountDirectory.class);
+        service = new UserSanctionService(sanctions, accounts);
+        when(sanctions.lockSubjects(TARGET, OPERATOR)).thenReturn(java.util.Map.of(
+                TARGET, new UserSanctionPersistencePort.Subject("USER", true),
+                OPERATOR, new UserSanctionPersistencePort.Subject("EDITOR", true)));
         when(sanctions.insertMute(anyLong(), anyLong(), any(), any()))
                 .thenAnswer(call -> row(call.getArgument(2), call.getArgument(3), null));
     }
@@ -54,6 +63,18 @@ class UserSanctionServiceTest {
         // 续期语义：先撤旧再下新，否则同一个人挂多条生效记录，撤销时说不清撤哪条
         verify(sanctions).revokeActive(TARGET, OPERATOR);
         verify(sanctions).insertMute(eq(TARGET), eq(OPERATOR), any(Instant.class), eq("刷屏"));
+    }
+
+    @Test
+    void reviewersCannotSanctionAdministratorsOrOtherReviewers() {
+        for (String role : List.of("ADMIN", "EDITOR")) {
+            when(sanctions.lockSubjects(TARGET, OPERATOR)).thenReturn(java.util.Map.of(
+                    TARGET, new UserSanctionPersistencePort.Subject(role, true),
+                    OPERATOR, new UserSanctionPersistencePort.Subject("EDITOR", true)));
+            assertThrows(BusinessException.class, () -> service.mute(TARGET, OPERATOR, 1, ""));
+            assertThrows(BusinessException.class, () -> service.unmute(TARGET, OPERATOR));
+        }
+        verify(sanctions, never()).revokeActive(anyLong(), anyLong());
     }
 
     @Test
@@ -107,6 +128,19 @@ class UserSanctionServiceTest {
         verify(sanctions).history(TARGET, 50);
         service.history(TARGET, 0);
         verify(sanctions).history(TARGET, 1);
+    }
+
+    @Test
+    void historyNamesWhoIssuedEachMute() {
+        when(sanctions.history(TARGET, 20)).thenReturn(List.of(row(null, "刷屏", null)));
+        when(accounts.findByIds(Set.of(OPERATOR))).thenReturn(Map.of(OPERATOR,
+                new IdentityAccountView(OPERATOR, "patrol", "巡查小马", null, null, "EDITOR", 1, 0L, 1)));
+
+        assertEquals("巡查小马", service.history(TARGET, 20).get(0).issuedByName());
+
+        // 处置人的账号不在了，历史照样能读
+        when(accounts.findByIds(Set.of(OPERATOR))).thenReturn(Map.of());
+        assertEquals("用户" + OPERATOR, service.history(TARGET, 20).get(0).issuedByName());
     }
 
     @Test

@@ -1,0 +1,105 @@
+package com.eypasoft.euframe.admin.controller;
+
+import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
+import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
+import com.eypasoft.euframe.commerce.application.port.in.ArbitrateAfterSaleUseCase;
+import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 售后裁定台：买家申请平台介入的售后由这里裁定，退款失败的由这里重新发起。
+ *
+ * <p>只依赖 commerce 的入站端口——admin 是 BFF。裁定会动买家与店铺的钱，限 ADMIN；
+ * 方法级 {@code @PreAuthorize} 与 SecurityConfig 的 URL 规则是双保险。</p>
+ */
+@RestController
+@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/admin/commerce/after-sales")
+@Validated
+public class AdminAfterSaleController {
+
+    private final ArbitrateAfterSaleUseCase afterSales;
+
+    public AdminAfterSaleController(ArbitrateAfterSaleUseCase afterSales) {
+        this.afterSales = afterSales;
+    }
+
+    /** status 不传即全部；等平台裁定的是 ESCALATED。 */
+    @GetMapping
+    public Result<PageResult<AfterSaleView>> list(
+            @RequestParam(required = false) @Size(max = 24) String status,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
+        return Result.success(afterSales.list(parseStatus(status), new PageWindow(page - 1, size)));
+    }
+
+    @GetMapping("/{afterSaleId}")
+    public Result<AfterSaleDetail> get(@PathVariable long afterSaleId) {
+        return Result.success(afterSales.get(afterSaleId));
+    }
+
+    /** 支持买家：与店主同意同一条路。说明可以不写。 */
+    @PostMapping("/{afterSaleId}/uphold")
+    public Result<AfterSaleView> uphold(@PathVariable long afterSaleId,
+                                        @Valid @RequestBody(required = false) NoteRequest request,
+                                        @AuthenticationPrincipal AuthenticatedUser admin) {
+        return Result.success(afterSales.uphold(afterSaleId, requireAdmin(admin),
+                request == null ? null : request.note()));
+    }
+
+    /** 驳回：售后关闭，理由写给买家。 */
+    @PostMapping("/{afterSaleId}/deny")
+    public Result<AfterSaleView> deny(@PathVariable long afterSaleId,
+                                      @Valid @RequestBody ReasonRequest request,
+                                      @AuthenticationPrincipal AuthenticatedUser admin) {
+        return Result.success(afterSales.deny(afterSaleId, requireAdmin(admin), request.note()));
+    }
+
+    /** 退款没退成（通道拒绝、未配置）：修好原因后重新发起。 */
+    @PostMapping("/{afterSaleId}/retry-refund")
+    public Result<AfterSaleView> retryRefund(@PathVariable long afterSaleId,
+                                             @AuthenticationPrincipal AuthenticatedUser admin) {
+        return Result.success(afterSales.retryRefund(afterSaleId, requireAdmin(admin)));
+    }
+
+    private static AfterSaleStatus parseStatus(String status) {
+        if (status == null || status.isBlank()) return null;
+        try {
+            return AfterSaleStatus.valueOf(status.trim().toUpperCase());
+        } catch (IllegalArgumentException ignored) {
+            throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
+        }
+    }
+
+    private static long requireAdmin(AuthenticatedUser admin) {
+        if (admin == null || admin.getId() == null) {
+            throw new BusinessException(401, "commerce.after_sale.login_required", "请先登录");
+        }
+        return admin.getId();
+    }
+
+    record NoteRequest(@Size(max = 500) String note) { }
+
+    record ReasonRequest(@NotBlank @Size(max = 500) String note) { }
+}

@@ -36,18 +36,20 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** 回复服务：楼中楼只允许一层、回帖通知的收件人计算、删除边界。 */
+/** 回复服务：楼中楼只允许一层、回帖通知的收件人计算、删除边界、封禁作者的楼层怎么给人看。 */
 class ForumReplyServiceTest {
 
     private static final long TOPIC_ID = 42L;
     private static final long TOPIC_AUTHOR = 7L;
     private static final long REPLIER = 21L;
+    private static final long BANNED = 31L;
 
     private ForumTopicPersistencePort topics;
     private ForumReplyPersistencePort replies;
     private ForumAuthorDirectoryPort authors;
     private ForumGrowthPort growth;
     private ForumNotificationPort notifications;
+    private ForumDiscussionAccess access;
     private ForumReplyService service;
 
     @BeforeEach
@@ -61,9 +63,12 @@ class ForumReplyServiceTest {
         // 未被禁言：SpeechGuard 拿到 empty 即放行
         UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
+        // 默认读得了、不是版主；判权本身见 ForumDiscussionAccessTest
+        access = mock(ForumDiscussionAccess.class);
+        when(access.requireReadable(any(), any())).thenReturn(new ForumDiscussionAccess.Reader(false));
         service = new ForumReplyService(topics, replies, authors,
                 new JsoupForumContentSanitizer(), growth, notifications,
-                new ForumMentionNotifier(authors, notifications), sanctions);
+                new ForumMentionNotifier(authors, notifications), sanctions, access);
     }
 
     // ---------- 嵌套深度 ----------
@@ -84,7 +89,7 @@ class ForumReplyServiceTest {
     @Test
     void refusesToReplyToAFloorFromAnotherTopic() {
         stubTopic("PUBLISHED");
-        ReplyRecord foreignFloor = new ReplyRecord(5L, TOPIC_ID + 1, 9L, null, null, 1, "<p>x</p>", 0, false, Instant.EPOCH);
+        ReplyRecord foreignFloor = new ReplyRecord(5L, TOPIC_ID + 1, 9L, null, null, 1, "<p>x</p>", 0, false, Instant.EPOCH, true);
         when(replies.findPublishedById(5L)).thenReturn(Optional.of(foreignFloor));
 
         assertThrows(BusinessException.class,
@@ -220,6 +225,7 @@ class ForumReplyServiceTest {
 
     @Test
     void togglingAReactionFlipsTheCurrentState() {
+        stubTopic("PUBLISHED");
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(reply(11L, REPLIER, null)));
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(false);
         when(replies.addReplyReaction(11L, 5L)).thenReturn(Optional.of(1L));
@@ -296,6 +302,57 @@ class ForumReplyServiceTest {
         verify(notifications, org.mockito.Mockito.times(1)).publish(any());
     }
 
+    // ---------- 封禁作者的楼层 ----------
+
+    /** 楼层照留、楼号不变，别人看到的是屏蔽提示；同一页里别人的楼层不受影响。 */
+    @Test
+    void masksABannedAuthorsFloorButKeepsItsPlace() {
+        stubTopic("PUBLISHED");
+        when(replies.listFloors(eq(TOPIC_ID), isNull(), org.mockito.ArgumentMatchers.anyInt(), any(), isNull()))
+                .thenReturn(List.of(bannedReply(11L, 1), floor(12L, REPLIER, 2)));
+
+        var page = service.listReplies(TOPIC_ID, null, 20, null, false, 5L);
+
+        var masked = page.items().getFirst();
+        assertEquals(1, masked.floorNo());
+        assertTrue(masked.authorBanned());
+        assertTrue(masked.contentMasked());
+        assertEquals("", masked.contentHtml());
+        var kept = page.items().get(1);
+        assertEquals(false, kept.contentMasked());
+        assertEquals("<p>内容</p>", kept.contentHtml());
+    }
+
+    /** 版主要据此处理：原文照常给他，同时标出作者已被封禁。 */
+    @Test
+    void boardModeratorsStillReadABannedAuthorsFloor() {
+        stubTopic("PUBLISHED");
+        when(access.requireReadable(any(), any())).thenReturn(new ForumDiscussionAccess.Reader(true));
+        when(replies.listFloors(eq(TOPIC_ID), isNull(), org.mockito.ArgumentMatchers.anyInt(), any(), isNull()))
+                .thenReturn(List.of(bannedReply(11L, 1)));
+
+        var reply = service.listReplies(TOPIC_ID, null, 20, null, false, 5L).items().getFirst();
+
+        assertTrue(reply.authorBanned());
+        assertEquals(false, reply.contentMasked());
+        assertEquals("<p>封禁前写的</p>", reply.contentHtml());
+    }
+
+    /** 被屏蔽的楼层不能再点赞；取消已有的赞不受影响。 */
+    @Test
+    void refusesToLikeABannedAuthorsFloorButLetsAnExistingLikeGo() {
+        stubTopic("PUBLISHED");
+        when(replies.findPublishedById(11L)).thenReturn(Optional.of(bannedReply(11L, 1)));
+
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.toggleReplyReaction(TOPIC_ID, 11L, 5L)).getCode());
+        verify(replies, never()).addReplyReaction(anyLong(), anyLong());
+
+        when(replies.hasReplyReaction(11L, 5L)).thenReturn(true);
+        when(replies.removeReplyReaction(11L, 5L)).thenReturn(Optional.of(0L));
+        assertEquals(false, service.toggleReplyReaction(TOPIC_ID, 11L, 5L).active());
+    }
+
     @Test
     void listingRepliesNeverExposesDeletedTopics() {
         stubTopic("DELETED");
@@ -320,15 +377,24 @@ class ForumReplyServiceTest {
     private static TopicRecord topicRecord(String status, Long acceptedReplyId) {
         return new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", TOPIC_AUTHOR, "DISCUSSION", acceptedReplyId,
                 "标题", "<p>正文</p>", "", status, "PUBLIC", false, "NONE", false,
-                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH);
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), true);
     }
 
     private static ReplyRecord reply(long id, long authorId, Long parentReplyId) {
-        return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, null, 1, "<p>内容</p>", 0, false, Instant.EPOCH);
+        return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, null, 1, "<p>内容</p>", 0, false, Instant.EPOCH, true);
+    }
+
+    private static ReplyRecord floor(long id, long authorId, int floorNo) {
+        return new ReplyRecord(id, TOPIC_ID, authorId, null, null, floorNo, "<p>内容</p>", 0, false, Instant.EPOCH, true);
+    }
+
+    /** 作者账号已被封禁的主楼 */
+    private static ReplyRecord bannedReply(long id, int floorNo) {
+        return new ReplyRecord(id, TOPIC_ID, BANNED, null, null, floorNo, "<p>封禁前写的</p>", 0, false, Instant.EPOCH, false);
     }
 
     private static ReplyRecord childReply(long id, long authorId, Long parentReplyId, Long replyToUserId) {
         return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, replyToUserId, null,
-                "<p>内容</p>", 0, false, Instant.EPOCH);
+                "<p>内容</p>", 0, false, Instant.EPOCH, true);
     }
 }

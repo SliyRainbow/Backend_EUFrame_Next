@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistencePort;
+import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -53,11 +54,11 @@ public class JdbcForumTopicScoreAdapter implements ForumTopicScorePersistencePor
 
     @Override
     public long sumByAuthor(long authorId) {
-        // 只统计公开可见的帖子：草稿/待审/已删除的分数不该算进公开声誉
+        // 只统计公开可见的帖子：草稿/待审/已删除的分数不该算进公开声誉；封禁账号的帖子不再公开，分数也不算
         Long total = jdbc.queryForObject("""
-                SELECT COALESCE(SUM(score_total), 0) FROM forum.topic
-                 WHERE author_id = :authorId AND status = 'PUBLISHED'
-                """, Map.of("authorId", authorId), Long.class);
+                SELECT COALESCE(SUM(t.score_total), 0) FROM forum.topic t
+                 WHERE t.author_id = :authorId AND t.status = 'PUBLISHED' AND %s
+                """.formatted(AccountStandingSql.inGoodStanding("t.author_id")), Map.of("authorId", authorId), Long.class);
         return total == null ? 0L : total;
     }
 }

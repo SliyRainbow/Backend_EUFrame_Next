@@ -20,7 +20,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RealtimeOutboxDispatcherTest {
     private final RealtimeOutboxService outbox = mock(RealtimeOutboxService.class);
@@ -52,7 +58,10 @@ class RealtimeOutboxDispatcherTest {
         var records = IntStream.range(0, 100).mapToObj(i -> record()).toList();
         when(outbox.claimBatch(100)).thenReturn(records);
         List<CorrelationData> sent = new ArrayList<>();
-        doAnswer(call -> { sent.add(call.getArgument(3)); return null; })
+        doAnswer(call -> {
+            sent.add(call.getArgument(3));
+            return null;
+        })
                 .when(rabbit).convertAndSend(any(String.class), any(String.class), any(RealtimeEvent.class), any(CorrelationData.class));
 
         assertTimeoutPreemptively(Duration.ofSeconds(3), dispatcher::dispatch);
@@ -65,7 +74,9 @@ class RealtimeOutboxDispatcherTest {
 
     @Test
     void preservesSuccessfulAcksWhenAnotherMessageIsNackedOrReturned() {
-        var ok = record(); var nack = record(); var returned = record();
+        var ok = record();
+        var nack = record();
+        var returned = record();
         when(outbox.claimBatch(100)).thenReturn(List.of(ok, nack, returned));
         doAnswer(call -> {
             RealtimeEvent event = call.getArgument(2);

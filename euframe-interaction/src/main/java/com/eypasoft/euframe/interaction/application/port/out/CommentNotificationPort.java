@@ -14,7 +14,7 @@ public interface CommentNotificationPort {
 
     /**
      * @param recipientId 收件人
-     * @param actorId     触发者（评论作者）
+     * @param actorId     触发者（评论作者）；审核员删评论这类系统通知为 null，不暴露是哪位审核员
      * @param articleId   评论所属文章，点击通知回到该文章
      * @param payload     展示快照（文章标题、评论摘要、跳转链接等）
      * @param dedupeKey   幂等键；同一 actor 对同一条评论只提醒一次
@@ -22,7 +22,7 @@ public interface CommentNotificationPort {
     record CommentNotification(
             long recipientId,
             String type,
-            long actorId,
+            Long actorId,
             long articleId,
             Map<String, String> payload,
             String dedupeKey

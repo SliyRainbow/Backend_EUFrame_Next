@@ -22,6 +22,9 @@ class CookieCsrfFilterTest {
 
         assertThat(response.getStatus()).isEqualTo(403);
         assertThat(chain.getRequest()).isNull();
+        // 与控制器错误同一个信封，带 messageKey
+        assertThat(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("\"code\":403").contains("\"messageKey\":\"api.forbidden\"");
     }
 
     @Test
@@ -98,6 +101,18 @@ class CookieCsrfFilterTest {
     }
 
     private static MockHttpServletRequest unsafeRequest() {
-        return new MockHttpServletRequest("DELETE", "/api/themes/1");
+        return new MockHttpServletRequest("DELETE", "/api/users/me/theme");
+    }
+
+    @Test
+    void refreshCookieCannotBypassCsrfWithAnUnrelatedBearerHeader() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/auth/refresh");
+        request.setCookies(new Cookie("euframe_refresh", "selector.verifier"));
+        request.addHeader("Authorization", "Bearer irrelevant");
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(chain.getRequest()).isNull();
     }
 }

@@ -35,6 +35,10 @@ public final class CreatorDashboardView {
             long totalWorks
     ) { }
 
+    /**
+     * @param version        作品当前的版本号：列表里直接删除作品时带上它
+     * @param revisionStatus 已发布作品的修订稿状态（DRAFT / IN_REVIEW / REJECTED），没有修订稿时为 null
+     */
     public record Item(
             String id,
             String type,
@@ -46,6 +50,8 @@ public final class CreatorDashboardView {
             long views,
             long likes,
             long comments,
-            long favorites
+            long favorites,
+            long version,
+            String revisionStatus
     ) { }
 }

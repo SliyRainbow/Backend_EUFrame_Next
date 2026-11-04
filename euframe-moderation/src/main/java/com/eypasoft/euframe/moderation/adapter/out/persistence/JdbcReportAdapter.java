@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.moderation.adapter.out.persistence;
 
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -37,16 +36,12 @@ public class JdbcReportAdapter implements ReportPersistencePort {
     @Override
     @Transactional
     public boolean insert(String targetType, long targetId, long reporterId, String reason, String detail) {
-        try {
-            return jdbc.update("""
+        return jdbc.update("""
                     INSERT INTO moderation.report (target_type, target_id, reporter_id, reason, detail)
                     VALUES (:targetType, :targetId, :reporterId, :reason, :detail)
+                    ON CONFLICT (target_type, target_id, reporter_id) WHERE status = 'OPEN' DO NOTHING
                     """, Map.of("targetType", targetType, "targetId", targetId,
                     "reporterId", reporterId, "reason", reason, "detail", detail)) > 0;
-        } catch (DuplicateKeyException duplicated) {
-            // uk_moderation_report_open：同一举报人对同一目标已有未处置举报，静默合并
-            return false;
-        }
     }
 
     @Override
@@ -56,7 +51,7 @@ public class JdbcReportAdapter implements ReportPersistencePort {
     }
 
     @Override
-    public List<ReportRecord> page(String status, String targetType, int offset, int limit) {
+    public List<ReportRecord> page(String status, String targetType, long offset, int limit) {
         StringBuilder sql = new StringBuilder(SELECT_COLUMNS);
         MapSqlParameterSource params = filters(sql, status, targetType);
         sql.append(" ORDER BY id DESC LIMIT :limit OFFSET :offset");

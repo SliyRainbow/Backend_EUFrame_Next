@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.realtime.config;
 
 import com.eypasoft.euframe.message.realtime.security.StompInboundSecurity;
+import com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -32,6 +33,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
      */
     private final String wsAllowedOriginsRaw;
     private final StompInboundSecurity inboundSecurity;
+    private final StompOutboundSecurity outboundSecurity;
 
     public WebSocketConfig(
             @Value("${stomp.relay.host}") String relayHost,
@@ -39,7 +41,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             @Value("${stomp.relay.login}") String relayLogin,
             @Value("${stomp.relay.passcode}") String relayPasscode,
             @Value("${app.security.ws-allowed-origins:${app.security.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}}") String wsAllowedOriginsRaw,
-            StompInboundSecurity inboundSecurity
+            StompInboundSecurity inboundSecurity, StompOutboundSecurity outboundSecurity
     ) {
         this.relayHost = relayHost;
         this.relayPort = relayPort;
@@ -47,6 +49,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         this.relayPasscode = relayPasscode;
         this.wsAllowedOriginsRaw = wsAllowedOriginsRaw;
         this.inboundSecurity = inboundSecurity;
+        this.outboundSecurity = outboundSecurity;
     }
 
     @Override
@@ -74,7 +77,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .setSystemLogin(relayLogin).setSystemPasscode(relayPasscode)
                 // 启用心跳：每 10 秒收发一次心跳，及时清理过期连接
                 .setSystemHeartbeatSendInterval(10000)
-                .setSystemHeartbeatReceiveInterval(10000);
+                .setSystemHeartbeatReceiveInterval(10000)
+                .setUserDestinationBroadcast("/topic/euframe.internal.unresolved-users")
+                .setUserRegistryBroadcast("/topic/euframe.internal.user-registry");
 
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
@@ -83,5 +88,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(inboundSecurity);
+    }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(outboundSecurity);
     }
 }

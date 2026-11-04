@@ -27,6 +27,8 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 class CreatorDashboardControllerTest {
 
@@ -46,7 +48,7 @@ class CreatorDashboardControllerTest {
         Instant now = Instant.parse("2026-08-06T00:00:00Z");
         var item = new CreatorDashboardView.Item(
                 "9007199254740993", "VIDEO", "PUBLISHED", "Title", "Summary", now, now,
-                10, 5, 2, 1);
+                10, 5, 2, 1, 3, null);
         when(useCase.dashboard(7L)).thenReturn(new CreatorDashboardView.Dashboard(
                 Map.of("PUBLISHED", 1L), Map.of("VIDEO", 1L),
                 new CreatorDashboardView.Totals(10, 5, 2, 1, 1),
@@ -92,9 +94,9 @@ class CreatorDashboardControllerTest {
                 .build();
     }
 
-    @org.springframework.web.bind.annotation.RestControllerAdvice
+    @RestControllerAdvice
     private static final class UnauthorizedAdvice {
-        @org.springframework.web.bind.annotation.ExceptionHandler(BusinessException.class)
+        @ExceptionHandler(BusinessException.class)
         ResponseEntity<Result<?>> handle(BusinessException exception) {
             return ResponseEntity.status(exception.getCode())
                     .body(Result.error(exception.getCode(), exception.getMessage()));

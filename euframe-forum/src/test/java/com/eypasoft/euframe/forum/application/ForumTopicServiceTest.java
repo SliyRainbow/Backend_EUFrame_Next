@@ -285,6 +285,61 @@ class ForumTopicServiceTest {
         assertThrows(BusinessException.class, () -> service.getTopic(TOPIC_ID, author, null));
     }
 
+    // ---------- 封禁作者的帖子：链接还在，内容换成屏蔽提示 ----------
+
+    /** 别人看到的是屏蔽提示：标题、正文、封面、标签、投票都不下发，别人的回复照常（见 ForumReplyServiceTest）。 */
+    @Test
+    void masksABannedAuthorsTopicForOrdinaryViewers() {
+        stubTopic(bannedAuthorTopic());
+        when(tags.listByTopicIds(any())).thenReturn(Map.of(TOPIC_ID, List.of(
+                new ForumTagPersistencePort.LabelRecord(1L, "TAG", "标签"))));
+
+        var detail = service(false).getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 1, false, false), null);
+
+        assertTrue(detail.authorBanned());
+        assertTrue(detail.contentMasked());
+        assertEquals("", detail.title());
+        assertEquals("", detail.contentHtml());
+        assertEquals("", detail.coverImage());
+        assertTrue(detail.labels().isEmpty());
+        assertEquals(null, detail.poll());
+        verifyNoInteractions(polls);
+    }
+
+    /** 版主要据此处理：看得到原文，同时知道作者已被封禁。 */
+    @Test
+    void boardModeratorsStillReadABannedAuthorsTopic() {
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        long moderatorId = AUTHOR_ID + 5;
+        when(moderators.isModerator(3L, moderatorId)).thenReturn(true);
+        stubTopic(bannedAuthorTopic());
+
+        var detail = service(false, moderators).getTopic(TOPIC_ID, new Viewer(moderatorId, false, false), null);
+
+        assertTrue(detail.authorBanned());
+        assertEquals(false, detail.contentMasked());
+        assertEquals("标题", detail.title());
+        assertEquals("<p>正文</p>", detail.contentHtml());
+    }
+
+    /** 表态的对象别人已经看不到了：不能再投票、收藏；取消已有的收藏不受影响。 */
+    @Test
+    void refusesToVoteOnOrFavoriteABannedAuthorsTopic() {
+        stubTopic(bannedAuthorTopic());
+        ForumTopicService service = service(false);
+
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.votePoll(TOPIC_ID, AUTHOR_ID + 1, List.of(1L))).getCode());
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.toggleFavorite(TOPIC_ID, AUTHOR_ID + 1)).getCode());
+        verify(topics, never()).addFavorite(anyLong(), anyLong());
+
+        when(topics.hasFavorite(TOPIC_ID, AUTHOR_ID + 1)).thenReturn(true);
+        when(topics.removeFavorite(TOPIC_ID, AUTHOR_ID + 1))
+                .thenReturn(Optional.of(new ForumTopicPersistencePort.ReactionResult(false, 0)));
+        assertEquals(false, service.toggleFavorite(TOPIC_ID, AUTHOR_ID + 1).active());
+    }
+
     /** 版主要能打开待审的帖子，否则前台的"通过/驳回"按钮永远到不了。 */
     @Test
     void boardModeratorsCanOpenPendingAndHiddenTopicsOfTheirBoard() {
@@ -504,11 +559,18 @@ class ForumTopicServiceTest {
     private static TopicRecord topic(String status, boolean locked, String type, Long acceptedReplyId) {
         return new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, type, acceptedReplyId,
                 "标题", "<p>正文</p>", "", status, "PUBLIC", locked, "NONE", false,
-                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH);
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), true);
     }
 
     private static ReplyRecord reply(long id, long authorId, Long parentReplyId) {
-        return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, null, 1, "<p>答</p>", 0, false, Instant.EPOCH);
+        return new ReplyRecord(id, TOPIC_ID, authorId, parentReplyId, null, 1, "<p>答</p>", 0, false, Instant.EPOCH, true);
+    }
+
+    /** 已发布、带封面的帖子，作者账号已被封禁 */
+    private static TopicRecord bannedAuthorTopic() {
+        return new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, "DISCUSSION", null,
+                "标题", "<p>正文</p>", "/cover.png", "PUBLISHED", "PUBLIC", false, "NONE", false,
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), false);
     }
 
     private static ForumTopicPersistencePort.NewTopic argThatStatus(String status) {
@@ -538,13 +600,13 @@ class ForumTopicServiceTest {
 
     @Test
     void listMineNeverExposesDeletedTopics() {
-        when(topics.listByAuthor(eq(AUTHOR_ID), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+        when(topics.listByAuthor(eq(AUTHOR_ID), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                 .thenReturn(List.of());
 
         service(false).listMine(AUTHOR_ID, null, null, 20);
 
         ArgumentCaptor<java.util.Collection<String>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(topics).listByAuthor(eq(AUTHOR_ID), captor.capture(), any(), org.mockito.ArgumentMatchers.anyInt());
+        verify(topics).listByAuthor(eq(AUTHOR_ID), captor.capture(), any(), org.mockito.ArgumentMatchers.anyInt(), any());
         assertTrue(captor.getValue().stream().noneMatch("DELETED"::equals));
     }
 }

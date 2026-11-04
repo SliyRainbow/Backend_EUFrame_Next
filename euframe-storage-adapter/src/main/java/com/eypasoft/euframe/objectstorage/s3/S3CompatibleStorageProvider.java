@@ -85,28 +85,28 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
     private static final int MAX_PARTS = 10_000;
     private static final long MAX_OBJECT_SIZE = 5L * 1024 * 1024 * 1024 * 1024;
 
-    private final String providerId;
+    private final String locationCode;
     private final S3StorageProperties properties;
     private final S3Client client;
     private final S3Presigner presigner;
     private final ProviderDescriptor descriptor;
 
-    public S3CompatibleStorageProvider(String providerId, S3StorageProperties properties) {
-        this(providerId, properties, createClient(properties), createPresigner(properties));
+    public S3CompatibleStorageProvider(String locationCode, S3StorageProperties properties) {
+        this(locationCode, properties, createClient(properties), createPresigner(properties));
     }
 
     S3CompatibleStorageProvider(
-            String providerId,
+            String locationCode,
             S3StorageProperties properties,
             S3Client client,
             S3Presigner presigner
     ) {
-        this.providerId = providerId;
+        this.locationCode = locationCode;
         this.properties = properties;
         this.client = client;
         this.presigner = presigner;
         this.descriptor = new ProviderDescriptor(
-                providerId,
+                locationCode,
                 properties.bucket(),
                 com.eypasoft.euframe.objectstorage.UploadStrategy.DIRECT_MULTIPART,
                 Set.of(
@@ -128,7 +128,10 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
     private static S3Client createClient(S3StorageProperties properties) {
         StaticCredentialsProvider credentials = credentials(properties);
         return S3Client.builder()
-                .httpClient(UrlConnectionHttpClient.create())
+                .httpClientBuilder(UrlConnectionHttpClient.builder()
+                        .connectionTimeout(Duration.ofSeconds(5)).socketTimeout(Duration.ofSeconds(30)))
+                .overrideConfiguration(config -> config.apiCallAttemptTimeout(Duration.ofSeconds(45))
+                        .apiCallTimeout(Duration.ofSeconds(120)))
                 .endpointOverride(properties.endpoint())
                 .region(Region.of(properties.region()))
                 .credentialsProvider(credentials)
@@ -355,6 +358,32 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
     }
 
     @Override
+    public void cleanupUninitializedUpload(InitiateUploadCommand command) {
+        // CreateMultipartUpload has no idempotency token. A lost response can leave
+        // several upload IDs for this unique key; enumerate and abort each exact match.
+        try {
+            var response = client.listMultipartUploads(software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest.builder()
+                    .bucket(properties.bucket()).prefix(command.storageKey()).maxUploads(100).build());
+            for (var remote : response.uploads()) {
+                if (!command.storageKey().equals(remote.key())) continue;
+                try {
+                    client.abortMultipartUpload(AbortMultipartUploadRequest.builder()
+                            .bucket(properties.bucket()).key(remote.key()).uploadId(remote.uploadId()).build());
+                } catch (AwsServiceException failure) {
+                    if (!isNoSuchUpload(failure)) throw failure;
+                }
+            }
+            if (Boolean.TRUE.equals(response.isTruncated())) {
+                throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                        "multipart initialization cleanup requires another batch");
+            }
+            deleteObject(StorageObjectRef.ofKey(command.storageKey()));
+        } catch (SdkException failure) {
+            throw translate("cleanupUninitializedUpload", failure);
+        }
+    }
+
+    @Override
     public Optional<ObjectStat> headObject(StorageObjectRef object) {
         try {
             HeadObjectResponse response = client.headObject(HeadObjectRequest.builder()
@@ -452,7 +481,7 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
             kind = ObjectStorageException.ErrorKind.TRANSIENT;
         }
         return new ObjectStorageException(kind,
-                "s3 provider '" + providerId + "' operation " + operation + " failed", e);
+                "s3 location '" + locationCode + "' operation " + operation + " failed", e);
     }
 
     @Override

@@ -7,8 +7,8 @@ package com.eypasoft.euframe.objectstorage;
  */
 public class UnsupportedStorageOperationException extends ObjectStorageException {
 
-    public UnsupportedStorageOperationException(String providerId, String operation) {
+    public UnsupportedStorageOperationException(String locationCode, String operation) {
         super(ErrorKind.CONFIGURATION,
-                "storage provider '" + providerId + "' does not support operation: " + operation);
+                "storage location '" + locationCode + "' does not support operation: " + operation);
     }
 }

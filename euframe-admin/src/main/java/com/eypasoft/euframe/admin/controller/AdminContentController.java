@@ -1,7 +1,5 @@
 package com.eypasoft.euframe.admin.controller;
 
-import org.springframework.security.access.prepost.PreAuthorize;
-
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminContentService;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -14,6 +12,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +23,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * 内容审核与管理：待审队列（新投稿与修订稿）、审核、下架退回、删除、审核员修订。编辑即可操作。
+ *
+ * <p>只依赖 content 的入站端口——admin 是 BFF。</p>
+ */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
 @RequestMapping("/api/admin/content")
@@ -45,18 +49,28 @@ public class AdminContentController {
         return Result.success(adminContentService.getContentList(status, keyword, page, size));
     }
 
+    /** 待审队列：新投稿与已发布作品的修订稿排在一起，先提交的在前 */
     @GetMapping("/pending")
-    public Result<PageResult<ContentAdministrationView.Item>> getPendingContent(
+    public Result<PageResult<ContentAdministrationView.QueueItem>> getReviewQueue(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size
     ) {
-        return Result.success(adminContentService.getPendingContent(page, size));
+        return Result.success(adminContentService.getReviewQueue(page, size));
     }
 
     @GetMapping("/{id}/review-detail")
     public Result<ContentAdministrationView.ReviewDetail> getReviewDetail(@PathVariable @Positive long id) {
         return adminContentService.getReviewDetail(id).map(Result::success)
                 .orElseGet(() -> Result.error(404, "稿件不存在或已删除"));
+    }
+
+    /** 审核台按章加载小说正文 */
+    @GetMapping("/{id}/chapters/{chapterId}")
+    public Result<ContentAdministrationView.ReviewChapter> getReviewChapter(
+            @PathVariable @Positive long id, @PathVariable @Positive long chapterId
+    ) {
+        return adminContentService.getReviewChapter(id, chapterId).map(Result::success)
+                .orElseGet(() -> Result.error(404, "章节不存在或作品已删除"));
     }
 
     @PostMapping("/{id}/review")
@@ -68,6 +82,28 @@ public class AdminContentController {
         if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
         adminContentService.review(id, request, reviewer.getId());
         return Result.success("内容审核状态更新成功");
+    }
+
+    @PostMapping("/{id}/take-down")
+    public Result<String> takeDown(
+            @PathVariable @Positive long id,
+            @Valid @RequestBody AdminDTO.ContentActionRequest request,
+            @AuthenticationPrincipal AuthenticatedUser reviewer
+    ) {
+        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
+        adminContentService.takeDown(id, request, reviewer.getId());
+        return Result.success("作品已下架并退回作者");
+    }
+
+    @PostMapping("/{id}/delete")
+    public Result<String> delete(
+            @PathVariable @Positive long id,
+            @Valid @RequestBody AdminDTO.ContentActionRequest request,
+            @AuthenticationPrincipal AuthenticatedUser reviewer
+    ) {
+        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
+        adminContentService.delete(id, request, reviewer.getId());
+        return Result.success("作品已删除");
     }
 
     @PostMapping("/{id}/revision")

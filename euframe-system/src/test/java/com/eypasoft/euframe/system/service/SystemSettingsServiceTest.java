@@ -3,8 +3,13 @@ package com.eypasoft.euframe.system.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.eypasoft.euframe.common.model.UploadCategory;
+import com.eypasoft.euframe.common.model.UploadPolicy;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,8 +25,45 @@ class SystemSettingsServiceTest {
     @BeforeEach
     void setUp() {
         configs = mock(SysConfigService.class);
-        service = new SystemSettingsService(configs);
+        RuntimeSettingsProvider runtimeSettings = mock(RuntimeSettingsProvider.class);
+        when(runtimeSettings.downloadPolicy()).thenReturn(new RuntimeSettingsProvider.DownloadPolicy(
+                true, new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1), new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1),
+                1, List.of("pan.baidu.com")));
+        when(runtimeSettings.uploadPolicy()).thenReturn(new UploadPolicy(Map.of(
+                UploadCategory.ARCHIVE, new UploadPolicy.Rule(List.of("zip", "7z"), 3L * 1024 * 1024 * 1024))));
+        service = new SystemSettingsService(configs, runtimeSettings);
         when(configs.getConfig(anyString())).thenReturn(Collections.emptyMap());
+    }
+
+    @Test
+    void publishesTheDownloadLinkHostsSoTheEditorCanValidateBeforeSaving() {
+        assertThat(publicContent()).containsEntry("downloadLinkHosts", List.of("pan.baidu.com"));
+    }
+
+    /** 上传框据此设置可选文件并提前提示；每类都要给出，没配的类别是缺省规则 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishesTheUploadRulesOfEveryCategory() {
+        Map<String, Object> upload = (Map<String, Object>) service.getPublicSettings().get("upload");
+
+        assertThat(upload).containsOnlyKeys("image", "video", "audio", "subtitle", "lyrics", "archive", "document", "siteImage");
+        assertThat(upload.get("archive")).isEqualTo(Map.of("extensions", List.of("zip", "7z"), "maxBytes", 3L * 1024 * 1024 * 1024));
+        assertThat(upload.get("image")).isEqualTo(Map.of(
+                "extensions", List.of("jpg", "jpeg", "png", "gif", "webp"), "maxBytes", 25L * 1024 * 1024));
+    }
+
+    /** 找回密码、换邮箱的入口据此说明能不能用；不为每次页面渲染去解密 SMTP 密码 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void tellsVisitorsWhetherMailCanBeSentWithoutReadingThePassword() {
+        Map<String, Object> registration = (Map<String, Object>) service.getPublicSettings().get("registration");
+        assertThat(registration).containsEntry("mailAvailable", false);
+
+        when(configs.getConfig("mail_config")).thenReturn(Map.of(
+                "mailEnabled", true, "smtpHost", "smtp.example.test", "smtpPort", 465,
+                "smtpUsername", "support@example.test", "fromAddress", "support@example.test", "smtpPassword", ""));
+        registration = (Map<String, Object>) service.getPublicSettings().get("registration");
+        assertThat(registration).containsEntry("mailAvailable", true);
     }
 
     @Test

@@ -1,113 +1,118 @@
 package com.eypasoft.euframe.content.adapter.out.delivery;
 
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.BrowserSession;
 import org.junit.jupiter.api.Test;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkerGatewaySignerTest {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Instant NOW = Instant.parse("2026-08-06T00:00:00Z");
-    private static final byte[] SECRET_BYTES = secretBytes();
-    private static final String SECRET = Base64.getEncoder().encodeToString(SECRET_BYTES);
+    // Shared with the Worker's test/token.test.js: same secret (bytes 1..32), key, expiry and session cookie.
+    private static final String SECRET = Base64.getEncoder().encodeToString(secretBytes());
+    private static final BrowserSession SESSION = new BrowserSession("sZ0wJ8m2Qy3vX1tK7pL4nR9cF6hD5bG2aE8uW0iO3yT");
+    private static final String KEY = "uploads/2023/10/示例 图片.jpg";
+    private static final Instant VECTOR_NOW = Instant.ofEpochSecond(1767225000L);
+    private static final String VECTOR_INLINE = "https://file.eqmemory.cn/v2/o/dXBsb2Fkcy8yMDIzLzEwL-ekuuS-iyDlm77niYcuanBn"
+            + "?e=1767225600&b=NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg&k=k1&s=BFsE1frgafzDI9DPu_VUzvDFK6DgzSaw26-AL-_-fxQ";
+    private static final String VECTOR_ATTACHMENT = "https://file.eqmemory.cn/v2/o/dXBsb2Fkcy8yMDIzLzEwL-ekuuS-iyDlm77niYcuanBn"
+            + "?e=1767225600&b=NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg&k=k1&d=1&n=56S65L6LIOWbvueJhy5qcGc"
+            + "&j=AAECAwQFBgcICQoLDA0ODw&s=cdJ0lVUTlB6_50AUTwpGpP-e-V2qZSQhKB9EMwQRB_8";
 
     @Test
-    void createsCanonicalWorkerCompatiblePreviewToken() throws Exception {
-        WorkerGatewaySigner signer = signer(false, "https://bucket.example.test", SECRET);
+    void issuesExactlyTheLinksTheWorkerVerifies() {
+        WorkerGatewaySigner signer = signer("https://file.eqmemory.cn", VECTOR_NOW, false);
 
-        MediaDeliveryPort.AccessGrant grant = signer.issue(
-                "content/42/2026/08/brand video.mp4", "brand video.mp4", MediaDeliveryPort.Disposition.INLINE);
-
-        URI uri = URI.create(grant.url());
-        String expectedPath = "/v1/o/" + Base64.getUrlEncoder().withoutPadding().encodeToString(
-                "content/42/2026/08/brand video.mp4".getBytes(StandardCharsets.UTF_8));
-        assertEquals(expectedPath, uri.getPath());
-        assertEquals(NOW.plus(Duration.ofHours(1)), grant.expiresAt());
-
-        String token = uri.getRawQuery().substring("token=".length());
-        String[] parts = token.split("\\.");
-        assertEquals(4, parts.length);
-        assertEquals("v1", parts[0]);
-        assertEquals("v1", parts[1]);
-        assertFalse(parts[2].contains("="));
-        assertFalse(parts[3].contains("="));
-
-        byte[] payloadBytes = Base64.getUrlDecoder().decode(parts[2]);
-        assertEquals(parts[2], Base64.getUrlEncoder().withoutPadding().encodeToString(payloadBytes));
-        JsonNode payload = JSON.readTree(payloadBytes);
-        assertEquals("bucket.example.test", payload.path("aud").asText());
-        assertEquals(expectedPath, payload.path("path").asText());
-        assertEquals("content/42/2026/08/brand video.mp4", payload.path("key").asText());
-        assertEquals("read", payload.path("cap").asText());
-        assertEquals("inline", payload.path("disp").asText());
-        assertEquals("brand video.mp4", payload.path("filename").asText());
-        assertEquals(NOW.getEpochSecond(), payload.path("iat").asLong());
-        assertEquals(NOW.plusSeconds(3600).getEpochSecond(), payload.path("exp").asLong());
-
-        Mac hmac = Mac.getInstance("HmacSHA256");
-        hmac.init(new SecretKeySpec(SECRET_BYTES, "HmacSHA256"));
-        byte[] expectedSignature = hmac.doFinal((parts[0] + "." + parts[1] + "." + parts[2])
-                .getBytes(StandardCharsets.US_ASCII));
-        assertArrayEquals(expectedSignature, Base64.getUrlDecoder().decode(parts[3]));
+        assertEquals("NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg", WorkerGatewaySigner.binding(SESSION));
+        MediaDeliveryPort.AccessGrant inline = signer.inline(KEY, SESSION, Duration.ZERO, Duration.ofMinutes(10));
+        assertEquals(VECTOR_INLINE, inline.url());
+        assertEquals(Instant.ofEpochSecond(1767225600L), inline.expiresAt());
+        assertEquals(VECTOR_ATTACHMENT, signer.attachment(KEY, "示例 图片.jpg", SESSION, Duration.ofMinutes(10)).url());
     }
 
     @Test
-    void usesFiveMinuteTtlForDownload() {
-        MediaDeliveryPort.AccessGrant grant = signer(false, "https://bucket.example.test", SECRET)
-                .issue("content/file.bin", "file.bin", MediaDeliveryPort.Disposition.ATTACHMENT);
+    void roundsInlineExpiryUpSoTheSameBrowserKeepsOneUrlPerStep() {
+        Instant start = Instant.parse("2026-10-12T08:00:30Z");
+        Duration minimum = Duration.ofMinutes(20);
+        Duration step = Duration.ofMinutes(10);
+        String first = signer("https://file.eqmemory.cn", start, false).inline(KEY, SESSION, minimum, step).url();
+        MediaDeliveryPort.AccessGrant later = signer("https://file.eqmemory.cn", start.plusSeconds(500), false)
+                .inline(KEY, SESSION, minimum, step);
+        assertEquals(first, later.url());
+        // Valid for at least the minimum, at most the minimum plus one step.
+        assertTrue(!later.expiresAt().isBefore(start.plusSeconds(500).plus(minimum)));
+        assertTrue(!later.expiresAt().isAfter(start.plus(minimum).plus(step)));
 
-        assertEquals(NOW.plus(Duration.ofMinutes(5)), grant.expiresAt());
+        String nextStep = signer("https://file.eqmemory.cn", start.plusSeconds(600), false).inline(KEY, SESSION, minimum, step).url();
+        assertNotEquals(first, nextStep);
+        String otherBrowser = signer("https://file.eqmemory.cn", start, false)
+                .inline(KEY, new BrowserSession("A".repeat(43)), minimum, step).url();
+        assertNotEquals(first, otherBrowser);
     }
 
     @Test
-    void rejectsShortOrNonCanonicalSecrets() {
-        String shortSecret = Base64.getEncoder().encodeToString(new byte[31]);
-        assertThrows(IllegalStateException.class,
-                () -> signer(false, "https://bucket.example.test", shortSecret));
-        assertThrows(IllegalStateException.class,
-                () -> signer(false, "https://bucket.example.test", SECRET + "="));
+    void rejectsSitePathsSoFilesCannotFallBackToAnApplicationProxy() {
+        assertThrows(IllegalStateException.class, () -> signer("/media", VECTOR_NOW, true));
+        assertThrows(IllegalStateException.class, () -> signer("/media/", VECTOR_NOW, false));
+        assertThrows(IllegalStateException.class, () -> signer("/media?x=1", VECTOR_NOW, false));
     }
 
     @Test
-    void enforcesHttpsAndOriginOnlyGatewayInProduction() {
-        assertThrows(IllegalStateException.class,
-                () -> signer(true, "http://bucket.example.test", SECRET));
-        assertThrows(IllegalStateException.class,
-                () -> signer(false, "https://bucket.example.test/media", SECRET));
-        assertTrue(signer(false, "http://localhost:8787", SECRET)
-                .issue("content/file.bin", "file.bin", MediaDeliveryPort.Disposition.INLINE)
-                .url().startsWith("http://localhost:8787/v1/o/"));
-    }
-
-    @Test
-    void requiresAudienceToMatchGatewayHost() {
+    void absoluteBaseMustBeTheGatewayOriginOverHttpsInProduction() {
+        assertThrows(IllegalStateException.class, () -> signer("http://file.eqmemory.cn", VECTOR_NOW, true));
+        assertThrows(IllegalStateException.class, () -> signer("https://file.eqmemory.cn/media", VECTOR_NOW, false));
         assertThrows(IllegalStateException.class, () -> new WorkerGatewaySigner(
-                "https://bucket.example.test", "other.example.test", "v1", SECRET,
-                false, JSON, Clock.fixed(NOW, ZoneOffset.UTC)));
+                "https://other.eqmemory.cn", "file.eqmemory.cn", "k1", SECRET, false, Clock.fixed(VECTOR_NOW, ZoneOffset.UTC)));
+        assertTrue(new WorkerGatewaySigner("http://localhost:8787", "localhost:8787", "k1", SECRET, false,
+                Clock.fixed(VECTOR_NOW, ZoneOffset.UTC)).inline(KEY, SESSION, Duration.ZERO, Duration.ofMinutes(1))
+                .url().startsWith("http://localhost:8787/v2/o/"));
     }
 
-    private static WorkerGatewaySigner signer(boolean production, String baseUrl, String secret) {
-        URI uri = URI.create(baseUrl);
-        return new WorkerGatewaySigner(
-                baseUrl, uri.getAuthority(), "v1", secret,
-                production, JSON, Clock.fixed(NOW, ZoneOffset.UTC));
+    @Test
+    void rejectsShortOrNonCanonicalSecretsAndBadKeyIds() {
+        Clock clock = Clock.fixed(VECTOR_NOW, ZoneOffset.UTC);
+        String shortSecret = Base64.getEncoder().encodeToString(new byte[31]);
+        assertThrows(IllegalStateException.class, () -> new WorkerGatewaySigner(
+                "https://file.eqmemory.cn", "file.eqmemory.cn", "k1", shortSecret, false, clock));
+        assertThrows(IllegalStateException.class, () -> new WorkerGatewaySigner(
+                "https://file.eqmemory.cn", "file.eqmemory.cn", "k1", SECRET + "=", false, clock));
+        assertThrows(IllegalStateException.class, () -> new WorkerGatewaySigner(
+                "https://file.eqmemory.cn", "file.eqmemory.cn", "k 1", SECRET, false, clock));
+    }
+
+    @Test
+    void downloadNamesAreCleanedBeforeTheyAreSigned() {
+        WorkerGatewaySigner signer = signer("https://file.eqmemory.cn", VECTOR_NOW, false);
+        assertEquals(signer.attachment(KEY, "report.pdf", SESSION, Duration.ofMinutes(5)).url(),
+                signer.attachment(KEY, "re\0port.pdf\n", SESSION, Duration.ofMinutes(5)).url());
+        String blank = signer.attachment(KEY, "  ", SESSION, Duration.ofMinutes(5)).url();
+        String encodedName = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("download".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(blank.contains("&n=" + encodedName));
+    }
+
+    @Test
+    void everyDownloadAuthorizationHasADifferentNonceEvenWithinOneSecond() {
+        WorkerGatewaySigner signer = new WorkerGatewaySigner("https://file.eqmemory.cn", "file.eqmemory.cn", "k1",
+                SECRET, true, Clock.fixed(VECTOR_NOW, ZoneOffset.UTC));
+        String first = signer.attachment(KEY, "file.jpg", SESSION, Duration.ofMinutes(5)).url();
+        String second = signer.attachment(KEY, "file.jpg", SESSION, Duration.ofMinutes(5)).url();
+        assertNotEquals(first, second);
+        assertTrue(first.matches(".*&j=[A-Za-z0-9_-]{22}&s=.*"));
+    }
+
+    private static WorkerGatewaySigner signer(String baseUrl, Instant now, boolean production) {
+        return new WorkerGatewaySigner(baseUrl, "file.eqmemory.cn", "k1", SECRET, production,
+                Clock.fixed(now, ZoneOffset.UTC), () -> "AAECAwQFBgcICQoLDA0ODw");
     }
 
     private static byte[] secretBytes() {

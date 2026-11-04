@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 

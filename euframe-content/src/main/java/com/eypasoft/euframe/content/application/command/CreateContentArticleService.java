@@ -8,7 +8,6 @@ import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
-import com.eypasoft.euframe.content.domain.model.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,19 +15,44 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
+import static com.eypasoft.euframe.content.application.command.ContentInputRules.optionalText;
+import static com.eypasoft.euframe.content.application.command.ContentInputRules.requiredText;
+import org.springframework.cache.annotation.CacheConfig;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+
+/**
+ * 作者创建作品，并为创建与编辑共用同一套写入校验（{@link ContentArticleWriteModelPreparer}）。
+ *
+ * <p>这里只管作品层面的规则：标题/简介/正文/标签/子分类/状态与幂等。
+ * 各品类的组成（分集、曲目……）由对应的内容校验器负责，
+ * 按密封的 {@link CreateContentArticleCommand.TypedContentCommand} 分派——新增品类漏了分支会直接编译失败。</p>
+ */
 @Service
+@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class CreateContentArticleService implements CreateContentArticleUseCase, ContentArticleWriteModelPreparer {
 
     private static final Pattern SLUG = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
-    private static final Pattern LANGUAGE_TAG = Pattern.compile("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*");
 
     private final MediaAssetReader assetReader;
     private final CreateContentArticlePort createPort;
@@ -37,6 +61,11 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
     private final RuntimeSettingsProvider runtimeSettings;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final VideoContentPreparer video = new VideoContentPreparer();
+    private final MusicContentPreparer music = new MusicContentPreparer();
+    private final GalleryContentPreparer gallery = new GalleryContentPreparer();
+    private final GameContentPreparer game;
+    private final LiteratureContentPreparer literature;
 
     @Autowired
     public CreateContentArticleService(
@@ -66,6 +95,8 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         this.runtimeSettings = runtimeSettings;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.game = new GameContentPreparer(runtimeSettings);
+        this.literature = new LiteratureContentPreparer(sanitizer);
     }
 
     @Override
@@ -78,13 +109,10 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         if (command.type() == null || command.content() == null || command.type() != command.content().type()) {
             throw new BusinessException("文章类型与内容结构不一致");
         }
-        if (command.type() != ArticleType.VIDEO && command.type() != ArticleType.MUSIC) {
-            throw new BusinessException("当前发布接口暂只开放 VIDEO 和 MUSIC");
-        }
 
         ArticleStatus effectiveStatus = effectiveStatus(command.status());
         Instant publishedAt = effectiveStatus == ArticleStatus.PUBLISHED ? clock.instant() : null;
-        ContentArticleWriteModel model = prepareForWrite(command, actorId, effectiveStatus, publishedAt, false);
+        ContentArticleWriteModel model = prepareForWrite(command, actorId, effectiveStatus, publishedAt, ExistingContent.NONE);
         CreateContentArticlePort.CreateResult result = createPort.create(
                 requestId, actorId, requestHash(command), model
         );
@@ -97,7 +125,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
             long actorId,
             ArticleStatus effectiveStatus,
             Instant publishedAt,
-            boolean allowExistingChildIds
+            ExistingContent existing
     ) {
         boolean submission = effectiveStatus != ArticleStatus.DRAFT;
         String title = requiredText(command.title(), "标题", 200);
@@ -105,23 +133,52 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         String slug = normalizeSlug(command.slug());
         List<String> tags = normalizeTags(command.tags());
         String bodyHtml = sanitizer.sanitize(command.bodyHtml());
+        RichTextSanitizerPort.EmbeddedImages bodyImages = sanitizer.embeddedImages(bodyHtml);
         ArticleVisibility visibility = command.visibility() == null ? ArticleVisibility.PUBLIC : command.visibility();
         ContentRating rating = command.rating() == null ? ContentRating.GENERAL : command.rating();
 
-        Set<Long> assetIds = collectAssetIds(command);
-        Map<Long, MediaAsset> assets = assetReader.findAllById(assetIds);
-        validateCover(command.coverAssetId(), actorId, assets);
+        // 章节正文要先净化才知道里面有哪些插图，插图与作品的其它资产一起批量读出
+        LiteratureContentPreparer.SanitizedChapters chapters = command.content()
+                instanceof CreateContentArticleCommand.LiteratureCommand literatureCommand
+                ? literature.sanitize(literatureCommand) : null;
+        ReferencedAssets assets = new ReferencedAssets(
+                assetReader.findAllById(collectAssetIds(command, bodyImages, chapters)), actorId
+        );
+        assets.optional(command.coverAssetId(), MediaKind.IMAGE, "文章封面");
+        bodyImages.siteAssetIds().forEach(id -> assets.require(id, MediaKind.IMAGE, "正文图片"));
+        ContentPreparation preparation = new ContentPreparation(submission, existing.exists(), assets, bodyImages);
         ContentArticleWriteModel.TypedContentWriteModel typedContent = switch (command.content()) {
-            case CreateContentArticleCommand.VideoCommand video -> prepareVideo(video, submission, actorId, assets, allowExistingChildIds);
-            case CreateContentArticleCommand.MusicCommand music -> prepareMusic(music, submission, actorId, assets, allowExistingChildIds);
+            case CreateContentArticleCommand.VideoCommand videoCommand -> video.prepare(videoCommand, preparation);
+            case CreateContentArticleCommand.MusicCommand musicCommand -> music.prepare(musicCommand, preparation);
+            case CreateContentArticleCommand.GalleryCommand galleryCommand -> gallery.prepare(galleryCommand, preparation);
+            case CreateContentArticleCommand.GameCommand gameCommand -> game.prepare(gameCommand, preparation);
+            case CreateContentArticleCommand.LiteratureCommand ignored ->
+                    literature.prepare(chapters, preparation, existing.blankChapterIds());
         };
 
         List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy = resolveTaxonomy(command.type(), command.taxonomyTermIds());
 
         return new ContentArticleWriteModel(
-                command.type(), effectiveStatus, visibility, slug, title, summary, bodyHtml,
+                command.type(), effectiveStatus, visibility, slug, title, summary, bodyHtml, bodyImages.siteAssetIds(),
                 command.coverAssetId(), rating, publishedAt, tags, taxonomy, typedContent
         );
+    }
+
+    private Set<Long> collectAssetIds(
+            CreateContentArticleCommand command, RichTextSanitizerPort.EmbeddedImages bodyImages,
+            LiteratureContentPreparer.SanitizedChapters chapters
+    ) {
+        Set<Long> ids = new LinkedHashSet<>();
+        ReferencedAssets.collect(ids, command.coverAssetId());
+        ids.addAll(bodyImages.siteAssetIds());
+        switch (command.content()) {
+            case CreateContentArticleCommand.VideoCommand videoCommand -> video.collectAssetIds(videoCommand, ids);
+            case CreateContentArticleCommand.MusicCommand musicCommand -> music.collectAssetIds(musicCommand, ids);
+            case CreateContentArticleCommand.GalleryCommand galleryCommand -> gallery.collectAssetIds(galleryCommand, ids);
+            case CreateContentArticleCommand.GameCommand gameCommand -> game.collectAssetIds(gameCommand, ids);
+            case CreateContentArticleCommand.LiteratureCommand ignored -> chapters.collectAssetIds(ids);
+        }
+        return ids;
     }
 
     /**
@@ -165,123 +222,6 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         return runtimeSettings.requireReviewBeforePublish() ? ArticleStatus.IN_REVIEW : ArticleStatus.PUBLISHED;
     }
 
-    private ContentArticleWriteModel.VideoWriteModel prepareVideo(
-            CreateContentArticleCommand.VideoCommand video,
-            boolean submission,
-            long actorId,
-            Map<Long, MediaAsset> assets,
-            boolean allowExistingChildIds
-    ) {
-        if (submission && video.episodes().isEmpty()) throw new BusinessException("提交视频文章至少需要一个视频分集");
-        ensureUnique(video.episodes().stream().map(CreateContentArticleCommand.VideoEpisodeCommand::position).toList(), "视频分集排序");
-        ensureUniqueIds(video.episodes().stream().map(CreateContentArticleCommand.VideoEpisodeCommand::episodeId).toList(), "视频分集 ID");
-        List<ContentArticleWriteModel.VideoEpisodeWriteModel> episodes = video.episodes().stream().map(episode -> {
-            if (!allowExistingChildIds && episode.episodeId() != null) throw new BusinessException("创建文章时不能提交已有分集 ID");
-            if (episode.position() < 0 || episode.position() > 1_000_000) throw new BusinessException("视频分集排序超出允许范围");
-            if (episode.episodeId() != null && episode.episodeId() <= 0) throw new BusinessException("视频分集 ID 无效");
-            MediaAsset source = requireAsset(episode.videoAssetId(), actorId, MediaKind.VIDEO, assets, "视频文件");
-            optionalAsset(episode.posterAssetId(), actorId, MediaKind.IMAGE, assets, "视频封面");
-            ensureUnique(episode.subtitles().stream().map(CreateContentArticleCommand.VideoSubtitleCommand::position).toList(), "字幕排序");
-            List<ContentArticleWriteModel.VideoSubtitleWriteModel> subtitles = episode.subtitles().stream().map(subtitle -> {
-                if (subtitle.position() < 0 || subtitle.position() > 1_000_000) throw new BusinessException("字幕排序超出允许范围");
-                requireLanguageTag(subtitle.languageTag());
-                requireAsset(subtitle.assetId(), actorId, MediaKind.SUBTITLE, assets, "字幕文件");
-                return new ContentArticleWriteModel.VideoSubtitleWriteModel(
-                        subtitle.assetId(), subtitle.languageTag(), optionalText(subtitle.label(), 100),
-                        Objects.requireNonNull(subtitle.format(), "subtitle format"),
-                        subtitle.defaultSubtitle(), subtitle.position()
-                );
-            }).toList();
-            return new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                    episode.episodeId(), requiredText(episode.title(), "分集标题", 200), episode.position(), episode.videoAssetId(),
-                    episode.posterAssetId(), source.durationMs(), episode.preview(), subtitles
-            );
-        }).toList();
-        return new ContentArticleWriteModel.VideoWriteModel(episodes);
-    }
-
-    private ContentArticleWriteModel.MusicWriteModel prepareMusic(
-            CreateContentArticleCommand.MusicCommand music,
-            boolean submission,
-            long actorId,
-            Map<Long, MediaAsset> assets,
-            boolean allowExistingChildIds
-    ) {
-        if (submission && music.tracks().isEmpty()) throw new BusinessException("提交音乐文章至少需要一个曲目");
-        ensureUnique(music.tracks().stream().map(CreateContentArticleCommand.MusicTrackCommand::position).toList(), "曲目排序");
-        ensureUniqueIds(music.tracks().stream().map(CreateContentArticleCommand.MusicTrackCommand::trackId).toList(), "曲目 ID");
-        Set<String> discTracks = new HashSet<>();
-        List<ContentArticleWriteModel.MusicTrackWriteModel> tracks = music.tracks().stream().map(track -> {
-            if (!allowExistingChildIds && track.trackId() != null) throw new BusinessException("创建文章时不能提交已有曲目 ID");
-            if (track.position() < 0 || track.position() > 1_000_000
-                    || track.discNumber() <= 0 || track.discNumber() > 1000
-                    || track.trackNumber() <= 0 || track.trackNumber() > 1000) {
-                throw new BusinessException("碟号、曲号或曲目排序超出允许范围");
-            }
-            if (track.trackId() != null && track.trackId() <= 0) throw new BusinessException("音乐曲目 ID 无效");
-            if (!discTracks.add(track.discNumber() + ":" + track.trackNumber())) {
-                throw new BusinessException("同一文章内碟号和曲号不能重复");
-            }
-            MediaAsset source = requireAsset(track.audioAssetId(), actorId, MediaKind.AUDIO, assets, "音频文件");
-            optionalAsset(track.coverAssetId(), actorId, MediaKind.IMAGE, assets, "曲目封面");
-            List<ContentArticleWriteModel.MusicLyricsWriteModel> lyrics = track.lyrics().stream().map(item -> {
-                requireLanguageTag(item.languageTag());
-                if ((item.contentText() == null || item.contentText().isBlank()) && item.sourceAssetId() == null) {
-                    throw new BusinessException("歌词必须包含正文或歌词文件");
-                }
-                optionalAsset(item.sourceAssetId(), actorId, MediaKind.LYRICS, assets, "歌词文件");
-                return new ContentArticleWriteModel.MusicLyricsWriteModel(
-                        item.languageTag(), Objects.requireNonNull(item.format(), "lyrics format"),
-                        optionalText(item.contentText(), 200_000), item.sourceAssetId(), item.offsetMs(), item.defaultLyrics()
-                );
-            }).toList();
-            return new ContentArticleWriteModel.MusicTrackWriteModel(
-                    track.trackId(), requiredText(track.title(), "曲目标题", 200), optionalText(track.artist(), 200),
-                    track.discNumber(), track.trackNumber(), track.position(), track.audioAssetId(),
-                    track.coverAssetId(), source.durationMs(), lyrics
-            );
-        }).toList();
-        return new ContentArticleWriteModel.MusicWriteModel(
-                optionalText(music.albumTitle(), 200), optionalText(music.albumArtist(), 200), music.releaseDate(), tracks
-        );
-    }
-
-    private Set<Long> collectAssetIds(CreateContentArticleCommand command) {
-        Set<Long> ids = new LinkedHashSet<>();
-        add(ids, command.coverAssetId());
-        switch (command.content()) {
-            case CreateContentArticleCommand.VideoCommand video -> video.episodes().forEach(episode -> {
-                add(ids, episode.videoAssetId());
-                add(ids, episode.posterAssetId());
-                episode.subtitles().forEach(subtitle -> add(ids, subtitle.assetId()));
-            });
-            case CreateContentArticleCommand.MusicCommand music -> music.tracks().forEach(track -> {
-                add(ids, track.audioAssetId());
-                add(ids, track.coverAssetId());
-                track.lyrics().forEach(lyrics -> add(ids, lyrics.sourceAssetId()));
-            });
-        }
-        return ids;
-    }
-
-    private void validateCover(Long coverAssetId, long actorId, Map<Long, MediaAsset> assets) {
-        optionalAsset(coverAssetId, actorId, MediaKind.IMAGE, assets, "文章封面");
-    }
-
-    private MediaAsset requireAsset(long id, long actorId, MediaKind kind, Map<Long, MediaAsset> assets, String field) {
-        if (id <= 0) throw new BusinessException(field + " ID 无效");
-        MediaAsset asset = assets.get(id);
-        if (asset == null) throw new BusinessException(field + "不存在");
-        if (asset.ownerId() != actorId) throw new BusinessException(403, field + "不属于当前用户");
-        if (asset.status() != MediaAssetStatus.READY) throw new BusinessException(field + "尚未处理完成");
-        if (asset.kind() != kind) throw new BusinessException(field + "类型不正确，需要 " + kind);
-        return asset;
-    }
-
-    private void optionalAsset(Long id, long actorId, MediaKind kind, Map<Long, MediaAsset> assets, String field) {
-        if (id != null) requireAsset(id, actorId, kind, assets, field);
-    }
-
     private String requestHash(CreateContentArticleCommand command) {
         try {
             byte[] bytes = objectMapper.writeValueAsBytes(command);
@@ -306,38 +246,5 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         if (tags.size() > 30) throw new BusinessException("标签数量不能超过 30 个");
         for (String tag : tags) if (tag.length() > 60) throw new BusinessException("单个标签不能超过 60 字");
         return tags;
-    }
-
-    private static String requiredText(String value, String field, int maxLength) {
-        String normalized = optionalText(value, maxLength);
-        if (normalized == null) throw new BusinessException(field + "不能为空");
-        return normalized;
-    }
-
-    private static String optionalText(String value, int maxLength) {
-        if (value == null) return null;
-        String normalized = value.trim();
-        if (normalized.isEmpty()) return null;
-        if (normalized.length() > maxLength) throw new BusinessException("文本长度超过 " + maxLength + " 字");
-        return normalized;
-    }
-
-    private static void requireLanguageTag(String languageTag) {
-        if (languageTag == null || !LANGUAGE_TAG.matcher(languageTag).matches()) {
-            throw new BusinessException("语言标签格式不正确");
-        }
-    }
-
-    private static void ensureUnique(List<Integer> positions, String field) {
-        if (positions.stream().distinct().count() != positions.size()) throw new BusinessException(field + "不能重复");
-    }
-
-    private static void ensureUniqueIds(List<Long> ids, String field) {
-        List<Long> nonNull = ids.stream().filter(Objects::nonNull).toList();
-        if (nonNull.stream().distinct().count() != nonNull.size()) throw new BusinessException(field + "不能重复");
-    }
-
-    private static void add(Set<Long> values, Long id) {
-        if (id != null && id > 0) values.add(id);
     }
 }

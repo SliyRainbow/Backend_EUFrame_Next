@@ -25,7 +25,8 @@ class AuthorContentControllerTest {
         AuthenticatedUser user = mock(AuthenticatedUser.class);
         when(user.getId()).thenReturn(9L);
         var item = new ContentSearchView.Item(
-                1, 9, "Draft", "Summary", null, ArticleType.VIDEO, ArticleStatus.DRAFT,
+                1, 9, "阿绫", "https://cdn.example/a.png", "Draft", "Summary", null,
+                ArticleType.VIDEO, ArticleStatus.DRAFT,
                 ContentRating.GENERAL, List.of(), 0, 0, Instant.now(), Instant.now());
         var page = new com.eypasoft.euframe.common.model.PageResult<>(
                 List.of(item), 1, 1, 0, 20, true, true, false, 1);

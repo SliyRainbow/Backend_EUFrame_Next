@@ -24,15 +24,13 @@ public class JdbcPublicVideoEpisodeAccessQuery implements GetPublicVideoEpisodeA
                 SELECT EXISTS (
                     SELECT 1
                     FROM content.video_episode episode
-                    JOIN content.article article ON article.id = episode.article_id
+                    JOIN content.article a ON a.id = episode.article_id
                     WHERE episode.id = :episodeId
-                      AND article.article_type = 'VIDEO'
-                      AND article.status = 'PUBLISHED'
-                      AND article.visibility IN ('PUBLIC', 'UNLISTED')
-                      AND article.deleted_at IS NULL
-                      AND article.content_rating IN (:viewerRatings)
+                      AND a.article_type = 'VIDEO'
+                      AND %s
                 )
-                """, Map.of("episodeId", episodeId, "viewerRatings", effectiveRating.atMostNames()), Boolean.class);
+                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER),
+                Map.of("episodeId", episodeId, "viewerRatings", effectiveRating.atMostNames()), Boolean.class);
         return Boolean.TRUE.equals(accessible);
     }
 }

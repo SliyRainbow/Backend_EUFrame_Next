@@ -4,10 +4,14 @@ import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.eypasoft.euframe.system.service.RuntimeSettingsProviderImpl;
+import com.eypasoft.euframe.system.service.SystemConfigurationSecrets;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
-import org.springframework.context.annotation.*;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -16,7 +20,10 @@ import javax.sql.DataSource;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ReadTransactionIntegrationTest {
     @Test
@@ -42,9 +49,19 @@ class ReadTransactionIntegrationTest {
     @Import(EuframeApplication.CachingConfig.class)
     static class CacheConfig {
         @Bean CacheManager cacheManager() { return new ConcurrentMapCacheManager("system-config"); }
+        @Bean com.eypasoft.euframe.config.RevisionCacheResolver revisionCacheResolver(
+                org.springframework.beans.factory.ObjectProvider<CacheManager> managers) {
+            return new com.eypasoft.euframe.config.RevisionCacheResolver(managers,
+                    new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
+        }
         @Bean SysConfigRepository configs() { return mock(SysConfigRepository.class); }
-        @Bean SysConfigService service(SysConfigRepository configs) { return new SysConfigService(configs); }
-        @Bean RuntimeSettingsProviderImpl policy(SysConfigService configs) { return new RuntimeSettingsProviderImpl(configs); }
+        @Bean SystemConfigurationSecrets secrets() { return mock(SystemConfigurationSecrets.class); }
+        @Bean SysConfigService service(SysConfigRepository configs, SystemConfigurationSecrets secrets) {
+            return new SysConfigService(configs, secrets);
+        }
+        @Bean RuntimeSettingsProviderImpl policy(SysConfigService configs, SystemConfigurationSecrets secrets) {
+            return new RuntimeSettingsProviderImpl(configs, secrets);
+        }
         @Bean CountingTransactionManager transactionManager() {
             return new CountingTransactionManager(PostgresIntegrationDatabase.dataSource());
         }

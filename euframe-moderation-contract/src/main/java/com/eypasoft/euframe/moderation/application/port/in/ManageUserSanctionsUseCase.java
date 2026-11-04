@@ -25,6 +25,8 @@ public interface ManageUserSanctionsUseCase {
             String type,
             String reason,
             String issuedBy,
+            /** 处置人的称呼，后台历史直接显示；账号已不在时为「用户 + id」 */
+            String issuedByName,
             Instant startsAt,
             Instant expiresAt,
             Instant revokedAt,

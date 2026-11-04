@@ -47,7 +47,13 @@ public interface ArticleInteractionUseCase {
             String replyToUserId,
             String replyToUser,
             List<CommentMention> mentions,
-            List<CommentView> children
+            List<CommentView> children,
+            /** 评论者账号已被封禁：楼层照留，content / contentHtml 为空串、mentions 为空，前端显示屏蔽提示 */
+            boolean authorBanned,
+            /** 老站游客写的：author 是他当时填的昵称，userId 是系统占位账号，没有个人主页可去 */
+            boolean authorGuest,
+            /** 回复的是老站游客：replyToUser 是那位游客的昵称，同样没有个人主页可去 */
+            boolean replyToGuest
     ) {
         public CommentView {
             children = List.copyOf(children);

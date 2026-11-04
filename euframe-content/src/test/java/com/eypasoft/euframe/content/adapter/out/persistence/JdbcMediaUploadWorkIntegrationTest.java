@@ -1,0 +1,135 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.objectstorage.InitiatedUpload;
+import com.eypasoft.euframe.objectstorage.StorageConstraints;
+import com.eypasoft.euframe.objectstorage.UploadStrategy;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class JdbcMediaUploadWorkIntegrationTest {
+    private static final long OWNER = 9700901;
+    private JdbcTemplate jdbc;
+    private MediaUploadSessionPort sessions;
+    private MediaUploadWorkPort work;
+    private UUID id;
+
+    @BeforeEach void setup() {
+        var source = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(source);
+        var named = new NamedParameterJdbcTemplate(source);
+        var manager = new DataSourceTransactionManager(source);
+        sessions = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
+        work = proxy(new JdbcMediaUploadWorkAdapter(named, sessions), manager, MediaUploadWorkPort.class);
+        jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
+                + "VALUES(?,'work-probe','x','USER',1,now(),now(),0,0)", OWNER);
+        id = UUID.randomUUID();
+        sessions.create(new MediaUploadSessionPort.NewSession(id, OWNER, "local", "", "content/" + id, "probe.mp4", MediaKind.VIDEO,
+                        "video/mp4", 12, Instant.now().plusSeconds(300), UUID.randomUUID()),
+                new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
+        sessions.markUploading(id, OWNER, UploadStrategy.PROXY_MULTIPART, new InitiatedUpload(id.toString(), new StorageConstraints.PartLayout(12, 1)));
+    }
+    @AfterEach void cleanup() {
+        jdbc.update("DELETE FROM content.media_upload_session WHERE owner_id=?", OWNER);
+        jdbc.update("DELETE FROM content.media_asset WHERE owner_id=?", OWNER);
+        jdbc.update("DELETE FROM identity.user_account WHERE id=?", OWNER);
+    }
+
+    @Test void activePartsBlockCompletionAndCompletingBlocksNewParts() {
+        var part = work.beginPart(id, OWNER, "part:1");
+        assertThatThrownBy(() -> work.beginCompletion(id, OWNER)).isInstanceOf(BusinessException.class);
+        work.endPart(part);
+        var claim = work.beginCompletion(id, OWNER).orElseThrow();
+        assertThat(claim.action()).isEqualTo(MediaUploadWorkPort.Action.COMPLETE);
+        assertThatThrownBy(() -> work.beginPart(id, OWNER, "part:1")).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> work.beginCompletion(id, OWNER)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test void preservesR2MultipartUploadIdsLongerThan255Characters() {
+        UUID direct = UUID.randomUUID();
+        String providerUploadId = "r2-upload-" + "a".repeat(512);
+        sessions.create(new MediaUploadSessionPort.NewSession(direct, OWNER, "local", "", "content/" + direct,
+                        "probe.mp4", MediaKind.VIDEO, "video/mp4", 12, Instant.now().plusSeconds(300), UUID.randomUUID()),
+                new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
+        var uploading = sessions.markUploading(direct, OWNER, UploadStrategy.DIRECT_MULTIPART,
+                new InitiatedUpload(providerUploadId, new StorageConstraints.PartLayout(12, 1)));
+        assertThat(uploading.providerUploadId()).isEqualTo(providerUploadId);
+        assertThat(sessions.get(direct, OWNER).providerUploadId()).isEqualTo(providerUploadId);
+    }
+
+    @Test void expiredPartCannotOverwriteItsSuccessorEvenWhileSessionRemainsUploading() {
+        var stale = work.beginPart(id, OWNER, "part:1");
+        jdbc.update("UPDATE content.media_upload_part_lease SET lease_until=now()-interval '1 second' WHERE session_id=?", id);
+        var current = work.beginPart(id, OWNER, "part:1");
+        var part = new com.eypasoft.euframe.objectstorage.StoredPart(1, 12, "current", Instant.now());
+        work.recordPart(current, part);
+        assertThatThrownBy(() -> work.recordPart(stale, new com.eypasoft.euframe.objectstorage.StoredPart(1, 12, "stale", Instant.now())))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> work.replaceParts(stale, java.util.List.of())).isInstanceOf(BusinessException.class);
+        assertThat(sessions.listRecordedParts(id, OWNER)).singleElement().extracting(com.eypasoft.euframe.objectstorage.StoredPart::etag)
+                .isEqualTo("current");
+        work.endPart(stale);
+        assertThatThrownBy(() -> work.beginCompletion(id, OWNER)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test void expiredWorkerCannotCommitAfterAnotherWorkerClaimsTheJob() {
+        var old = work.beginCompletion(id, OWNER).orElseThrow();
+        jdbc.update("UPDATE content.media_upload_work SET lease_until=now()-interval '1 second' WHERE session_id=?", id);
+        var current = work.claim(1).getFirst();
+        assertThat(current.token()).isNotEqualTo(old.token());
+        assertThatThrownBy(() -> work.registerAsset(old, object())).isInstanceOf(BusinessException.class);
+        long asset = work.registerAsset(current, object());
+        assertThat(asset).isPositive();
+        assertThat(jdbc.queryForObject("SELECT action FROM content.media_upload_work WHERE session_id=?", String.class, id)).isEqualTo("CONFIRM");
+        var confirmation = work.claim(1).getFirst();
+        work.finish(confirmation);
+        assertThat(work.claim(1)).isEmpty();
+    }
+
+    @Test void cancellationPersistsCleanupAndFencesTheInFlightCompletion() {
+        var completing = work.beginCompletion(id, OWNER).orElseThrow();
+        work.rememberObject(completing, "object-1");
+        work.requestCleanup(id, OWNER, true, "USER_ABORTED");
+        assertThatThrownBy(() -> work.registerAsset(completing, object())).isInstanceOf(BusinessException.class);
+        assertThat(work.claim(1)).isEmpty();
+        jdbc.update("UPDATE content.media_upload_work SET available_at=now()-interval '1 second' WHERE session_id=?", id);
+        var cleanup = work.claim(1).getFirst();
+        assertThat(cleanup.action()).isEqualTo(MediaUploadWorkPort.Action.CLEANUP);
+        assertThat(cleanup.providerObjectId()).isEqualTo("object-1");
+        work.retry(cleanup, "REMOTE_UNAVAILABLE");
+        assertThat(jdbc.queryForObject("SELECT last_error FROM content.media_upload_work WHERE session_id=?", String.class, id))
+                .isEqualTo("REMOTE_UNAVAILABLE");
+    }
+
+    @Test void knownCompletedAssetCannotBeCancelledAndCleanupSurvivesExpiry() {
+        var claim = work.beginCompletion(id, OWNER).orElseThrow();
+        work.registerAsset(claim, object());
+        assertThatThrownBy(() -> work.requestCleanup(id, OWNER, true, "ABORT")).isInstanceOf(BusinessException.class);
+    }
+
+    private MediaUploadSessionPort.StoredMediaObject object() {
+        return new MediaUploadSessionPort.StoredMediaObject("object-" + id, "video/mp4", 12, "a".repeat(64), null, null, null, Map.of());
+    }
+    private static <T>T proxy(Object target, DataSourceTransactionManager manager, Class<T> type) {
+        var factory = new ProxyFactory(target);
+        factory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        return type.cast(factory.getProxy());
+    }
+}

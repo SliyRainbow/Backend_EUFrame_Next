@@ -2,51 +2,54 @@ const INLINE_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
   'video/mp4', 'video/webm', 'video/ogg', 'video/quicktime',
   'audio/mpeg', 'audio/mp4', 'audio/flac', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/aac',
-  'application/pdf',
+  'text/vtt', 'application/x-subrip', 'text/plain',
 ]);
 const EXPOSE_HEADERS = 'ETag, Content-Length, Content-Range, Accept-Ranges, Content-Disposition';
+const MAX_BROWSER_CACHE_SECONDS = 3600;
 
-export function allowedOrigins(env) {
-  return new Set(String(env.MEDIA_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean));
-}
-
-export function requestOrigin(request, env) {
-  const origin = request.headers.get('Origin');
-  if (!origin) return null;
-  return allowedOrigins(env).has(origin) ? origin : false;
-}
-
+/** Credentialed CORS for site pages that fetch() a file (subtitles, lyrics); null origin = no CORS. */
 export function applyCors(headers, origin) {
   if (!origin) return;
   headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Credentials', 'true');
   headers.set('Access-Control-Expose-Headers', EXPOSE_HEADERS);
   headers.append('Vary', 'Origin');
 }
 
-export function preflightResponse(request, env) {
-  const origin = requestOrigin(request, env);
-  if (origin === false || !origin) return new Response(null, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+function baseHeaders() {
+  return new Headers({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    // Responses are bytes, never documents: nothing in them may run or load.
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-site',
+  });
+}
+
+export function errorResponse(status, reason, origin, extraHeaders = {}) {
+  const headers = baseHeaders();
+  headers.set('Cache-Control', 'no-store');
+  headers.set('Content-Type', 'application/json');
+  for (const [name, value] of Object.entries(extraHeaders)) headers.set(name, value);
+  applyCors(headers, origin);
+  return new Response(reason ? JSON.stringify({ error: reason }) : null, { status, headers });
+}
+
+export function preflightResponse(request, origin) {
   const method = request.headers.get('Access-Control-Request-Method') || '';
-  if (method !== 'GET' && method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, OPTIONS' } });
+  if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'method', null, { Allow: 'GET, HEAD, OPTIONS' });
   const requested = (request.headers.get('Access-Control-Request-Headers') || '')
     .split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
   const allowed = new Set(['range', 'if-range', 'if-none-match']);
-  if (requested.some((header) => !allowed.has(header))) return new Response(null, { status: 403 });
+  if (requested.some((header) => !allowed.has(header))) return errorResponse(403, 'headers', null);
   const headers = new Headers({
-    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': 'Range, If-Range, If-None-Match',
     'Access-Control-Max-Age': '3600',
-    'Cache-Control': 'private, max-age=3600',
-    Vary: 'Origin',
+    'Cache-Control': 'no-store',
   });
+  applyCors(headers, origin);
   return new Response(null, { status: 204, headers });
-}
-
-function cleanFilename(filename) {
-  const base = String(filename || 'download').replace(/\\/g, '/').split('/').pop()
-    .replace(/[\x00-\x1f\x7f]/g, '').trim();
-  return (base || 'download').slice(0, 240);
 }
 
 function asciiFilename(filename) {
@@ -58,30 +61,32 @@ function rfc5987(value) {
   return encodeURIComponent(value).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-export function contentDisposition(payload, contentType) {
-  const filename = cleanFilename(payload.filename);
-  const disposition = payload.disp === 'inline' && INLINE_TYPES.has(String(contentType).toLowerCase())
-    ? 'inline' : 'attachment';
-  return `${disposition}; filename="${asciiFilename(filename)}"; filename*=UTF-8''${rfc5987(filename)}`;
+export function contentDisposition(grant, contentType) {
+  if (grant.disposition === 'inline' && INLINE_TYPES.has(contentType)) return 'inline';
+  const filename = String(grant.filename || grant.key.split('/').pop() || 'download')
+    .replace(/[\x00-\x1f\x7f]/g, '').trim() || 'download';
+  return `attachment; filename="${asciiFilename(filename)}"; filename*=UTF-8''${rfc5987(filename)}`;
 }
 
-export function objectHeaders(object, payload, origin, { length, range } = {}) {
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  const contentType = headers.get('Content-Type') || 'application/octet-stream';
-  headers.set('Content-Type', contentType);
-  headers.set('ETag', object.httpEtag);
+/**
+ * Headers for an object served to the browser that holds the link. Metadata stored on the object
+ * (Cache-Control, Content-Disposition from the old site's uploads) never reaches the browser.
+ */
+export function objectHeaders(metadata, grant, origin, { length, range, now = Math.floor(Date.now() / 1000) } = {}) {
+  const headers = baseHeaders();
+  const contentType = (metadata.contentType || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+  headers.set('Content-Type', metadata.contentType || 'application/octet-stream');
+  headers.set('Content-Disposition', contentDisposition(grant, contentType));
+  if (metadata.etag) headers.set('ETag', metadata.etag);
+  if (metadata.lastModified) headers.set('Last-Modified', metadata.lastModified);
   headers.set('Accept-Ranges', 'bytes');
-  headers.set('Content-Length', String(length ?? object.size));
-  if (range) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${object.size}`);
-  else headers.delete('Content-Range');
-  headers.set('Content-Disposition', contentDisposition(payload, contentType));
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('Referrer-Policy', 'no-referrer');
-  const remaining = Math.max(payload.exp - Math.floor(Date.now() / 1000), 0);
-  headers.set('Cache-Control', payload.disp === 'attachment'
+  if (length != null) headers.set('Content-Length', String(length));
+  if (range) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${metadata.size}`);
+  headers.set('Cache-Control', grant.disposition === 'attachment'
     ? 'private, no-store'
-    : `private, max-age=${Math.min(remaining, 60)}, must-revalidate`);
+    : `private, max-age=${Math.max(0, Math.min(grant.expires - now, MAX_BROWSER_CACHE_SECONDS))}`);
+  // A cached copy must not answer the same link opened directly as a page.
+  headers.append('Vary', 'Sec-Fetch-Dest');
   applyCors(headers, origin);
   return headers;
 }

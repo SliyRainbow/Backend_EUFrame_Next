@@ -55,6 +55,31 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
     }
 
     @Override
+    public java.util.Set<Long> findActiveUserIds(java.util.Collection<Long> userIds) {
+        if (userIds.isEmpty()) return java.util.Set.of();
+        return java.util.Set.copyOf(jdbc.queryForList("SELECT DISTINCT user_id FROM moderation.user_sanction WHERE user_id IN (:ids) AND "
+                + ACTIVE_PREDICATE, Map.of("ids", userIds), Long.class));
+    }
+
+    @Override
+    public void lockUser(long userId) {
+        jdbc.queryForObject("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:key, 0))",
+                Map.of("key", "euframe:sanction:" + userId), Integer.class);
+    }
+
+    @Override
+    public Map<Long, Subject> lockSubjects(long userId, long operatorId) {
+        return jdbc.query("""
+                SELECT id,role,status FROM identity.user_account WHERE id IN (:target,:operator)
+                ORDER BY id FOR SHARE
+                """, Map.of("target", userId, "operator", operatorId), rows -> {
+            var subjects = new java.util.HashMap<Long, Subject>();
+            while (rows.next()) subjects.put(rows.getLong(1), new Subject(rows.getString(2), rows.getInt(3) == 1));
+            return Map.copyOf(subjects);
+        });
+    }
+
+    @Override
     public SanctionRow insertMute(long userId, long issuedBy, Instant expiresAt, String reason) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userId", userId)

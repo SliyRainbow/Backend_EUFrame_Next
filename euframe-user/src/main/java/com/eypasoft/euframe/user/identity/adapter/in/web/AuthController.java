@@ -19,6 +19,9 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
@@ -29,16 +32,22 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
+import jakarta.validation.constraints.Pattern;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
     /**
-     * Cookie 名要跟 [JwtAuthenticationFilter#AUTH_COOKIE_NAME](../../../../../../../../../../euframe-server/src/main/java/com/eypasoft/euframe/config/JwtAuthenticationFilter.java) 保持一致。
+     * Cookie 名要跟 euframe-server 里 JwtAuthenticationFilter#AUTH_COOKIE_NAME 保持一致。
      */
     public static final String AUTH_COOKIE_NAME = "euframe_token";
     /** 刷新令牌 cookie（B6）：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
@@ -48,6 +57,7 @@ public class AuthController {
      * SSR 渲染为匿名（access 过期）时，客户端据此先静默刷新再取会话，恢复登录态展示。
      */
     public static final String SESSION_HINT_COOKIE_NAME = "euframe_session_hint";
+    private static final String QQ_STATE_COOKIE_NAME = "euframe_qq_state";
 
     /** Cookie 有效期：与 JwtUtil 里 token 过期时间对齐，单位秒 */
     private static final long AUTH_COOKIE_MAX_AGE = 7L * 24 * 60 * 60; // 7 天
@@ -103,6 +113,23 @@ public class AuthController {
         return Result.success(response, "注册成功，快去登录吧！");
     }
 
+    /** 注册前发邮箱验证码：同一 IP 一小时最多 10 次，同一邮箱的频率由验证码服务再管一道 */
+    @PostMapping("/register/email-code")
+    public Result<Void> sendRegistrationCode(@Valid @RequestBody EmailCodeRequest request, HttpServletRequest httpRequest) {
+        String ip = clientIpResolver.resolve(httpRequest);
+        if (!rateLimiter.tryAcquire("auth:register-code:ip:" + ip, 10, 3600)) {
+            throw new BusinessException(429, "获取验证码过于频繁，请稍后再试");
+        }
+        authService.sendRegistrationCode(request.email());
+        return Result.success(null, "验证码已发送，请查收邮件");
+    }
+
+    public record EmailCodeRequest(
+            @NotBlank(message = "邮箱不能为空")
+            @Email(message = "邮箱格式不正确")
+            @Size(max = 100, message = "邮箱过长") String email
+    ) { }
+
     /**
      * 浏览器登录：长期 JWT 仅写入 HttpOnly cookie，响应体只返回用户摘要。
      * 非浏览器 token 能力如需保留，必须使用独立且显式的 endpoint/契约。
@@ -154,10 +181,9 @@ public class AuthController {
         }
         try {
             // token_version 以数据库当前值为准：改密/封禁后旧会话的刷新立即失效。
-            long currentTokenVersion = authService.currentTokenVersionForRefresh(presented);
             RefreshSessionService.RotatedSession rotated =
-                    refreshSessions.rotate(presented, currentTokenVersion);
-            String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion());
+                    refreshSessions.rotate(presented);
+            String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion(), rotated.next().sessionId());
             writeAccessCookie(response, accessToken);
             writeRefreshCookie(response, rotated.next());
             // refreshed 字段是给客户端的显式契约；拒绝路径以 40102 业务码抛出，不进本分支。
@@ -184,25 +210,29 @@ public class AuthController {
      */
     @PostMapping("/logout")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
-        // 撤销刷新会话家族（B6）：有刷新 cookie 才撤销；没有则保持旧行为（仅 jti 黑名单）。
         String refreshToken = readCookie(request, REFRESH_COOKIE_NAME);
-        if (refreshToken != null) {
-            try {
-                refreshSessions.revokeByRefreshToken(refreshToken);
-            } catch (Exception ignored) {
-                // 撤销失败不阻断登出：access jti 黑名单与 cookie 清除仍会执行。
+        try {
+            if (refreshToken != null) refreshSessions.revokeByRefreshToken(refreshToken);
+            var authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getPrincipal() instanceof AuthenticatedAccount account
+                    && account.getSessionId() != null) {
+                refreshSessions.revokeByAccessSession(account.getId(), account.getSessionId());
             }
-        }
-        // 拿到当前 cookie / 头里的 token，登记黑名单
-        String token = readCurrentToken(request);
-        if (token != null) {
-            try {
-                String jti = jwtUtil.extractJti(token);
-                long exp = jwtUtil.extractExpirationMillis(token);
-                tokenBlacklist.revoke(jti, exp);
-            } catch (Exception ignored) {
-                // 解析失败的 token 不需要吊销——本来就没法用
+            String token = readCurrentToken(request);
+            if (token != null) {
+                String jti = null;
+                long expiresAt = 0;
+                try {
+                    jti = jwtUtil.extractJti(token);
+                    expiresAt = jwtUtil.extractExpirationMillis(token);
+                } catch (io.jsonwebtoken.JwtException | IllegalArgumentException invalid) {
+                    // An invalid/expired token cannot authenticate; infrastructure failures
+                    // are intentionally outside this catch and must not report success.
+                }
+                if (jti != null) tokenBlacklist.revoke(jti, expiresAt);
             }
+        } catch (RuntimeException unavailable) {
+            throw new BusinessException(503, "会话撤销暂不可用，请重试退出登录");
         }
         response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie("", 0).toString());
         response.addHeader(HttpHeaders.SET_COOKIE, buildRefreshCookie("", 0).toString());
@@ -244,27 +274,54 @@ public class AuthController {
             return Result.error(401, "未登录");
         }
         String ticket = jwtUtil.generateShortLivedTicket(
-                user.getId(), user.getTokenVersion() == null ? 0L : user.getTokenVersion()
+                user.getId(), user.getTokenVersion() == null ? 0L : user.getTokenVersion(), user.getSessionId()
         );
         return Result.success(Map.of("ticket", ticket));
     }
 
     @GetMapping("/qq/start")
-    public ResponseEntity<Void> qqStart(@RequestParam(required = false) String returnTo) {
-        return ResponseEntity.status(302).location(URI.create(qqOAuthService.authorizationUrl(returnTo))).build();
+    public ResponseEntity<Void> qqStart(@RequestParam(required = false) String returnTo, HttpServletResponse response) {
+        String authorizationUrl = qqOAuthService.authorizationUrl(returnTo);
+        String state = org.springframework.web.util.UriComponentsBuilder.fromUriString(authorizationUrl)
+                .build().getQueryParams().getFirst("state");
+        if (state == null || state.isBlank()) throw new IllegalStateException("OAuth state is missing");
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 300).toString());
+        return ResponseEntity.status(302).location(URI.create(authorizationUrl)).build();
     }
 
     @GetMapping("/qq/callback")
-    public ResponseEntity<Void> qqCallback(@RequestParam String code, @RequestParam String state, HttpServletResponse response) {
-        QqOAuthService.CallbackResult result = qqOAuthService.callback(code, state);
-        if (result.login() != null) {
-            writeSessionCookies(response, result.login());
-            return ResponseEntity.status(302).location(URI.create(result.returnTo())).build();
+    public ResponseEntity<Void> qqCallback(@RequestParam String code, @RequestParam String state,
+                                         HttpServletRequest request, HttpServletResponse response) {
+        String expected = readCookie(request, QQ_STATE_COOKIE_NAME);
+        if (state.length() > 128 || expected == null || !java.security.MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8), state.getBytes(StandardCharsets.UTF_8))) {
+            throw new BusinessException(400, "登录请求已失效，请重新发起 QQ 登录");
         }
+        QqOAuthService.CallbackResult result = qqOAuthService.callback(code, state);
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("Cache-Control", "no-store");
+        if (result.loginTicket() != null) {
+            String target = "/auth/qq/complete?ticket=" + URLEncoder.encode(result.loginTicket(), StandardCharsets.UTF_8)
+                    + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
+            return ResponseEntity.status(302).location(URI.create(target)).build();
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
         String target = "/auth/qq/bind?ticket=" + URLEncoder.encode(result.ticket(), StandardCharsets.UTF_8)
                 + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
         return ResponseEntity.status(302).location(URI.create(target)).build();
     }
+
+    @PostMapping("/qq/complete")
+    public Result<LoginResponse> qqComplete(@Valid @RequestBody QqCompleteRequest command,
+                                            HttpServletRequest request, HttpServletResponse response) {
+        LoginResult login = qqOAuthService.completeLogin(command.ticket(), readCookie(request, QQ_STATE_COOKIE_NAME));
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
+        writeSessionCookies(response, login);
+        return Result.success(login.response());
+    }
+
+    record QqCompleteRequest(@NotBlank
+                             @Pattern(regexp = "[a-f0-9]{64}") String ticket) { }
 
     @PostMapping("/qq/bind")
     public Result<LoginResponse> qqBind(@Valid @RequestBody QqBindRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
@@ -306,6 +363,11 @@ public class AuthController {
                 .path("/")
                 .maxAge(maxAgeSeconds)
                 .build();
+    }
+
+    private ResponseCookie qqStateCookie(String value, long maxAge) {
+        return ResponseCookie.from(QQ_STATE_COOKIE_NAME, value).httpOnly(true).secure(cookieSecure)
+                .sameSite("Lax").path("/api/auth/qq").maxAge(maxAge).build();
     }
 
     private String readCookie(HttpServletRequest request, String name) {

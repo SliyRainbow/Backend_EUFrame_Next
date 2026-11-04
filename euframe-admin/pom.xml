@@ -25,6 +25,11 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-moderation-contract</artifactId>
         </dependency>
+        <!-- 商户入驻审核：只认 commerce 的入站端口，不依赖其实现 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-commerce-contract</artifactId>
+        </dependency>
         <!-- 用户模块 (已存在) -->
         <dependency>
             <groupId>com.eypasoft</groupId>
@@ -34,6 +39,16 @@
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-content-contract</artifactId>
+        </dependency>
+        <!-- 推荐模块（兴趣引导的选项） -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-recommendation-contract</artifactId>
+        </dependency>
+        <!-- 互动模块（评论管理） -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-interaction-contract</artifactId>
         </dependency>
         <!-- 论坛模块（版块管理/帖子审核处置/举报） -->
         <dependency>

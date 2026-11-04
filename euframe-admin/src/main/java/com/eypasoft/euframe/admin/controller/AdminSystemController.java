@@ -1,10 +1,14 @@
 package com.eypasoft.euframe.admin.controller;
 
+import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
-import com.eypasoft.euframe.system.service.StorageLocationService;
+import com.eypasoft.euframe.system.service.MailTestService;
+import com.eypasoft.euframe.system.service.StorageLocationAdminService;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,11 +38,14 @@ public class AdminSystemController {
     );
 
     private final SysConfigService sysConfigService;
-    private final StorageLocationService storageLocations;
+    private final StorageLocationAdminService storageLocations;
+    private final MailTestService mailTest;
 
-    public AdminSystemController(SysConfigService sysConfigService, StorageLocationService storageLocations) {
+    public AdminSystemController(SysConfigService sysConfigService, StorageLocationAdminService storageLocations,
+                                 MailTestService mailTest) {
         this.sysConfigService = sysConfigService;
         this.storageLocations = storageLocations;
+        this.mailTest = mailTest;
     }
 
     @GetMapping("/configs")
@@ -68,42 +76,69 @@ public class AdminSystemController {
                 throw new AccessDeniedException("当前审核员无权修改该配置字段");
             }
         }
-        if ("announcement".equals(request.configKey())) {
-            // 公告与维护模式共用一条配置记录。两个页面都只提交自己的字段，
-            // 因此无论管理员还是审核员，都必须由服务端合并补丁以保留另一视图的数据。
-            Map<String, Object> merged = new LinkedHashMap<>(sysConfigService.getConfig(request.configKey()));
-            merged.putAll(value);
-            value = merged;
-        }
+        // The service merges patches while holding the configuration row lock.
         sysConfigService.saveConfig(request.configKey(), request.configName(), value, request.description());
         return Result.success(null);
     }
 
+    /** 上传设置页用：每类可选的格式、缺省值与上限（清单由服务端决定，管理员只能在里面勾选） */
+    @GetMapping("/upload-policy/catalog")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<List<UploadCategoryView>> uploadCategories() {
+        return Result.success(Arrays.stream(UploadCategory.values()).map(UploadCategoryView::of).toList());
+    }
+
+    /** @param formats 可选的扩展名，缺省全部放行 */
+    public record UploadCategoryView(String key, List<String> formats, long defaultMaxSizeMb, long ceilingMb) {
+        static UploadCategoryView of(UploadCategory category) {
+            return new UploadCategoryView(category.key(), category.defaultExtensions(),
+                    category.defaultMaxBytes() / (1024 * 1024), category.ceilingMegabytes());
+        }
+    }
+
     @GetMapping("/storage/adapters")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<com.eypasoft.euframe.objectstorage.StorageAdapterDescriptor>> storageAdapters() {
+    public Result<List<StorageLocationAdminService.AdapterView>> storageAdapters() {
         return Result.success(storageLocations.adapters());
+    }
+
+    /** 交付方式与各自要填的设置（媒体网关的域名、密钥编号与密钥）；适配器只列它能用哪几种 */
+    @GetMapping("/storage/delivery-modes")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<List<StorageLocationAdminService.DeliveryModeView>> storageDeliveryModes() {
+        return Result.success(storageLocations.deliveryModes());
     }
 
     @GetMapping("/storage/locations")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<StorageLocationService.LocationView>> storageLocations() {
+    public Result<List<StorageLocationAdminService.LocationView>> storageLocations() {
         return Result.success(storageLocations.listViews());
     }
 
     @PostMapping("/storage/locations")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<StorageLocationService.LocationView> saveStorageLocation(
-            @RequestBody StorageLocationService.SaveLocation request) {
+    public Result<StorageLocationAdminService.LocationView> saveStorageLocation(
+            @RequestBody StorageLocationAdminService.SaveLocation request) {
         return Result.success(storageLocations.save(request));
     }
 
     @PostMapping("/storage/locations/{code}/test")
     @PreAuthorize("hasRole('ADMIN')")
     public Result<Void> testStorageLocation(@PathVariable @Size(max = 64) String code) {
-        storageLocations.testConnection(code, null);
+        storageLocations.testConnection(code);
         return Result.success(null, "存储连接测试成功");
     }
+
+    /** 用已保存的邮件设置真的发一封；发不出去也返回 200，结果里说明卡在哪一步 */
+    @PostMapping("/mail/test")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<MailTestService.Result> testMail(@Valid @RequestBody MailTestRequest request) {
+        return Result.success(mailTest.sendTest(request.recipient()));
+    }
+
+    public record MailTestRequest(
+            @NotBlank(message = "请填写收件地址") @Email(message = "收件地址格式不正确") @Size(max = 254) String recipient
+    ) { }
 
     private void assertCanAccessConfig(Authentication authentication, String key) {
         if (!isAdministrator(authentication) && !EDITOR_CONFIG_KEYS.contains(key)) {

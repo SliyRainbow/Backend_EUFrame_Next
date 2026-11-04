@@ -32,7 +32,7 @@ class DownloadRateGuardTest {
                 requireLogin,
                 new DownloadPolicy.Tier(stdMinute, stdHour),
                 new DownloadPolicy.Tier(passMinute, passHour),
-                ipPerHour));
+                ipPerHour, java.util.List.of()));
     }
 
     @Test

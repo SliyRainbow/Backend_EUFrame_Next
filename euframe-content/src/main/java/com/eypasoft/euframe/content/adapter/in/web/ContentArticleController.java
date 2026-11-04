@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
@@ -9,6 +10,7 @@ import com.eypasoft.euframe.content.application.port.in.GetContentArticleDetailU
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.RecordArticleViewUseCase;
 import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.application.query.EditableContentArticleView;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,7 +35,7 @@ public class ContentArticleController {
      * 后者渲染登录/申请通行证的引导页。响应体不含标题、封面等任何文章信息——
      * 403 只承认「这个 id 上有一篇分级更高的文章」，这点信息换取引导 UX 是刻意的取舍。
      */
-    static final int RATING_RESTRICTED_CODE = 40331;
+    static final int RATING_RESTRICTED_CODE = ApiBusinessCode.RATING_RESTRICTED;
 
     private final GetContentArticleDetailUseCase detailUseCase;
     private final CreateContentArticleUseCase createUseCase;
@@ -90,7 +92,7 @@ public class ContentArticleController {
     }
 
     @GetMapping("/{articleId}/edit")
-    public ResponseEntity<Result<ContentArticleDetailView>> getEditableDetail(
+    public ResponseEntity<Result<EditableContentArticleView>> getEditableDetail(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {

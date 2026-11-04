@@ -1,7 +1,11 @@
 package com.eypasoft.euframe.content.adapter.out.delivery;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.SharedCookieDomain;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.objectstorage.DeliveryMode;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.ReadGrant;
@@ -10,7 +14,7 @@ import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.StorageLocationCatalog;
 import com.eypasoft.euframe.objectstorage.StorageLocationDefinition;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.eypasoft.euframe.objectstorage.WorkerGatewaySettings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -19,98 +23,180 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Locale;
-import java.util.Set;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 @Component
 public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
 
-    private static final Duration PREVIEW_TTL = Duration.ofHours(1);
-    private static final Duration DOWNLOAD_TTL = Duration.ofMinutes(5);
+    private static final Duration PROVIDER_PREVIEW_TTL = Duration.ofHours(1);
+    private static final Duration PROVIDER_DOWNLOAD_TTL = Duration.ofMinutes(5);
     private static final Duration CONTROLLED_URL_LIFETIME = Duration.ofHours(1);
+    /**
+     * Gateway link lifetimes. Rounding keeps the URL, and so the browser's copy, stable within each step:
+     * every new step costs the browser one more gateway request per file it shows again.
+     * <ul>
+     *   <li>Players keep asking the same link for further ranges while a film or album plays, and anything
+     *   anyone may see gains nothing from short links: 6–7 hours, a new URL every hour.</li>
+     *   <li>Pictures of drafts and rated works: 20–30 minutes, so an expired pass or an unpublished work
+     *   stops showing soon.</li>
+     * </ul>
+     * The Worker caps inline links at 8 hours and the browser's copy at 1 hour.
+     */
+    private static final Duration GATEWAY_LONG_MINIMUM = Duration.ofHours(6);
+    private static final Duration GATEWAY_LONG_STEP = Duration.ofHours(1);
+    private static final Duration GATEWAY_SHORT_MINIMUM = Duration.ofMinutes(20);
+    private static final Duration GATEWAY_SHORT_STEP = Duration.ofMinutes(10);
+    private static final Duration GATEWAY_DOWNLOAD_LIFETIME = Duration.ofMinutes(30);
+    /**
+     * Every browser without a session asks for the cookie domain (each cookieless render does), and working
+     * it out reads the storage locations: reuse the answer for a minute. Admin changes apply within it.
+     */
+    private static final Duration COOKIE_DOMAIN_REUSE = Duration.ofMinutes(1);
 
     private final ObjectStorageProviderRegistry storageProviders;
     private final StorageLocationCatalog locations;
+    private final Supplier<String> siteUrl;
     private final boolean production;
-    private final ObjectMapper objectMapper;
     private final Clock clock;
+    private volatile CookieDomain cookieDomain;
 
     @Autowired
     public ConfiguredMediaDeliveryAdapter(
             ObjectStorageProviderRegistry storageProviders,
             StorageLocationCatalog locations,
-            Environment environment,
-            ObjectMapper objectMapper
+            RuntimeSettingsProvider settings,
+            Environment environment
     ) {
-        this(storageProviders, locations,
+        this(storageProviders, locations, settings::siteUrl,
                 Arrays.stream(environment.getActiveProfiles())
                         .anyMatch(profile -> "prod".equals(profile) || "preview".equals(profile)),
-                objectMapper, Clock.systemUTC());
+                Clock.systemUTC());
     }
 
     ConfiguredMediaDeliveryAdapter(
             ObjectStorageProviderRegistry storageProviders,
             StorageLocationCatalog locations,
             boolean production,
-            ObjectMapper objectMapper,
+            Clock clock
+    ) {
+        this(storageProviders, locations, () -> "", production, clock);
+    }
+
+    ConfiguredMediaDeliveryAdapter(
+            ObjectStorageProviderRegistry storageProviders,
+            StorageLocationCatalog locations,
+            Supplier<String> siteUrl,
+            boolean production,
             Clock clock
     ) {
         this.storageProviders = storageProviders;
         this.locations = locations;
+        this.siteUrl = siteUrl;
         this.production = production;
-        this.objectMapper = objectMapper;
         this.clock = clock;
     }
 
     @Override
-    public AccessGrant issueAccess(MediaAsset asset, Disposition disposition) {
-        if (isLegacyRemote(asset)) {
-            return new AccessGrant(asset.storageKey(), clock.instant().plus(ttl(disposition)));
-        }
-        StorageLocationDefinition location = locations.findAny(asset.storageProvider()).orElseThrow(() ->
-                new IllegalStateException("Storage location is unavailable: " + asset.storageProvider()));
-        return switch (normalize(location.deliveryMode())) {
-            case "application-stream" -> controlledContentUrl(asset, disposition);
-            case "provider-presign" -> providerReadGrant(asset, disposition);
-            case "worker-gateway" -> workerGatewayGrant(asset, disposition, location);
-            default -> throw new IllegalStateException("Unsupported media delivery mode: " + location.deliveryMode());
+    public AccessGrant preview(MediaAsset asset) {
+        if (asset.isExternalLink()) return new AccessGrant(asset.storageKey(), clock.instant().plus(PROVIDER_PREVIEW_TTL));
+        return switch (location(asset).deliveryMode()) {
+            case APPLICATION_STREAM, WORKER_GATEWAY -> controlledContentUrl(asset, Disposition.INLINE);
+            case PROVIDER_PRESIGN -> providerReadGrant(asset, Disposition.INLINE);
         };
     }
 
+    @Override
+    public boolean deliversThroughGateway(MediaAsset asset) {
+        return !asset.isExternalLink() && location(asset).deliveryMode() == DeliveryMode.WORKER_GATEWAY;
+    }
+
+    @Override
+    public AccessGrant gatewayLink(MediaAsset asset, Disposition disposition, BrowserSession session, Exposure exposure) {
+        StorageLocationDefinition location = location(asset);
+        if (asset.isExternalLink() || location.deliveryMode() != DeliveryMode.WORKER_GATEWAY) {
+            throw new IllegalStateException("Asset is not delivered through the media gateway: " + asset.id());
+        }
+        // The Worker reads its bucket binding by key; provider-assigned object IDs have no key there.
+        if (asset.providerObjectId() != null) {
+            throw new IllegalStateException("Worker gateway delivery requires key-addressed objects");
+        }
+        WorkerGatewaySigner signer = new WorkerGatewaySigner(
+                location.deliveryBaseUrl(), required(location.settings(), WorkerGatewaySettings.AUDIENCE),
+                value(location.settings(), WorkerGatewaySettings.KEY_ID, WorkerGatewaySettings.DEFAULT_KEY_ID),
+                required(location.secrets(), WorkerGatewaySettings.TOKEN_SECRET),
+                production, clock);
+        if (disposition == Disposition.ATTACHMENT) {
+            return signer.attachment(asset.storageKey(), asset.originalFilename(), session, GATEWAY_DOWNLOAD_LIFETIME);
+        }
+        boolean streamed = asset.kind() == MediaKind.VIDEO || asset.kind() == MediaKind.AUDIO;
+        return streamed || exposure == Exposure.PUBLIC
+                ? signer.inline(asset.storageKey(), session, GATEWAY_LONG_MINIMUM, GATEWAY_LONG_STEP)
+                : signer.inline(asset.storageKey(), session, GATEWAY_SHORT_MINIMUM, GATEWAY_SHORT_STEP);
+    }
+
+    @Override
+    public Optional<String> sessionCookieDomain() {
+        Instant now = clock.instant();
+        CookieDomain known = cookieDomain;
+        if (known != null && now.isBefore(known.reuseUntil())) return known.domain();
+        Optional<String> domain = deriveSessionCookieDomain();
+        cookieDomain = new CookieDomain(domain, now.plus(COOKIE_DOMAIN_REUSE));
+        return domain;
+    }
+
+    /**
+     * Gateways the browser reaches on their own host need the cookie on the parent domain they share with
+     * the site. With several gateways, the
+     * broadest shared domain covers them all. A gateway on another site can never get the cookie: the admin
+     * console refuses such an address.
+     */
+    private Optional<String> deriveSessionCookieDomain() {
+        Optional<String> siteHost = SharedCookieDomain.hostOf(siteUrl.get());
+        if (siteHost.isEmpty()) return Optional.empty();
+        return locations.allEnabled().stream()
+                .filter(location -> location.deliveryMode() == DeliveryMode.WORKER_GATEWAY)
+                .map(location -> SharedCookieDomain.hostOf(location.deliveryBaseUrl()))
+                .flatMap(Optional::stream)
+                .map(gatewayHost -> SharedCookieDomain.of(siteHost.get(), gatewayHost))
+                .flatMap(Optional::stream)
+                .min(Comparator.comparingInt(String::length));
+    }
+
+    private record CookieDomain(Optional<String> domain, Instant reuseUntil) {
+    }
+
+    @Override
+    public AccessGrant download(MediaAsset asset) {
+        if (asset.isExternalLink()) return new AccessGrant(asset.storageKey(), clock.instant().plus(PROVIDER_DOWNLOAD_TTL));
+        return switch (location(asset).deliveryMode()) {
+            case APPLICATION_STREAM -> controlledContentUrl(asset, Disposition.ATTACHMENT);
+            case PROVIDER_PRESIGN -> providerReadGrant(asset, Disposition.ATTACHMENT);
+            case WORKER_GATEWAY -> throw new IllegalStateException("Gateway downloads are browser-bound gateway links");
+        };
+    }
+
+    private StorageLocationDefinition location(MediaAsset asset) {
+        return locations.findAny(asset.storageLocationCode()).orElseThrow(() ->
+                new IllegalStateException("Storage location is unavailable: " + asset.storageLocationCode()));
+    }
+
     private AccessGrant providerReadGrant(MediaAsset asset, Disposition disposition) {
-        ObjectStorageProvider provider = provider(asset);
+        ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
         if (!provider.describe().supports(StorageCapability.TEMPORARY_READ_URL)) {
             throw new IllegalStateException("Storage provider does not support temporary media access: "
-                    + provider.describe().providerId());
+                    + provider.describe().locationCode());
         }
         ReadGrant grant = provider.createReadGrant(new ReadGrantCommand(
-                objectReference(asset),
+                new StorageObjectRef(asset.storageKey(), asset.providerObjectId()),
                 disposition == Disposition.ATTACHMENT
                         ? ReadGrantCommand.Disposition.ATTACHMENT : ReadGrantCommand.Disposition.INLINE,
                 asset.originalFilename(),
-                ttl(disposition)
+                disposition == Disposition.ATTACHMENT ? PROVIDER_DOWNLOAD_TTL : PROVIDER_PREVIEW_TTL
         ));
         return new AccessGrant(grant.url(), grant.expiresAt());
-    }
-
-    private AccessGrant workerGatewayGrant(MediaAsset asset, Disposition disposition, StorageLocationDefinition location) {
-        ObjectStorageProvider provider = provider(asset);
-        Set<StorageCapability> capabilities = provider.describe().capabilities();
-        if (!capabilities.contains(StorageCapability.RANGE_READ)
-                || !capabilities.contains(StorageCapability.TEMPORARY_READ_URL)
-                || asset.providerObjectId() != null) {
-            throw new IllegalStateException("Worker gateway delivery requires an S3-compatible object provider");
-        }
-        return new WorkerGatewaySigner(
-                location.deliveryBaseUrl(), required(location.settings(), "workerGatewayAudience"),
-                value(location.settings(), "workerGatewayKeyId", "v1"),
-                required(location.secrets(), "workerGatewayTokenSecret"),
-                production, objectMapper, clock
-        ).issue(asset.storageKey(), asset.originalFilename(), disposition);
-    }
-
-    private ObjectStorageProvider provider(MediaAsset asset) {
-        return storageProviders.require(asset.storageProvider());
     }
 
     private AccessGrant controlledContentUrl(MediaAsset asset, Disposition disposition) {
@@ -121,29 +207,13 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
         );
     }
 
-    private static StorageObjectRef objectReference(MediaAsset asset) {
-        return new StorageObjectRef(asset.storageKey(), asset.providerObjectId());
-    }
-
-    private static Duration ttl(Disposition disposition) {
-        return disposition == Disposition.ATTACHMENT ? DOWNLOAD_TTL : PREVIEW_TTL;
-    }
-
-    private static boolean isLegacyRemote(MediaAsset asset) {
-        return "LEGACY_REMOTE".equalsIgnoreCase(asset.storageProvider());
-    }
-
-    private static String normalize(String value) {
-        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static String required(java.util.Map<String, String> values, String key) {
+    private static String required(Map<String, String> values, String key) {
         String value = values.get(key);
         if (value == null || value.isBlank()) throw new IllegalStateException("Missing storage delivery setting: " + key);
         return value;
     }
 
-    private static String value(java.util.Map<String, String> values, String key, String fallback) {
+    private static String value(Map<String, String> values, String key, String fallback) {
         String value = values.get(key);
         return value == null || value.isBlank() ? fallback : value;
     }

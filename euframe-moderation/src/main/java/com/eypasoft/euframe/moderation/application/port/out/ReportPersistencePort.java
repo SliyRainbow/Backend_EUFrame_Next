@@ -13,7 +13,7 @@ public interface ReportPersistencePort {
     Optional<ReportRecord> findById(long reportId);
 
     /** status / targetType 为 null 表示不过滤。 */
-    List<ReportRecord> page(String status, String targetType, int offset, int limit);
+    List<ReportRecord> page(String status, String targetType, long offset, int limit);
 
     long count(String status, String targetType);
 

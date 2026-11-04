@@ -201,7 +201,7 @@ class JdbcMediaUploadQuotaIntegrationTest {
 
     private MediaUploadSessionPort.NewSession newSession(UUID id, UUID idempotencyKey, long size) {
         return new MediaUploadSessionPort.NewSession(
-                id, USER_ID, "LOCAL", "", "content/" + USER_ID + "/" + id + ".mp4",
+                id, USER_ID, "local", "", "content/" + USER_ID + "/" + id + ".mp4",
                 "integration.mp4", MediaKind.VIDEO, "video/mp4", size,
                 Instant.now().plusSeconds(300), idempotencyKey);
     }
@@ -210,12 +210,35 @@ class JdbcMediaUploadQuotaIntegrationTest {
         return new MediaUploadSessionPort.UploadLimits(5, DAILY_LIMIT);
     }
 
+    @Test
+    void quotaUsesBusinessMidnightRegardlessOfDatabaseTimeZone() {
+        var date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        var midnight = date.atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+        var clock = new com.eypasoft.euframe.common.service.BusinessClock() {
+            public Instant now() { return midnight.plusSeconds(1); }
+            public java.time.LocalDate today() { return date; }
+            public Instant startOfDay(java.time.LocalDate day) { return day.atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant(); }
+        };
+        var adapter = new JdbcMediaUploadSessionAdapter(new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()), new ObjectMapper(), clock);
+        var first = adapter.create(newSession(UUID.randomUUID(), null, 10), new MediaUploadSessionPort.UploadLimits(10, 10));
+        jdbc.update("UPDATE content.media_upload_session SET created_at=? WHERE session_id=?",
+                java.sql.Timestamp.from(midnight.minusSeconds(1)), first.sessionId());
+        transactions.executeWithoutResult(status -> {
+            jdbc.execute("SET LOCAL TIME ZONE 'Pacific/Honolulu'");
+            var second = adapter.create(newSession(UUID.randomUUID(), null, 10), new MediaUploadSessionPort.UploadLimits(10, 10));
+            jdbc.update("UPDATE content.media_upload_session SET created_at=? WHERE session_id=?",
+                    java.sql.Timestamp.from(midnight), second.sessionId());
+            assertThrows(BusinessException.class, () -> adapter.create(newSession(UUID.randomUUID(), null, 1),
+                    new MediaUploadSessionPort.UploadLimits(10, 10)));
+        });
+    }
+
     private void insertExpiredSession(UUID id, String status, long size) {
         jdbc.update("""
                 INSERT INTO content.media_upload_session (
-                    session_id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    session_id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                     media_kind, expected_mime_type, expected_size, status, expires_at, created_at
-                ) VALUES (?, ?, 'LOCAL', '', ?, 'expired.mp4', 'VIDEO', 'video/mp4', ?, ?,
+                ) VALUES (?, ?, 'local', '', ?, 'expired.mp4', 'VIDEO', 'video/mp4', ?, ?,
                           CURRENT_TIMESTAMP - INTERVAL '1 minute', CURRENT_TIMESTAMP - INTERVAL '2 minutes')
                 """, id, USER_ID, "content/" + USER_ID + "/" + id + ".mp4", size, status);
     }
@@ -223,10 +246,10 @@ class JdbcMediaUploadQuotaIntegrationTest {
     private void insertTerminalSession(UUID id, String status, long size) {
         jdbc.update("""
                 INSERT INTO content.media_upload_session (
-                    session_id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    session_id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                     media_kind, expected_mime_type, expected_size, status, expires_at,
                     aborted_at, failure_code, failure_reason
-                ) VALUES (?, ?, 'LOCAL', '', ?, 'terminal.mp4', 'VIDEO', 'video/mp4', ?, ?,
+                ) VALUES (?, ?, 'local', '', ?, 'terminal.mp4', 'VIDEO', 'video/mp4', ?, ?,
                           CURRENT_TIMESTAMP + INTERVAL '5 minutes',
                           CASE WHEN ? = 'ABORTED' THEN CURRENT_TIMESTAMP ELSE NULL END,
                           CASE WHEN ? = 'FAILED' THEN 'TEST' ELSE NULL END,

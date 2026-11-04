@@ -73,15 +73,16 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 .addValue("title", model.title())
                 .addValue("summary", model.summary())
                 .addValue("bodyHtml", model.sanitizedBodyHtml())
+                .addValue("searchText", ArticleSearchText.from(model.title(), model.summary(), model.sanitizedBodyHtml()))
                 .addValue("coverAssetId", model.coverAssetId())
                 .addValue("rating", model.rating().name())
                 .addValue("publishedAt", model.publishedAt() == null ? null : OffsetDateTime.ofInstant(model.publishedAt(), ZoneOffset.UTC));
         Long id = jdbc.queryForObject("""
                 INSERT INTO content.article (
-                    author_id, article_type, status, visibility, slug, title, summary, body_html,
+                    author_id, article_type, status, visibility, slug, title, summary, body_html, search_text,
                     cover_asset_id, content_rating, published_at
                 ) VALUES (
-                    :authorId, :type, :status, :visibility, :slug, :title, :summary, :bodyHtml,
+                    :authorId, :type, :status, :visibility, :slug, :title, :summary, :bodyHtml, :searchText,
                     :coverAssetId, :rating, :publishedAt
                 ) RETURNING id
                 """, parameters, Long.class);

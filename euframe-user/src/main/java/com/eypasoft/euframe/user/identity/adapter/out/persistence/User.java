@@ -78,7 +78,7 @@ public class User {
     @Column(nullable = false)
     private String role;
 
-    /** 1 = active, 0 = banned. Kept numeric until the public API status contract is migrated. */
+    /** 账号状态的库内取值，见 AccountStatus：0 封禁、1 正常、2 系统占位。 */
     @Column(nullable = false)
     private Integer status;
 

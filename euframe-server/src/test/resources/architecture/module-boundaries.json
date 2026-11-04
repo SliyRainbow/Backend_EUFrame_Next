@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "modules": {
+    "euframe-core": {
+      "kind": "shared",
+      "allowedProductionDependencies": []
+    },
+    "euframe-security": {
+      "kind": "infrastructure",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-storage-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-storage-adapter": {
+      "kind": "infrastructure",
+      "allowedProductionDependencies": [
+        "euframe-storage-contract"
+      ]
+    },
+    "euframe-testkit": {
+      "kind": "test-support",
+      "allowedProductionDependencies": []
+    },
+    "euframe-user-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-content-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-forum-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-interaction-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-collection-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-recommendation-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-moderation-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-commerce-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core"
+      ]
+    },
+    "euframe-admin": {
+      "kind": "composition",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-moderation-contract",
+        "euframe-user-contract",
+        "euframe-content-contract",
+        "euframe-forum-contract",
+        "euframe-commerce-contract",
+        "euframe-recommendation-contract",
+        "euframe-interaction-contract",
+        "euframe-system"
+      ]
+    },
+    "euframe-user": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-moderation-contract",
+        "euframe-user-contract",
+        "euframe-security"
+      ]
+    },
+    "euframe-content": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-security",
+        "euframe-moderation-contract",
+        "euframe-content-contract",
+        "euframe-user-contract",
+        "euframe-storage-contract"
+      ]
+    },
+    "euframe-interaction": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-moderation-contract",
+        "euframe-interaction-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-collection": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-collection-contract"
+      ]
+    },
+    "euframe-forum": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-security",
+        "euframe-moderation-contract",
+        "euframe-forum-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-moderation": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-moderation-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-commerce": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-commerce-contract",
+        "euframe-moderation-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-search": {
+      "kind": "composition",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-content-contract",
+        "euframe-forum-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-feed": {
+      "kind": "composition",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-content-contract",
+        "euframe-forum-contract",
+        "euframe-interaction-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-recommendation": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-content-contract",
+        "euframe-interaction-contract",
+        "euframe-collection-contract",
+        "euframe-recommendation-contract",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-server": {
+      "kind": "composition",
+      "allowedProductionDependencies": [
+        "euframe-security",
+        "euframe-storage-adapter",
+        "euframe-user",
+        "euframe-content",
+        "euframe-interaction",
+        "euframe-collection",
+        "euframe-forum",
+        "euframe-moderation",
+        "euframe-commerce",
+        "euframe-search",
+        "euframe-feed",
+        "euframe-recommendation",
+        "euframe-admin",
+        "euframe-message",
+        "euframe-system"
+      ]
+    },
+    "euframe-message": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-security",
+        "euframe-user-contract"
+      ]
+    },
+    "euframe-system": {
+      "kind": "business",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-storage-contract"
+      ]
+    }
+  }
+}

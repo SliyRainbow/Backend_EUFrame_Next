@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
-import com.eypasoft.euframe.content.domain.model.*;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -14,6 +13,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.eypasoft.euframe.content.domain.model.ArticleContent;
+import com.eypasoft.euframe.content.domain.model.ArticleStatistics;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentArticle;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.GalleryContent;
+import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.domain.model.GameContent;
+import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.LiteratureContent;
+import com.eypasoft.euframe.content.domain.model.LyricsFormat;
+import com.eypasoft.euframe.content.domain.model.MusicContent;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.domain.model.VideoContent;
 
 @Repository
 public class JdbcContentArticleReader implements ContentArticleReader {
@@ -21,7 +36,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
     private static final String SELECT_ARTICLE = """
             SELECT a.id, a.author_id, a.article_type, a.status, a.visibility, a.slug, a.title,
                    a.summary, a.body_html, a.cover_asset_id, a.content_rating, a.published_at,
-                   a.created_at, a.updated_at, a.version,
+                   a.created_at, a.updated_at, a.version, a.rejection_reason,
                    COALESCE(s.view_count, 0) AS view_count,
                    COALESCE(s.like_count, 0) AS like_count,
                    COALESCE(s.comment_count, 0) AS comment_count,
@@ -39,9 +54,19 @@ public class JdbcContentArticleReader implements ContentArticleReader {
 
     @Override
     public Optional<ContentArticle> findById(long articleId) {
+        return read(articleId, SELECT_ARTICLE);
+    }
+
+    @Override
+    public Optional<ContentArticle> findPubliclyReadable(long articleId) {
+        return read(articleId, SELECT_ARTICLE + " AND " + ContentVisibilitySql.READABLE);
+    }
+
+    /** 第一条语句决定读不读得到；读到了，其余子表按同一个 id 取 */
+    private Optional<ContentArticle> read(long articleId, String selectArticle) {
         if (articleId <= 0) return Optional.empty();
         Map<String, Object> parameters = Map.of("id", articleId);
-        Optional<ArticleRow> row = jdbc.query(SELECT_ARTICLE, parameters, this::mapArticleRow).stream().findFirst();
+        Optional<ArticleRow> row = jdbc.query(selectArticle, parameters, this::mapArticleRow).stream().findFirst();
         if (row.isEmpty()) return Optional.empty();
 
         ArticleRow article = row.get();
@@ -65,7 +90,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 article.id(), article.authorId(), article.type(), article.status(), article.visibility(),
                 article.slug(), article.title(), article.summary(), article.bodyHtml(), article.coverAssetId(),
                 article.rating(), article.publishedAt(), article.createdAt(), article.updatedAt(), article.version(),
-                tags, article.statistics(), typedContent
+                tags, article.statistics(), typedContent, article.rejectionReason()
         ));
     }
 
@@ -153,14 +178,26 @@ public class JdbcContentArticleReader implements ContentArticleReader {
         return new MusicContent(header.albumTitle(), header.albumArtist(), header.releaseDate(), tracks);
     }
 
+    /** 目录不带正文：作品详情整份进缓存，正文按章单独读取 */
     private LiteratureContent readLiteratureContent(long articleId, Map<String, Object> parameters) {
-        return jdbc.query("""
+        LiteratureTotals totals = jdbc.query("""
                 SELECT word_count, reading_minutes
                 FROM content.literature_article WHERE article_id = :id
-                """, parameters, (rs, rowNumber) -> new LiteratureContent(
-                rs.getInt("word_count"), rs.getInt("reading_minutes")
-        )).stream().findFirst().orElseThrow(() -> missingExtension(articleId, ArticleType.LITERATURE));
+                """, parameters, (rs, rowNumber) -> new LiteratureTotals(rs.getInt("word_count"), rs.getInt("reading_minutes")))
+                .stream().findFirst().orElseThrow(() -> missingExtension(articleId, ArticleType.LITERATURE));
+        List<LiteratureContent.Chapter> chapters = jdbc.query("""
+                SELECT id, position, title, word_count, published_at
+                FROM content.literature_chapter
+                WHERE article_id = :id
+                ORDER BY position
+                """, parameters, (rs, rowNumber) -> new LiteratureContent.Chapter(
+                rs.getLong("id"), rs.getInt("position"), rs.getString("title"), rs.getInt("word_count"),
+                nullableInstant(rs, "published_at")
+        ));
+        return new LiteratureContent(totals.wordCount(), totals.readingMinutes(), chapters);
     }
+
+    private record LiteratureTotals(int wordCount, int readingMinutes) { }
 
     private GalleryContent readGalleryContent(long articleId, Map<String, Object> parameters) {
         String layout = jdbc.query("SELECT layout_style FROM content.gallery_article WHERE article_id = :id",
@@ -182,14 +219,46 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 """, parameters, (rs, rowNumber) -> new GameHeader(
                 rs.getString("developer"), rs.getString("engine"), rs.getObject("release_date", LocalDate.class)
         )).stream().findFirst().orElseThrow(() -> missingExtension(articleId, ArticleType.GAME));
-        List<GameContent.GamePackage> packages = jdbc.query("""
-                SELECT id, asset_id, platform, architecture, version_name, position
+
+        Map<Long, List<GameContent.GamePackage>> packages = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT id, release_id, asset_id, label, platform, architecture, position
                 FROM content.game_package WHERE article_id = :id ORDER BY position, id
-                """, parameters, (rs, rowNumber) -> new GameContent.GamePackage(
-                rs.getLong("id"), rs.getLong("asset_id"), rs.getString("platform"),
-                rs.getString("architecture"), rs.getString("version_name"), rs.getInt("position")
-        ));
-        return new GameContent(header.developer(), header.engine(), header.releaseDate(), packages);
+                """, parameters, rs -> {
+            while (rs.next()) {
+                packages.computeIfAbsent(rs.getLong("release_id"), ignored -> new ArrayList<>()).add(new GameContent.GamePackage(
+                        rs.getLong("id"), rs.getLong("asset_id"), rs.getString("label"),
+                        GamePlatform.valueOf(rs.getString("platform")), GameArchitecture.valueOf(rs.getString("architecture")),
+                        rs.getInt("position")
+                ));
+            }
+            return null;
+        });
+        Map<Long, List<GameContent.GameDownloadLink>> links = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT id, release_id, label, url, extraction_code, platform, position
+                FROM content.game_download_link WHERE article_id = :id ORDER BY position, id
+                """, parameters, rs -> {
+            while (rs.next()) {
+                links.computeIfAbsent(rs.getLong("release_id"), ignored -> new ArrayList<>()).add(new GameContent.GameDownloadLink(
+                        rs.getLong("id"), rs.getString("label"), rs.getString("url"), rs.getString("extraction_code"),
+                        GamePlatform.valueOf(rs.getString("platform")), rs.getInt("position")
+                ));
+            }
+            return null;
+        });
+        List<GameContent.GameRelease> releases = jdbc.query("""
+                SELECT id, version_name, release_date, notes, position
+                FROM content.game_release WHERE article_id = :id ORDER BY position, id
+                """, parameters, (rs, rowNumber) -> {
+            long releaseId = rs.getLong("id");
+            return new GameContent.GameRelease(
+                    releaseId, rs.getString("version_name"), rs.getObject("release_date", LocalDate.class),
+                    rs.getString("notes"), rs.getInt("position"),
+                    packages.getOrDefault(releaseId, List.of()), links.getOrDefault(releaseId, List.of())
+            );
+        });
+        return new GameContent(header.developer(), header.engine(), header.releaseDate(), releases);
     }
 
     private void requireExtension(String table, long articleId, Map<String, Object> parameters) {
@@ -206,7 +275,8 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 nullableInstant(rs, "published_at"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(), rs.getLong("version"),
                 new ArticleStatistics(rs.getLong("view_count"), rs.getLong("like_count"),
-                        rs.getLong("comment_count"), rs.getLong("favorite_count"))
+                        rs.getLong("comment_count"), rs.getLong("favorite_count")),
+                rs.getString("rejection_reason")
         );
     }
 
@@ -228,7 +298,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
             long id, long authorId, ArticleType type, ArticleStatus status, ArticleVisibility visibility,
             String slug, String title, String summary, String bodyHtml, Long coverAssetId, ContentRating rating,
             java.time.Instant publishedAt, java.time.Instant createdAt, java.time.Instant updatedAt, long version,
-            ArticleStatistics statistics
+            ArticleStatistics statistics, String rejectionReason
     ) { }
 
     private record MusicHeader(String albumTitle, String albumArtist, LocalDate releaseDate) { }

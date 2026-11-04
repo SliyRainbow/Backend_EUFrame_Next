@@ -7,10 +7,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+/**
+ * A registered file. {@code storageLocationCode} names the storage location holding it, except for
+ * {@link #EXTERNAL_LINK_LOCATION}: files of the old site that still live on another site.
+ */
 public record MediaAsset(
         long id,
         long ownerId,
-        String storageProvider,
+        String storageLocationCode,
         String bucketName,
         String storageKey,
         String providerObjectId,
@@ -28,11 +32,17 @@ public record MediaAsset(
         Instant updatedAt,
         long version
 ) {
+    /**
+     * Not a storage location: the asset is a link to a file on another site, kept as {@code storageKey}. Nothing here
+     * can protect such a file; the site only sends the browser there.
+     */
+    public static final String EXTERNAL_LINK_LOCATION = "legacy-remote";
+
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
 
     public MediaAsset {
         if (id <= 0 || ownerId <= 0) throw new IllegalArgumentException("asset and owner IDs must be positive");
-        storageProvider = requireText(storageProvider, "storage provider");
+        storageLocationCode = requireText(storageLocationCode, "storage location code");
         bucketName = bucketName == null ? "" : bucketName.trim();
         storageKey = requireText(storageKey, "storage key");
         providerObjectId = providerObjectId == null || providerObjectId.isBlank()
@@ -48,6 +58,10 @@ public record MediaAsset(
         createdAt = Objects.requireNonNull(createdAt, "createdAt");
         updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
         if (version < 0) throw new IllegalArgumentException("asset version must not be negative");
+    }
+
+    public boolean isExternalLink() {
+        return EXTERNAL_LINK_LOCATION.equals(storageLocationCode);
     }
 
     private static String requireText(String value, String field) {

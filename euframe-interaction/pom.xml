@@ -13,7 +13,6 @@
         <dependency>
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>
-            <version>1.21.2</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -35,6 +34,15 @@
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-moderation-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-interaction-contract</artifactId>
+        </dependency>
+        <!-- 只用账号是否正常的 SQL 判定（AccountStandingSql）：封禁账号的评论换成屏蔽提示 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user-contract</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

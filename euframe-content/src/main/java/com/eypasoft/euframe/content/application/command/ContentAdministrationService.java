@@ -1,69 +1,64 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.common.model.PageSizePolicy;
-
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
+import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
+import com.eypasoft.euframe.content.application.port.out.ContentReviewNotificationPort;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
+import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import org.springframework.data.domain.Page;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import org.springframework.cache.annotation.CacheConfig;
 
+/**
+ * 审核员对作品的处置：审核送审的作品或修订稿、下架退回、删除、审核员修订。
+ *
+ * <p>每个操作都先核对审核员看到的版本：作者在审核期间又保存过（作品与修订稿共用一个版本号）、
+ * 或别的审核员先处理了，都报冲突让审核员刷新。结论落库后，作者会收到一条附原因的站内通知。</p>
+ */
 @Service
+@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ContentAdministrationService implements ManageContentUseCase {
 
     private final ContentAdministrationPort content;
+    private final ArticleRevisionPort revisions;
+    private final ArticleRevisionApplier revisionApplier;
     private final RichTextSanitizerPort sanitizer;
+    private final ContentReviewNotificationPort notifications;
 
-    public ContentAdministrationService(ContentAdministrationPort content, RichTextSanitizerPort sanitizer) {
+    public ContentAdministrationService(
+            ContentAdministrationPort content,
+            ArticleRevisionPort revisions,
+            ArticleRevisionApplier revisionApplier,
+            RichTextSanitizerPort sanitizer,
+            ContentReviewNotificationPort notifications
+    ) {
         this.content = content;
+        this.revisions = revisions;
+        this.revisionApplier = revisionApplier;
         this.sanitizer = sanitizer;
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<ContentAdministrationView.ReviewDetail> reviewDetail(long articleId) {
-        return content.findReviewDetail(articleId).map(detail -> {
-            ArrayList<String> risks = new ArrayList<>(detail.riskFlags());
-            if ((detail.type() == com.eypasoft.euframe.content.domain.model.ArticleType.VIDEO
-                    || detail.type() == com.eypasoft.euframe.content.domain.model.ArticleType.MUSIC)
-                    && detail.media().isEmpty()) risks.add("MISSING_REQUIRED_MEDIA");
-            if (detail.media().stream().anyMatch(media -> !"READY".equals(media.status())))
-                risks.add("MEDIA_NOT_READY");
-            if (detail.summary() == null || detail.summary().isBlank()) risks.add("EMPTY_SUMMARY");
-            return new ContentAdministrationView.ReviewDetail(
-                    detail.id(), detail.authorId(), detail.authorUsername(), detail.authorNickname(),
-                    detail.authorSubmissionCount(), detail.authorRejectedCount(), detail.title(), detail.summary(),
-                    detail.bodyHtml(), detail.type(), detail.status(), detail.visibility(), detail.contentRating(),
-                    detail.version(), detail.createdAt(), detail.updatedAt(), detail.rejectionReason(),
-                    detail.coverAssetId(), detail.coverUrl(), detail.tags(), detail.media(), detail.history(), List.copyOf(risks));
-        });
+        this.notifications = notifications;
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResult<ContentAdministrationView.Item> list(ArticleStatus status, String keyword, int page, int size) {
-        int pageIndex = Math.max(0, page - 1);
-        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        Page<ContentAdministrationView.Item> result = content.find(status, keyword, PageRequest.of(pageIndex, pageSize,
-                Sort.by(Sort.Direction.DESC, "createdAt")));
-        return new PageResult<>(result.getContent(), result.getTotalElements(), result.getTotalPages(),
-                result.getNumber(), result.getSize(), result.isFirst(), result.isLast(), result.isEmpty(),
-                result.getNumberOfElements());
+        return content.find(status, keyword, new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size)));
     }
 
     @Override
@@ -74,24 +69,121 @@ public class ContentAdministrationService implements ManageContentUseCase {
     })
     public void review(long articleId, ReviewDecision decision, String reasonCode, String reason,
                        String internalNote, long expectedVersion, long reviewerId) {
+        ContentAdministrationPort.ReviewTarget target = requireTarget(articleId, expectedVersion);
+        String code = ReviewInputRules.reasonCode(reasonCode, decision);
+        String rejection = decision == ReviewDecision.REJECT ? ReviewInputRules.requireReason(reason) : null;
+        String note = ReviewInputRules.truncated(internalNote, ReviewInputRules.MAX_NOTE_LENGTH);
+        if (target.status() == ArticleStatus.IN_REVIEW) {
+            reviewSubmission(target, decision, code, rejection, note, reviewerId);
+        } else if (target.status() == ArticleStatus.PUBLISHED && target.revisionStatus() == ArticleRevisionStatus.IN_REVIEW) {
+            reviewRevision(target, decision, code, rejection, note, reviewerId);
+        } else {
+            throw new BusinessException(409, "这篇稿件现在没有待审核的内容，请刷新后重试");
+        }
+    }
+
+    private void reviewSubmission(ContentAdministrationPort.ReviewTarget target, ReviewDecision decision,
+                                  String code, String rejection, String note, long reviewerId) {
+        boolean approve = decision == ReviewDecision.APPROVE;
+        ArticleStatus next = approve ? ArticleStatus.PUBLISHED : ArticleStatus.REJECTED;
+        if (approve && !content.hasPublishableMedia(target.id(), target.type())) {
+            throw new BusinessException(target.type() == ArticleType.LITERATURE
+                    ? "这部小说还没有章节，不能通过" : "内容缺少可发布的有效媒体文件");
+        }
+        if (content.updateReview(target.id(), next, rejection, reviewerId, target.version()) != 1) {
+            throw changedDuringReview();
+        }
+        content.appendReviewEvent(target.id(), reviewerId, decision.name(), ArticleStatus.IN_REVIEW, next,
+                code, rejection, note, false);
+        notifyAuthor(target, target.title(), approve
+                ? ContentReviewNotificationPort.Outcome.APPROVED : ContentReviewNotificationPort.Outcome.REJECTED, rejection);
+    }
+
+    /** 修订稿的结论不改作品的状态：通过即替换线上内容，驳回则线上版本照旧 */
+    private void reviewRevision(ContentAdministrationPort.ReviewTarget target, ReviewDecision decision,
+                                String code, String rejection, String note, long reviewerId) {
+        if (decision == ReviewDecision.APPROVE) {
+            String title = revisionApplier.apply(target.id(), target.version());
+            content.appendReviewEvent(target.id(), reviewerId, decision.name(), ArticleStatus.PUBLISHED,
+                    ArticleStatus.PUBLISHED, null, null, note, true);
+            notifyAuthor(target, title, ContentReviewNotificationPort.Outcome.REVISION_APPROVED, null);
+            return;
+        }
+        revisions.reject(target.id(), rejection, target.version()).orElseThrow(ContentAdministrationService::changedDuringReview);
+        content.appendReviewEvent(target.id(), reviewerId, decision.name(), ArticleStatus.PUBLISHED,
+                ArticleStatus.PUBLISHED, code, rejection, note, true);
+        notifyAuthor(target, target.title(), ContentReviewNotificationPort.Outcome.REVISION_REJECTED, rejection);
+    }
+
+    @Override
+    @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = "content-article", key = "#articleId"),
+            @CacheEvict(cacheNames = "content-feed", allEntries = true)
+    })
+    public void takeDown(long articleId, String reasonCode, String reason, String internalNote,
+                         long expectedVersion, long reviewerId) {
+        ContentAdministrationPort.ReviewTarget target = requireTarget(articleId, expectedVersion);
+        if (target.status() != ArticleStatus.PUBLISHED) throw new BusinessException(409, "只有已发布的作品可以下架");
+        String code = ReviewInputRules.requireReasonCode(reasonCode);
+        String rejection = ReviewInputRules.requireReason(reason);
+        if (content.takeDown(articleId, rejection, reviewerId, expectedVersion) != 1) throw changedDuringReview();
+        // 修订稿留给作者接着改：作品重新送审时它就是送审的内容
+        revisions.withdrawFromReview(articleId);
+        content.appendReviewEvent(articleId, reviewerId, "TAKE_DOWN", ArticleStatus.PUBLISHED, ArticleStatus.REJECTED,
+                code, rejection, ReviewInputRules.truncated(internalNote, ReviewInputRules.MAX_NOTE_LENGTH), false);
+        notifyAuthor(target, target.title(), ContentReviewNotificationPort.Outcome.TAKEN_DOWN, rejection);
+    }
+
+    @Override
+    @Transactional
+    @Caching(evict = {
+            @CacheEvict(cacheNames = "content-article", key = "#articleId"),
+            @CacheEvict(cacheNames = "content-feed", allEntries = true)
+    })
+    public void delete(long articleId, String reasonCode, String reason, String internalNote,
+                       long expectedVersion, long reviewerId) {
+        ContentAdministrationPort.ReviewTarget target = requireTarget(articleId, expectedVersion);
+        String code = ReviewInputRules.requireReasonCode(reasonCode);
+        String rejection = ReviewInputRules.requireReason(reason);
+        if (content.softDelete(articleId, expectedVersion) != 1) throw changedDuringReview();
+        revisions.delete(articleId);
+        content.appendReviewEvent(articleId, reviewerId, "DELETE", target.status(), target.status(),
+                code, rejection, ReviewInputRules.truncated(internalNote, ReviewInputRules.MAX_NOTE_LENGTH), false);
+        notifyAuthor(target, target.title(), ContentReviewNotificationPort.Outcome.DELETED, rejection);
+    }
+
+    private ContentAdministrationPort.ReviewTarget requireTarget(long articleId, long expectedVersion) {
         ContentAdministrationPort.ReviewTarget target = content.findReviewTarget(articleId)
                 .orElseThrow(() -> new BusinessException(404, "目标内容不存在或已删除"));
-        if (target.status() != ArticleStatus.IN_REVIEW)
-            throw new BusinessException(409, "只有待审核稿件可以执行审核操作");
-        if (target.version() != expectedVersion)
+        if (target.version() != expectedVersion) {
             throw new BusinessException(409, "稿件已被修改或由其他审核员处理，请刷新后重试");
-        ArticleStatus nextStatus = decision == ReviewDecision.APPROVE
-                ? ArticleStatus.PUBLISHED : ArticleStatus.REJECTED;
-        if (nextStatus == ArticleStatus.PUBLISHED && !content.hasPublishableMedia(articleId, target.type())) {
-            throw new BusinessException("内容缺少可发布的有效媒体文件");
         }
-        String normalizedReasonCode = normalizeReasonCode(reasonCode, decision);
-        String rejectionReason = nextStatus == ArticleStatus.REJECTED ? requireReason(reason) : null;
-        if (content.updateReview(articleId, nextStatus, rejectionReason, reviewerId, expectedVersion) != 1) {
-            throw new BusinessException(409, "内容在审核期间已发生变化，请刷新后重试");
-        }
-        content.appendReviewEvent(articleId, reviewerId, decision.name(), target.status(), nextStatus,
-                normalizedReasonCode, rejectionReason, normalize(internalNote, 1000));
+        return target;
+    }
+
+    private void notifyAuthor(ContentAdministrationPort.ReviewTarget target, String title,
+                              ContentReviewNotificationPort.Outcome outcome, String reason) {
+        notifications.publish(new ContentReviewNotificationPort.ReviewNotice(
+                target.authorId(), target.id(), target.type(), title, outcome, reason
+        ));
+    }
+
+    private static BusinessException changedDuringReview() {
+        return new BusinessException(409, "内容在审核期间已发生变化，请刷新后重试");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContentAdministrationView.DashboardCounts dashboardCounts() {
+        return new ContentAdministrationView.DashboardCounts(
+                content.countAll(),
+                content.countReviewQueue(),
+                content.countByStatus(ArticleStatus.PUBLISHED),
+                content.countByStatus(ArticleStatus.REJECTED),
+                content.countByStatus(ArticleStatus.DRAFT),
+                content.countByStatus(ArticleStatus.ARCHIVED)
+        );
     }
 
     @Override
@@ -106,14 +198,17 @@ public class ContentAdministrationService implements ManageContentUseCase {
                 .orElseThrow(() -> new BusinessException(404, "目标内容不存在或已删除"));
         if (target.status() != ArticleStatus.IN_REVIEW && target.status() != ArticleStatus.PUBLISHED)
             throw new BusinessException(409, "只有待审核或已发布稿件可以由审核员修订");
+        // 审核员修订改的是线上内容；修订稿一通过就会整份替换它，这时改了也白改
+        if (target.revisionStatus() == ArticleRevisionStatus.IN_REVIEW)
+            throw new BusinessException(409, "这部作品有待审核的修订稿，请先审核修订稿");
         if (target.version() != revision.expectedVersion())
             throw new BusinessException(409, "稿件已被修改，请刷新后重试");
-        String title = normalize(revision.title(), 200);
+        String title = ReviewInputRules.truncated(revision.title(), 200);
         if (title == null) throw new BusinessException("标题不能为空");
-        String summary = normalize(revision.summary(), 500);
-        String note = normalize(revision.internalNote(), 1000);
+        String summary = ReviewInputRules.truncated(revision.summary(), 500);
+        String note = ReviewInputRules.truncated(revision.internalNote(), ReviewInputRules.MAX_NOTE_LENGTH);
         if (note == null) throw new BusinessException("审核员修订必须填写内部说明");
-        if (revision.coverAssetId() != null && !content.isUsableReviewCover(articleId, revision.coverAssetId(), reviewerId))
+        if (revision.coverAssetId() != null && !content.isUsableReviewImage(articleId, revision.coverAssetId(), reviewerId))
             throw new BusinessException("封面必须是作者或当前审核员上传的可用图片");
         List<String> tags = normalizeTags(revision.tags());
         List<ContentAdministrationPort.ReviewAttachment> attachments = normalizeAttachments(
@@ -134,55 +229,23 @@ public class ContentAdministrationService implements ManageContentUseCase {
                 throw new BusinessException("替换文件必须属于作者或当前审核员、已就绪且媒体类型一致");
         }
         String bodyHtml = sanitizer.sanitize(revision.bodyHtml());
+        List<Long> bodyImages = sanitizer.embeddedImages(bodyHtml).siteAssetIds();
+        for (long assetId : bodyImages) {
+            if (!content.isUsableReviewImage(articleId, assetId, reviewerId))
+                throw new BusinessException("正文图片必须是作者或当前审核员上传的可用图片");
+        }
         if (content.updateReviewRevision(articleId, title, summary, bodyHtml,
                 revision.coverAssetId(), revision.expectedVersion()) != 1) {
             throw new BusinessException(409, "内容在修订期间已发生变化，请刷新后重试");
         }
         content.replaceReviewTags(articleId, tags);
         content.replaceReviewAttachments(articleId, attachments);
+        content.replaceBodyImages(articleId, bodyImages);
         replacements.forEach(replacement -> content.replaceReviewAsset(
                 articleId, replacement.oldAssetId(), replacement.newAssetId()));
         content.appendReviewEvent(articleId, reviewerId, "REVISE", target.status(),
-                target.status(), "MODERATOR_REVISION", null, note);
+                target.status(), "MODERATOR_REVISION", null, note, false);
         return revision.expectedVersion() + 1;
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public ContentAdministrationView.DashboardCounts dashboardCounts() {
-        return new ContentAdministrationView.DashboardCounts(
-                content.countAll(),
-                content.countByStatus(ArticleStatus.IN_REVIEW),
-                content.countByStatus(ArticleStatus.PUBLISHED),
-                content.countByStatus(ArticleStatus.REJECTED),
-                content.countByStatus(ArticleStatus.DRAFT),
-                content.countByStatus(ArticleStatus.ARCHIVED)
-        );
-    }
-
-    private static String normalizeReason(String reason) {
-        if (reason == null || reason.isBlank()) return null;
-        String normalized = reason.trim();
-        return normalized.length() <= 500 ? normalized : normalized.substring(0, 500);
-    }
-
-    private static String requireReason(String reason) {
-        String normalized = normalizeReason(reason);
-        if (normalized == null) throw new BusinessException("驳回稿件必须填写具体原因");
-        return normalized;
-    }
-
-    private static String normalizeReasonCode(String code, ReviewDecision decision) {
-        if (decision == ReviewDecision.APPROVE) return null;
-        String normalized = normalize(code, 64);
-        if (normalized == null) throw new BusinessException("驳回稿件必须选择原因分类");
-        return normalized.toUpperCase(java.util.Locale.ROOT);
-    }
-
-    private static String normalize(String value, int max) {
-        if (value == null || value.isBlank()) return null;
-        String normalized = value.trim();
-        return normalized.length() <= max ? normalized : normalized.substring(0, max);
     }
 
     private static List<String> normalizeTags(List<String> values) {
@@ -190,7 +253,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
         Set<String> normalizedKeys = new LinkedHashSet<>();
         List<String> normalized = new ArrayList<>();
         for (String value : values) {
-            String tag = normalize(value, 60);
+            String tag = ReviewInputRules.truncated(value, 60);
             if (tag != null && normalizedKeys.add(tag.toLowerCase(Locale.ROOT))) normalized.add(tag);
         }
         if (normalized.size() > 30) throw new BusinessException("标签最多 30 个");
@@ -206,14 +269,14 @@ public class ContentAdministrationService implements ManageContentUseCase {
         for (ReviewAttachment value : values) {
             if (value == null || value.assetId() <= 0 || !assetIds.add(value.assetId()))
                 throw new BusinessException("附件素材无效或重复");
-            String role = normalize(value.role(), 24);
+            String role = ReviewInputRules.truncated(value.role(), 24);
             if (role == null || !Set.of("ATTACHMENT", "SOURCE", "DOWNLOAD", "PROMOTION")
                     .contains(role.toUpperCase(Locale.ROOT)))
                 throw new BusinessException("附件用途无效");
             if (!content.isUsableReviewAsset(articleId, value.assetId(), reviewerId))
                 throw new BusinessException("附件必须属于作者或当前审核员且已完成上传");
             result.add(new ContentAdministrationPort.ReviewAttachment(value.assetId(),
-                    role.toUpperCase(Locale.ROOT), normalize(value.caption(), 500)));
+                    role.toUpperCase(Locale.ROOT), ReviewInputRules.truncated(value.caption(), 500)));
         }
         return List.copyOf(result);
     }

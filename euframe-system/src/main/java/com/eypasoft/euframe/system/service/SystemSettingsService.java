@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.common.model.UploadCategory;
+import com.eypasoft.euframe.common.model.UploadPolicy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -22,14 +24,17 @@ import java.util.Map;
 public class SystemSettingsService {
 
     private final SysConfigService sysConfigService;
+    private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
 
-    public SystemSettingsService(SysConfigService sysConfigService) {
+    public SystemSettingsService(SysConfigService sysConfigService,
+                                 com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings) {
         this.sysConfigService = sysConfigService;
+        this.runtimeSettings = runtimeSettings;
     }
 
     /**
      * 组装前台可消费的公开设置。结构稳定，前端按分组读取：
-     *   { site, modules, registration, content, announcement }
+     *   { site, modules, registration, content, announcement, oauth, upload }
      */
     public Map<String, Object> getPublicSettings() {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -38,6 +43,7 @@ public class SystemSettingsService {
         out.put("registration", buildRegistration());
         out.put("content", buildContent());
         out.put("announcement", buildAnnouncement());
+        out.put("upload", buildUpload());
         Map<String, Object> oauthConfig = sysConfigService.getConfig("oauth_config");
         out.put("oauth", Map.of("qqEnabled", bool(oauthConfig, "qqEnabled", false)));
         return out;
@@ -81,6 +87,9 @@ public class SystemSettingsService {
         m.put("allowRegistration", bool(c, "allowRegistration", true));
         m.put("requireEmailVerification", bool(c, "requireEmailVerification", false));
         m.put("allowGuestBrowse", bool(c, "allowGuestBrowse", true));
+        // 找回密码、更换邮箱要发验证码：邮件没配好时前台直接说明，而不是让人填完才失败
+        m.put("mailAvailable", MailSettings.read(sysConfigService.getConfig(MailSettings.CONFIG_KEY), null)
+                .configuredApartFromPassword());
         return m;
     }
 
@@ -89,6 +98,21 @@ public class SystemSettingsService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("allowComments", Boolean.TRUE.equals(c.get("allowComments")));
         m.put("allowDanmaku", bool(c, "allowDanmaku", true));
+        // 编辑器据此说明「提交」会送审还是直接发布（已发布作品的修改是否直接替换线上内容）
+        m.put("requireReviewBeforePublish", runtimeSettings.requireReviewBeforePublish());
+        // 投稿页据此提示「支持哪些网盘」并在提交前就地校验；真正的拦截在后端写入校验
+        m.put("downloadLinkHosts", runtimeSettings.downloadPolicy().linkHosts());
+        return m;
+    }
+
+    /** 各类允许的扩展名与单个文件上限：上传框据此设置可选文件、提前提示；真正的拦截在上传接口 */
+    private Map<String, Object> buildUpload() {
+        UploadPolicy policy = runtimeSettings.uploadPolicy();
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (UploadCategory category : UploadCategory.values()) {
+            UploadPolicy.Rule rule = policy.rule(category);
+            m.put(category.key(), Map.of("extensions", rule.extensions(), "maxBytes", rule.maxBytes()));
+        }
         return m;
     }
 

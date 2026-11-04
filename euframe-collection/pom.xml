@@ -26,6 +26,11 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-core</artifactId>
         </dependency>
+        <!-- 对外只读查询（某人最近收藏了什么）的接口定义在契约模块，这里实现 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-collection-contract</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>

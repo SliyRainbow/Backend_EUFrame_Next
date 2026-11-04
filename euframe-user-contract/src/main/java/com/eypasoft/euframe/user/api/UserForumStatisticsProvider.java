@@ -7,4 +7,7 @@ package com.eypasoft.euframe.user.api;
 public interface UserForumStatisticsProvider {
     /** 该用户已发布（PUBLISHED）的帖子数。 */
     long publishedTopicCount(Long userId);
+
+    /** 该用户收藏的帖子数；已删除/隐藏的帖子不计入——收藏者看不到的东西不该出现在他的收藏数里。 */
+    long favoriteTopicCount(Long userId);
 }

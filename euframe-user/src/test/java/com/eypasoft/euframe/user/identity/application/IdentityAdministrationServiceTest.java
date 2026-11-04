@@ -2,13 +2,12 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserGrowthAccountRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
-import com.eypasoft.euframe.user.identity.application.IdentityAdministrationService;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,6 +100,29 @@ class IdentityAdministrationServiceTest {
 
         assertThat(target.getRole()).isEqualTo("ADMIN");
         verify(users).saveAndFlush(target);
+    }
+
+    /** 系统占位账号不对应真人：改密码、改状态会让它变成能登录的冒名账号，后台对它只读，钱包也不能动。 */
+    @Test
+    void systemAccountsAreReadOnlyEvenForAdministrators() {
+        IdentityAccountView operator = operator(1L, "ADMIN");
+        User placeholder = user(3L, "USER");
+        placeholder.setStatus(AccountStatus.SYSTEM.code());
+        when(users.findById(3L)).thenReturn(Optional.of(placeholder));
+
+        for (var command : java.util.List.of(
+                new IdentityAdministration.AccountUpdateCommand(null, null, "USER", "ACTIVE"),
+                new IdentityAdministration.AccountUpdateCommand(null, "newPassword1", "USER", null))) {
+            assertThatThrownBy(() -> service.updateAccount(3L, command, operator))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            exception -> assertThat(exception.getCode()).isEqualTo(409));
+        }
+        var adjustment = new IdentityAdministration.WalletAdjustment(java.math.BigDecimal.TEN, null, "补偿", "key-1");
+        assertThatThrownBy(() -> service.adjustWallet(3L, adjustment, operator))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getCode()).isEqualTo(409));
+        assertThat(placeholder.getStatus()).isEqualTo(AccountStatus.SYSTEM.code());
+        verify(users, never()).saveAndFlush(placeholder);
     }
 
     private IdentityAccountView operator(Long id, String role) {

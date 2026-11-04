@@ -1,0 +1,31 @@
+package com.eypasoft.euframe.commerce.payment.application;
+
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** 余额充值单存储端口的内存替身。手写理由同 InMemoryPaymentAttempts。 */
+final class InMemoryWalletRecharges implements WalletRechargeStoragePort {
+
+    private final Map<Long, WalletRecharge> stored = new LinkedHashMap<>();
+    private final AtomicLong sequence = new AtomicLong();
+
+    @Override
+    public WalletRecharge save(WalletRecharge recharge) {
+        long id = recharge.id() == WalletRecharge.UNSAVED_ID ? sequence.incrementAndGet() : recharge.id();
+        WalletRecharge saved = WalletRecharge.rehydrate(id, recharge.payNo(), recharge.userId(),
+                recharge.amount(), recharge.status(), recharge.channelTradeNo(), recharge.rawNotify(),
+                recharge.notifyCount(), recharge.paidAt());
+        stored.put(id, saved);
+        return saved;
+    }
+
+    @Override
+    public Optional<WalletRecharge> findByPayNo(String payNo) {
+        return stored.values().stream().filter(r -> r.payNo().equals(payNo)).findFirst();
+    }
+}

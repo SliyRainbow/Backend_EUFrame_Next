@@ -20,4 +20,11 @@ public class ForumUserStatisticsService implements UserForumStatisticsProvider {
         if (userId == null || userId <= 0) return 0;
         return topics.countPublishedByAuthor(userId);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long favoriteTopicCount(Long userId) {
+        if (userId == null || userId <= 0) return 0;
+        return topics.countFavoritesByUser(userId);
+    }
 }

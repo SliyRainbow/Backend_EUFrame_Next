@@ -5,12 +5,16 @@ import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.search.dto.SearchResponse;
 import com.eypasoft.euframe.search.service.SearchService;
+import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
@@ -43,7 +47,7 @@ public class SearchController {
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         if (keyword == null || keyword.trim().isEmpty()) return Result.success(new SearchResponse());
-        return Result.success(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer)));
+        return Result.success(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
     }
 
     @GetMapping("/result")
@@ -55,6 +59,11 @@ public class SearchController {
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         if (keyword == null || keyword.trim().isEmpty()) return Result.success(null);
-        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer)));
+        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
+    }
+
+    private static ForumSearchViewer forumViewer(AuthenticatedAccount viewer) {
+        if (viewer == null) return ForumSearchViewer.anonymous();
+        return ForumSearchViewer.ofAccount(viewer.getId(), viewer.getRole());
     }
 }

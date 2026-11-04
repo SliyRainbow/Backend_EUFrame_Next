@@ -55,6 +55,7 @@ class ApplicationProfileConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("preview");
+                    assertThat(context.getEnvironment().getProperty("server.forward-headers-strategy")).isEqualTo("none");
                     assertThat(context.getEnvironment().getProperty("springdoc.api-docs.enabled", Boolean.class))
                             .isTrue();
                     assertThat(context.getEnvironment().getProperty("springdoc.swagger-ui.enabled", Boolean.class))
@@ -78,6 +79,7 @@ class ApplicationProfileConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("prod");
+                    assertThat(context.getEnvironment().getProperty("server.forward-headers-strategy")).isEqualTo("none");
                     assertThat(context.getEnvironment().getProperty("springdoc.api-docs.enabled", Boolean.class))
                             .isFalse();
                     assertThat(context.getEnvironment().getProperty("springdoc.swagger-ui.enabled", Boolean.class))

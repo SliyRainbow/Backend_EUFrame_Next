@@ -49,6 +49,7 @@ public class ForumTopicScoreService implements ScoreTopicUseCase {
                 .filter(record -> "PUBLISHED".equals(record.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         if (topic.authorId() == userId) throw new BusinessException(403, "不能给自己的帖子评分");
+        BannedAuthorContent.requireInteractive(topic.authorInGoodStanding());
 
         int mine = scores.findUserScore(topicId, userId);
         int next = mine + delta;

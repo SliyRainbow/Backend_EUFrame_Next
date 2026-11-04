@@ -196,6 +196,27 @@ class JsoupForumContentSanitizerTest {
     }
 
     @Test
+    void previewImagesSkipHiddenBlocksUnsafeSourcesAndDuplicatesInOrder() {
+        String html = "<p><img src=\"https://cdn.example/a.png\"></p>"
+                + "<div data-hide=\"reply\"><img src=\"https://cdn.example/secret.png\"></div>"
+                + "<img src=\"/api/uploads/b.png\"><img src=\"https://cdn.example/a.png\">"
+                + "<img src=\"//evil.example/c.png\"><img src=\"javascript:alert(1)\"><img src=\"\">"
+                + "<img src=\"HTTP://CDN.EXAMPLE/D.PNG\">";
+
+        assertEquals(java.util.List.of("https://cdn.example/a.png", "/api/uploads/b.png", "HTTP://CDN.EXAMPLE/D.PNG"),
+                sanitizer.previewImages(html, 9));
+    }
+
+    @Test
+    void previewImagesStopAtTheLimit() {
+        String html = "<img src=\"/1.png\"><img src=\"/2.png\"><img src=\"/3.png\">";
+
+        assertEquals(java.util.List.of("/1.png", "/2.png"), sanitizer.previewImages(html, 2));
+        assertEquals(java.util.List.of(), sanitizer.previewImages("<p>纯文字</p>", 9));
+        assertEquals(java.util.List.of(), sanitizer.previewImages(null, 9));
+    }
+
+    @Test
     void excerptFlattensMarkupAndTruncatesWithEllipsis() {
         assertEquals("ab", sanitizer.toExcerpt("<p>ab</p>", 10));
         assertEquals("abc…", sanitizer.toExcerpt("<p>abcdef</p>", 3));

@@ -44,6 +44,12 @@ public class JdbcArticleViewAdapter implements ArticleViewPersistencePort {
 
     @Override
     public int purgeViewMarksBefore(LocalDate day) {
-        return jdbc.update("DELETE FROM content.article_view_dedup WHERE viewed_on < :day", Map.of("day", day));
+        return jdbc.update("""
+                WITH batch AS (
+                    SELECT ctid FROM content.article_view_dedup WHERE viewed_on < :day
+                    ORDER BY viewed_on LIMIT 5000 FOR UPDATE SKIP LOCKED
+                )
+                DELETE FROM content.article_view_dedup WHERE ctid IN (SELECT ctid FROM batch)
+                """, Map.of("day", day));
     }
 }

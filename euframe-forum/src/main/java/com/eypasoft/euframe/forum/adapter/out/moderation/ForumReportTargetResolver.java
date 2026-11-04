@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.util.Collection;
 import java.util.Map;
+import org.springframework.stereotype.Component;
 
 /**
  * 论坛侧的举报目标解析（主题帖与回复各一个 Bean，见下方两个子类）。
@@ -32,7 +33,7 @@ abstract class ForumReportTargetResolver implements ReportTargetResolver {
         }));
     }
 
-    @org.springframework.stereotype.Component
+    @Component
     static class Topics extends ForumReportTargetResolver {
         Topics(NamedParameterJdbcTemplate jdbc) {
             super(jdbc);
@@ -53,7 +54,7 @@ abstract class ForumReportTargetResolver implements ReportTargetResolver {
         }
     }
 
-    @org.springframework.stereotype.Component
+    @Component
     static class Replies extends ForumReportTargetResolver {
         Replies(NamedParameterJdbcTemplate jdbc) {
             super(jdbc);

@@ -1,0 +1,333 @@
+package com.eypasoft.euframe.commerce.evaluation.adapter.out.persistence;
+
+import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
+import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
+import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
+import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
+import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
+import com.eypasoft.euframe.commerce.product.adapter.out.persistence.ProductEntity;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import jakarta.persistence.EntityManagerFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.orm.jpa.SharedEntityManagerCreator;
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 商品评价在真实 PostgreSQL 上的持久化语义。
+ *
+ * <p>这里要证的几件事在内存替身里都证不了：商户范围那条跨包 JPQL 子查询真的能跑、
+ * 晒图地址的 CHECK 真的在拦、唯一约束允许多条旧站导入的 NULL 订单行、
+ * 删商品会级联带走评价与晒图、分页排序与屏蔽过滤写对了。</p>
+ */
+class ProductEvaluationPersistenceIntegrationTest {
+
+    private static final long AUTHOR_ID = 9951L;
+    private static final long OWNER_ID = 9952L;
+    private static final long OTHER_OWNER_ID = 9953L;
+    private static final long ADMIN_ID = 9954L;
+    private static final Instant T0 = Instant.parse("2026-09-24T08:00:00Z");
+
+    private EntityManagerFactory entityManagerFactory;
+    private ProductEvaluationStoragePort storage;
+    private long merchantId;
+    private long otherMerchantId;
+    private long productId;
+    private long otherProductId;
+    private int lineSequence;
+
+    @BeforeEach
+    void setUp() {
+        DataSource source = PostgresIntegrationDatabase.dataSource();
+        LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
+        factory.setDataSource(source);
+        // 评价的商户范围查询按实体名引用商品实体，所以两个包都要扫到
+        factory.setPackagesToScan(ProductEvaluationEntity.class.getPackageName(),
+                ProductEntity.class.getPackageName());
+        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.afterPropertiesSet();
+        entityManagerFactory = factory.getObject();
+
+        PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
+        var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+        JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
+        storage = new JpaProductEvaluationStorageAdapter(
+                transactional(repositories.getRepository(ProductEvaluationRepository.class), transactions),
+                transactional(repositories.getRepository(ProductEvaluationImageRepository.class), transactions),
+                Clock.fixed(T0, ZoneOffset.UTC));
+
+        for (long id : new long[]{AUTHOR_ID, OWNER_ID, OTHER_OWNER_ID, ADMIN_ID}) {
+            executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
+                    + " updated_at, username, version, token_version)"
+                    + " VALUES (" + id + ", 'x', 'USER', 1, now(), now(), 'evaluation_probe_" + id + "', 0, 1)");
+        }
+        merchantId = queryLong("INSERT INTO commerce.merchant (owner_user_id, display_name)"
+                + " VALUES (" + OWNER_ID + ", '评价测试商户') RETURNING id");
+        otherMerchantId = queryLong("INSERT INTO commerce.merchant (owner_user_id, display_name)"
+                + " VALUES (" + OTHER_OWNER_ID + ", '别家商户') RETURNING id");
+        productId = insertProduct(merchantId, "亚克力立牌");
+        otherProductId = insertProduct(otherMerchantId, "别家的徽章");
+    }
+
+    @AfterEach
+    void tearDown() {
+        // 订单先删（级联带走订单行与挂在行上的评价），再删商品（级联带走其余评价与晒图）
+        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id = " + AUTHOR_ID);
+        executeSql("DELETE FROM commerce.product WHERE merchant_id IN (" + merchantId + ", " + otherMerchantId + ")");
+        executeSql("DELETE FROM commerce.merchant WHERE id IN (" + merchantId + ", " + otherMerchantId + ")");
+        executeSql("DELETE FROM identity.user_account WHERE id IN ("
+                + AUTHOR_ID + ", " + OWNER_ID + ", " + OTHER_OWNER_ID + ", " + ADMIN_ID + ")");
+        entityManagerFactory.close();
+    }
+
+    @Test
+    void keepsPhotosInUploadOrderAndTheReplyThroughTheRoundTrip() {
+        ProductEvaluation saved = storage.save(evaluation(productId, 5, false, T0,
+                List.of("https://cdn.example.com/b.jpg", "/api/content/media-assets/9001/content",
+                        "https://cdn.example.com/c.jpg")));
+        saved.reply("谢谢喜欢", T0.plusSeconds(60));
+        storage.save(saved);
+
+        ProductEvaluation reloaded = storage.findById(saved.id()).orElseThrow();
+
+        assertThat(reloaded.images().urls()).containsExactly("https://cdn.example.com/b.jpg",
+                "/api/content/media-assets/9001/content", "https://cdn.example.com/c.jpg");
+        assertThat(reloaded.reply().content()).isEqualTo("谢谢喜欢");
+        assertThat(reloaded.reply().repliedAt()).isEqualTo(T0.plusSeconds(60));
+        assertThat(reloaded.content()).isEqualTo("评价内容");
+    }
+
+    @Test
+    void allowsOneEvaluationPerPurchasedLine() {
+        long lineId = insertOrderLine(productId);
+        storage.save(ProductEvaluation.submit(productId, lineId, AUTHOR_ID, 5, null, EvaluationImages.none(), false, T0));
+
+        // 并发下两次提交都过了 exists 检查时，由唯一约束兜底。断言约束名而不是异常类型：
+        // 这个手工夹具没有 Spring 的异常翻译，应用里仓储代理会把它翻成
+        // DataIntegrityViolationException，再由全局异常处理变成 409。
+        assertThatThrownBy(() -> storage.save(ProductEvaluation.submit(productId, lineId, AUTHOR_ID, 1, null,
+                EvaluationImages.none(), false, T0)))
+                .hasMessageContaining("uk_product_evaluation_order_line");
+    }
+
+    @Test
+    void letsManyImportedEvaluationsShareTheAbsenceOfAnOrderLine() {
+        executeSql("INSERT INTO commerce.product_evaluation (product_id, order_line_id, author_user_id, score)"
+                + " VALUES (" + productId + ", NULL, " + AUTHOR_ID + ", 5), (" + productId + ", NULL, " + AUTHOR_ID + ", 4)");
+
+        List<ProductEvaluation> imported = storage.findVisibleByProduct(productId, EvaluationFilter.ALL,
+                new PageWindow(0, 10)).content();
+
+        // PostgreSQL 的唯一约束允许多个 NULL：旧站导入的评价不会互相冲突
+        assertThat(imported).hasSize(2).allSatisfy(evaluation -> assertThat(evaluation.isImported()).isTrue());
+    }
+
+    @Test
+    void servesTheStorefrontNewestFirstAndWithoutHiddenOnes() {
+        storage.save(evaluation(productId, 5, false, T0, List.of()));
+        storage.save(evaluation(productId, 4, false, T0.plusSeconds(10), List.of("https://cdn.example.com/a.jpg")));
+        ProductEvaluation hidden = storage.save(evaluation(productId, 1, false, T0.plusSeconds(20), List.of()));
+        hidden.hide(ADMIN_ID, "人身攻击", T0.plusSeconds(30));
+        storage.save(hidden);
+
+        List<ProductEvaluation> page = storage.findVisibleByProduct(productId, EvaluationFilter.ALL,
+                new PageWindow(0, 10)).content();
+
+        assertThat(page).extracting(ProductEvaluation::score).containsExactly(4, 5);
+        assertThat(storage.findVisibleByProduct(productId, EvaluationFilter.WITH_IMAGES, new PageWindow(0, 10))
+                .content()).extracting(ProductEvaluation::score).containsExactly(4);
+        assertThat(storage.findVisibleByProduct(productId, EvaluationFilter.NEGATIVE, new PageWindow(0, 10))
+                .content()).isEmpty();
+    }
+
+    @Test
+    void summarizesOnlyWhatTheStorefrontShows() {
+        storage.save(evaluation(productId, 5, false, T0, List.of("https://cdn.example.com/a.jpg")));
+        storage.save(evaluation(productId, 5, false, T0, List.of()));
+        storage.save(evaluation(productId, 3, false, T0, List.of()));
+        ProductEvaluation hidden = storage.save(evaluation(productId, 1, false, T0, List.of()));
+        hidden.hide(ADMIN_ID, "广告引流", T0);
+        storage.save(hidden);
+
+        EvaluationSummary summary = storage.summarizeVisible(productId);
+
+        assertThat(summary.total()).isEqualTo(3);
+        assertThat(summary.countByScore()).containsEntry(5, 2L).containsEntry(3, 1L).containsEntry(1, 0L);
+        assertThat(summary.withImages()).isEqualTo(1);
+        assertThat(summary.averageScore()).isEqualByComparingTo("4.3");
+    }
+
+    @Test
+    void scopesTheMerchantViewToItsOwnProductsAndSplitsByReply() {
+        ProductEvaluation replied = storage.save(evaluation(productId, 5, false, T0, List.of()));
+        replied.reply("谢谢", T0);
+        storage.save(replied);
+        storage.save(evaluation(productId, 2, false, T0.plusSeconds(5), List.of()));
+        storage.save(evaluation(otherProductId, 1, false, T0, List.of()));
+
+        PageWindow window = new PageWindow(0, 10);
+        assertThat(storage.findVisibleByMerchant(merchantId, ReplyFilter.ALL, window).content())
+                .extracting(ProductEvaluation::productId).containsOnly(productId).hasSize(2);
+        assertThat(storage.findVisibleByMerchant(merchantId, ReplyFilter.REPLIED, window).content())
+                .extracting(ProductEvaluation::score).containsExactly(5);
+        assertThat(storage.findVisibleByMerchant(merchantId, ReplyFilter.UNREPLIED, window).content())
+                .extracting(ProductEvaluation::score).containsExactly(2);
+    }
+
+    @Test
+    void letsThePlatformSeeHiddenEvaluationsSeparately() {
+        storage.save(evaluation(productId, 5, false, T0, List.of()));
+        ProductEvaluation hidden = storage.save(evaluation(productId, 1, true, T0, List.of()));
+        hidden.hide(ADMIN_ID, "广告引流", T0);
+        storage.save(hidden);
+
+        PageWindow window = new PageWindow(0, 10);
+        assertThat(storage.findForModeration(EvaluationVisibility.ALL, window).totalElements()).isEqualTo(2);
+        assertThat(storage.findForModeration(EvaluationVisibility.HIDDEN, window).content())
+                .singleElement().satisfies(evaluation -> {
+                    assertThat(evaluation.hiding().reason()).isEqualTo("广告引流");
+                    assertThat(evaluation.hiding().hiddenBy()).isEqualTo(ADMIN_ID);
+                });
+        assertThat(storage.findForModeration(EvaluationVisibility.VISIBLE, window).totalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void putsWhatBuyersWroteAheadOfSystemDefaultsAndCountsTheDefaults() {
+        // 默认好评只来自导入，直接按导入的写法落库；它比买家写的评价更新
+        storage.save(evaluation(productId, 2, false, T0, List.of()));
+        insertSystemDefault(productId, T0.plusSeconds(60));
+
+        List<ProductEvaluation> page = storage.findVisibleByProduct(productId, EvaluationFilter.ALL,
+                new PageWindow(0, 10)).content();
+        assertThat(page).extracting(ProductEvaluation::systemDefault).containsExactly(false, true);
+        assertThat(page.get(1).content()).isNull();
+
+        EvaluationSummary summary = storage.summarizeVisible(productId);
+        assertThat(summary.total()).isEqualTo(2);
+        assertThat(summary.systemDefaults()).isEqualTo(1);
+        // 默认好评不回复：不进「待回复」，但「全部」里有它
+        PageWindow window = new PageWindow(0, 10);
+        assertThat(storage.findVisibleByMerchant(merchantId, ReplyFilter.UNREPLIED, window).content())
+                .extracting(ProductEvaluation::score).containsExactly(2);
+        assertThat(storage.findVisibleByMerchant(merchantId, ReplyFilter.ALL, window).totalElements()).isEqualTo(2);
+    }
+
+    @Test
+    void theDatabaseRefusesASystemDefaultThatCarriesBuyerContent() {
+        for (String row : List.of("5, '系统默认好评', false", "4, NULL, false", "5, NULL, true")) {
+            assertThatThrownBy(() -> executeSql("INSERT INTO commerce.product_evaluation"
+                    + " (product_id, author_user_id, score, content, is_anonymous, is_system_default)"
+                    + " VALUES (" + productId + ", " + AUTHOR_ID + ", " + row + ", true)"))
+                    .as(row)
+                    .hasMessageContaining("ck_product_evaluation_system_default");
+        }
+    }
+
+    @Test
+    void theDatabaseRejectsUnsafePhotoAddressesEvenWhenTheApplicationIsBypassed() {
+        long evaluationId = storage.save(evaluation(productId, 5, false, T0, List.of())).id();
+
+        // 导入脚本之类绕过应用层的写入，最后一道关是 CHECK
+        for (String unsafe : List.of("javascript:alert(1)", "http://cdn.example.com/a.jpg",
+                "/api/uploads/../../etc/passwd", "https://user:pass@evil.com/a.jpg")) {
+            assertThatThrownBy(() -> executeSql("INSERT INTO commerce.product_evaluation_image"
+                    + " (evaluation_id, sort_order, image_url) VALUES (" + evaluationId + ", 0, '" + unsafe + "')"))
+                    .as(unsafe)
+                    .hasMessageContaining("ck_product_evaluation_image_url");
+        }
+    }
+
+    @Test
+    void deletingTheProductTakesItsEvaluationsAndPhotosWithIt() {
+        long evaluationId = storage.save(evaluation(productId, 5, false, T0,
+                List.of("https://cdn.example.com/a.jpg"))).id();
+
+        executeSql("DELETE FROM commerce.product WHERE id = " + productId);
+
+        assertThat(queryLong("SELECT count(*) FROM commerce.product_evaluation WHERE id = " + evaluationId)).isZero();
+        assertThat(queryLong("SELECT count(*) FROM commerce.product_evaluation_image WHERE evaluation_id = "
+                + evaluationId)).isZero();
+    }
+
+    private ProductEvaluation evaluation(long product, int score, boolean anonymous, Instant at, List<String> images) {
+        return ProductEvaluation.submit(product, insertOrderLine(product), AUTHOR_ID, score, "评价内容",
+                new EvaluationImages(images), anonymous, at);
+    }
+
+    /** 按旧站导入的写法落一条系统默认好评：无订单行、无文字、5 星。 */
+    private void insertSystemDefault(long product, Instant at) {
+        executeSql("INSERT INTO commerce.product_evaluation (product_id, order_line_id, author_user_id, score,"
+                + " is_system_default, created_at, updated_at) VALUES (" + product + ", NULL, " + AUTHOR_ID
+                + ", 5, true, '" + at + "', '" + at + "')");
+    }
+
+    private long insertProduct(long merchant, String title) {
+        return queryLong("INSERT INTO commerce.product (merchant_id, title, status, listed_at)"
+                + " VALUES (" + merchant + ", '" + title + "', 'LISTED', now()) RETURNING id");
+    }
+
+    /** 每条评价要挂在一条独立的已完成订单行上（order_line_id 唯一）。 */
+    private long insertOrderLine(long product) {
+        long merchant = queryLong("SELECT merchant_id FROM commerce.product WHERE id = " + product);
+        long orderId = queryLong("INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, status,"
+                + " paid_at, payment_method)"
+                + " VALUES ('EVAL-IT-" + (++lineSequence) + "-" + System.nanoTime() + "', " + AUTHOR_ID + ", "
+                + merchant + ", 'FULFILLED', now(), 'CASH') RETURNING id");
+        return queryLong("INSERT INTO commerce.order_line (order_id, product_id, product_title, sku_name,"
+                + " unit_price_amount, quantity, line_total_amount)"
+                + " VALUES (" + orderId + ", " + product + ", '立牌', '云宝黛西款', 39.00, 1, 39.00) RETURNING id");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T transactional(T repository, PlatformTransactionManager transactions) {
+        ProxyFactory proxy = new ProxyFactory(repository);
+        proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        return (T) proxy.getProxy();
+    }
+
+    private static long queryLong(String sql) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private static void executeSql(String sql) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+}

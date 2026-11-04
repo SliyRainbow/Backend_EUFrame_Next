@@ -1,20 +1,23 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
+import com.eypasoft.euframe.user.decoration.application.WardrobeService;
+import com.eypasoft.euframe.user.theme.application.ThemeService;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider;
 import com.eypasoft.euframe.user.api.UserContentStatisticsProvider;
 import com.eypasoft.euframe.user.api.UserForumStatisticsProvider;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
-import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
+import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollow;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserGrowthAccount;
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.UserWallet;
+import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollowRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
@@ -41,6 +44,8 @@ public class UserService {
     private final UserFollowRepository followRepository;
     private final UserWalletService walletService;
     private final UserGrowthService growthService;
+    private final WardrobeService wardrobeService;
+    private final ThemeService themeService;
     private final ExternalAccountRepository externalAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenBlacklistService tokenBlacklist;
@@ -49,29 +54,36 @@ public class UserService {
     private final long jwtMaxLifeMs;
     private final Optional<UserContentStatisticsProvider> contentStatisticsProvider;
     private final Optional<UserForumStatisticsProvider> forumStatisticsProvider;
+    private final Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider;
 
     public UserService(
             UserRepository userRepository,
             UserFollowRepository followRepository,
             UserWalletService walletService,
             UserGrowthService growthService,
+            WardrobeService wardrobeService,
+            ThemeService themeService,
             ExternalAccountRepository externalAccountRepository,
             PasswordEncoder passwordEncoder,
             TokenBlacklistService tokenBlacklist,
             @Value("${jwt.expiration}") long jwtMaxLifeMs,
             Optional<UserContentStatisticsProvider> contentStatisticsProvider,
-            Optional<UserForumStatisticsProvider> forumStatisticsProvider
+            Optional<UserForumStatisticsProvider> forumStatisticsProvider,
+            Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider
     ) {
         this.userRepository = userRepository;
         this.followRepository = followRepository;
         this.walletService = walletService;
         this.growthService = growthService;
+        this.wardrobeService = wardrobeService;
+        this.themeService = themeService;
         this.externalAccountRepository = externalAccountRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenBlacklist = tokenBlacklist;
         this.jwtMaxLifeMs = jwtMaxLifeMs;
         this.contentStatisticsProvider = contentStatisticsProvider;
         this.forumStatisticsProvider = forumStatisticsProvider;
+        this.commerceStatisticsProvider = commerceStatisticsProvider;
     }
 
 
@@ -100,9 +112,9 @@ public class UserService {
         resp.setEmail(user.getEmail());
         resp.setPhone(user.getPhone());
         resp.setQqId(user.getQqId());
-        UserWallet wallet = walletService.getWallet(userId);
-        resp.setBalance(wallet.getBalance());
-        resp.setPoints(wallet.getPoints());
+        WalletBalance wallet = walletService.getWalletSnapshot(userId);
+        resp.setBalance(wallet.balance());
+        resp.setPoints(wallet.points());
         // 资料卡字段
         resp.setBirthday(user.getBirthday());
         resp.setGender(user.getGender());
@@ -121,6 +133,15 @@ public class UserService {
         if (user == null) return null;
 
         UserProfileResponse resp = toPublicProfile(user, growthService.getAccountSnapshot(targetUserId));
+        AccountStatus status = AccountStatus.of(user.getStatus());
+        resp.setStanding(status.name());
+        // 封禁账号与系统占位账号没有公开主页：只留名字和头像（它们还挂在评论、楼层上，要认得出是谁），
+        // 简介与横幅不下发——封禁账号自己写的东西本来就要屏蔽，占位账号不对应真人；资料卡、计数、关注也就无从谈起
+        if (status != AccountStatus.ACTIVE) {
+            resp.setBio(null);
+            resp.setBanner(null);
+            return resp;
+        }
 
         // 隐私三档：
         //   PUBLIC   —— 资料卡字段全部对登录/匿名用户可见
@@ -141,6 +162,10 @@ public class UserService {
             resp.setRace(user.getRace());
             resp.setLocation(user.getLocation());
         }
+
+        // 装扮（头像框与头衔）谁都看得见；主题是本人自己做的、只对本人生效，只在本人看自己时下发
+        resp.setDecorations(wardrobeService.appearanceOf(targetUserId));
+        if (isSelf) resp.setTheme(themeService.activeThemeOf(targetUserId).orElse(null));
 
         // 基础计数
         long fCount = followRepository.countByFollowingId(targetUserId);
@@ -170,8 +195,13 @@ public class UserService {
             resp.setFavoriteCount(stats.favoriteCount());
         }
         // 帖子数以论坛域为准（content 的 POST 类型是历史遗留，个人主页帖子 tab 已接论坛）
-        forumStatisticsProvider.ifPresent(provider ->
-                resp.setPostCount(provider.publishedTopicCount(targetUserId)));
+        forumStatisticsProvider.ifPresent(provider -> {
+            resp.setPostCount(provider.publishedTopicCount(targetUserId));
+            resp.setFavoriteTopicCount(provider.favoriteTopicCount(targetUserId));
+        });
+        // 商城可以整个不部署（Optional），此时收藏商品数保持 0 而不是让资料接口挂掉
+        commerceStatisticsProvider.ifPresent(provider ->
+                resp.setFavoriteProductCount(provider.favoriteProductCount(targetUserId)));
         return resp;
     }
 
@@ -273,14 +303,7 @@ public class UserService {
         if (dto.getBanner() != null) user.setBanner(dto.getBanner());
         if (dto.getBio() != null) user.setBio(dto.getBio());
         if (dto.getQqId() != null) user.setQqId(dto.getQqId());
-        if (dto.getEmail() != null) {
-            String normalizedEmail = dto.getEmail().trim().toLowerCase(java.util.Locale.ROOT);
-            boolean changed = user.getEmail() == null || !user.getEmail().equalsIgnoreCase(normalizedEmail);
-            if (changed && userRepository.existsByEmail(normalizedEmail)) {
-                throw new BusinessException(409, "该邮箱已被注册");
-            }
-            user.setEmail(normalizedEmail);
-        }
+        // 邮箱不在这里改：它能用来找回密码，换邮箱要验证新地址并输当前密码（AccountEmailService）
         if (dto.getBirthday() != null) user.setBirthday(dto.getBirthday());
         if (dto.getGender() != null) user.setGender(dto.getGender());
         if (dto.getRace() != null) user.setRace(dto.getRace());
@@ -290,6 +313,7 @@ public class UserService {
             if (dto.getOldPassword() == null || !passwordEncoder.matches(dto.getOldPassword(), user.getPassword())) {
                 throw new BusinessException("原密码错误");
             }
+            PasswordPolicy.requireAcceptable(dto.getNewPassword(), user.getUsername());
             user.setPassword(passwordEncoder.encode(dto.getNewPassword()));
             user.bumpTokenVersion();
             // 写一条 user-level cutoff，filter 会拒绝该用户在改密前签发的所有 token：
@@ -307,34 +331,7 @@ public class UserService {
         return getMyProfile(userId);
     }
 
-    @Transactional
-    public boolean followUser(Long currentUserId, Long targetUserId) {
-        if (currentUserId.equals(targetUserId)) throw new BusinessException("不能关注自己");
-        // 先尝试删——deleteByFollowerIdAndFollowingId 是幂等的，不存在时返回 0。
-        // 这样我们用"删了几行"判断"之前是否已关注"，避开 check-then-act：
-        //   原写法：existsByX → 分支 save / delete，两个并发请求可能同时 exists=false 都 save,
-        //   即便有唯一约束兜底，也会有一个抛 DataIntegrityViolation 而非业务期望。
-        //
-        // 新写法：先尝试删，删了则代表"已关注"分支执行完毕，直接返回；
-        //         没删到则做 save，用 try/catch 兜住 DataIntegrityViolation —— 在并发下可能
-        //         有另一线程刚 save 完，唯一约束抛错时把它吞掉视为"已关注"成功，符合用户语义。
-        //
-        // 返回值为操作完成后的关注状态：true=已关注，false=已取消，给前端 toggle 按钮做 SoT。
-        long deleted = followRepository.deleteByFollowerIdAndFollowingIdReturning(currentUserId, targetUserId);
-        if (deleted > 0) return false;
-
-        UserFollow follow = new UserFollow();
-        follow.setFollowerId(currentUserId);
-        follow.setFollowingId(targetUserId);
-        try {
-            followRepository.save(follow);
-        } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            // 并发下另一请求已 save 完，唯一约束触发——视为关注成功，吞掉异常。
-        }
-        return true;
-    }
-
-    public PageResult<WalletEntryDTO> getWalletHistory(Long userId, String type, int page, int size) {
+    public PageResult<WalletHistoryEntry> getWalletHistory(Long userId, String type, int page, int size) {
         return walletService.getHistory(userId, type, page, size);
     }
 

@@ -1,9 +1,14 @@
 --
--- EUFrame 集成测试用的 schema 快照（仅结构，无数据）。
+-- EUFrame 集成测试用的 schema 快照（结构 + 迁移播下的种子行）。
 --
--- 由本地 dev 库 pg_dump --schema-only --no-owner --no-privileges 生成，与 db/migration 的
--- Flyway 版本保持同步。**加了迁移就要重新生成这个文件**，否则 JDBC 集成测试会报
--- relation/column does not exist。重新生成请用 euframe-testkit/regen-schema.mjs。
+-- 由 IntegrationSchemaSnapshotTest 从空库跑完全部 Flyway 迁移后导出，不是从 dev 库导的。
+-- **加了迁移就要重新生成这个文件**，否则集成测试会报 relation/column does not exist，
+-- 或者缺少像 system.cache_revision 这样的启动必需行。
+--
+-- 重新生成：
+--   mvn test -pl euframe-server -am -Dtest=IntegrationSchemaSnapshotTest -Deuframe.regen.snapshot=true
+--
+-- 不要手工编辑本文件，也不要手工追加迁移片段——那正是它曾经丢掉种子行的原因。
 --
 
 --
@@ -11,8 +16,8 @@
 --
 
 
--- Dumped from database version 17.11 (Debian 17.11-1.pgdg13+2)
--- Dumped by pg_dump version 17.11 (Debian 17.11-1.pgdg13+2)
+-- Dumped from database version 16.15
+-- Dumped by pg_dump version 16.15
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -33,10 +38,24 @@ CREATE SCHEMA collection;
 
 
 --
+-- Name: commerce; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA commerce;
+
+
+--
 -- Name: content; Type: SCHEMA; Schema: -; Owner: -
 --
 
 CREATE SCHEMA content;
+
+
+--
+-- Name: decoration; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA decoration;
 
 
 --
@@ -89,6 +108,13 @@ CREATE SCHEMA moderation;
 
 
 --
+-- Name: recommendation; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA recommendation;
+
+
+--
 -- Name: system; Type: SCHEMA; Schema: -; Owner: -
 --
 
@@ -96,17 +122,10 @@ CREATE SCHEMA system;
 
 
 --
--- Name: pg_stat_statements; Type: EXTENSION; Schema: -; Owner: -
+-- Name: theme; Type: SCHEMA; Schema: -; Owner: -
 --
 
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public;
-
-
---
--- Name: EXTENSION pg_stat_statements; Type: COMMENT; Schema: -; Owner: -
---
-
-COMMENT ON EXTENSION pg_stat_statements IS 'track planning and execution statistics of all SQL statements executed';
+CREATE SCHEMA theme;
 
 
 --
@@ -121,6 +140,17 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 --
 
 COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams';
+
+
+--
+-- Name: bare_title(text); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.bare_title(title text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    SELECT btrim(regexp_replace(title, '【[^】]*】', ' ', 'g'))
+$$;
 
 
 --
@@ -237,6 +267,87 @@ $$;
 
 
 --
+-- Name: enqueue_media_upload_cleanup(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.enqueue_media_upload_cleanup() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status IN ('FAILED','EXPIRED','ABORTED') AND OLD.status IS DISTINCT FROM NEW.status THEN
+        INSERT INTO content.media_upload_work(session_id,action,available_at,cleanup_until)
+        VALUES(NEW.session_id,'CLEANUP',CURRENT_TIMESTAMP + interval '3 minutes',CURRENT_TIMESTAMP + interval '1 day')
+        ON CONFLICT(session_id) DO UPDATE SET action='CLEANUP',token=NULL,lease_until=NULL,
+            cleanup_until=CURRENT_TIMESTAMP + interval '1 day',
+            available_at=GREATEST(CURRENT_TIMESTAMP + interval '3 minutes',COALESCE(content.media_upload_work.lease_until,CURRENT_TIMESTAMP)),
+            updated_at=CURRENT_TIMESTAMP;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: sync_legacy_article_credit(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_legacy_article_credit() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    source_name text;
+    source_role text;
+    raw_name text;
+    owner_id bigint;
+BEGIN
+    IF TG_TABLE_NAME = 'music_article' THEN
+        source_name := 'ALBUM_ARTIST';
+        source_role := 'OTHER';
+        IF TG_OP <> 'DELETE' THEN raw_name := NEW.album_artist; END IF;
+    ELSE
+        source_name := 'GAME_DEVELOPER';
+        source_role := 'DEVELOPER';
+        IF TG_OP <> 'DELETE' THEN raw_name := NEW.developer; END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN owner_id := OLD.article_id;
+    ELSE owner_id := NEW.article_id; END IF;
+    IF length(btrim(regexp_replace(coalesce(raw_name, ''), '\s+', ' ', 'g'))) = 0 THEN
+        DELETE FROM content.article_credit WHERE article_id = owner_id AND source_field = source_name;
+    ELSE
+        INSERT INTO content.article_credit (article_id, credited_name, role, source_field)
+        VALUES (owner_id, raw_name, source_role, source_name)
+        ON CONFLICT (article_id, source_field) WHERE source_field <> 'MANUAL'
+        DO UPDATE SET credited_name = EXCLUDED.credited_name, updated_at = CURRENT_TIMESTAMP
+        WHERE content.article_credit.credited_name IS DISTINCT FROM EXCLUDED.credited_name;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_legacy_track_credit(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_legacy_track_credit() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF length(btrim(regexp_replace(coalesce(NEW.artist, ''), '\s+', ' ', 'g'))) = 0 THEN
+        DELETE FROM content.track_credit WHERE track_id = NEW.id AND source_field = 'TRACK_ARTIST';
+    ELSE
+        INSERT INTO content.track_credit (track_id, credited_name, role, source_field)
+        VALUES (NEW.id, NEW.artist, 'OTHER', 'TRACK_ARTIST')
+        ON CONFLICT (track_id, source_field) WHERE source_field <> 'MANUAL'
+        DO UPDATE SET credited_name = EXCLUDED.credited_name, updated_at = CURRENT_TIMESTAMP
+        WHERE content.track_credit.credited_name IS DISTINCT FROM EXCLUDED.credited_name;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: sync_media_article_asset(); Type: FUNCTION; Schema: content; Owner: -
 --
 
@@ -333,6 +444,29 @@ BEGIN
             NEW.article_id, NEW.asset_id, 'GAME_PACKAGE', 'GAME_PACKAGE', NEW.id,
             NEW.position, NEW.platform
         );
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_media_literature_chapter_image(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_media_literature_chapter_image() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        DELETE FROM content.article_media
+        WHERE source_kind = 'LITERATURE_CHAPTER_IMAGE' AND source_id = OLD.chapter_id AND asset_id = OLD.asset_id;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        INSERT INTO content.article_media (article_id, asset_id, role, source_kind, source_id, position)
+        SELECT chapter.article_id, NEW.asset_id, 'BODY_IMAGE', 'LITERATURE_CHAPTER_IMAGE', NEW.chapter_id, NEW.position
+        FROM content.literature_chapter chapter
+        WHERE chapter.id = NEW.chapter_id;
     END IF;
     RETURN NULL;
 END;
@@ -477,6 +611,51 @@ END;
 $$;
 
 
+--
+-- Name: enforce_two_level_comment_thread(); Type: FUNCTION; Schema: interaction; Owner: -
+--
+
+CREATE FUNCTION interaction.enforce_two_level_comment_thread() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.parent_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM interaction.comment parent
+        WHERE parent.id = NEW.parent_id AND parent.parent_id IS NULL AND parent.article_id = NEW.article_id
+    ) THEN
+        RAISE EXCEPTION 'comment % must reply to a top-level comment of article %', NEW.id, NEW.article_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF TG_OP = 'UPDATE' AND EXISTS (SELECT 1 FROM interaction.comment child WHERE child.parent_id = NEW.id) THEN
+        RAISE EXCEPTION 'comment % has replies and must stay top-level', NEW.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+
+--
+-- Name: advance_cache_revision(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.advance_cache_revision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE cache_key text;
+BEGIN
+    -- Fixed order for triggers that affect more than one namespace.
+    FOREACH cache_key IN ARRAY TG_ARGV LOOP
+        UPDATE system.cache_revision SET revision = revision + 1 WHERE cache_name = cache_key;
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -530,6 +709,1343 @@ ALTER TABLE collection.user_collection ALTER COLUMN id ADD GENERATED BY DEFAULT 
 
 
 --
+-- Name: after_sale; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.after_sale (
+    id bigint NOT NULL,
+    order_id bigint NOT NULL,
+    type character varying(24) NOT NULL,
+    status character varying(24) NOT NULL,
+    reason character varying(500) NOT NULL,
+    resolution_note character varying(500),
+    due_at timestamp with time zone,
+    return_receiver_name character varying(60),
+    return_receiver_phone character varying(30),
+    return_receiver_address character varying(320),
+    return_carrier character varying(40),
+    return_tracking_no character varying(60),
+    return_shipped_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    closed_at timestamp with time zone,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_after_sale_awaiting_receiver CHECK ((((status)::text <> ALL ((ARRAY['AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying])::text[])) OR (return_receiver_name IS NOT NULL))),
+    CONSTRAINT ck_after_sale_closed CHECK ((((status)::text = ANY ((ARRAY['REFUNDED'::character varying, 'WITHDRAWN'::character varying, 'CLOSED'::character varying])::text[])) = (closed_at IS NOT NULL))),
+    CONSTRAINT ck_after_sale_due CHECK ((((status)::text <> ALL ((ARRAY['REQUESTED'::character varying, 'REJECTED'::character varying, 'AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying])::text[])) OR (due_at IS NOT NULL))),
+    CONSTRAINT ck_after_sale_reason CHECK ((length(btrim((reason)::text)) > 0)),
+    CONSTRAINT ck_after_sale_rejected CHECK ((((status)::text <> 'REJECTED'::text) OR ((resolution_note IS NOT NULL) AND (length(btrim((resolution_note)::text)) > 0)))),
+    CONSTRAINT ck_after_sale_return_receiver CHECK ((((return_receiver_name IS NULL) AND (return_receiver_phone IS NULL) AND (return_receiver_address IS NULL)) OR (((type)::text = 'RETURN_AND_REFUND'::text) AND (return_receiver_name IS NOT NULL) AND (return_receiver_phone IS NOT NULL) AND (return_receiver_address IS NOT NULL)))),
+    CONSTRAINT ck_after_sale_return_shipped CHECK ((((return_carrier IS NULL) AND (return_tracking_no IS NULL) AND (return_shipped_at IS NULL)) OR ((return_carrier IS NOT NULL) AND (return_tracking_no IS NOT NULL) AND (return_shipped_at IS NOT NULL) AND (length(btrim((return_carrier)::text)) > 0) AND (length(btrim((return_tracking_no)::text)) > 0)))),
+    CONSTRAINT ck_after_sale_status CHECK (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'REJECTED'::character varying, 'ESCALATED'::character varying, 'AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying, 'REFUNDING'::character varying, 'REFUNDED'::character varying, 'WITHDRAWN'::character varying, 'CLOSED'::character varying])::text[]))),
+    CONSTRAINT ck_after_sale_type CHECK (((type)::text = ANY ((ARRAY['REFUND_ONLY'::character varying, 'RETURN_AND_REFUND'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE after_sale; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.after_sale IS 'After-sale request on a paid order: whole-order refund, optionally with the goods returned first. At most one open request per order.';
+
+
+--
+-- Name: COLUMN after_sale.due_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.after_sale.due_at IS 'Deadline of the current step (merchant answer, buyer escalation, buyer return shipping, merchant return receipt); the timeout job advances overdue requests.';
+
+
+--
+-- Name: after_sale_event; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.after_sale_event (
+    id bigint NOT NULL,
+    after_sale_id bigint NOT NULL,
+    from_status character varying(24),
+    to_status character varying(24) NOT NULL,
+    actor_type character varying(16) NOT NULL,
+    actor_id bigint,
+    note character varying(500),
+    refund_progress character varying(16),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_after_sale_event_actor CHECK (((actor_type)::text = ANY ((ARRAY['BUYER'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'SYSTEM'::character varying])::text[]))),
+    CONSTRAINT ck_after_sale_event_refund_progress CHECK ((((refund_progress IS NOT NULL) = ((NOT ((from_status)::text IS DISTINCT FROM 'REFUNDING'::text)) AND ((to_status)::text = 'REFUNDING'::text))) AND ((refund_progress IS NULL) OR ((refund_progress)::text = ANY ((ARRAY['RETRIED'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying])::text[])))))
+);
+
+
+--
+-- Name: TABLE after_sale_event; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.after_sale_event IS 'After-sale audit trail: who moved the request from which status to which, and what they said. from_status NULL marks the request.';
+
+
+--
+-- Name: after_sale_event_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.after_sale_event ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.after_sale_event_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: after_sale_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.after_sale ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.after_sale_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: cart_item; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.cart_item (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    sku_id bigint NOT NULL,
+    quantity integer NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_cart_item_quantity CHECK (((quantity >= 1) AND (quantity <= 999)))
+);
+
+
+--
+-- Name: TABLE cart_item; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.cart_item IS 'Buyer cart. No price/stock lock-in: checkout revalidates against the live catalog.';
+
+
+--
+-- Name: cart_item_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.cart_item ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.cart_item_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: merchant; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant (
+    id bigint NOT NULL,
+    owner_user_id bigint NOT NULL,
+    display_name character varying(80) NOT NULL,
+    summary character varying(300),
+    logo_url character varying(500),
+    status character varying(24) DEFAULT 'ACTIVE'::character varying NOT NULL,
+    tier_code character varying(32) DEFAULT 'STANDARD'::character varying NOT NULL,
+    approved_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_name CHECK ((length(btrim((display_name)::text)) > 0)),
+    CONSTRAINT ck_merchant_status CHECK (((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying, 'CLOSED'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE merchant; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant IS 'Merchant entity and its storefront. One per owner; multi-shop would add a child table rather than duplicate rows here.';
+
+
+--
+-- Name: COLUMN merchant.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.merchant.status IS 'SUSPENDED hides the storefront and blocks new orders but keeps existing obligations addressable; CLOSED is terminal.';
+
+
+--
+-- Name: merchant_application; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_application (
+    id bigint NOT NULL,
+    applicant_user_id bigint NOT NULL,
+    shop_name character varying(80) NOT NULL,
+    intended_products character varying(1000) NOT NULL,
+    form_version integer DEFAULT 1 NOT NULL,
+    extra_fields jsonb DEFAULT '{}'::jsonb NOT NULL,
+    status character varying(24) DEFAULT 'PENDING'::character varying NOT NULL,
+    reviewer_user_id bigint,
+    review_note character varying(500),
+    reviewed_at timestamp with time zone,
+    merchant_id bigint,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_application_extra_object CHECK ((jsonb_typeof(extra_fields) = 'object'::text)),
+    CONSTRAINT ck_merchant_application_form_version CHECK ((form_version >= 1)),
+    CONSTRAINT ck_merchant_application_merchant_link CHECK (((((status)::text = 'APPROVED'::text) AND (merchant_id IS NOT NULL)) OR (((status)::text <> 'APPROVED'::text) AND (merchant_id IS NULL)))),
+    CONSTRAINT ck_merchant_application_products CHECK ((length(btrim((intended_products)::text)) > 0)),
+    CONSTRAINT ck_merchant_application_reviewed CHECK (((((status)::text = ANY ((ARRAY['PENDING'::character varying, 'WITHDRAWN'::character varying])::text[])) AND (reviewed_at IS NULL) AND (reviewer_user_id IS NULL)) OR (((status)::text = ANY ((ARRAY['APPROVED'::character varying, 'REJECTED'::character varying])::text[])) AND (reviewed_at IS NOT NULL) AND (reviewer_user_id IS NOT NULL)))),
+    CONSTRAINT ck_merchant_application_shop_name CHECK ((length(btrim((shop_name)::text)) > 0)),
+    CONSTRAINT ck_merchant_application_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'WITHDRAWN'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE merchant_application; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_application IS 'Human-reviewed merchant onboarding requests. Required fields are real columns; policy-driven additions live in extra_fields under a form_version.';
+
+
+--
+-- Name: COLUMN merchant_application.extra_fields; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.merchant_application.extra_fields IS 'Extension slot for materials added later (licence number, contact, ...). Interpret against form_version; never assume a fixed shape.';
+
+
+--
+-- Name: merchant_application_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.merchant_application ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.merchant_application_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: merchant_event; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_event (
+    id bigint NOT NULL,
+    merchant_id bigint NOT NULL,
+    action character varying(24) NOT NULL,
+    from_value character varying(32) NOT NULL,
+    to_value character varying(32) NOT NULL,
+    actor_user_id bigint NOT NULL,
+    reason character varying(500),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_merchant_event_action CHECK (((action)::text = ANY ((ARRAY['SUSPEND'::character varying, 'REACTIVATE'::character varying, 'CLOSE'::character varying, 'CHANGE_TIER'::character varying])::text[]))),
+    CONSTRAINT ck_merchant_event_changed CHECK (((from_value)::text <> (to_value)::text)),
+    CONSTRAINT ck_merchant_event_reason CHECK ((((action)::text <> ALL ((ARRAY['SUSPEND'::character varying, 'CLOSE'::character varying])::text[])) OR ((reason IS NOT NULL) AND (length(btrim((reason)::text)) > 0)))),
+    CONSTRAINT ck_merchant_event_status CHECK ((((action)::text = 'CHANGE_TIER'::text) OR (((action)::text = 'SUSPEND'::text) AND ((from_value)::text = 'ACTIVE'::text) AND ((to_value)::text = 'SUSPENDED'::text)) OR (((action)::text = 'REACTIVATE'::text) AND ((from_value)::text = 'SUSPENDED'::text) AND ((to_value)::text = 'ACTIVE'::text)) OR (((action)::text = 'CLOSE'::text) AND ((from_value)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying])::text[])) AND ((to_value)::text = 'CLOSED'::text))))
+);
+
+
+--
+-- Name: TABLE merchant_event; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_event IS 'Platform actions on a shop (suspend, reactivate, close, change commission tier): who, when and why. Append-only.';
+
+
+--
+-- Name: COLUMN merchant_event.from_value; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.merchant_event.from_value IS 'Value before the action: a merchant status for SUSPEND/REACTIVATE/CLOSE, a tier code for CHANGE_TIER.';
+
+
+--
+-- Name: merchant_event_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.merchant_event ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.merchant_event_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: merchant_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.merchant ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.merchant_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: merchant_payout_account; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_payout_account (
+    merchant_id bigint NOT NULL,
+    method character varying(16) NOT NULL,
+    account_cipher text NOT NULL,
+    account_mask character varying(40) NOT NULL,
+    bank_name character varying(80),
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_payout_account_bank CHECK ((((method)::text <> 'BANK_CARD'::text) OR ((bank_name IS NOT NULL) AND (length(btrim((bank_name)::text)) > 0)))),
+    CONSTRAINT ck_merchant_payout_account_cipher CHECK ((length(account_cipher) > 0)),
+    CONSTRAINT ck_merchant_payout_account_mask CHECK ((length(btrim((account_mask)::text)) > 0)),
+    CONSTRAINT ck_merchant_payout_account_method CHECK (((method)::text = ANY ((ARRAY['ALIPAY'::character varying, 'BANK_CARD'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE merchant_payout_account; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_payout_account IS 'Where the platform pays a merchant out: one account per shop. Holder name and account number are encrypted together.';
+
+
+--
+-- Name: merchant_return_address; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_return_address (
+    merchant_id bigint NOT NULL,
+    receiver_name character varying(60) NOT NULL,
+    receiver_phone character varying(30) NOT NULL,
+    province character varying(40) NOT NULL,
+    city character varying(40) NOT NULL,
+    district character varying(40),
+    detail character varying(200) NOT NULL,
+    postal_code character varying(12),
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_return_address_text CHECK (((length(btrim((receiver_name)::text)) > 0) AND (length(btrim((receiver_phone)::text)) > 0) AND (length(btrim((province)::text)) > 0) AND (length(btrim((city)::text)) > 0) AND (length(btrim((detail)::text)) > 0)))
+);
+
+
+--
+-- Name: TABLE merchant_return_address; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_return_address IS 'Where buyers send returned goods. Snapshotted into after_sale when a return is approved.';
+
+
+--
+-- Name: merchant_settlement; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_settlement (
+    id bigint NOT NULL,
+    order_id bigint NOT NULL,
+    merchant_id bigint NOT NULL,
+    payment_method character varying(16) NOT NULL,
+    gross_amount numeric(19,2),
+    shipping_amount numeric(19,2),
+    commission_rate numeric(6,4),
+    commission_amount numeric(19,2),
+    net_amount numeric(19,2),
+    points bigint,
+    settled_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_merchant_settlement_method CHECK (((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[]))),
+    CONSTRAINT ck_merchant_settlement_value CHECK (((((payment_method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (gross_amount IS NULL) AND (shipping_amount IS NULL) AND (commission_rate IS NULL) AND (commission_amount IS NULL) AND (net_amount IS NULL)) OR (((payment_method)::text = ANY ((ARRAY['BALANCE'::character varying, 'CASH'::character varying])::text[])) AND (points IS NULL) AND (gross_amount IS NOT NULL) AND (gross_amount > (0)::numeric) AND (shipping_amount IS NOT NULL) AND (shipping_amount >= (0)::numeric) AND (shipping_amount < gross_amount) AND (commission_rate IS NOT NULL) AND (commission_rate >= (0)::numeric) AND (commission_rate < (1)::numeric) AND (commission_amount IS NOT NULL) AND (commission_amount = round(((gross_amount - shipping_amount) * commission_rate), 2)) AND (net_amount IS NOT NULL) AND (net_amount = (gross_amount - commission_amount)))))
+);
+
+
+--
+-- Name: TABLE merchant_settlement; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_settlement IS 'One row per settled order: what the merchant earned and the commission taken at settlement time. Points orders credit the shop owner in full.';
+
+
+--
+-- Name: merchant_settlement_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.merchant_settlement ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.merchant_settlement_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: merchant_shipping_policy; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_shipping_policy (
+    merchant_id bigint NOT NULL,
+    fee_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    fee_points bigint DEFAULT 0 NOT NULL,
+    free_over_amount numeric(19,2),
+    free_over_points bigint,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_shipping_policy_fee CHECK (((fee_amount >= (0)::numeric) AND (fee_amount <= 999.99) AND (fee_points >= 0) AND (fee_points <= 1000000))),
+    CONSTRAINT ck_merchant_shipping_policy_free CHECK ((((free_over_amount IS NULL) OR (free_over_amount > (0)::numeric)) AND ((free_over_points IS NULL) OR (free_over_points > 0))))
+);
+
+
+--
+-- Name: TABLE merchant_shipping_policy; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_shipping_policy IS 'Per-shop shipping fee, one charge per order: in money for orders paid in money, in points for orders paid in points.';
+
+
+--
+-- Name: merchant_tier; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_tier (
+    code character varying(32) NOT NULL,
+    display_name character varying(60) NOT NULL,
+    commission_rate numeric(6,4) NOT NULL,
+    description character varying(300),
+    "position" integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_tier_code CHECK (((code)::text ~ '^[A-Z][A-Z0-9_]*$'::text)),
+    CONSTRAINT ck_merchant_tier_name CHECK ((length(btrim((display_name)::text)) > 0)),
+    CONSTRAINT ck_merchant_tier_rate CHECK (((commission_rate >= (0)::numeric) AND (commission_rate < (1)::numeric)))
+);
+
+
+--
+-- Name: TABLE merchant_tier; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_tier IS 'Admin-configured merchant tiers. Commission is a business policy, not a code constant.';
+
+
+--
+-- Name: COLUMN merchant_tier.commission_rate; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.merchant_tier.commission_rate IS 'Platform commission as a fraction, e.g. 0.0500 = 5%. Bounded below 1 so a tier can never consume the whole order.';
+
+
+--
+-- Name: merchant_withdrawal; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.merchant_withdrawal (
+    id bigint NOT NULL,
+    withdrawal_no character varying(40) NOT NULL,
+    merchant_id bigint NOT NULL,
+    amount numeric(19,2) NOT NULL,
+    status character varying(16) NOT NULL,
+    payout_method character varying(16) NOT NULL,
+    payout_account_cipher text NOT NULL,
+    payout_account_mask character varying(40) NOT NULL,
+    payout_bank_name character varying(80),
+    requested_by bigint NOT NULL,
+    requested_at timestamp with time zone NOT NULL,
+    handled_by bigint,
+    processing_at timestamp with time zone,
+    closed_at timestamp with time zone,
+    payment_reference character varying(100),
+    reject_reason character varying(300),
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_merchant_withdrawal_amount CHECK ((amount > (0)::numeric)),
+    CONSTRAINT ck_merchant_withdrawal_closed CHECK ((((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PROCESSING'::character varying])::text[])) = (closed_at IS NULL))),
+    CONSTRAINT ck_merchant_withdrawal_handler CHECK ((((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'CANCELLED'::character varying])::text[])) = (handled_by IS NULL))),
+    CONSTRAINT ck_merchant_withdrawal_method CHECK (((payout_method)::text = ANY ((ARRAY['ALIPAY'::character varying, 'BANK_CARD'::character varying])::text[]))),
+    CONSTRAINT ck_merchant_withdrawal_processing CHECK ((((status)::text = 'REJECTED'::text) OR (((status)::text = ANY ((ARRAY['PROCESSING'::character varying, 'PAID'::character varying])::text[])) AND (processing_at IS NOT NULL)) OR (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'CANCELLED'::character varying])::text[])) AND (processing_at IS NULL)))),
+    CONSTRAINT ck_merchant_withdrawal_reference CHECK (((((status)::text = 'PAID'::text) = (payment_reference IS NOT NULL)) AND ((payment_reference IS NULL) OR (length(btrim((payment_reference)::text)) > 0)))),
+    CONSTRAINT ck_merchant_withdrawal_reject_reason CHECK (((((status)::text = 'REJECTED'::text) = (reject_reason IS NOT NULL)) AND ((reject_reason IS NULL) OR (length(btrim((reject_reason)::text)) > 0)))),
+    CONSTRAINT ck_merchant_withdrawal_status CHECK (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PROCESSING'::character varying, 'PAID'::character varying, 'REJECTED'::character varying, 'CANCELLED'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE merchant_withdrawal; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.merchant_withdrawal IS 'Merchant payout requests, paid out by hand by the platform. Available = settled net amount - (REQUESTED + PROCESSING + PAID withdrawals).';
+
+
+--
+-- Name: merchant_withdrawal_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.merchant_withdrawal ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.merchant_withdrawal_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: order_event; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.order_event (
+    id bigint NOT NULL,
+    order_id bigint NOT NULL,
+    from_status character varying(24),
+    to_status character varying(24) NOT NULL,
+    actor_type character varying(16) NOT NULL,
+    actor_id bigint,
+    note character varying(300),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_order_event_actor CHECK (((actor_type)::text = ANY ((ARRAY['BUYER'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'SYSTEM'::character varying])::text[]))),
+    CONSTRAINT ck_order_event_from CHECK (((from_status IS NULL) OR ((from_status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[])))),
+    CONSTRAINT ck_order_event_to CHECK (((to_status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE order_event; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.order_event IS 'Order transition audit trail. from_status NULL marks the creation event.';
+
+
+--
+-- Name: order_event_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.order_event ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.order_event_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: order_line; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.order_line (
+    id bigint NOT NULL,
+    order_id bigint NOT NULL,
+    product_id bigint,
+    sku_id bigint,
+    product_title character varying(120) NOT NULL,
+    sku_name character varying(80) NOT NULL,
+    unit_price_amount numeric(19,2),
+    unit_price_points bigint,
+    quantity integer NOT NULL,
+    line_total_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    line_total_points bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_order_line_has_price CHECK (((unit_price_amount IS NOT NULL) OR (unit_price_points IS NOT NULL))),
+    CONSTRAINT ck_order_line_price_amount CHECK (((unit_price_amount IS NULL) OR (unit_price_amount > (0)::numeric))),
+    CONSTRAINT ck_order_line_price_points CHECK (((unit_price_points IS NULL) OR (unit_price_points > 0))),
+    CONSTRAINT ck_order_line_quantity CHECK (((quantity >= 1) AND (quantity <= 999))),
+    CONSTRAINT ck_order_line_total_amount CHECK ((((unit_price_amount IS NULL) AND (line_total_amount = (0)::numeric)) OR (line_total_amount = (unit_price_amount * (quantity)::numeric)))),
+    CONSTRAINT ck_order_line_total_points CHECK ((((unit_price_points IS NULL) AND (line_total_points = 0)) OR (line_total_points = (unit_price_points * quantity))))
+);
+
+
+--
+-- Name: TABLE order_line; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.order_line IS 'Snapshot line: title and prices are frozen at checkout; product_id/sku_id are lineage refs only (SET NULL).';
+
+
+--
+-- Name: order_line_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.order_line ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.order_line_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: order_shipment; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.order_shipment (
+    order_id bigint NOT NULL,
+    receiver_name character varying(60) NOT NULL,
+    receiver_phone character varying(30) NOT NULL,
+    province character varying(40) NOT NULL,
+    city character varying(40) NOT NULL,
+    district character varying(40),
+    detail character varying(200) NOT NULL,
+    postal_code character varying(12),
+    carrier character varying(40),
+    tracking_no character varying(60),
+    shipped_at timestamp with time zone,
+    merchant_note character varying(300),
+    confirmed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_order_shipment_confirmed CHECK (((confirmed_at IS NULL) OR (shipped_at IS NOT NULL))),
+    CONSTRAINT ck_order_shipment_detail CHECK ((length(btrim((detail)::text)) > 0)),
+    CONSTRAINT ck_order_shipment_receiver_name CHECK ((length(btrim((receiver_name)::text)) > 0)),
+    CONSTRAINT ck_order_shipment_receiver_phone CHECK ((length(btrim((receiver_phone)::text)) > 0)),
+    CONSTRAINT ck_order_shipment_shipped CHECK ((((carrier IS NULL) AND (tracking_no IS NULL) AND (shipped_at IS NULL)) OR ((carrier IS NOT NULL) AND (tracking_no IS NOT NULL) AND (shipped_at IS NOT NULL) AND (length(btrim((carrier)::text)) > 0) AND (length(btrim((tracking_no)::text)) > 0))))
+);
+
+
+--
+-- Name: TABLE order_shipment; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.order_shipment IS 'Delivery record of an order: receiver snapshot taken at checkout plus carrier/tracking filled at ship time. Every order has one, except orders placed before V57.';
+
+
+--
+-- Name: payment_attempt; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.payment_attempt (
+    id bigint NOT NULL,
+    pay_no character varying(40) NOT NULL,
+    order_id bigint NOT NULL,
+    channel character varying(16) DEFAULT 'EPAY'::character varying NOT NULL,
+    amount numeric(19,2) NOT NULL,
+    status character varying(16) DEFAULT 'CREATED'::character varying NOT NULL,
+    channel_trade_no character varying(64),
+    raw_notify jsonb,
+    notify_count integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    paid_at timestamp with time zone,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_payment_attempt_amount CHECK ((amount > (0)::numeric)),
+    CONSTRAINT ck_payment_attempt_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
+    CONSTRAINT ck_payment_attempt_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_payment_attempt_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying, 'CLOSED'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[]))),
+    CONSTRAINT ck_payment_attempt_trade_no CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[])) = (channel_trade_no IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE payment_attempt; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.payment_attempt IS 'Cash payment attempt, one channel order (out_trade_no) per initiation. Per order at most one PAID attempt; UNAPPLIED keeps money that arrived after the order could no longer be paid, which must be refunded.';
+
+
+--
+-- Name: COLUMN payment_attempt.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.payment_attempt.status IS 'CREATED -> PAID (settled the order) | UNAPPLIED (money received but the order was no longer payable: refund) -> RETURNED (refunded) | CLOSED (no longer checked; a late payment still settles a pending order, otherwise it turns UNAPPLIED).';
+
+
+--
+-- Name: COLUMN payment_attempt.paid_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.payment_attempt.paid_at IS 'When the channel received the money, for both PAID and UNAPPLIED.';
+
+
+--
+-- Name: payment_attempt_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.payment_attempt ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.payment_attempt_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product (
+    id bigint NOT NULL,
+    merchant_id bigint NOT NULL,
+    category_id bigint,
+    title character varying(120) NOT NULL,
+    subtitle character varying(200),
+    description text,
+    cover_url character varying(500),
+    status character varying(24) DEFAULT 'DRAFT'::character varying NOT NULL,
+    reviewer_user_id bigint,
+    review_note character varying(500),
+    reviewed_at timestamp with time zone,
+    listed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_product_listed_at CHECK ((((status)::text <> 'LISTED'::text) OR (listed_at IS NOT NULL))),
+    CONSTRAINT ck_product_reviewed CHECK ((((status)::text <> ALL ((ARRAY['REJECTED'::character varying, 'SUSPENDED'::character varying])::text[])) OR ((reviewer_user_id IS NOT NULL) AND (reviewed_at IS NOT NULL) AND (review_note IS NOT NULL) AND (length(btrim((review_note)::text)) > 0)))),
+    CONSTRAINT ck_product_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'IN_REVIEW'::character varying, 'LISTED'::character varying, 'REJECTED'::character varying, 'DELISTED'::character varying, 'SUSPENDED'::character varying])::text[]))),
+    CONSTRAINT ck_product_title CHECK ((length(btrim((title)::text)) > 0))
+);
+
+
+--
+-- Name: TABLE product; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product IS 'Merchant listing. Review is a runtime toggle (mall_policy.requireProductReview), never a DB constraint; REJECTED/SUSPENDED stay admin-only regardless.';
+
+
+--
+-- Name: COLUMN product.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product.status IS 'DELISTED is merchant self-unlist (reversible by the merchant); SUSPENDED is a platform takedown the merchant cannot undo.';
+
+
+--
+-- Name: product_attribute; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_attribute (
+    id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    sort_order integer NOT NULL,
+    name character varying(40) NOT NULL,
+    value character varying(200) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_product_attribute_name CHECK ((length(btrim((name)::text)) > 0)),
+    CONSTRAINT ck_product_attribute_sort CHECK ((sort_order >= 0)),
+    CONSTRAINT ck_product_attribute_value CHECK ((length(btrim((value)::text)) > 0))
+);
+
+
+--
+-- Name: TABLE product_attribute; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_attribute IS '商品参数：材质 / 尺寸 / 工艺这类规格说明，按 sort_order 成表展示。';
+
+
+--
+-- Name: product_attribute_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_attribute ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_attribute_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_category; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_category (
+    id bigint NOT NULL,
+    parent_id bigint,
+    slug character varying(60) NOT NULL,
+    display_name character varying(60) NOT NULL,
+    description character varying(300),
+    "position" integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_product_category_name CHECK ((length(btrim((display_name)::text)) > 0)),
+    CONSTRAINT ck_product_category_not_self_parent CHECK (((parent_id IS NULL) OR (parent_id <> id))),
+    CONSTRAINT ck_product_category_slug CHECK (((slug)::text ~ '^[a-z0-9][a-z0-9-]*$'::text))
+);
+
+
+--
+-- Name: TABLE product_category; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_category IS 'Storefront taxonomy. Separate from the content taxonomy on purpose: "what to buy" and "what to watch" evolve independently.';
+
+
+--
+-- Name: product_category_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_category ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_category_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_evaluation; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_evaluation (
+    id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    order_line_id bigint,
+    author_user_id bigint NOT NULL,
+    score smallint NOT NULL,
+    content character varying(500),
+    is_anonymous boolean DEFAULT false NOT NULL,
+    reply_content character varying(500),
+    replied_at timestamp with time zone,
+    hidden_by bigint,
+    hidden_reason character varying(200),
+    hidden_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    is_system_default boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_product_evaluation_content CHECK (((content IS NULL) OR (length(btrim((content)::text)) > 0))),
+    CONSTRAINT ck_product_evaluation_hidden CHECK ((((hidden_at IS NULL) = (hidden_reason IS NULL)) AND ((hidden_reason IS NULL) OR (length(btrim((hidden_reason)::text)) > 0)) AND ((hidden_by IS NULL) OR (hidden_at IS NOT NULL)))),
+    CONSTRAINT ck_product_evaluation_reply CHECK ((((reply_content IS NULL) = (replied_at IS NULL)) AND ((reply_content IS NULL) OR (length(btrim((reply_content)::text)) > 0)))),
+    CONSTRAINT ck_product_evaluation_score CHECK (((score >= 1) AND (score <= 5))),
+    CONSTRAINT ck_product_evaluation_system_default CHECK (((NOT is_system_default) OR ((content IS NULL) AND (score = 5) AND (NOT is_anonymous))))
+);
+
+
+--
+-- Name: TABLE product_evaluation; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_evaluation IS 'Buyer evaluation of one purchase (one order line). order_line_id IS NULL only for evaluations imported from the legacy site.';
+
+
+--
+-- Name: COLUMN product_evaluation.hidden_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_evaluation.hidden_at IS 'Platform takedown. Hidden evaluations are excluded from storefront lists and summaries; merchants cannot hide.';
+
+
+--
+-- Name: COLUMN product_evaluation.is_system_default; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_evaluation.is_system_default IS 'Recorded by the system when the buyer did not evaluate in time: no text, always 5 stars, author never shown publicly, not repliable.';
+
+
+--
+-- Name: product_evaluation_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_evaluation ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_evaluation_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_evaluation_image; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_evaluation_image (
+    id bigint NOT NULL,
+    evaluation_id bigint NOT NULL,
+    sort_order integer NOT NULL,
+    image_url character varying(500) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_product_evaluation_image_sort CHECK ((sort_order >= 0)),
+    CONSTRAINT ck_product_evaluation_image_url CHECK ((((image_url)::text ~ '^https://[^[:space:]/@]+/'::text) OR ((image_url)::text ~ '^/api/content/media-assets/[1-9][0-9]{0,17}/content$'::text)))
+);
+
+
+--
+-- Name: TABLE product_evaluation_image; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_evaluation_image IS 'Buyer photos attached to an evaluation, in upload order. Insert-only: evaluations are immutable once submitted.';
+
+
+--
+-- Name: product_evaluation_image_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_evaluation_image ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_evaluation_image_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_favorite; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_favorite (
+    user_id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: TABLE product_favorite; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_favorite IS 'Buyer wishlist. One row per (user, product); deleting either side removes it.';
+
+
+--
+-- Name: product_flash_sale; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_flash_sale (
+    product_id bigint NOT NULL,
+    discount_rate numeric(3,2) NOT NULL,
+    starts_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_product_flash_sale_rate CHECK (((discount_rate >= 0.10) AND (discount_rate <= 0.99))),
+    CONSTRAINT ck_product_flash_sale_window CHECK (((ends_at > starts_at) AND (ends_at <= (starts_at + '31 days'::interval))))
+);
+
+
+--
+-- Name: TABLE product_flash_sale; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_flash_sale IS 'Time-limited discount of a product: every SKU price is multiplied by discount_rate between starts_at and ends_at.';
+
+
+--
+-- Name: product_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_image; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_image (
+    id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    sort_order integer NOT NULL,
+    image_url character varying(500) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_product_image_sort CHECK ((sort_order >= 0)),
+    CONSTRAINT ck_product_image_url CHECK ((length(btrim((image_url)::text)) > 0))
+);
+
+
+--
+-- Name: TABLE product_image; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_image IS '商品图册：详情页的浏览序列。列表页缩略图走 product.cover_url，不查这张表。';
+
+
+--
+-- Name: COLUMN product_image.sort_order; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_image.sort_order IS '展示序号，0 起，同商品内唯一。第 0 张即详情页默认主图。';
+
+
+--
+-- Name: product_image_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_image ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_image_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_sku; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_sku (
+    id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    sku_code character varying(64),
+    display_name character varying(80) NOT NULL,
+    price_amount numeric(19,2),
+    price_points bigint,
+    original_amount numeric(19,2),
+    stock_quantity integer,
+    "position" integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    image_url character varying(500),
+    CONSTRAINT ck_product_sku_amount CHECK (((price_amount IS NULL) OR (price_amount > (0)::numeric))),
+    CONSTRAINT ck_product_sku_has_price CHECK (((price_amount IS NOT NULL) OR (price_points IS NOT NULL))),
+    CONSTRAINT ck_product_sku_name CHECK ((length(btrim((display_name)::text)) > 0)),
+    CONSTRAINT ck_product_sku_original CHECK (((original_amount IS NULL) OR ((price_amount IS NOT NULL) AND (original_amount >= price_amount)))),
+    CONSTRAINT ck_product_sku_points CHECK (((price_points IS NULL) OR (price_points > 0))),
+    CONSTRAINT ck_product_sku_stock CHECK (((stock_quantity IS NULL) OR (stock_quantity >= 0)))
+);
+
+
+--
+-- Name: TABLE product_sku; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_sku IS 'Sellable unit. Single-variant products still get exactly one row so order lines always point at a SKU and price/stock have one home.';
+
+
+--
+-- Name: COLUMN product_sku.price_amount; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_sku.price_amount IS 'numeric(19,2) to match ledger.user_wallet.balance. The legacy WordPress shop used double(10,2); floating point money is not carried over.';
+
+
+--
+-- Name: COLUMN product_sku.stock_quantity; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_sku.stock_quantity IS 'NULL means unlimited. Only SKUs created before V84 can be NULL: merchants sell physical goods, so new and restocked SKUs carry a quantity.';
+
+
+--
+-- Name: COLUMN product_sku.image_url; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.product_sku.image_url IS '规格图：买家选规格时展示的图。可空——单规格或纯文字规格不该被迫传图。';
+
+
+--
+-- Name: product_sku_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.product_sku ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.product_sku_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: refund; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.refund (
+    id bigint NOT NULL,
+    refund_no character varying(40) NOT NULL,
+    order_id bigint NOT NULL,
+    after_sale_id bigint,
+    payment_attempt_id bigint,
+    method character varying(16) NOT NULL,
+    amount numeric(19,2),
+    points bigint,
+    status character varying(16) NOT NULL,
+    channel_response jsonb,
+    failure_reason character varying(300),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    finished_at timestamp with time zone,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_refund_cash_attempt CHECK ((((method)::text = 'CASH'::text) = (payment_attempt_id IS NOT NULL))),
+    CONSTRAINT ck_refund_failure CHECK ((((status)::text <> 'FAILED'::text) OR ((failure_reason IS NOT NULL) AND (length(btrim((failure_reason)::text)) > 0)))),
+    CONSTRAINT ck_refund_finished CHECK ((((status)::text = ANY ((ARRAY['SUCCEEDED'::character varying, 'FAILED'::character varying])::text[])) = (finished_at IS NOT NULL))),
+    CONSTRAINT ck_refund_method CHECK (((method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[]))),
+    CONSTRAINT ck_refund_response_object CHECK (((channel_response IS NULL) OR (jsonb_typeof(channel_response) = 'object'::text))),
+    CONSTRAINT ck_refund_source CHECK (((after_sale_id IS NOT NULL) OR ((method)::text = 'CASH'::text))),
+    CONSTRAINT ck_refund_status CHECK (((status)::text = ANY ((ARRAY['PROCESSING'::character varying, 'SUCCEEDED'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying])::text[]))),
+    CONSTRAINT ck_refund_value CHECK (((((method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (amount IS NULL)) OR (((method)::text = ANY ((ARRAY['BALANCE'::character varying, 'CASH'::character varying])::text[])) AND (amount IS NOT NULL) AND (amount > (0)::numeric) AND (points IS NULL))))
+);
+
+
+--
+-- Name: TABLE refund; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.refund IS 'Refund executions. Written as PROCESSING before the channel is called; UNKNOWN means the channel outcome is unclear and must be reconciled by hand, never retried automatically.';
+
+
+--
+-- Name: COLUMN refund.refund_no; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.refund.refund_no IS 'Refund number; also the wallet idempotency key for POINTS/BALANCE refunds.';
+
+
+--
+-- Name: refund_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.refund ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.refund_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: shipping_address; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.shipping_address (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    receiver_name character varying(60) NOT NULL,
+    receiver_phone character varying(30) NOT NULL,
+    province character varying(40) NOT NULL,
+    city character varying(40) NOT NULL,
+    district character varying(40),
+    detail character varying(200) NOT NULL,
+    postal_code character varying(12),
+    is_default boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_shipping_address_city CHECK ((length(btrim((city)::text)) > 0)),
+    CONSTRAINT ck_shipping_address_detail CHECK ((length(btrim((detail)::text)) > 0)),
+    CONSTRAINT ck_shipping_address_province CHECK ((length(btrim((province)::text)) > 0)),
+    CONSTRAINT ck_shipping_address_receiver_name CHECK ((length(btrim((receiver_name)::text)) > 0)),
+    CONSTRAINT ck_shipping_address_receiver_phone CHECK ((length(btrim((receiver_phone)::text)) > 0))
+);
+
+
+--
+-- Name: TABLE shipping_address; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.shipping_address IS 'Buyer address book. Orders snapshot it into order_shipment; editing an address never rewrites a placed order.';
+
+
+--
+-- Name: shipping_address_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.shipping_address ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.shipping_address_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: shop_order; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.shop_order (
+    id bigint NOT NULL,
+    order_no character varying(32) NOT NULL,
+    buyer_user_id bigint NOT NULL,
+    merchant_id bigint NOT NULL,
+    status character varying(24) DEFAULT 'PENDING_PAYMENT'::character varying NOT NULL,
+    total_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    total_points bigint DEFAULT 0 NOT NULL,
+    idempotency_key character varying(80),
+    paid_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    cancel_reason character varying(300),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    payment_method character varying(16),
+    settled_at timestamp with time zone,
+    shipping_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    shipping_points bigint DEFAULT 0 NOT NULL,
+    discount_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_shop_order_cancelled CHECK ((((status)::text <> 'CANCELLED'::text) OR ((cancelled_at IS NOT NULL) AND (cancel_reason IS NOT NULL) AND (length(btrim((cancel_reason)::text)) > 0)))),
+    CONSTRAINT ck_shop_order_discount CHECK ((discount_amount >= (0)::numeric)),
+    CONSTRAINT ck_shop_order_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'REFUNDED'::character varying])::text[])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_shop_order_paid_method CHECK (((paid_at IS NOT NULL) = (payment_method IS NOT NULL))),
+    CONSTRAINT ck_shop_order_payment_method CHECK (((payment_method IS NULL) OR ((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[])))),
+    CONSTRAINT ck_shop_order_settled CHECK (((settled_at IS NULL) OR ((status)::text = 'FULFILLED'::text))),
+    CONSTRAINT ck_shop_order_shipping CHECK (((shipping_amount >= (0)::numeric) AND (shipping_points >= 0) AND (shipping_amount <= total_amount) AND (shipping_points <= total_points))),
+    CONSTRAINT ck_shop_order_status CHECK (((status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[]))),
+    CONSTRAINT ck_shop_order_total_amount CHECK ((total_amount >= (0)::numeric)),
+    CONSTRAINT ck_shop_order_total_points CHECK ((total_points >= 0))
+);
+
+
+--
+-- Name: TABLE shop_order; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.shop_order IS 'One order per merchant per checkout. Points payment settles in-transaction; cash stays PENDING_PAYMENT until a callback exists.';
+
+
+--
+-- Name: COLUMN shop_order.status; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shop_order.status IS 'PENDING_PAYMENT -> PAID -> SHIPPED -> FULFILLED; PENDING_PAYMENT -> CANCELLED.';
+
+
+--
+-- Name: COLUMN shop_order.idempotency_key; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shop_order.idempotency_key IS 'Identifies one checkout. A multi-merchant checkout shares the key across its orders; unique per (buyer, key, merchant).';
+
+
+--
+-- Name: COLUMN shop_order.payment_method; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shop_order.payment_method IS 'How the order was paid: POINTS, BALANCE or CASH (payment channel). Set together with paid_at; refunds go back the same way.';
+
+
+--
+-- Name: COLUMN shop_order.settled_at; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shop_order.settled_at IS 'When the order was settled to the merchant (after the after-sales window, with no open after-sale). Settled orders can no longer be refunded.';
+
+
+--
+-- Name: shop_order_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.shop_order ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.shop_order_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: spend_discount; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.spend_discount (
+    merchant_id bigint NOT NULL,
+    starts_at timestamp with time zone,
+    ends_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_spend_discount_window CHECK (((starts_at IS NULL) OR (ends_at IS NULL) OR (ends_at > starts_at)))
+);
+
+
+--
+-- Name: spend_discount_tier; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.spend_discount_tier (
+    merchant_id bigint NOT NULL,
+    threshold_amount numeric(19,2) NOT NULL,
+    discount_amount numeric(19,2) NOT NULL,
+    CONSTRAINT ck_spend_discount_tier_amount CHECK (((threshold_amount > (0)::numeric) AND (discount_amount > (0)::numeric) AND (discount_amount < threshold_amount)))
+);
+
+
+--
+-- Name: TABLE spend_discount_tier; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.spend_discount_tier IS 'Spend-and-save tiers of a shop: an order whose goods reach threshold_amount gets discount_amount off (money only).';
+
+
+--
+-- Name: wallet_recharge; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.wallet_recharge (
+    id bigint NOT NULL,
+    pay_no character varying(40) NOT NULL,
+    user_id bigint NOT NULL,
+    amount numeric(19,2) NOT NULL,
+    status character varying(16) DEFAULT 'CREATED'::character varying NOT NULL,
+    channel_trade_no character varying(64),
+    raw_notify jsonb,
+    notify_count integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    paid_at timestamp with time zone,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_wallet_recharge_amount CHECK ((amount > (0)::numeric)),
+    CONSTRAINT ck_wallet_recharge_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
+    CONSTRAINT ck_wallet_recharge_paid CHECK ((((status)::text = 'PAID'::text) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_wallet_recharge_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE wallet_recharge; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.wallet_recharge IS 'Wallet top-up via the cash channel. Settlement credits the wallet through the user-contract (idempotency key = pay_no); raw_notify keeps the channel payload for reconciliation.';
+
+
+--
+-- Name: wallet_recharge_id_seq; Type: SEQUENCE; Schema: commerce; Owner: -
+--
+
+ALTER TABLE commerce.wallet_recharge ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME commerce.wallet_recharge_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: article; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -553,7 +2069,8 @@ CREATE TABLE content.article (
     reviewed_by bigint,
     reviewed_at timestamp with time zone,
     rejection_reason character varying(500),
-    search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, (((((COALESCE(title, ''::character varying))::text || ' '::text) || (COALESCE(summary, ''::character varying))::text) || ' '::text) || COALESCE(body_html, ''::text)))) STORED,
+    search_text text DEFAULT ''::text NOT NULL,
+    search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, search_text)) STORED,
     CONSTRAINT ck_article_publish_time CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
     CONSTRAINT ck_article_rating CHECK (((content_rating)::text = ANY (ARRAY[('GENERAL'::character varying)::text, ('TEEN'::character varying)::text, ('MATURE'::character varying)::text, ('ADULT'::character varying)::text]))),
     CONSTRAINT ck_article_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('IN_REVIEW'::character varying)::text, ('PUBLISHED'::character varying)::text, ('REJECTED'::character varying)::text, ('ARCHIVED'::character varying)::text]))),
@@ -561,6 +2078,13 @@ CREATE TABLE content.article (
     CONSTRAINT ck_article_type CHECK (((article_type)::text = ANY (ARRAY[('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('LITERATURE'::character varying)::text, ('GALLERY'::character varying)::text, ('GAME'::character varying)::text]))),
     CONSTRAINT ck_article_visibility CHECK (((visibility)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('MEMBERS_ONLY'::character varying)::text, ('PRIVATE'::character varying)::text, ('UNLISTED'::character varying)::text])))
 );
+
+
+--
+-- Name: COLUMN article.search_text; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.article.search_text IS 'Rebuildable title/summary/plain HTML text projection; updated atomically by article writers.';
 
 
 --
@@ -576,7 +2100,7 @@ CREATE TABLE content.article_asset (
     caption character varying(500),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_article_asset_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_article_asset_role CHECK (((asset_role)::text = ANY ((ARRAY['ATTACHMENT'::character varying, 'PROMOTION'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying])::text[])))
+    CONSTRAINT ck_article_asset_role CHECK (((asset_role)::text = ANY ((ARRAY['ATTACHMENT'::character varying, 'PROMOTION'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'BODY_IMAGE'::character varying])::text[])))
 );
 
 
@@ -585,6 +2109,13 @@ CREATE TABLE content.article_asset (
 --
 
 COMMENT ON TABLE content.article_asset IS '文章的附加文件（额外下载、源文件、宣传图）。封面不在这里——那是 article.cover_asset_id。注意：其中约 726 行 ATTACHMENT 与 845 行 SOURCE 的 (article_id, asset_id) 同时出现在类型化子表里（迁移时双写所致）。是否去重需要业务判断，V34 没有动它们，因为「同一文件既是分集视频又作为附件提供下载」也可能是有意的。';
+
+
+--
+-- Name: COLUMN article_asset.asset_role; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.article_asset.asset_role IS 'ATTACHMENT/PROMOTION/SOURCE/DOWNLOAD：审核附件，可由审核员增删；BODY_IMAGE：正文里的本站插图，按正文自动重建。';
 
 
 --
@@ -620,6 +2151,49 @@ CREATE TABLE content.article_command (
 
 
 --
+-- Name: article_credit; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.article_credit (
+    id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    contributor_id bigint,
+    credited_name character varying(200) NOT NULL,
+    role character varying(24) NOT NULL,
+    note character varying(200),
+    source_field character varying(24) DEFAULT 'MANUAL'::character varying NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT article_credit_position_check CHECK (("position" >= 0)),
+    CONSTRAINT ck_article_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
+    CONSTRAINT ck_article_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_article_credit_source CHECK ((((source_field)::text = 'MANUAL'::text) OR (((source_field)::text = 'ALBUM_ARTIST'::text) AND (contributor_id IS NULL) AND ((role)::text = 'OTHER'::text)) OR (((source_field)::text = 'GAME_DEVELOPER'::text) AND (contributor_id IS NULL) AND ((role)::text = 'DEVELOPER'::text))))
+);
+
+
+--
+-- Name: TABLE article_credit; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.article_credit IS 'A credited-name occurrence on a work. Unverified raw names may refer to several people; preserve the text and provenance.';
+
+
+--
+-- Name: article_credit_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.article_credit ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.article_credit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: article_id_seq; Type: SEQUENCE; Schema: content; Owner: -
 --
 
@@ -646,9 +2220,9 @@ CREATE TABLE content.article_media (
     "position" integer DEFAULT 0 NOT NULL,
     caption character varying(500),
     CONSTRAINT ck_article_media_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_article_media_role CHECK (((role)::text = ANY ((ARRAY['COVER'::character varying, 'ATTACHMENT'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'PROMOTION'::character varying, 'VIDEO'::character varying, 'POSTER'::character varying, 'SUBTITLE'::character varying, 'AUDIO'::character varying, 'TRACK_COVER'::character varying, 'LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GALLERY_THUMBNAIL'::character varying, 'GAME_PACKAGE'::character varying])::text[]))),
+    CONSTRAINT ck_article_media_role CHECK (((role)::text = ANY ((ARRAY['COVER'::character varying, 'ATTACHMENT'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'PROMOTION'::character varying, 'BODY_IMAGE'::character varying, 'VIDEO'::character varying, 'POSTER'::character varying, 'SUBTITLE'::character varying, 'AUDIO'::character varying, 'TRACK_COVER'::character varying, 'LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GALLERY_THUMBNAIL'::character varying, 'GAME_PACKAGE'::character varying])::text[]))),
     CONSTRAINT ck_article_media_source_id CHECK ((source_id >= 0)),
-    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY ((ARRAY['ARTICLE_COVER'::character varying, 'ARTICLE_ASSET'::character varying, 'VIDEO_EPISODE'::character varying, 'VIDEO_SUBTITLE'::character varying, 'MUSIC_TRACK'::character varying, 'MUSIC_LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GAME_PACKAGE'::character varying])::text[])))
+    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY ((ARRAY['ARTICLE_COVER'::character varying, 'ARTICLE_ASSET'::character varying, 'VIDEO_EPISODE'::character varying, 'VIDEO_SUBTITLE'::character varying, 'MUSIC_TRACK'::character varying, 'MUSIC_LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GAME_PACKAGE'::character varying, 'LITERATURE_CHAPTER_IMAGE'::character varying])::text[])))
 );
 
 
@@ -688,7 +2262,9 @@ CREATE TABLE content.article_review_event (
     reason character varying(500),
     internal_note character varying(1000),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_article_review_event_action CHECK (((action)::text = ANY (ARRAY[('APPROVE'::character varying)::text, ('REJECT'::character varying)::text])))
+    target character varying(16) DEFAULT 'ARTICLE'::character varying NOT NULL,
+    CONSTRAINT ck_article_review_event_action CHECK (((action)::text = ANY ((ARRAY['APPROVE'::character varying, 'REJECT'::character varying, 'REVISE'::character varying, 'TAKE_DOWN'::character varying, 'DELETE'::character varying])::text[]))),
+    CONSTRAINT ck_article_review_event_target CHECK (((target)::text = ANY ((ARRAY['ARTICLE'::character varying, 'REVISION'::character varying])::text[])))
 );
 
 
@@ -703,6 +2279,25 @@ ALTER TABLE content.article_review_event ALTER COLUMN id ADD GENERATED BY DEFAUL
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: article_revision; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.article_revision (
+    article_id bigint NOT NULL,
+    status character varying(24) NOT NULL,
+    content jsonb NOT NULL,
+    rejection_reason character varying(500),
+    submitted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_article_revision_content CHECK ((jsonb_typeof(content) = 'object'::text)),
+    CONSTRAINT ck_article_revision_rejection CHECK ((((status)::text = 'REJECTED'::text) = (rejection_reason IS NOT NULL))),
+    CONSTRAINT ck_article_revision_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'IN_REVIEW'::character varying, 'REJECTED'::character varying])::text[]))),
+    CONSTRAINT ck_article_revision_submitted CHECK ((((status)::text <> 'IN_REVIEW'::text) OR (submitted_at IS NOT NULL)))
 );
 
 
@@ -775,6 +2370,51 @@ COMMENT ON TABLE content.article_view_dedup IS '文章浏览去重（按天）�
 
 
 --
+-- Name: contributor; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.contributor (
+    id bigint NOT NULL,
+    display_name character varying(200) NOT NULL,
+    normalized_name character varying(200) GENERATED ALWAYS AS (btrim(regexp_replace(lower((display_name)::text), '\s+'::text, ' '::text, 'g'::text))) STORED,
+    kind character varying(16) DEFAULT 'UNKNOWN'::character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_contributor_kind CHECK (((kind)::text = ANY ((ARRAY['PERSON'::character varying, 'GROUP'::character varying, 'UNKNOWN'::character varying])::text[]))),
+    CONSTRAINT ck_contributor_name CHECK ((length((normalized_name)::text) > 0))
+);
+
+
+--
+-- Name: TABLE contributor; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.contributor IS 'Optional credited person/team directory; not a login or permission subject. No automatic account claim or name-based identity resolution.';
+
+
+--
+-- Name: COLUMN contributor.normalized_name; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.contributor.normalized_name IS 'Nonunique search key derived from the display name. Equal names do not prove equal identities.';
+
+
+--
+-- Name: contributor_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.contributor ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.contributor_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: gallery_article; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -829,6 +2469,49 @@ CREATE TABLE content.game_article (
 
 
 --
+-- Name: COLUMN game_article.developer; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.game_article.developer IS 'Authoritative developer text during transition; projected to article_credit source GAME_DEVELOPER.';
+
+
+--
+-- Name: game_download_link; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.game_download_link (
+    id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    release_id bigint NOT NULL,
+    label character varying(100) NOT NULL,
+    url character varying(2048) NOT NULL,
+    extraction_code character varying(32),
+    platform character varying(32) DEFAULT 'OTHER'::character varying NOT NULL,
+    "position" integer NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_game_download_link_code CHECK (((extraction_code IS NULL) OR (btrim((extraction_code)::text) <> ''::text))),
+    CONSTRAINT ck_game_download_link_label CHECK ((btrim((label)::text) <> ''::text)),
+    CONSTRAINT ck_game_download_link_platform CHECK (((platform)::text = ANY ((ARRAY['WINDOWS'::character varying, 'MACOS'::character varying, 'LINUX'::character varying, 'ANDROID'::character varying, 'IOS'::character varying, 'WEB'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_game_download_link_position CHECK (("position" >= 0)),
+    CONSTRAINT ck_game_download_link_url CHECK (((url)::text ~ '^https://[^/?#@[:space:]]+'::text))
+);
+
+
+--
+-- Name: game_download_link_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.game_download_link ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.game_download_link_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: game_package; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -838,9 +2521,12 @@ CREATE TABLE content.game_package (
     asset_id bigint NOT NULL,
     platform character varying(32) NOT NULL,
     architecture character varying(32) DEFAULT 'ANY'::character varying NOT NULL,
-    version_name character varying(64),
     "position" integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    release_id bigint NOT NULL,
+    label character varying(100),
+    CONSTRAINT ck_game_package_architecture CHECK (((architecture)::text = ANY ((ARRAY['ANY'::character varying, 'X86'::character varying, 'X64'::character varying, 'ARM'::character varying, 'ARM64'::character varying])::text[]))),
+    CONSTRAINT ck_game_package_label CHECK (((label IS NULL) OR (btrim((label)::text) <> ''::text))),
     CONSTRAINT ck_game_package_platform CHECK (((platform)::text = ANY (ARRAY[('WINDOWS'::character varying)::text, ('MACOS'::character varying)::text, ('LINUX'::character varying)::text, ('ANDROID'::character varying)::text, ('IOS'::character varying)::text, ('WEB'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_game_package_position CHECK (("position" >= 0))
 );
@@ -852,6 +2538,37 @@ CREATE TABLE content.game_package (
 
 ALTER TABLE content.game_package ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
     SEQUENCE NAME content.game_package_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: game_release; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.game_release (
+    id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    version_name character varying(64),
+    release_date date,
+    notes character varying(2000),
+    "position" integer NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_game_release_position CHECK (("position" >= 0)),
+    CONSTRAINT ck_game_release_version CHECK (((version_name IS NULL) OR (btrim((version_name)::text) <> ''::text)))
+);
+
+
+--
+-- Name: game_release_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.game_release ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.game_release_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -873,13 +2590,115 @@ CREATE TABLE content.literature_article (
 
 
 --
+-- Name: literature_chapter; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.literature_chapter (
+    id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    "position" integer NOT NULL,
+    title character varying(200) NOT NULL,
+    body_html text NOT NULL,
+    search_text text DEFAULT ''::text NOT NULL,
+    word_count integer DEFAULT 0 NOT NULL,
+    published_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_literature_chapter_position CHECK (("position" >= 0)),
+    CONSTRAINT ck_literature_chapter_title CHECK ((btrim((title)::text) <> ''::text)),
+    CONSTRAINT ck_literature_chapter_word_count CHECK ((word_count >= 0))
+);
+
+
+--
+-- Name: COLUMN literature_chapter.search_text; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.literature_chapter.search_text IS '可重建的检索投影：章节标题 + 换行 + 正文纯文本，随标题、正文在同一条写入里重算';
+
+
+--
+-- Name: COLUMN literature_chapter.published_at; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.literature_chapter.published_at IS '这一章首次对读者可见的时间：作品发布时已有的章节取发布时间，之后加进来的章节取所在修订稿生效的时间';
+
+
+--
+-- Name: literature_chapter_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.literature_chapter ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.literature_chapter_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: literature_chapter_image; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.literature_chapter_image (
+    chapter_id bigint NOT NULL,
+    asset_id bigint NOT NULL,
+    "position" integer NOT NULL,
+    CONSTRAINT ck_literature_chapter_image_position CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: lyrics_credit; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.lyrics_credit (
+    id bigint NOT NULL,
+    lyrics_id bigint NOT NULL,
+    contributor_id bigint,
+    credited_name character varying(200) NOT NULL,
+    role character varying(24) NOT NULL,
+    note character varying(200),
+    "position" integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_lyrics_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
+    CONSTRAINT ck_lyrics_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT lyrics_credit_position_check CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: TABLE lyrics_credit; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.lyrics_credit IS 'Multiple credits per lyric version, including co-translators.';
+
+
+--
+-- Name: lyrics_credit_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.lyrics_credit ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.lyrics_credit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: media_asset; Type: TABLE; Schema: content; Owner: -
 --
 
 CREATE TABLE content.media_asset (
     id bigint NOT NULL,
     owner_id bigint NOT NULL,
-    storage_provider character varying(32) NOT NULL,
+    storage_location_code character varying(64) NOT NULL,
     bucket_name character varying(128) DEFAULT ''::character varying NOT NULL,
     storage_key character varying(1024) NOT NULL,
     original_filename character varying(255),
@@ -896,14 +2715,30 @@ CREATE TABLE content.media_asset (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     provider_object_id character varying(255),
+    publicly_readable boolean DEFAULT false NOT NULL,
     CONSTRAINT ck_media_asset_dimensions CHECK ((((width IS NULL) OR (width > 0)) AND ((height IS NULL) OR (height > 0)))),
     CONSTRAINT ck_media_asset_duration CHECK (((duration_ms IS NULL) OR (duration_ms >= 0))),
     CONSTRAINT ck_media_asset_kind CHECK (((media_kind)::text = ANY (ARRAY[('IMAGE'::character varying)::text, ('VIDEO'::character varying)::text, ('AUDIO'::character varying)::text, ('SUBTITLE'::character varying)::text, ('LYRICS'::character varying)::text, ('ARCHIVE'::character varying)::text, ('DOCUMENT'::character varying)::text, ('OTHER'::character varying)::text]))),
+    CONSTRAINT ck_media_asset_location_code CHECK (((storage_location_code)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
     CONSTRAINT ck_media_asset_metadata_object CHECK ((jsonb_typeof(metadata) = 'object'::text)),
     CONSTRAINT ck_media_asset_sha256 CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT ck_media_asset_size CHECK ((byte_size >= 0)),
     CONSTRAINT ck_media_asset_status CHECK (((status)::text = ANY (ARRAY[('UPLOADING'::character varying)::text, ('PROCESSING'::character varying)::text, ('READY'::character varying)::text, ('FAILED'::character varying)::text, ('QUARANTINED'::character varying)::text, ('DELETED'::character varying)::text])))
 );
+
+
+--
+-- Name: COLUMN media_asset.storage_location_code; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.media_asset.storage_location_code IS '文件所在的存储位置（system.storage_location.location_code）；legacy-remote 不是真实位置，表示旧站留在别的网站上的外链，storage_key 就是那个地址';
+
+
+--
+-- Name: COLUMN media_asset.publicly_readable; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.media_asset.publicly_readable IS '公开素材（头像、横幅、论坛与商城图片）：不挂在已发布作品下也允许任何查看者读取；作品素材仍按作品状态与分级判定';
 
 
 --
@@ -943,13 +2778,32 @@ COMMENT ON TABLE content.media_upload_part IS '上传会话已确认分片。直
 
 
 --
+-- Name: media_upload_part_lease; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.media_upload_part_lease (
+    session_id uuid NOT NULL,
+    operation_key character varying(32) NOT NULL,
+    token uuid NOT NULL,
+    lease_until timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: TABLE media_upload_part_lease; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.media_upload_part_lease IS 'Active proxy operations; session row lock coordinates parallel parts with completion/cancellation.';
+
+
+--
 -- Name: media_upload_session; Type: TABLE; Schema: content; Owner: -
 --
 
 CREATE TABLE content.media_upload_session (
     session_id uuid NOT NULL,
     owner_id bigint NOT NULL,
-    storage_provider character varying(32) NOT NULL,
+    storage_location_code character varying(64) NOT NULL,
     bucket_name character varying(128) DEFAULT ''::character varying NOT NULL,
     storage_key character varying(1024) NOT NULL,
     original_filename character varying(255) NOT NULL,
@@ -967,19 +2821,65 @@ CREATE TABLE content.media_upload_session (
     upload_strategy character varying(32),
     part_size bigint,
     total_parts integer,
-    provider_upload_id character varying(255),
+    provider_upload_id text,
     idempotency_key uuid,
     last_activity_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     aborted_at timestamp with time zone,
     failure_code character varying(64),
+    purpose character varying(16) DEFAULT 'WORK'::character varying NOT NULL,
     CONSTRAINT ck_media_upload_aborted CHECK (((((status)::text = 'ABORTED'::text) AND (aborted_at IS NOT NULL)) OR ((status)::text <> 'ABORTED'::text))),
     CONSTRAINT ck_media_upload_completion CHECK (((((status)::text = 'COMPLETED'::text) AND (asset_id IS NOT NULL) AND (completed_at IS NOT NULL)) OR (((status)::text <> 'COMPLETED'::text) AND (asset_id IS NULL) AND (completed_at IS NULL)))),
     CONSTRAINT ck_media_upload_expiry CHECK ((expires_at > created_at)),
     CONSTRAINT ck_media_upload_kind CHECK (((media_kind)::text = ANY (ARRAY[('IMAGE'::character varying)::text, ('VIDEO'::character varying)::text, ('AUDIO'::character varying)::text, ('SUBTITLE'::character varying)::text, ('LYRICS'::character varying)::text, ('ARCHIVE'::character varying)::text, ('DOCUMENT'::character varying)::text, ('OTHER'::character varying)::text]))),
-    CONSTRAINT ck_media_upload_part_layout CHECK ((((upload_strategy IS NULL) AND (part_size IS NULL) AND (total_parts IS NULL)) OR (((upload_strategy)::text = ANY (ARRAY[('DIRECT_MULTIPART'::character varying)::text, ('PROXY_MULTIPART'::character varying)::text, ('MANAGED_MULTIPART'::character varying)::text])) AND (part_size > 0) AND (total_parts > 0) AND (total_parts <= 10000) AND ((part_size * (total_parts - 1)) < expected_size) AND ((part_size * total_parts) >= expected_size)))),
+    CONSTRAINT ck_media_upload_location_code CHECK (((storage_location_code)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
+    CONSTRAINT ck_media_upload_part_layout CHECK ((((upload_strategy IS NULL) AND (part_size IS NULL) AND (total_parts IS NULL)) OR (((upload_strategy)::text = ANY ((ARRAY['DIRECT_MULTIPART'::character varying, 'PROXY_MULTIPART'::character varying, 'MANAGED_MULTIPART'::character varying])::text[])) AND (part_size > 0) AND (total_parts > 0) AND (total_parts <= 10000) AND ((part_size * (total_parts - 1)) < expected_size) AND ((part_size * total_parts) >= expected_size)))),
+    CONSTRAINT ck_media_upload_session_purpose CHECK (((purpose)::text = ANY ((ARRAY['WORK'::character varying, 'PUBLIC_IMAGE'::character varying, 'PRIVATE_IMAGE'::character varying])::text[]))),
     CONSTRAINT ck_media_upload_size CHECK ((expected_size > 0)),
-    CONSTRAINT ck_media_upload_status CHECK (((status)::text = ANY (ARRAY[('CREATED'::character varying)::text, ('UPLOADING'::character varying)::text, ('UPLOADED'::character varying)::text, ('COMPLETED'::character varying)::text, ('EXPIRED'::character varying)::text, ('FAILED'::character varying)::text, ('ABORTED'::character varying)::text])))
+    CONSTRAINT ck_media_upload_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'UPLOADING'::character varying, 'UPLOADED'::character varying, 'COMPLETING'::character varying, 'COMPLETED'::character varying, 'EXPIRED'::character varying, 'FAILED'::character varying, 'ABORTED'::character varying])::text[])))
 );
+
+
+--
+-- Name: COLUMN media_upload_session.storage_location_code; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.media_upload_session.storage_location_code IS '上传写入的存储位置（system.storage_location.location_code）';
+
+
+--
+-- Name: COLUMN media_upload_session.purpose; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.media_upload_session.purpose IS '上传用途：WORK 作品素材；PUBLIC_IMAGE 公开展示的站内小图（存好即公开素材）；PRIVATE_IMAGE 只给本人看的站内小图';
+
+
+--
+-- Name: media_upload_work; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.media_upload_work (
+    session_id uuid NOT NULL,
+    action character varying(16) NOT NULL,
+    provider_object_id character varying(255),
+    token uuid,
+    lease_until timestamp with time zone,
+    available_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    cleanup_until timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_error character varying(64),
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_media_work_lease CHECK (((token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT media_upload_work_action_check CHECK (((action)::text = ANY ((ARRAY['COMPLETE'::character varying, 'CLEANUP'::character varying, 'CONFIRM'::character varying])::text[]))),
+    CONSTRAINT media_upload_work_attempts_check CHECK ((attempts >= 0))
+);
+
+
+--
+-- Name: TABLE media_upload_work; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.media_upload_work IS 'Durable media completion and compensation. Token fences stale executors; retry state survives process failure.';
 
 
 --
@@ -992,6 +2892,13 @@ CREATE TABLE content.music_article (
     album_artist character varying(200),
     release_date date
 );
+
+
+--
+-- Name: COLUMN music_article.album_artist; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.music_article.album_artist IS 'Authoritative free-text album credit during transition; projected to article_credit source ALBUM_ARTIST. Not necessarily a performer.';
 
 
 --
@@ -1053,11 +2960,59 @@ CREATE TABLE content.music_track (
 
 
 --
+-- Name: COLUMN music_track.artist; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.music_track.artist IS 'Authoritative free-text track credit during transition; projected to track_credit source TRACK_ARTIST.';
+
+
+--
 -- Name: music_track_id_seq; Type: SEQUENCE; Schema: content; Owner: -
 --
 
 ALTER TABLE content.music_track ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
     SEQUENCE NAME content.music_track_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: subtitle_credit; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.subtitle_credit (
+    id bigint NOT NULL,
+    subtitle_id bigint NOT NULL,
+    contributor_id bigint,
+    credited_name character varying(200) NOT NULL,
+    role character varying(24) NOT NULL,
+    note character varying(200),
+    "position" integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_subtitle_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
+    CONSTRAINT ck_subtitle_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT subtitle_credit_position_check CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: TABLE subtitle_credit; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.subtitle_credit IS 'Multiple credits per subtitle version, including translators and subtitlers.';
+
+
+--
+-- Name: subtitle_credit_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.subtitle_credit ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.subtitle_credit_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1077,6 +3032,33 @@ CREATE TABLE content.tag (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_tag_name CHECK (((length(btrim((name)::text)) > 0) AND (length(btrim((normalized_name)::text)) > 0)))
 );
+
+
+--
+-- Name: tag_alias; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.tag_alias (
+    tag_id bigint NOT NULL,
+    canonical_tag_id bigint NOT NULL,
+    created_by bigint,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_tag_alias_not_self CHECK ((tag_id <> canonical_tag_id))
+);
+
+
+--
+-- Name: TABLE tag_alias; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.tag_alias IS '标签别名：tag_id 是别名，写入作品标签时换成 canonical_tag_id；合并时已把挂别名的作品改挂规范标签';
+
+
+--
+-- Name: COLUMN tag_alias.created_by; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.tag_alias.created_by IS '做合并的管理员；账号删除后置空，别名照常生效';
 
 
 --
@@ -1180,6 +3162,42 @@ ALTER TABLE content.taxonomy_term ALTER COLUMN id ADD GENERATED BY DEFAULT AS ID
 
 
 --
+-- Name: track_credit; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.track_credit (
+    id bigint NOT NULL,
+    track_id bigint NOT NULL,
+    contributor_id bigint,
+    credited_name character varying(200) NOT NULL,
+    role character varying(24) NOT NULL,
+    note character varying(200),
+    source_field character varying(24) DEFAULT 'MANUAL'::character varying NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_track_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
+    CONSTRAINT ck_track_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_track_credit_source CHECK ((((source_field)::text = 'MANUAL'::text) OR (((source_field)::text = 'TRACK_ARTIST'::text) AND (contributor_id IS NULL) AND ((role)::text = 'OTHER'::text)))),
+    CONSTRAINT track_credit_position_check CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: track_credit_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.track_credit ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.track_credit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: video_article; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -1265,6 +3283,142 @@ ALTER TABLE content.video_subtitle ALTER COLUMN id ADD GENERATED BY DEFAULT AS I
 
 
 --
+-- Name: catalog_item; Type: TABLE; Schema: decoration; Owner: -
+--
+
+CREATE TABLE decoration.catalog_item (
+    id bigint NOT NULL,
+    kind character varying(16) NOT NULL,
+    name character varying(40) NOT NULL,
+    description character varying(200),
+    image_url character varying(500),
+    title_text character varying(12),
+    color character varying(7),
+    price_points bigint,
+    price_amount numeric(19,2),
+    duration_days integer,
+    listed boolean DEFAULT false NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_catalog_item_color CHECK (((color IS NULL) OR ((color)::text ~ '^#[0-9a-f]{6}$'::text))),
+    CONSTRAINT ck_catalog_item_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
+    CONSTRAINT ck_catalog_item_image_url CHECK (((image_url IS NULL) OR ((image_url)::text ~ '^https://[^[:space:]/@]+/'::text) OR ((image_url)::text ~ '^/api/content/media-assets/[1-9][0-9]{0,17}/content$'::text))),
+    CONSTRAINT ck_catalog_item_kind CHECK (((kind)::text = ANY ((ARRAY['AVATAR_FRAME'::character varying, 'USER_TITLE'::character varying])::text[]))),
+    CONSTRAINT ck_catalog_item_look CHECK (((((kind)::text = 'AVATAR_FRAME'::text) AND (image_url IS NOT NULL) AND (title_text IS NULL) AND (color IS NULL)) OR (((kind)::text = 'USER_TITLE'::text) AND (image_url IS NULL) AND (title_text IS NOT NULL) AND (color IS NOT NULL)))),
+    CONSTRAINT ck_catalog_item_name CHECK ((length(btrim((name)::text)) > 0)),
+    CONSTRAINT ck_catalog_item_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
+    CONSTRAINT ck_catalog_item_sort_order CHECK ((sort_order >= 0)),
+    CONSTRAINT ck_catalog_item_title_text CHECK (((title_text IS NULL) OR (length(btrim((title_text)::text)) > 0)))
+);
+
+
+--
+-- Name: TABLE catalog_item; Type: COMMENT; Schema: decoration; Owner: -
+--
+
+COMMENT ON TABLE decoration.catalog_item IS 'Decorations sold by the platform: avatar frames and user titles. Kind is immutable once created.';
+
+
+--
+-- Name: catalog_item_id_seq; Type: SEQUENCE; Schema: decoration; Owner: -
+--
+
+ALTER TABLE decoration.catalog_item ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME decoration.catalog_item_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: equipped_item; Type: TABLE; Schema: decoration; Owner: -
+--
+
+CREATE TABLE decoration.equipped_item (
+    user_id bigint NOT NULL,
+    kind character varying(16) NOT NULL,
+    item_id bigint NOT NULL,
+    equipped_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: TABLE equipped_item; Type: COMMENT; Schema: decoration; Owner: -
+--
+
+COMMENT ON TABLE decoration.equipped_item IS 'The decoration a user wears in each slot. An expired decoration stays here but is not shown until renewed.';
+
+
+--
+-- Name: owned_item; Type: TABLE; Schema: decoration; Owner: -
+--
+
+CREATE TABLE decoration.owned_item (
+    user_id bigint NOT NULL,
+    item_id bigint NOT NULL,
+    acquired_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_owned_item_expiry CHECK (((expires_at IS NULL) OR (expires_at > acquired_at)))
+);
+
+
+--
+-- Name: TABLE owned_item; Type: COMMENT; Schema: decoration; Owner: -
+--
+
+COMMENT ON TABLE decoration.owned_item IS 'Decorations a user owns. Expired time-limited rows are kept so a renewal extends from the later of expiry and now.';
+
+
+--
+-- Name: purchase; Type: TABLE; Schema: decoration; Owner: -
+--
+
+CREATE TABLE decoration.purchase (
+    id bigint NOT NULL,
+    purchase_no character varying(32) NOT NULL,
+    user_id bigint NOT NULL,
+    item_id bigint NOT NULL,
+    payment_method character varying(16) NOT NULL,
+    paid_points bigint,
+    paid_amount numeric(19,2),
+    duration_days integer,
+    expires_at timestamp with time zone,
+    idempotency_key character varying(80) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_purchase_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
+    CONSTRAINT ck_purchase_idempotency_key CHECK ((length(btrim((idempotency_key)::text)) > 0)),
+    CONSTRAINT ck_purchase_paid CHECK (((((payment_method)::text = 'POINTS'::text) AND (paid_points IS NOT NULL) AND (paid_points > 0) AND (paid_amount IS NULL)) OR (((payment_method)::text = 'BALANCE'::text) AND (paid_amount IS NOT NULL) AND (paid_amount > (0)::numeric) AND (paid_points IS NULL))))
+);
+
+
+--
+-- Name: TABLE purchase; Type: COMMENT; Schema: decoration; Owner: -
+--
+
+COMMENT ON TABLE decoration.purchase IS 'Insert-only purchase records of decorations, paid from the wallet. purchase_no is the wallet entry business key.';
+
+
+--
+-- Name: purchase_id_seq; Type: SEQUENCE; Schema: decoration; Owner: -
+--
+
+ALTER TABLE decoration.purchase ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME decoration.purchase_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: board; Type: TABLE; Schema: forum; Owner: -
 --
 
@@ -1288,10 +3442,10 @@ CREATE TABLE forum.board (
     post_access character varying(16) DEFAULT 'SIGNIN'::character varying NOT NULL,
     CONSTRAINT ck_forum_board_counts CHECK (((topic_count >= 0) AND (reply_count >= 0))),
     CONSTRAINT ck_forum_board_follow_count CHECK ((follow_count >= 0)),
-    CONSTRAINT ck_forum_board_post_access CHECK (((post_access)::text = ANY (ARRAY[('ALL'::character varying)::text, ('SIGNIN'::character varying)::text, ('VIP'::character varying)::text, ('MODERATOR'::character varying)::text]))),
+    CONSTRAINT ck_forum_board_post_access CHECK (((post_access)::text = ANY ((ARRAY['ALL'::character varying, 'SIGNIN'::character varying, 'VIP'::character varying, 'MODERATOR'::character varying])::text[]))),
     CONSTRAINT ck_forum_board_slug CHECK (((slug)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
-    CONSTRAINT ck_forum_board_status CHECK (((status)::text = ANY (ARRAY[('ACTIVE'::character varying)::text, ('HIDDEN'::character varying)::text]))),
-    CONSTRAINT ck_forum_board_view_access CHECK (((view_access)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('SIGNIN'::character varying)::text, ('VIP'::character varying)::text])))
+    CONSTRAINT ck_forum_board_status CHECK (((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'HIDDEN'::character varying])::text[]))),
+    CONSTRAINT ck_forum_board_view_access CHECK (((view_access)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'VIP'::character varying])::text[])))
 );
 
 
@@ -1396,6 +3550,21 @@ COMMENT ON TABLE forum.board_moderator IS '版块版主。授权范围见 V23 �
 
 
 --
+-- Name: hot_score_refresh; Type: TABLE; Schema: forum; Owner: -
+--
+
+CREATE TABLE forum.hot_score_refresh (
+    singleton smallint NOT NULL,
+    cursor_id bigint DEFAULT 0 NOT NULL,
+    peak numeric DEFAULT 10 NOT NULL,
+    score_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    next_run_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT hot_score_refresh_cursor_id_check CHECK ((cursor_id >= 0)),
+    CONSTRAINT hot_score_refresh_singleton_check CHECK ((singleton = 1))
+);
+
+
+--
 -- Name: moderation_event; Type: TABLE; Schema: forum; Owner: -
 --
 
@@ -1407,7 +3576,7 @@ CREATE TABLE forum.moderation_event (
     action character varying(24) NOT NULL,
     detail character varying(500) DEFAULT ''::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY (ARRAY[('TOPIC'::character varying)::text, ('REPLY'::character varying)::text, ('BOARD'::character varying)::text, ('CATEGORY'::character varying)::text])))
+    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY ((ARRAY['TOPIC'::character varying, 'REPLY'::character varying, 'BOARD'::character varying, 'CATEGORY'::character varying])::text[])))
 );
 
 
@@ -1453,7 +3622,7 @@ CREATE TABLE forum.moderator_application (
     handled_at timestamp with time zone,
     handled_note character varying(500),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_moderator_application_status CHECK (((status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text])))
+    CONSTRAINT ck_forum_moderator_application_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[])))
 );
 
 
@@ -1489,7 +3658,7 @@ CREATE TABLE forum.poll (
     end_at timestamp with time zone,
     voter_count bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_poll_kind CHECK (((kind)::text = ANY (ARRAY[('SINGLE'::character varying)::text, ('MULTIPLE'::character varying)::text, ('PK'::character varying)::text]))),
+    CONSTRAINT ck_forum_poll_kind CHECK (((kind)::text = ANY ((ARRAY['SINGLE'::character varying, 'MULTIPLE'::character varying, 'PK'::character varying])::text[]))),
     CONSTRAINT ck_forum_poll_voter_count CHECK ((voter_count >= 0))
 );
 
@@ -1582,7 +3751,7 @@ CREATE TABLE forum.reply (
     highlighted boolean DEFAULT false NOT NULL,
     CONSTRAINT ck_forum_reply_content CHECK (((length(content_html) >= 1) AND (length(content_html) <= 50000))),
     CONSTRAINT ck_forum_reply_floor CHECK (((parent_reply_id IS NULL) = (floor_no IS NOT NULL))),
-    CONSTRAINT ck_forum_reply_status CHECK (((status)::text = ANY (ARRAY[('PUBLISHED'::character varying)::text, ('HIDDEN'::character varying)::text, ('DELETED'::character varying)::text])))
+    CONSTRAINT ck_forum_reply_status CHECK (((status)::text = ANY ((ARRAY['PUBLISHED'::character varying, 'HIDDEN'::character varying, 'DELETED'::character varying])::text[])))
 );
 
 
@@ -1636,7 +3805,7 @@ CREATE TABLE forum.tag (
     usage_count bigint DEFAULT 0 NOT NULL,
     created_by bigint,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_tag_kind CHECK (((kind)::text = ANY (ARRAY[('TOPIC'::character varying)::text, ('TAG'::character varying)::text]))),
+    CONSTRAINT ck_forum_tag_kind CHECK (((kind)::text = ANY ((ARRAY['TOPIC'::character varying, 'TAG'::character varying])::text[]))),
     CONSTRAINT ck_forum_tag_name CHECK (((length(btrim((name)::text)) >= 1) AND (length(btrim((name)::text)) <= 24))),
     CONSTRAINT ck_forum_tag_usage CHECK ((usage_count >= 0))
 );
@@ -1692,13 +3861,18 @@ CREATE TABLE forum.topic (
     view_access character varying(16) DEFAULT 'PUBLIC'::character varying NOT NULL,
     score_total integer DEFAULT 0 NOT NULL,
     hot_score integer DEFAULT 0 NOT NULL,
+    search_text text DEFAULT ''::text NOT NULL,
+    published_at timestamp with time zone,
+    preview_images text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT ck_forum_topic_content CHECK (((length(content_html) >= 1) AND (length(content_html) <= 300000))),
     CONSTRAINT ck_forum_topic_favorite_count CHECK ((favorite_count >= 0)),
-    CONSTRAINT ck_forum_topic_pinned CHECK (((pinned_scope)::text = ANY (ARRAY[('NONE'::character varying)::text, ('BOARD'::character varying)::text, ('GLOBAL'::character varying)::text]))),
-    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('PUBLISHED'::character varying)::text, ('PENDING'::character varying)::text, ('REJECTED'::character varying)::text, ('HIDDEN'::character varying)::text, ('DELETED'::character varying)::text]))),
+    CONSTRAINT ck_forum_topic_pinned CHECK (((pinned_scope)::text = ANY ((ARRAY['NONE'::character varying, 'BOARD'::character varying, 'GLOBAL'::character varying])::text[]))),
+    CONSTRAINT ck_forum_topic_preview_images CHECK ((cardinality(preview_images) <= 9)),
+    CONSTRAINT ck_forum_topic_published_at CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
+    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying, 'HIDDEN'::character varying, 'DELETED'::character varying])::text[]))),
     CONSTRAINT ck_forum_topic_title CHECK (((length(btrim((title)::text)) >= 2) AND (length(btrim((title)::text)) <= 120))),
-    CONSTRAINT ck_forum_topic_type CHECK (((type)::text = ANY (ARRAY[('DISCUSSION'::character varying)::text, ('QUESTION'::character varying)::text]))),
-    CONSTRAINT ck_forum_topic_view_access CHECK (((view_access)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('SIGNIN'::character varying)::text, ('REPLY'::character varying)::text, ('VIP'::character varying)::text])))
+    CONSTRAINT ck_forum_topic_type CHECK (((type)::text = ANY ((ARRAY['DISCUSSION'::character varying, 'QUESTION'::character varying])::text[]))),
+    CONSTRAINT ck_forum_topic_view_access CHECK (((view_access)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'VIP'::character varying])::text[])))
 );
 
 
@@ -1714,6 +3888,20 @@ COMMENT ON TABLE forum.topic IS '论坛主题帖。content_html 为服务端净�
 --
 
 COMMENT ON COLUMN forum.topic.hot_score IS '热度排序值 = 静态互动分（浏览/收藏/回复/点赞/评分加权）+ 随时间衰减的新帖加成；由 ForumTopicService 每 10 分钟重算，发帖/回帖/评分时会即时刷新单帖。';
+
+
+--
+-- Name: COLUMN topic.search_text; Type: COMMENT; Schema: forum; Owner: -
+--
+
+COMMENT ON COLUMN forum.topic.search_text IS 'Rebuildable plain-text search projection; div[data-hide] content excluded';
+
+
+--
+-- Name: COLUMN topic.preview_images; Type: COMMENT; Schema: forum; Owner: -
+--
+
+COMMENT ON COLUMN forum.topic.preview_images IS 'Rebuildable listing projection: first 9 distinct image sources outside div[data-hide]';
 
 
 --
@@ -2112,7 +4300,7 @@ CREATE TABLE identity.content_access_pass (
     revoked_by bigint,
     note character varying(500),
     CONSTRAINT ck_content_access_pass_expiry CHECK (((expires_at IS NULL) OR (expires_at > granted_at))),
-    CONSTRAINT ck_content_access_pass_method CHECK (((method)::text = ANY ((ARRAY['LEGACY_VIP'::character varying, 'ADMIN_GRANT'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_method CHECK (((method)::text = ANY ((ARRAY['LEGACY_VIP'::character varying, 'ADMIN_GRANT'::character varying, 'PURCHASE'::character varying])::text[]))),
     CONSTRAINT ck_content_access_pass_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'MATURE'::character varying, 'ADULT'::character varying])::text[]))),
     CONSTRAINT ck_content_access_pass_revocation CHECK (((revoked_at IS NULL) OR (revoked_at >= granted_at)))
 );
@@ -2131,6 +4319,159 @@ COMMENT ON TABLE identity.content_access_pass IS '内容分级通行证：允许
 
 ALTER TABLE identity.content_access_pass ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
     SEQUENCE NAME identity.content_access_pass_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: content_access_pass_plan; Type: TABLE; Schema: identity; Owner: -
+--
+
+CREATE TABLE identity.content_access_pass_plan (
+    id bigint NOT NULL,
+    name character varying(40) NOT NULL,
+    description character varying(200),
+    max_rating character varying(16) NOT NULL,
+    duration_days integer,
+    price_points bigint,
+    price_amount numeric(19,2),
+    listed boolean DEFAULT false NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_content_access_pass_plan_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
+    CONSTRAINT ck_content_access_pass_plan_name CHECK ((length(btrim((name)::text)) > 0)),
+    CONSTRAINT ck_content_access_pass_plan_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
+    CONSTRAINT ck_content_access_pass_plan_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'MATURE'::character varying, 'ADULT'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_plan_sort_order CHECK ((sort_order >= 0))
+);
+
+
+--
+-- Name: TABLE content_access_pass_plan; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON TABLE identity.content_access_pass_plan IS 'Content access pass plans sold in the user center: rating, duration (null is permanent) and wallet prices.';
+
+
+--
+-- Name: content_access_pass_plan_id_seq; Type: SEQUENCE; Schema: identity; Owner: -
+--
+
+ALTER TABLE identity.content_access_pass_plan ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME identity.content_access_pass_plan_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: content_access_pass_purchase; Type: TABLE; Schema: identity; Owner: -
+--
+
+CREATE TABLE identity.content_access_pass_purchase (
+    id bigint NOT NULL,
+    purchase_no character varying(32) NOT NULL,
+    user_id bigint NOT NULL,
+    plan_id bigint NOT NULL,
+    max_rating character varying(16) NOT NULL,
+    duration_days integer,
+    payment_method character varying(16) NOT NULL,
+    paid_points bigint,
+    paid_amount numeric(19,2),
+    pass_change character varying(16) NOT NULL,
+    expires_at timestamp with time zone,
+    age_attested boolean DEFAULT false NOT NULL,
+    idempotency_key character varying(80) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_content_access_pass_purchase_age CHECK ((((max_rating)::text = 'TEEN'::text) OR age_attested)),
+    CONSTRAINT ck_content_access_pass_purchase_change CHECK (((pass_change)::text = ANY ((ARRAY['GRANT'::character varying, 'EXTEND'::character varying, 'UPGRADE'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_purchase_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
+    CONSTRAINT ck_content_access_pass_purchase_key CHECK ((length(btrim((idempotency_key)::text)) > 0)),
+    CONSTRAINT ck_content_access_pass_purchase_paid CHECK (((((payment_method)::text = 'POINTS'::text) AND (paid_points IS NOT NULL) AND (paid_points > 0) AND (paid_amount IS NULL)) OR (((payment_method)::text = 'BALANCE'::text) AND (paid_amount IS NOT NULL) AND (paid_amount > (0)::numeric) AND (paid_points IS NULL)))),
+    CONSTRAINT ck_content_access_pass_purchase_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'MATURE'::character varying, 'ADULT'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE content_access_pass_purchase; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON TABLE identity.content_access_pass_purchase IS 'Insert-only purchases of content access passes, paid from the wallet. purchase_no is the wallet entry business key.';
+
+
+--
+-- Name: content_access_pass_purchase_id_seq; Type: SEQUENCE; Schema: identity; Owner: -
+--
+
+ALTER TABLE identity.content_access_pass_purchase ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME identity.content_access_pass_purchase_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: email_verification; Type: TABLE; Schema: identity; Owner: -
+--
+
+CREATE TABLE identity.email_verification (
+    id bigint NOT NULL,
+    purpose character varying(16) NOT NULL,
+    email_normalized character varying(254) NOT NULL,
+    user_id bigint,
+    code_digest character(64) NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone,
+    CONSTRAINT ck_email_verification_attempts CHECK ((attempts >= 0)),
+    CONSTRAINT ck_email_verification_digest CHECK ((code_digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT ck_email_verification_email CHECK ((((email_normalized)::text <> ''::text) AND ((email_normalized)::text = lower(btrim((email_normalized)::text))))),
+    CONSTRAINT ck_email_verification_owner CHECK ((((purpose)::text = 'REGISTER'::text) = (user_id IS NULL))),
+    CONSTRAINT ck_email_verification_purpose CHECK (((purpose)::text = ANY ((ARRAY['REGISTER'::character varying, 'RESET_PASSWORD'::character varying, 'CHANGE_EMAIL'::character varying])::text[]))),
+    CONSTRAINT ck_email_verification_window CHECK ((expires_at > created_at))
+);
+
+
+--
+-- Name: TABLE email_verification; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON TABLE identity.email_verification IS '发到邮箱的验证码：注册、找回密码、更换邮箱；每个用途、邮箱、账号只留最新一张';
+
+
+--
+-- Name: COLUMN email_verification.code_digest; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.email_verification.code_digest IS 'HMAC-SHA256(服务端密钥, 用途 + 邮箱 + 账号 + 验证码) 的十六进制';
+
+
+--
+-- Name: COLUMN email_verification.attempts; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.email_verification.attempts IS '填错的次数，到上限后这张验证码作废';
+
+
+--
+-- Name: email_verification_id_seq; Type: SEQUENCE; Schema: identity; Owner: -
+--
+
+ALTER TABLE identity.email_verification ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME identity.email_verification_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -2197,11 +4538,18 @@ CREATE TABLE identity.user_account (
     token_version bigint DEFAULT 0 NOT NULL,
     username_normalized character varying(64) GENERATED ALWAYS AS (lower(btrim((username)::text))) STORED,
     email_normalized character varying(254) GENERATED ALWAYS AS (NULLIF(lower(btrim((email)::text)), ''::text)) STORED,
-    CONSTRAINT ck_tb_user_role CHECK (((role IS NULL) OR ((role)::text = ANY (ARRAY[('USER'::character varying)::text, ('EDITOR'::character varying)::text, ('MERCHANT'::character varying)::text, ('ADMIN'::character varying)::text, ('VIP'::character varying)::text])))),
-    CONSTRAINT ck_tb_user_status CHECK ((status = ANY (ARRAY[0, 1]))),
+    CONSTRAINT ck_tb_user_role CHECK (((role IS NULL) OR ((role)::text = ANY ((ARRAY['USER'::character varying, 'EDITOR'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'VIP'::character varying])::text[])))),
     CONSTRAINT ck_user_account_email_length CHECK (((email_normalized IS NULL) OR (char_length((email_normalized)::text) <= 254))),
+    CONSTRAINT ck_user_account_status CHECK ((status = ANY (ARRAY[0, 1, 2]))),
     CONSTRAINT ck_user_account_username_length CHECK (((char_length((username_normalized)::text) >= 1) AND (char_length((username_normalized)::text) <= 64)))
 );
+
+
+--
+-- Name: COLUMN user_account.status; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.user_account.status IS '0 = 封禁（不能登录，名下内容对别人屏蔽）；1 = 正常；2 = 系统占位（不对应真人，不能登录，名下内容照常展示）';
 
 
 --
@@ -2291,7 +4639,11 @@ CREATE TABLE interaction.comment (
     version bigint DEFAULT 0 NOT NULL,
     mention_user_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
     content_html character varying(8000) DEFAULT ''::character varying NOT NULL,
+    deleted_by bigint,
+    deleted_at timestamp with time zone,
+    delete_reason character varying(500),
     CONSTRAINT ck_comment_content CHECK ((length(btrim((content_text)::text)) > 0)),
+    CONSTRAINT ck_comment_deletion CHECK ((((status)::text = 'DELETED'::text) OR ((deleted_by IS NULL) AND (deleted_at IS NULL) AND (delete_reason IS NULL)))),
     CONSTRAINT ck_comment_like_count CHECK ((like_count >= 0)),
     CONSTRAINT ck_comment_mentions CHECK ((cardinality(mention_user_ids) <= 10)),
     CONSTRAINT ck_comment_status CHECK (((status)::text = ANY (ARRAY[('VISIBLE'::character varying)::text, ('HIDDEN'::character varying)::text, ('DELETED'::character varying)::text, ('PENDING'::character varying)::text])))
@@ -2320,6 +4672,20 @@ COMMENT ON COLUMN interaction.comment.content_html IS '净化后的富文本；�
 
 
 --
+-- Name: COLUMN comment.deleted_by; Type: COMMENT; Schema: interaction; Owner: -
+--
+
+COMMENT ON COLUMN interaction.comment.deleted_by IS '删除这条评论的审核员；删根评论时它下面的回复记同一人';
+
+
+--
+-- Name: COLUMN comment.delete_reason; Type: COMMENT; Schema: interaction; Owner: -
+--
+
+COMMENT ON COLUMN interaction.comment.delete_reason IS '写给评论作者的删除原因，随站内通知发出';
+
+
+--
 -- Name: comment_id_seq; Type: SEQUENCE; Schema: interaction; Owner: -
 --
 
@@ -2344,6 +4710,27 @@ CREATE TABLE interaction.comment_reaction (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_comment_reaction_type CHECK (((reaction_type)::text = 'LIKE'::text))
 );
+
+
+--
+-- Name: legacy_guest_attribution; Type: TABLE; Schema: interaction; Owner: -
+--
+
+CREATE TABLE interaction.legacy_guest_attribution (
+    comment_id bigint NOT NULL,
+    author_name character varying(64),
+    reply_to_name character varying(64),
+    CONSTRAINT ck_legacy_guest_attribution_author_name CHECK (((author_name IS NULL) OR (length(btrim((author_name)::text)) > 0))),
+    CONSTRAINT ck_legacy_guest_attribution_present CHECK (((author_name IS NOT NULL) OR (reply_to_name IS NOT NULL))),
+    CONSTRAINT ck_legacy_guest_attribution_reply_to_name CHECK (((reply_to_name IS NULL) OR (length(btrim((reply_to_name)::text)) > 0)))
+);
+
+
+--
+-- Name: TABLE legacy_guest_attribution; Type: COMMENT; Schema: interaction; Owner: -
+--
+
+COMMENT ON TABLE interaction.legacy_guest_attribution IS '老站游客的署名：游客写的评论记 author_name，回复游客的评论记 reply_to_name。只有历史导入的数据有。';
 
 
 --
@@ -2551,8 +4938,8 @@ CREATE TABLE moderation.report (
     handled_note character varying(500) DEFAULT ''::character varying NOT NULL,
     handled_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_moderation_report_status CHECK (((status)::text = ANY (ARRAY[('OPEN'::character varying)::text, ('RESOLVED'::character varying)::text, ('DISMISSED'::character varying)::text]))),
-    CONSTRAINT ck_moderation_report_target CHECK (((target_type)::text = ANY (ARRAY[('ARTICLE'::character varying)::text, ('TOPIC'::character varying)::text, ('REPLY'::character varying)::text, ('COMMENT'::character varying)::text, ('USER'::character varying)::text])))
+    CONSTRAINT ck_moderation_report_status CHECK (((status)::text = ANY ((ARRAY['OPEN'::character varying, 'RESOLVED'::character varying, 'DISMISSED'::character varying])::text[]))),
+    CONSTRAINT ck_moderation_report_target CHECK (((target_type)::text = ANY ((ARRAY['ARTICLE'::character varying, 'TOPIC'::character varying, 'REPLY'::character varying, 'COMMENT'::character varying, 'USER'::character varying])::text[])))
 );
 
 
@@ -2620,21 +5007,141 @@ ALTER TABLE moderation.user_sanction ALTER COLUMN id ADD GENERATED BY DEFAULT AS
 
 
 --
--- Name: flyway_schema_history; Type: TABLE; Schema: public; Owner: -
+-- Name: declared_interest; Type: TABLE; Schema: recommendation; Owner: -
 --
 
-CREATE TABLE public.flyway_schema_history (
-    installed_rank integer NOT NULL,
-    version character varying(50),
-    description character varying(200) NOT NULL,
-    type character varying(20) NOT NULL,
-    script character varying(1000) NOT NULL,
-    checksum integer,
-    installed_by character varying(100) NOT NULL,
-    installed_on timestamp without time zone DEFAULT now() NOT NULL,
-    execution_time integer NOT NULL,
-    success boolean NOT NULL
+CREATE TABLE recommendation.declared_interest (
+    user_id bigint NOT NULL,
+    tag_id bigint NOT NULL,
+    declared_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
+
+
+--
+-- Name: dismissed_article; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.dismissed_article (
+    user_id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    dismissed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: home_feed_daily_stat; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.home_feed_daily_stat (
+    stat_date date NOT NULL,
+    reason character varying(16) NOT NULL,
+    impressions bigint DEFAULT 0 NOT NULL,
+    clicks bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_home_feed_daily_stat_counts CHECK (((impressions >= 0) AND (clicks >= 0))),
+    CONSTRAINT ck_home_feed_daily_stat_reason CHECK (((reason)::text = ANY ((ARRAY['FOLLOWING'::character varying, 'INTEREST'::character varying, 'SIMILAR'::character varying, 'TITLE'::character varying, 'TRENDING'::character varying, 'FRESH'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE home_feed_daily_stat; Type: COMMENT; Schema: recommendation; Owner: -
+--
+
+COMMENT ON TABLE recommendation.home_feed_daily_stat IS '首页个性化推荐每天按推荐理由的曝光与点击（均按人去重）。stat_date 按业务时区。';
+
+
+--
+-- Name: interest_onboarding; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.interest_onboarding (
+    user_id bigint NOT NULL,
+    answered_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: interest_option; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.interest_option (
+    tag_id bigint NOT NULL,
+    "position" integer NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_interest_option_position CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: muted_author; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.muted_author (
+    user_id bigint NOT NULL,
+    author_id bigint NOT NULL,
+    muted_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_muted_author_not_self CHECK ((user_id <> author_id))
+);
+
+
+--
+-- Name: muted_tag; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.muted_tag (
+    user_id bigint NOT NULL,
+    tag_id bigint NOT NULL,
+    muted_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: privacy_setting; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.privacy_setting (
+    user_id bigint NOT NULL,
+    history_enabled boolean DEFAULT true NOT NULL,
+    personalized_enabled boolean DEFAULT true NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+--
+-- Name: view_history; Type: TABLE; Schema: recommendation; Owner: -
+--
+
+CREATE TABLE recommendation.view_history (
+    user_id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    last_viewed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    view_days integer DEFAULT 1 NOT NULL,
+    CONSTRAINT ck_view_history_days CHECK ((view_days >= 1))
+);
+
+
+--
+-- Name: COLUMN view_history.view_days; Type: COMMENT; Schema: recommendation; Owner: -
+--
+
+COMMENT ON COLUMN recommendation.view_history.view_days IS '在几个不同的业务日打开过：反映「回头看」，同一天刷新多次只算一次';
+
+
+--
+-- Name: cache_revision; Type: TABLE; Schema: system; Owner: -
+--
+
+CREATE TABLE system.cache_revision (
+    cache_name character varying(40) NOT NULL,
+    revision bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT cache_revision_revision_check CHECK ((revision >= 0))
+);
+
+
+--
+-- Name: TABLE cache_revision; Type: COMMENT; Schema: system; Owner: -
+--
+
+COMMENT ON TABLE system.cache_revision IS 'Transactional cache namespaces. Read from primary DB; never cache this revision in Redis.';
 
 
 --
@@ -2646,9 +5153,17 @@ CREATE TABLE system.configuration (
     config_name character varying(255),
     config_value text,
     description character varying(255),
+    encrypted_secrets text DEFAULT ''::text NOT NULL,
     CONSTRAINT ck_configuration_key CHECK ((length(btrim((config_key)::text)) > 0)),
     CONSTRAINT ck_configuration_value_json CHECK (((config_value IS NULL) OR (config_value IS JSON OBJECT)))
 );
+
+
+--
+-- Name: COLUMN configuration.encrypted_secrets; Type: COMMENT; Schema: system; Owner: -
+--
+
+COMMENT ON COLUMN system.configuration.encrypted_secrets IS 'AES-256-GCM credential envelope bound to configuration key; never returned to browsers or Redis caches.';
 
 
 --
@@ -2659,10 +5174,6 @@ CREATE TABLE system.storage_location (
     id bigint NOT NULL,
     location_code character varying(64) NOT NULL,
     provider_kind character varying(32) NOT NULL,
-    endpoint_origin character varying(255) DEFAULT ''::character varying NOT NULL,
-    region character varying(64) DEFAULT ''::character varying NOT NULL,
-    bucket_name character varying(128) DEFAULT ''::character varying NOT NULL,
-    credential_reference character varying(128) DEFAULT ''::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     display_name character varying(128) DEFAULT ''::character varying NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
@@ -2673,6 +5184,7 @@ CREATE TABLE system.storage_location (
     encrypted_secrets text DEFAULT ''::text NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_storage_location_code CHECK (((location_code)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
+    CONSTRAINT ck_storage_location_delivery_mode CHECK (((delivery_mode)::text = ANY ((ARRAY['application-stream'::character varying, 'provider-presign'::character varying, 'worker-gateway'::character varying])::text[]))),
     CONSTRAINT ck_storage_location_settings_json CHECK ((settings_json IS JSON OBJECT))
 );
 
@@ -2685,11 +5197,11 @@ COMMENT ON TABLE system.storage_location IS '对象存储位置目录。location
 
 
 --
--- Name: media_storage_location_id_seq; Type: SEQUENCE; Schema: system; Owner: -
+-- Name: storage_location_id_seq; Type: SEQUENCE; Schema: system; Owner: -
 --
 
 ALTER TABLE system.storage_location ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
-    SEQUENCE NAME system.media_storage_location_id_seq
+    SEQUENCE NAME system.storage_location_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -2699,27 +5211,26 @@ ALTER TABLE system.storage_location ALTER COLUMN id ADD GENERATED BY DEFAULT AS 
 
 
 --
--- Name: theme; Type: TABLE; Schema: system; Owner: -
+-- Name: user_theme; Type: TABLE; Schema: theme; Owner: -
 --
 
-CREATE TABLE system.theme (
-    id character varying(64) NOT NULL,
-    name character varying(100) NOT NULL,
-    author character varying(100),
-    author_id bigint,
-    description character varying(500),
-    preview_color character varying(32),
-    is_public boolean DEFAULT false NOT NULL,
-    allow_fork boolean DEFAULT true NOT NULL,
-    fork_from_id character varying(64),
-    tokens_json text,
-    status integer DEFAULT 1 NOT NULL,
+CREATE TABLE theme.user_theme (
+    user_id bigint NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    schema_version smallint NOT NULL,
+    settings jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_theme_name CHECK ((length(btrim((name)::text)) > 0)),
-    CONSTRAINT ck_theme_status CHECK ((status = ANY (ARRAY[0, 1]))),
-    CONSTRAINT ck_theme_tokens_json CHECK (((tokens_json IS NULL) OR (tokens_json IS JSON OBJECT)))
+    CONSTRAINT ck_user_theme_schema_version CHECK ((schema_version >= 1)),
+    CONSTRAINT ck_user_theme_settings CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 16384)))
 );
+
+
+--
+-- Name: TABLE user_theme; Type: COMMENT; Schema: theme; Owner: -
+--
+
+COMMENT ON TABLE theme.user_theme IS 'Each user''s own site theme (looks and layout), shown to that user only. One row per user; settings is a versioned document.';
 
 
 --
@@ -2739,6 +5250,358 @@ ALTER TABLE ONLY collection.user_collection
 
 
 --
+-- Name: after_sale_event after_sale_event_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.after_sale_event
+    ADD CONSTRAINT after_sale_event_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: after_sale after_sale_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.after_sale
+    ADD CONSTRAINT after_sale_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: cart_item cart_item_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.cart_item
+    ADD CONSTRAINT cart_item_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_application merchant_application_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_application
+    ADD CONSTRAINT merchant_application_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_event merchant_event_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_event
+    ADD CONSTRAINT merchant_event_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_payout_account merchant_payout_account_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_payout_account
+    ADD CONSTRAINT merchant_payout_account_pkey PRIMARY KEY (merchant_id);
+
+
+--
+-- Name: merchant merchant_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant
+    ADD CONSTRAINT merchant_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_return_address merchant_return_address_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_return_address
+    ADD CONSTRAINT merchant_return_address_pkey PRIMARY KEY (merchant_id);
+
+
+--
+-- Name: merchant_settlement merchant_settlement_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_settlement
+    ADD CONSTRAINT merchant_settlement_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: merchant_shipping_policy merchant_shipping_policy_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_shipping_policy
+    ADD CONSTRAINT merchant_shipping_policy_pkey PRIMARY KEY (merchant_id);
+
+
+--
+-- Name: merchant_tier merchant_tier_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_tier
+    ADD CONSTRAINT merchant_tier_pkey PRIMARY KEY (code);
+
+
+--
+-- Name: merchant_withdrawal merchant_withdrawal_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_withdrawal
+    ADD CONSTRAINT merchant_withdrawal_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: order_event order_event_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_event
+    ADD CONSTRAINT order_event_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: order_line order_line_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_line
+    ADD CONSTRAINT order_line_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: order_shipment order_shipment_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_shipment
+    ADD CONSTRAINT order_shipment_pkey PRIMARY KEY (order_id);
+
+
+--
+-- Name: payment_attempt payment_attempt_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.payment_attempt
+    ADD CONSTRAINT payment_attempt_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_attribute product_attribute_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_attribute
+    ADD CONSTRAINT product_attribute_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_category product_category_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_category
+    ADD CONSTRAINT product_category_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_evaluation_image product_evaluation_image_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation_image
+    ADD CONSTRAINT product_evaluation_image_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_evaluation product_evaluation_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT product_evaluation_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_favorite product_favorite_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_favorite
+    ADD CONSTRAINT product_favorite_pkey PRIMARY KEY (user_id, product_id);
+
+
+--
+-- Name: product_flash_sale product_flash_sale_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_flash_sale
+    ADD CONSTRAINT product_flash_sale_pkey PRIMARY KEY (product_id);
+
+
+--
+-- Name: product_image product_image_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_image
+    ADD CONSTRAINT product_image_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product product_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product
+    ADD CONSTRAINT product_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_sku product_sku_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_sku
+    ADD CONSTRAINT product_sku_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: refund refund_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.refund
+    ADD CONSTRAINT refund_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shipping_address shipping_address_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shipping_address
+    ADD CONSTRAINT shipping_address_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shop_order shop_order_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shop_order
+    ADD CONSTRAINT shop_order_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: spend_discount spend_discount_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.spend_discount
+    ADD CONSTRAINT spend_discount_pkey PRIMARY KEY (merchant_id);
+
+
+--
+-- Name: spend_discount_tier spend_discount_tier_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.spend_discount_tier
+    ADD CONSTRAINT spend_discount_tier_pkey PRIMARY KEY (merchant_id, threshold_amount);
+
+
+--
+-- Name: cart_item uk_cart_item_user_sku; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.cart_item
+    ADD CONSTRAINT uk_cart_item_user_sku UNIQUE (user_id, sku_id);
+
+
+--
+-- Name: merchant uk_merchant_owner; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant
+    ADD CONSTRAINT uk_merchant_owner UNIQUE (owner_user_id);
+
+
+--
+-- Name: merchant_settlement uk_merchant_settlement_order; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_settlement
+    ADD CONSTRAINT uk_merchant_settlement_order UNIQUE (order_id);
+
+
+--
+-- Name: merchant_withdrawal uk_merchant_withdrawal_no; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_withdrawal
+    ADD CONSTRAINT uk_merchant_withdrawal_no UNIQUE (withdrawal_no);
+
+
+--
+-- Name: payment_attempt uk_payment_attempt_pay_no; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.payment_attempt
+    ADD CONSTRAINT uk_payment_attempt_pay_no UNIQUE (pay_no);
+
+
+--
+-- Name: product_attribute uk_product_attribute_order; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_attribute
+    ADD CONSTRAINT uk_product_attribute_order UNIQUE (product_id, sort_order);
+
+
+--
+-- Name: product_category uk_product_category_slug; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_category
+    ADD CONSTRAINT uk_product_category_slug UNIQUE (slug);
+
+
+--
+-- Name: product_evaluation_image uk_product_evaluation_image_order; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation_image
+    ADD CONSTRAINT uk_product_evaluation_image_order UNIQUE (evaluation_id, sort_order);
+
+
+--
+-- Name: product_evaluation uk_product_evaluation_order_line; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT uk_product_evaluation_order_line UNIQUE (order_line_id);
+
+
+--
+-- Name: product_image uk_product_image_order; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_image
+    ADD CONSTRAINT uk_product_image_order UNIQUE (product_id, sort_order);
+
+
+--
+-- Name: refund uk_refund_no; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.refund
+    ADD CONSTRAINT uk_refund_no UNIQUE (refund_no);
+
+
+--
+-- Name: shop_order uk_shop_order_no; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shop_order
+    ADD CONSTRAINT uk_shop_order_no UNIQUE (order_no);
+
+
+--
+-- Name: wallet_recharge uk_wallet_recharge_pay_no; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.wallet_recharge
+    ADD CONSTRAINT uk_wallet_recharge_pay_no UNIQUE (pay_no);
+
+
+--
+-- Name: wallet_recharge wallet_recharge_pkey; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.wallet_recharge
+    ADD CONSTRAINT wallet_recharge_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: article_asset article_asset_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -2755,6 +5618,14 @@ ALTER TABLE ONLY content.article_command
 
 
 --
+-- Name: article_credit article_credit_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_credit
+    ADD CONSTRAINT article_credit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: article article_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -2768,6 +5639,14 @@ ALTER TABLE ONLY content.article
 
 ALTER TABLE ONLY content.article_review_event
     ADD CONSTRAINT article_review_event_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: article_revision article_revision_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_revision
+    ADD CONSTRAINT article_revision_pkey PRIMARY KEY (article_id);
 
 
 --
@@ -2795,6 +5674,14 @@ ALTER TABLE ONLY content.article_view_dedup
 
 
 --
+-- Name: contributor contributor_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.contributor
+    ADD CONSTRAINT contributor_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: gallery_article gallery_article_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -2819,11 +5706,27 @@ ALTER TABLE ONLY content.game_article
 
 
 --
+-- Name: game_download_link game_download_link_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_download_link
+    ADD CONSTRAINT game_download_link_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: game_package game_package_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.game_package
     ADD CONSTRAINT game_package_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: game_release game_release_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_release
+    ADD CONSTRAINT game_release_pkey PRIMARY KEY (id);
 
 
 --
@@ -2835,6 +5738,22 @@ ALTER TABLE ONLY content.literature_article
 
 
 --
+-- Name: literature_chapter literature_chapter_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter
+    ADD CONSTRAINT literature_chapter_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lyrics_credit lyrics_credit_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.lyrics_credit
+    ADD CONSTRAINT lyrics_credit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: media_asset media_asset_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -2843,11 +5762,27 @@ ALTER TABLE ONLY content.media_asset
 
 
 --
+-- Name: media_upload_part_lease media_upload_part_lease_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_upload_part_lease
+    ADD CONSTRAINT media_upload_part_lease_pkey PRIMARY KEY (session_id, operation_key);
+
+
+--
 -- Name: media_upload_session media_upload_session_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.media_upload_session
     ADD CONSTRAINT media_upload_session_pkey PRIMARY KEY (session_id);
+
+
+--
+-- Name: media_upload_work media_upload_work_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_upload_work
+    ADD CONSTRAINT media_upload_work_pkey PRIMARY KEY (session_id);
 
 
 --
@@ -2891,11 +5826,35 @@ ALTER TABLE ONLY content.article_taxonomy
 
 
 --
+-- Name: literature_chapter_image pk_literature_chapter_image; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter_image
+    ADD CONSTRAINT pk_literature_chapter_image PRIMARY KEY (chapter_id, asset_id);
+
+
+--
 -- Name: media_upload_part pk_media_upload_part; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.media_upload_part
     ADD CONSTRAINT pk_media_upload_part PRIMARY KEY (session_id, part_number);
+
+
+--
+-- Name: tag_alias pk_tag_alias; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias
+    ADD CONSTRAINT pk_tag_alias PRIMARY KEY (tag_id);
+
+
+--
+-- Name: subtitle_credit subtitle_credit_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.subtitle_credit
+    ADD CONSTRAINT subtitle_credit_pkey PRIMARY KEY (id);
 
 
 --
@@ -2923,6 +5882,14 @@ ALTER TABLE ONLY content.taxonomy_term
 
 
 --
+-- Name: track_credit track_credit_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.track_credit
+    ADD CONSTRAINT track_credit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: article_asset uk_article_asset_role_position; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -2947,11 +5914,51 @@ ALTER TABLE ONLY content.gallery_image
 
 
 --
--- Name: game_package uk_game_package_variant; Type: CONSTRAINT; Schema: content; Owner: -
+-- Name: game_download_link uk_game_download_link_position; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_download_link
+    ADD CONSTRAINT uk_game_download_link_position UNIQUE (release_id, article_id, "position");
+
+
+--
+-- Name: game_package uk_game_package_asset; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.game_package
-    ADD CONSTRAINT uk_game_package_variant UNIQUE (article_id, platform, architecture, version_name);
+    ADD CONSTRAINT uk_game_package_asset UNIQUE (article_id, asset_id);
+
+
+--
+-- Name: game_package uk_game_package_position; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_package
+    ADD CONSTRAINT uk_game_package_position UNIQUE (release_id, article_id, "position");
+
+
+--
+-- Name: game_release uk_game_release_article; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_release
+    ADD CONSTRAINT uk_game_release_article UNIQUE (id, article_id);
+
+
+--
+-- Name: game_release uk_game_release_position; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_release
+    ADD CONSTRAINT uk_game_release_position UNIQUE (article_id, "position");
+
+
+--
+-- Name: literature_chapter uk_literature_chapter_position; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter
+    ADD CONSTRAINT uk_literature_chapter_position UNIQUE (article_id, "position");
 
 
 --
@@ -2959,7 +5966,7 @@ ALTER TABLE ONLY content.game_package
 --
 
 ALTER TABLE ONLY content.media_asset
-    ADD CONSTRAINT uk_media_asset_storage UNIQUE (storage_provider, bucket_name, storage_key);
+    ADD CONSTRAINT uk_media_asset_storage UNIQUE (storage_location_code, bucket_name, storage_key);
 
 
 --
@@ -2975,7 +5982,7 @@ ALTER TABLE ONLY content.media_upload_session
 --
 
 ALTER TABLE ONLY content.media_upload_session
-    ADD CONSTRAINT uk_media_upload_storage UNIQUE (storage_provider, bucket_name, storage_key);
+    ADD CONSTRAINT uk_media_upload_storage UNIQUE (storage_location_code, bucket_name, storage_key);
 
 
 --
@@ -3047,7 +6054,7 @@ ALTER TABLE ONLY content.video_episode
 --
 
 ALTER TABLE ONLY content.video_subtitle
-    ADD CONSTRAINT uk_video_subtitle_language_asset UNIQUE (episode_id, language_tag, asset_id);
+    ADD CONSTRAINT uk_video_subtitle_language_asset UNIQUE (episode_id, language_tag, asset_id) DEFERRABLE;
 
 
 --
@@ -3072,6 +6079,70 @@ ALTER TABLE ONLY content.video_episode
 
 ALTER TABLE ONLY content.video_subtitle
     ADD CONSTRAINT video_subtitle_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: catalog_item catalog_item_pkey; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.catalog_item
+    ADD CONSTRAINT catalog_item_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: equipped_item equipped_item_pkey; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.equipped_item
+    ADD CONSTRAINT equipped_item_pkey PRIMARY KEY (user_id, kind);
+
+
+--
+-- Name: owned_item owned_item_pkey; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.owned_item
+    ADD CONSTRAINT owned_item_pkey PRIMARY KEY (user_id, item_id);
+
+
+--
+-- Name: purchase purchase_pkey; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.purchase
+    ADD CONSTRAINT purchase_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: catalog_item uk_catalog_item_kind; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.catalog_item
+    ADD CONSTRAINT uk_catalog_item_kind UNIQUE (id, kind);
+
+
+--
+-- Name: equipped_item uk_equipped_item_owned_item; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.equipped_item
+    ADD CONSTRAINT uk_equipped_item_owned_item UNIQUE (user_id, item_id);
+
+
+--
+-- Name: purchase uk_purchase_idempotency; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.purchase
+    ADD CONSTRAINT uk_purchase_idempotency UNIQUE (user_id, idempotency_key);
+
+
+--
+-- Name: purchase uk_purchase_no; Type: CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.purchase
+    ADD CONSTRAINT uk_purchase_no UNIQUE (purchase_no);
 
 
 --
@@ -3112,6 +6183,14 @@ ALTER TABLE ONLY forum.board_moderator
 
 ALTER TABLE ONLY forum.board
     ADD CONSTRAINT board_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: hot_score_refresh hot_score_refresh_pkey; Type: CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.hot_score_refresh
+    ADD CONSTRAINT hot_score_refresh_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -3363,6 +6442,30 @@ ALTER TABLE ONLY identity.content_access_pass
 
 
 --
+-- Name: content_access_pass_plan content_access_pass_plan_pkey; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_plan
+    ADD CONSTRAINT content_access_pass_plan_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: content_access_pass_purchase content_access_pass_purchase_pkey; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT content_access_pass_purchase_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: email_verification pk_email_verification; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.email_verification
+    ADD CONSTRAINT pk_email_verification PRIMARY KEY (id);
+
+
+--
 -- Name: external_account pk_external_account; Type: CONSTRAINT; Schema: identity; Owner: -
 --
 
@@ -3384,6 +6487,30 @@ ALTER TABLE ONLY identity.user_account
 
 ALTER TABLE ONLY identity.user_follow
     ADD CONSTRAINT pk_user_follow PRIMARY KEY (id);
+
+
+--
+-- Name: content_access_pass_purchase uk_content_access_pass_purchase_idempotency; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT uk_content_access_pass_purchase_idempotency UNIQUE (user_id, idempotency_key);
+
+
+--
+-- Name: content_access_pass_purchase uk_content_access_pass_purchase_no; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT uk_content_access_pass_purchase_no UNIQUE (purchase_no);
+
+
+--
+-- Name: email_verification uk_email_verification_target; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.email_verification
+    ADD CONSTRAINT uk_email_verification_target UNIQUE NULLS NOT DISTINCT (purpose, email_normalized, user_id);
 
 
 --
@@ -3448,6 +6575,14 @@ ALTER TABLE ONLY interaction.comment
 
 ALTER TABLE ONLY interaction.comment_reaction
     ADD CONSTRAINT comment_reaction_pkey PRIMARY KEY (comment_id, user_id, reaction_type);
+
+
+--
+-- Name: legacy_guest_attribution pk_legacy_guest_attribution; Type: CONSTRAINT; Schema: interaction; Owner: -
+--
+
+ALTER TABLE ONLY interaction.legacy_guest_attribution
+    ADD CONSTRAINT pk_legacy_guest_attribution PRIMARY KEY (comment_id);
 
 
 --
@@ -3539,19 +6674,83 @@ ALTER TABLE ONLY moderation.user_sanction
 
 
 --
--- Name: flyway_schema_history flyway_schema_history_pk; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: declared_interest pk_declared_interest; Type: CONSTRAINT; Schema: recommendation; Owner: -
 --
 
-ALTER TABLE ONLY public.flyway_schema_history
-    ADD CONSTRAINT flyway_schema_history_pk PRIMARY KEY (installed_rank);
+ALTER TABLE ONLY recommendation.declared_interest
+    ADD CONSTRAINT pk_declared_interest PRIMARY KEY (user_id, tag_id);
 
 
 --
--- Name: storage_location media_storage_location_pkey; Type: CONSTRAINT; Schema: system; Owner: -
+-- Name: dismissed_article pk_dismissed_article; Type: CONSTRAINT; Schema: recommendation; Owner: -
 --
 
-ALTER TABLE ONLY system.storage_location
-    ADD CONSTRAINT media_storage_location_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY recommendation.dismissed_article
+    ADD CONSTRAINT pk_dismissed_article PRIMARY KEY (user_id, article_id);
+
+
+--
+-- Name: home_feed_daily_stat pk_home_feed_daily_stat; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.home_feed_daily_stat
+    ADD CONSTRAINT pk_home_feed_daily_stat PRIMARY KEY (stat_date, reason);
+
+
+--
+-- Name: interest_onboarding pk_interest_onboarding; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.interest_onboarding
+    ADD CONSTRAINT pk_interest_onboarding PRIMARY KEY (user_id);
+
+
+--
+-- Name: interest_option pk_interest_option; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.interest_option
+    ADD CONSTRAINT pk_interest_option PRIMARY KEY (tag_id);
+
+
+--
+-- Name: muted_author pk_muted_author; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_author
+    ADD CONSTRAINT pk_muted_author PRIMARY KEY (user_id, author_id);
+
+
+--
+-- Name: muted_tag pk_muted_tag; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_tag
+    ADD CONSTRAINT pk_muted_tag PRIMARY KEY (user_id, tag_id);
+
+
+--
+-- Name: privacy_setting pk_privacy_setting; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.privacy_setting
+    ADD CONSTRAINT pk_privacy_setting PRIMARY KEY (user_id);
+
+
+--
+-- Name: view_history pk_view_history; Type: CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.view_history
+    ADD CONSTRAINT pk_view_history PRIMARY KEY (user_id, article_id);
+
+
+--
+-- Name: cache_revision cache_revision_pkey; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.cache_revision
+    ADD CONSTRAINT cache_revision_pkey PRIMARY KEY (cache_name);
 
 
 --
@@ -3563,19 +6762,27 @@ ALTER TABLE ONLY system.configuration
 
 
 --
--- Name: theme pk_theme; Type: CONSTRAINT; Schema: system; Owner: -
---
-
-ALTER TABLE ONLY system.theme
-    ADD CONSTRAINT pk_theme PRIMARY KEY (id);
-
-
---
--- Name: storage_location uk_media_storage_location_code; Type: CONSTRAINT; Schema: system; Owner: -
+-- Name: storage_location storage_location_pkey; Type: CONSTRAINT; Schema: system; Owner: -
 --
 
 ALTER TABLE ONLY system.storage_location
-    ADD CONSTRAINT uk_media_storage_location_code UNIQUE (location_code);
+    ADD CONSTRAINT storage_location_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: storage_location uk_storage_location_code; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.storage_location
+    ADD CONSTRAINT uk_storage_location_code UNIQUE (location_code);
+
+
+--
+-- Name: user_theme user_theme_pkey; Type: CONSTRAINT; Schema: theme; Owner: -
+--
+
+ALTER TABLE ONLY theme.user_theme
+    ADD CONSTRAINT user_theme_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -3600,6 +6807,398 @@ CREATE UNIQUE INDEX uk_user_collection_name ON collection.user_collection USING 
 
 
 --
+-- Name: idx_after_sale_due; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_after_sale_due ON commerce.after_sale USING btree (status, due_at, id) WHERE (due_at IS NOT NULL);
+
+
+--
+-- Name: idx_after_sale_event_after_sale; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_after_sale_event_after_sale ON commerce.after_sale_event USING btree (after_sale_id, id);
+
+
+--
+-- Name: idx_after_sale_order; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_after_sale_order ON commerce.after_sale USING btree (order_id, id);
+
+
+--
+-- Name: idx_after_sale_status; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_after_sale_status ON commerce.after_sale USING btree (status, id);
+
+
+--
+-- Name: idx_cart_item_sku; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_cart_item_sku ON commerce.cart_item USING btree (sku_id, id);
+
+
+--
+-- Name: idx_cart_item_user; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_cart_item_user ON commerce.cart_item USING btree (user_id, id);
+
+
+--
+-- Name: idx_merchant_application_applicant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_application_applicant ON commerce.merchant_application USING btree (applicant_user_id, id);
+
+
+--
+-- Name: idx_merchant_application_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_application_merchant ON commerce.merchant_application USING btree (merchant_id, id);
+
+
+--
+-- Name: idx_merchant_application_queue; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_application_queue ON commerce.merchant_application USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_merchant_application_reviewer; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_application_reviewer ON commerce.merchant_application USING btree (reviewer_user_id, id);
+
+
+--
+-- Name: idx_merchant_event_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_event_merchant ON commerce.merchant_event USING btree (merchant_id, id);
+
+
+--
+-- Name: idx_merchant_settlement_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_settlement_merchant ON commerce.merchant_settlement USING btree (merchant_id, id);
+
+
+--
+-- Name: idx_merchant_status; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_status ON commerce.merchant USING btree (status, id);
+
+
+--
+-- Name: idx_merchant_tier; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_tier ON commerce.merchant USING btree (tier_code, id);
+
+
+--
+-- Name: idx_merchant_withdrawal_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_withdrawal_merchant ON commerce.merchant_withdrawal USING btree (merchant_id, id);
+
+
+--
+-- Name: idx_merchant_withdrawal_status; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_merchant_withdrawal_status ON commerce.merchant_withdrawal USING btree (status, id);
+
+
+--
+-- Name: idx_order_event_order; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_order_event_order ON commerce.order_event USING btree (order_id, id);
+
+
+--
+-- Name: idx_order_line_order; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_order_line_order ON commerce.order_line USING btree (order_id, id);
+
+
+--
+-- Name: idx_order_line_product; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_order_line_product ON commerce.order_line USING btree (product_id, id);
+
+
+--
+-- Name: idx_order_line_sku; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_order_line_sku ON commerce.order_line USING btree (sku_id, id);
+
+
+--
+-- Name: idx_order_shipment_pending_confirm; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_order_shipment_pending_confirm ON commerce.order_shipment USING btree (shipped_at) WHERE ((confirmed_at IS NULL) AND (shipped_at IS NOT NULL));
+
+
+--
+-- Name: idx_payment_attempt_order; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_payment_attempt_order ON commerce.payment_attempt USING btree (order_id, id);
+
+
+--
+-- Name: idx_payment_attempt_status_created; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_payment_attempt_status_created ON commerce.payment_attempt USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_product_category_active; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_category_active ON commerce.product_category USING btree (is_active, "position", id);
+
+
+--
+-- Name: idx_product_category_parent; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_category_parent ON commerce.product_category USING btree (parent_id, "position", id);
+
+
+--
+-- Name: idx_product_category_ref; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_category_ref ON commerce.product USING btree (category_id, id);
+
+
+--
+-- Name: idx_product_evaluation_author; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_author ON commerce.product_evaluation USING btree (author_user_id, id);
+
+
+--
+-- Name: idx_product_evaluation_hidden_by; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_hidden_by ON commerce.product_evaluation USING btree (hidden_by, id);
+
+
+--
+-- Name: idx_product_evaluation_product; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_product ON commerce.product_evaluation USING btree (product_id, is_system_default, created_at DESC, id DESC);
+
+
+--
+-- Name: idx_product_favorite_product; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_favorite_product ON commerce.product_favorite USING btree (product_id, created_at DESC);
+
+
+--
+-- Name: idx_product_favorite_user; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_favorite_user ON commerce.product_favorite USING btree (user_id, created_at DESC);
+
+
+--
+-- Name: idx_product_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_merchant ON commerce.product USING btree (merchant_id, status, id);
+
+
+--
+-- Name: idx_product_review_queue; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_review_queue ON commerce.product USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_product_reviewer; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_reviewer ON commerce.product USING btree (reviewer_user_id, id);
+
+
+--
+-- Name: idx_product_sku_product; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_sku_product ON commerce.product_sku USING btree (product_id, "position", id);
+
+
+--
+-- Name: idx_product_storefront; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_storefront ON commerce.product USING btree (status, category_id, id);
+
+
+--
+-- Name: idx_refund_after_sale; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_refund_after_sale ON commerce.refund USING btree (after_sale_id, id) WHERE (after_sale_id IS NOT NULL);
+
+
+--
+-- Name: idx_refund_order; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_refund_order ON commerce.refund USING btree (order_id, id);
+
+
+--
+-- Name: idx_refund_payment_attempt; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_refund_payment_attempt ON commerce.refund USING btree (payment_attempt_id) WHERE (payment_attempt_id IS NOT NULL);
+
+
+--
+-- Name: idx_refund_status; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_refund_status ON commerce.refund USING btree (status, id);
+
+
+--
+-- Name: idx_shipping_address_user; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shipping_address_user ON commerce.shipping_address USING btree (user_id, id DESC);
+
+
+--
+-- Name: idx_shop_order_buyer; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_buyer ON commerce.shop_order USING btree (buyer_user_id, id DESC);
+
+
+--
+-- Name: idx_shop_order_merchant; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_merchant ON commerce.shop_order USING btree (merchant_id, status, id);
+
+
+--
+-- Name: idx_shop_order_pending_timeout; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_pending_timeout ON commerce.shop_order USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_shop_order_unsettled; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_unsettled ON commerce.shop_order USING btree (id) WHERE (((status)::text = 'FULFILLED'::text) AND (settled_at IS NULL));
+
+
+--
+-- Name: idx_wallet_recharge_status_created; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_wallet_recharge_status_created ON commerce.wallet_recharge USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_wallet_recharge_user; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_wallet_recharge_user ON commerce.wallet_recharge USING btree (user_id, id DESC);
+
+
+--
+-- Name: uk_after_sale_order_open; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_after_sale_order_open ON commerce.after_sale USING btree (order_id) WHERE (((status)::text <> 'REFUNDED'::text) AND ((status)::text <> 'WITHDRAWN'::text) AND ((status)::text <> 'CLOSED'::text));
+
+
+--
+-- Name: uk_merchant_application_pending; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_merchant_application_pending ON commerce.merchant_application USING btree (applicant_user_id) WHERE ((status)::text = 'PENDING'::text);
+
+
+--
+-- Name: uk_merchant_withdrawal_pending; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_merchant_withdrawal_pending ON commerce.merchant_withdrawal USING btree (merchant_id) WHERE (((status)::text = 'REQUESTED'::text) OR ((status)::text = 'PROCESSING'::text));
+
+
+--
+-- Name: uk_payment_attempt_order_paid; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_payment_attempt_order_paid ON commerce.payment_attempt USING btree (order_id) WHERE ((status)::text = 'PAID'::text);
+
+
+--
+-- Name: uk_product_sku_code; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_product_sku_code ON commerce.product_sku USING btree (product_id, sku_code) WHERE (sku_code IS NOT NULL);
+
+
+--
+-- Name: uk_refund_attempt_live; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_refund_attempt_live ON commerce.refund USING btree (payment_attempt_id) WHERE ((payment_attempt_id IS NOT NULL) AND ((status)::text <> 'FAILED'::text));
+
+
+--
+-- Name: uk_refund_order_wallet_live; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_refund_order_wallet_live ON commerce.refund USING btree (order_id) WHERE ((payment_attempt_id IS NULL) AND ((status)::text <> 'FAILED'::text));
+
+
+--
+-- Name: uk_shipping_address_default; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_shipping_address_default ON commerce.shipping_address USING btree (user_id) WHERE is_default;
+
+
+--
+-- Name: uk_shop_order_idempotency; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_shop_order_idempotency ON commerce.shop_order USING btree (buyer_user_id, idempotency_key, merchant_id) WHERE (idempotency_key IS NOT NULL);
+
+
+--
 -- Name: idx_article_asset_asset; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -3611,6 +7210,13 @@ CREATE INDEX idx_article_asset_asset ON content.article_asset USING btree (asset
 --
 
 CREATE INDEX idx_article_author_latest ON content.article USING btree (author_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: idx_article_author_public_published; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_author_public_published ON content.article USING btree (author_id, published_at DESC, id DESC) WHERE (((status)::text = 'PUBLISHED'::text) AND ((visibility)::text = 'PUBLIC'::text) AND (deleted_at IS NULL));
 
 
 --
@@ -3639,6 +7245,20 @@ CREATE INDEX idx_article_command_article ON content.article_command USING btree 
 --
 
 CREATE INDEX idx_article_cover_asset ON content.article USING btree (cover_asset_id) WHERE ((cover_asset_id IS NOT NULL) AND (deleted_at IS NULL));
+
+
+--
+-- Name: idx_article_credit_article; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_credit_article ON content.article_credit USING btree (article_id, "position", id);
+
+
+--
+-- Name: idx_article_credit_contributor; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_credit_contributor ON content.article_credit USING btree (contributor_id, article_id) WHERE (contributor_id IS NOT NULL);
 
 
 --
@@ -3691,17 +7311,24 @@ CREATE INDEX idx_article_review_queue ON content.article USING btree (status, cr
 
 
 --
+-- Name: idx_article_revision_review_queue; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_revision_review_queue ON content.article_revision USING btree (submitted_at, article_id) WHERE ((status)::text = 'IN_REVIEW'::text);
+
+
+--
+-- Name: idx_article_search_text_trgm; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_search_text_trgm ON content.article USING gin (search_text public.gin_trgm_ops) WHERE (((status)::text = 'PUBLISHED'::text) AND ((visibility)::text = 'PUBLIC'::text) AND (deleted_at IS NULL));
+
+
+--
 -- Name: idx_article_search_vector; Type: INDEX; Schema: content; Owner: -
 --
 
 CREATE INDEX idx_article_search_vector ON content.article USING gin (search_vector) WHERE (((status)::text = 'PUBLISHED'::text) AND ((visibility)::text = 'PUBLIC'::text) AND (deleted_at IS NULL));
-
-
---
--- Name: idx_article_stat_popular; Type: INDEX; Schema: content; Owner: -
---
-
-CREATE INDEX idx_article_stat_popular ON content.article_stat USING btree (view_count DESC, article_id DESC);
 
 
 --
@@ -3747,6 +7374,13 @@ CREATE INDEX idx_article_taxonomy_term_dimension ON content.article_taxonomy USI
 
 
 --
+-- Name: idx_article_title_similarity; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_title_similarity ON content.article USING gist (content.bare_title((title)::text) public.gist_trgm_ops) WHERE (((status)::text = 'PUBLISHED'::text) AND ((visibility)::text = 'PUBLIC'::text) AND (deleted_at IS NULL));
+
+
+--
 -- Name: idx_article_title_trgm; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -3765,6 +7399,13 @@ CREATE INDEX idx_article_type_public_latest ON content.article USING btree (arti
 --
 
 CREATE INDEX idx_content_article_view_dedup_day ON content.article_view_dedup USING btree (viewed_on);
+
+
+--
+-- Name: idx_contributor_name; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_contributor_name ON content.contributor USING btree (normalized_name);
 
 
 --
@@ -3789,10 +7430,10 @@ CREATE INDEX idx_gallery_thumbnail_asset ON content.gallery_image USING btree (t
 
 
 --
--- Name: idx_game_package_article_order; Type: INDEX; Schema: content; Owner: -
+-- Name: idx_game_download_link_article; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_game_package_article_order ON content.game_package USING btree (article_id, "position", id);
+CREATE INDEX idx_game_download_link_article ON content.game_download_link USING btree (article_id);
 
 
 --
@@ -3800,6 +7441,34 @@ CREATE INDEX idx_game_package_article_order ON content.game_package USING btree 
 --
 
 CREATE INDEX idx_game_package_asset ON content.game_package USING btree (asset_id);
+
+
+--
+-- Name: idx_literature_chapter_image_asset; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_literature_chapter_image_asset ON content.literature_chapter_image USING btree (asset_id);
+
+
+--
+-- Name: idx_literature_chapter_search_trgm; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_literature_chapter_search_trgm ON content.literature_chapter USING gin (search_text public.gin_trgm_ops);
+
+
+--
+-- Name: idx_lyrics_credit_contributor; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_lyrics_credit_contributor ON content.lyrics_credit USING btree (contributor_id, lyrics_id) WHERE (contributor_id IS NOT NULL);
+
+
+--
+-- Name: idx_lyrics_credit_lyrics; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_lyrics_credit_lyrics ON content.lyrics_credit USING btree (lyrics_id, "position", id);
 
 
 --
@@ -3821,6 +7490,13 @@ CREATE INDEX idx_media_asset_owner_kind_ready_created ON content.media_asset USI
 --
 
 CREATE INDEX idx_media_asset_sha256 ON content.media_asset USING btree (sha256) WHERE ((status)::text <> 'DELETED'::text);
+
+
+--
+-- Name: idx_media_part_lease_expiry; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_part_lease_expiry ON content.media_upload_part_lease USING btree (lease_until);
 
 
 --
@@ -3849,6 +7525,13 @@ CREATE INDEX idx_media_upload_owner_active ON content.media_upload_session USING
 --
 
 CREATE INDEX idx_media_upload_owner_created ON content.media_upload_session USING btree (owner_id, created_at DESC, session_id);
+
+
+--
+-- Name: idx_media_upload_work_ready; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_upload_work_ready ON content.media_upload_work USING btree (available_at, session_id);
 
 
 --
@@ -3887,6 +7570,34 @@ CREATE INDEX idx_music_track_cover_asset ON content.music_track USING btree (cov
 
 
 --
+-- Name: idx_subtitle_credit_contributor; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_subtitle_credit_contributor ON content.subtitle_credit USING btree (contributor_id, subtitle_id) WHERE (contributor_id IS NOT NULL);
+
+
+--
+-- Name: idx_subtitle_credit_subtitle; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_subtitle_credit_subtitle ON content.subtitle_credit USING btree (subtitle_id, "position", id);
+
+
+--
+-- Name: idx_tag_alias_canonical; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_tag_alias_canonical ON content.tag_alias USING btree (canonical_tag_id);
+
+
+--
+-- Name: idx_tag_alias_created_by; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_tag_alias_created_by ON content.tag_alias USING btree (created_by);
+
+
+--
 -- Name: idx_taxonomy_term_dimension_order; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -3898,6 +7609,20 @@ CREATE INDEX idx_taxonomy_term_dimension_order ON content.taxonomy_term USING bt
 --
 
 CREATE INDEX idx_taxonomy_term_parent_dimension ON content.taxonomy_term USING btree (parent_id, dimension_id) WHERE (parent_id IS NOT NULL);
+
+
+--
+-- Name: idx_track_credit_contributor; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_track_credit_contributor ON content.track_credit USING btree (contributor_id, track_id) WHERE (contributor_id IS NOT NULL);
+
+
+--
+-- Name: idx_track_credit_track; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_track_credit_track ON content.track_credit USING btree (track_id, "position", id);
 
 
 --
@@ -3936,6 +7661,13 @@ CREATE INDEX idx_video_subtitle_episode_order ON content.video_subtitle USING bt
 
 
 --
+-- Name: uk_article_credit_source; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_article_credit_source ON content.article_credit USING btree (article_id, source_field) WHERE ((source_field)::text <> 'MANUAL'::text);
+
+
+--
 -- Name: uk_article_slug_active; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -3943,10 +7675,24 @@ CREATE UNIQUE INDEX uk_article_slug_active ON content.article USING btree (lower
 
 
 --
--- Name: uk_media_asset_provider_object; Type: INDEX; Schema: content; Owner: -
+-- Name: uk_game_release_unnamed; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_media_asset_provider_object ON content.media_asset USING btree (storage_provider, provider_object_id) WHERE (provider_object_id IS NOT NULL);
+CREATE UNIQUE INDEX uk_game_release_unnamed ON content.game_release USING btree (article_id) WHERE (version_name IS NULL);
+
+
+--
+-- Name: uk_game_release_version; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_game_release_version ON content.game_release USING btree (article_id, lower((version_name)::text)) WHERE (version_name IS NOT NULL);
+
+
+--
+-- Name: uk_media_asset_location_object; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_media_asset_location_object ON content.media_asset USING btree (storage_location_code, provider_object_id) WHERE (provider_object_id IS NOT NULL);
 
 
 --
@@ -3964,10 +7710,45 @@ CREATE UNIQUE INDEX uk_music_lyrics_default_language ON content.music_lyrics USI
 
 
 --
+-- Name: uk_track_credit_source; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_track_credit_source ON content.track_credit USING btree (track_id, source_field) WHERE ((source_field)::text <> 'MANUAL'::text);
+
+
+--
 -- Name: uk_video_subtitle_default_language; Type: INDEX; Schema: content; Owner: -
 --
 
 CREATE UNIQUE INDEX uk_video_subtitle_default_language ON content.video_subtitle USING btree (episode_id, language_tag) WHERE is_default;
+
+
+--
+-- Name: idx_catalog_item_listed; Type: INDEX; Schema: decoration; Owner: -
+--
+
+CREATE INDEX idx_catalog_item_listed ON decoration.catalog_item USING btree (kind, sort_order, id) WHERE listed;
+
+
+--
+-- Name: idx_equipped_item_catalog_item; Type: INDEX; Schema: decoration; Owner: -
+--
+
+CREATE INDEX idx_equipped_item_catalog_item ON decoration.equipped_item USING btree (item_id, kind);
+
+
+--
+-- Name: idx_owned_item_item; Type: INDEX; Schema: decoration; Owner: -
+--
+
+CREATE INDEX idx_owned_item_item ON decoration.owned_item USING btree (item_id);
+
+
+--
+-- Name: idx_purchase_item; Type: INDEX; Schema: decoration; Owner: -
+--
+
+CREATE INDEX idx_purchase_item ON decoration.purchase USING btree (item_id);
 
 
 --
@@ -4055,6 +7836,13 @@ CREATE INDEX idx_forum_topic_author ON forum.topic USING btree (author_id, creat
 
 
 --
+-- Name: idx_forum_topic_author_published; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_topic_author_published ON forum.topic USING btree (author_id, published_at DESC, id DESC) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
 -- Name: idx_forum_topic_board; Type: INDEX; Schema: forum; Owner: -
 --
 
@@ -4122,6 +7910,27 @@ CREATE INDEX idx_forum_topic_tag_tag ON forum.topic_tag USING btree (tag_id, top
 --
 
 CREATE INDEX idx_forum_topic_view_dedup_day ON forum.topic_view_dedup USING btree (viewed_on);
+
+
+--
+-- Name: idx_topic_search_text_trgm; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_topic_search_text_trgm ON forum.topic USING gin (search_text public.gin_trgm_ops) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
+-- Name: idx_topic_static_score; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_topic_static_score ON forum.topic USING btree ((((((view_count)::numeric + ((favorite_count)::numeric * (10)::numeric)) + ((reply_count)::numeric * (5)::numeric)) + ((score_total)::numeric * (10)::numeric))) DESC) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
+-- Name: idx_topic_title_trgm; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_topic_title_trgm ON forum.topic USING gin (title public.gin_trgm_ops) WHERE ((status)::text = 'PUBLISHED'::text);
 
 
 --
@@ -4209,6 +8018,13 @@ CREATE INDEX idx_content_access_pass_granted_by ON identity.content_access_pass 
 
 
 --
+-- Name: idx_content_access_pass_purchase_plan; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_content_access_pass_purchase_plan ON identity.content_access_pass_purchase USING btree (plan_id);
+
+
+--
 -- Name: idx_content_access_pass_revoked_by; Type: INDEX; Schema: identity; Owner: -
 --
 
@@ -4223,10 +8039,31 @@ CREATE INDEX idx_content_access_pass_user ON identity.content_access_pass USING 
 
 
 --
+-- Name: idx_email_verification_expires; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_email_verification_expires ON identity.email_verification USING btree (expires_at);
+
+
+--
+-- Name: idx_email_verification_user; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_email_verification_user ON identity.email_verification USING btree (user_id) WHERE (user_id IS NOT NULL);
+
+
+--
 -- Name: idx_external_account_user; Type: INDEX; Schema: identity; Owner: -
 --
 
 CREATE INDEX idx_external_account_user ON identity.external_account USING btree (user_id);
+
+
+--
+-- Name: idx_user_account_banned; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_user_account_banned ON identity.user_account USING btree (id) WHERE (status <> ALL (ARRAY[1, 2]));
 
 
 --
@@ -4248,6 +8085,13 @@ CREATE INDEX idx_user_account_nickname_lower_trgm ON identity.user_account USING
 --
 
 CREATE INDEX idx_user_account_nickname_trgm ON identity.user_account USING gin (nickname public.gin_trgm_ops);
+
+
+--
+-- Name: idx_user_account_system; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_user_account_system ON identity.user_account USING btree (id) WHERE (status = 2);
 
 
 --
@@ -4297,6 +8141,20 @@ CREATE INDEX idx_article_reaction_user_created ON interaction.article_reaction U
 --
 
 CREATE INDEX idx_comment_article_latest ON interaction.comment USING btree (article_id, created_at DESC, id DESC) WHERE ((status)::text = 'VISIBLE'::text);
+
+
+--
+-- Name: idx_comment_deleted_by; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_deleted_by ON interaction.comment USING btree (deleted_by) WHERE (deleted_by IS NOT NULL);
+
+
+--
+-- Name: idx_comment_latest; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_latest ON interaction.comment USING btree (created_at DESC, id DESC);
 
 
 --
@@ -4461,31 +8319,52 @@ CREATE UNIQUE INDEX uk_moderation_report_open ON moderation.report USING btree (
 
 
 --
--- Name: flyway_schema_history_s_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_declared_interest_tag; Type: INDEX; Schema: recommendation; Owner: -
 --
 
-CREATE INDEX flyway_schema_history_s_idx ON public.flyway_schema_history USING btree (success);
-
-
---
--- Name: idx_theme_author_created; Type: INDEX; Schema: system; Owner: -
---
-
-CREATE INDEX idx_theme_author_created ON system.theme USING btree (author_id, created_at DESC);
+CREATE INDEX idx_declared_interest_tag ON recommendation.declared_interest USING btree (tag_id);
 
 
 --
--- Name: idx_theme_parent; Type: INDEX; Schema: system; Owner: -
+-- Name: idx_dismissed_article_article; Type: INDEX; Schema: recommendation; Owner: -
 --
 
-CREATE INDEX idx_theme_parent ON system.theme USING btree (fork_from_id);
+CREATE INDEX idx_dismissed_article_article ON recommendation.dismissed_article USING btree (article_id);
 
 
 --
--- Name: idx_theme_public_created; Type: INDEX; Schema: system; Owner: -
+-- Name: idx_dismissed_article_user_recent; Type: INDEX; Schema: recommendation; Owner: -
 --
 
-CREATE INDEX idx_theme_public_created ON system.theme USING btree (created_at DESC) WHERE (is_public AND (status = 1));
+CREATE INDEX idx_dismissed_article_user_recent ON recommendation.dismissed_article USING btree (user_id, dismissed_at DESC, article_id DESC);
+
+
+--
+-- Name: idx_muted_author_author; Type: INDEX; Schema: recommendation; Owner: -
+--
+
+CREATE INDEX idx_muted_author_author ON recommendation.muted_author USING btree (author_id);
+
+
+--
+-- Name: idx_muted_tag_tag; Type: INDEX; Schema: recommendation; Owner: -
+--
+
+CREATE INDEX idx_muted_tag_tag ON recommendation.muted_tag USING btree (tag_id);
+
+
+--
+-- Name: idx_view_history_article_recent; Type: INDEX; Schema: recommendation; Owner: -
+--
+
+CREATE INDEX idx_view_history_article_recent ON recommendation.view_history USING btree (article_id, last_viewed_at DESC, user_id DESC);
+
+
+--
+-- Name: idx_view_history_user_recent; Type: INDEX; Schema: recommendation; Owner: -
+--
+
+CREATE INDEX idx_view_history_user_recent ON recommendation.view_history USING btree (user_id, last_viewed_at DESC, article_id DESC);
 
 
 --
@@ -4493,6 +8372,195 @@ CREATE INDEX idx_theme_public_created ON system.theme USING btree (created_at DE
 --
 
 CREATE UNIQUE INDEX uk_storage_location_default_upload ON system.storage_location USING btree (default_upload) WHERE default_upload;
+
+
+--
+-- Name: article article_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER article_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: article_asset content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_asset FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: article_media content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_media FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: article_tag content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_tag FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: article_taxonomy content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_taxonomy FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: gallery_article content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.gallery_article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: gallery_image content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.gallery_image FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: game_article content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.game_article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: game_download_link content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.game_download_link FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: game_package content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.game_package FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: game_release content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.game_release FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: literature_article content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.literature_article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: literature_chapter content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.literature_chapter FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: media_asset content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.media_asset FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: music_article content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.music_article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: music_lyrics content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.music_lyrics FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: music_track content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.music_track FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: tag content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.tag FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: taxonomy_dimension content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.taxonomy_dimension FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: taxonomy_term content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.taxonomy_term FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: video_article content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.video_article FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: video_episode content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.video_episode FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: video_subtitle content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.video_subtitle FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: game_article game_article_credit_source; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER game_article_credit_source AFTER INSERT OR DELETE OR UPDATE OF developer ON content.game_article FOR EACH ROW EXECUTE FUNCTION content.sync_legacy_article_credit();
+
+
+--
+-- Name: media_upload_session media_upload_cleanup_work; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER media_upload_cleanup_work AFTER UPDATE OF status ON content.media_upload_session FOR EACH ROW EXECUTE FUNCTION content.enqueue_media_upload_cleanup();
+
+
+--
+-- Name: music_article music_article_credit_source; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER music_article_credit_source AFTER INSERT OR DELETE OR UPDATE OF album_artist ON content.music_article FOR EACH ROW EXECUTE FUNCTION content.sync_legacy_article_credit();
+
+
+--
+-- Name: music_track music_track_credit_source; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER music_track_credit_source AFTER INSERT OR UPDATE OF artist ON content.music_track FOR EACH ROW EXECUTE FUNCTION content.sync_legacy_track_credit();
 
 
 --
@@ -4559,6 +8627,13 @@ CREATE TRIGGER trg_sync_media_game_package AFTER INSERT OR DELETE OR UPDATE ON c
 
 
 --
+-- Name: literature_chapter_image trg_sync_media_literature_chapter_image; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_sync_media_literature_chapter_image AFTER INSERT OR DELETE OR UPDATE ON content.literature_chapter_image FOR EACH ROW EXECUTE FUNCTION content.sync_media_literature_chapter_image();
+
+
+--
 -- Name: music_lyrics trg_sync_media_music_lyrics; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -4622,6 +8697,34 @@ CREATE TRIGGER trg_video_article_type BEFORE INSERT OR UPDATE OF article_id ON c
 
 
 --
+-- Name: user_account author_cache_revision; Type: TRIGGER; Schema: identity; Owner: -
+--
+
+CREATE TRIGGER author_cache_revision AFTER DELETE OR UPDATE OF username, nickname, avatar, status ON identity.user_account FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: comment trg_comment_two_level_thread; Type: TRIGGER; Schema: interaction; Owner: -
+--
+
+CREATE TRIGGER trg_comment_two_level_thread BEFORE INSERT OR UPDATE OF parent_id, article_id ON interaction.comment FOR EACH ROW EXECUTE FUNCTION interaction.enforce_two_level_comment_thread();
+
+
+--
+-- Name: configuration configuration_cache_revision; Type: TRIGGER; Schema: system; Owner: -
+--
+
+CREATE TRIGGER configuration_cache_revision AFTER INSERT OR DELETE OR UPDATE ON system.configuration FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('system-config');
+
+
+--
+-- Name: storage_location storage_cache_revision; Type: TRIGGER; Schema: system; Owner: -
+--
+
+CREATE TRIGGER storage_cache_revision AFTER INSERT OR DELETE OR UPDATE ON system.storage_location FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
 -- Name: collection_article fk_collection_article_article; Type: FK CONSTRAINT; Schema: collection; Owner: -
 --
 
@@ -4643,6 +8746,398 @@ ALTER TABLE ONLY collection.collection_article
 
 ALTER TABLE ONLY collection.user_collection
     ADD CONSTRAINT fk_collection_user_collection_owner FOREIGN KEY (owner_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: after_sale_event fk_after_sale_event_after_sale; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.after_sale_event
+    ADD CONSTRAINT fk_after_sale_event_after_sale FOREIGN KEY (after_sale_id) REFERENCES commerce.after_sale(id) ON DELETE CASCADE;
+
+
+--
+-- Name: after_sale fk_after_sale_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.after_sale
+    ADD CONSTRAINT fk_after_sale_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: cart_item fk_cart_item_sku; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.cart_item
+    ADD CONSTRAINT fk_cart_item_sku FOREIGN KEY (sku_id) REFERENCES commerce.product_sku(id) ON DELETE CASCADE;
+
+
+--
+-- Name: cart_item fk_cart_item_user; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.cart_item
+    ADD CONSTRAINT fk_cart_item_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant_application fk_merchant_application_applicant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_application
+    ADD CONSTRAINT fk_merchant_application_applicant FOREIGN KEY (applicant_user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant_application fk_merchant_application_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_application
+    ADD CONSTRAINT fk_merchant_application_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: merchant_application fk_merchant_application_reviewer; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_application
+    ADD CONSTRAINT fk_merchant_application_reviewer FOREIGN KEY (reviewer_user_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: merchant_event fk_merchant_event_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_event
+    ADD CONSTRAINT fk_merchant_event_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant fk_merchant_owner; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant
+    ADD CONSTRAINT fk_merchant_owner FOREIGN KEY (owner_user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: merchant_payout_account fk_merchant_payout_account_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_payout_account
+    ADD CONSTRAINT fk_merchant_payout_account_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant_return_address fk_merchant_return_address_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_return_address
+    ADD CONSTRAINT fk_merchant_return_address_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant_settlement fk_merchant_settlement_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_settlement
+    ADD CONSTRAINT fk_merchant_settlement_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: merchant_settlement fk_merchant_settlement_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_settlement
+    ADD CONSTRAINT fk_merchant_settlement_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: merchant_shipping_policy fk_merchant_shipping_policy_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_shipping_policy
+    ADD CONSTRAINT fk_merchant_shipping_policy_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: merchant fk_merchant_tier; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant
+    ADD CONSTRAINT fk_merchant_tier FOREIGN KEY (tier_code) REFERENCES commerce.merchant_tier(code) ON DELETE RESTRICT;
+
+
+--
+-- Name: merchant_withdrawal fk_merchant_withdrawal_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.merchant_withdrawal
+    ADD CONSTRAINT fk_merchant_withdrawal_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: order_event fk_order_event_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_event
+    ADD CONSTRAINT fk_order_event_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE CASCADE;
+
+
+--
+-- Name: order_line fk_order_line_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_line
+    ADD CONSTRAINT fk_order_line_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE CASCADE;
+
+
+--
+-- Name: order_line fk_order_line_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_line
+    ADD CONSTRAINT fk_order_line_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE SET NULL;
+
+
+--
+-- Name: order_line fk_order_line_sku; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_line
+    ADD CONSTRAINT fk_order_line_sku FOREIGN KEY (sku_id) REFERENCES commerce.product_sku(id) ON DELETE SET NULL;
+
+
+--
+-- Name: order_shipment fk_order_shipment_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.order_shipment
+    ADD CONSTRAINT fk_order_shipment_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE CASCADE;
+
+
+--
+-- Name: payment_attempt fk_payment_attempt_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.payment_attempt
+    ADD CONSTRAINT fk_payment_attempt_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_attribute fk_product_attribute_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_attribute
+    ADD CONSTRAINT fk_product_attribute_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product fk_product_category; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product
+    ADD CONSTRAINT fk_product_category FOREIGN KEY (category_id) REFERENCES commerce.product_category(id) ON DELETE SET NULL;
+
+
+--
+-- Name: product_category fk_product_category_parent; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_category
+    ADD CONSTRAINT fk_product_category_parent FOREIGN KEY (parent_id) REFERENCES commerce.product_category(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: product_evaluation fk_product_evaluation_author; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT fk_product_evaluation_author FOREIGN KEY (author_user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_evaluation fk_product_evaluation_hidden_by; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT fk_product_evaluation_hidden_by FOREIGN KEY (hidden_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: product_evaluation_image fk_product_evaluation_image_evaluation; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation_image
+    ADD CONSTRAINT fk_product_evaluation_image_evaluation FOREIGN KEY (evaluation_id) REFERENCES commerce.product_evaluation(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_evaluation fk_product_evaluation_order_line; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT fk_product_evaluation_order_line FOREIGN KEY (order_line_id) REFERENCES commerce.order_line(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_evaluation fk_product_evaluation_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_evaluation
+    ADD CONSTRAINT fk_product_evaluation_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_favorite fk_product_favorite_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_favorite
+    ADD CONSTRAINT fk_product_favorite_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_favorite fk_product_favorite_user; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_favorite
+    ADD CONSTRAINT fk_product_favorite_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_flash_sale fk_product_flash_sale_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_flash_sale
+    ADD CONSTRAINT fk_product_flash_sale_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_image fk_product_image_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_image
+    ADD CONSTRAINT fk_product_image_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product fk_product_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product
+    ADD CONSTRAINT fk_product_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product fk_product_reviewer; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product
+    ADD CONSTRAINT fk_product_reviewer FOREIGN KEY (reviewer_user_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: product_sku fk_product_sku_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_sku
+    ADD CONSTRAINT fk_product_sku_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: refund fk_refund_after_sale; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.refund
+    ADD CONSTRAINT fk_refund_after_sale FOREIGN KEY (after_sale_id) REFERENCES commerce.after_sale(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: refund fk_refund_order; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.refund
+    ADD CONSTRAINT fk_refund_order FOREIGN KEY (order_id) REFERENCES commerce.shop_order(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: refund fk_refund_payment_attempt; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.refund
+    ADD CONSTRAINT fk_refund_payment_attempt FOREIGN KEY (payment_attempt_id) REFERENCES commerce.payment_attempt(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: shipping_address fk_shipping_address_user; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shipping_address
+    ADD CONSTRAINT fk_shipping_address_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: shop_order fk_shop_order_buyer; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shop_order
+    ADD CONSTRAINT fk_shop_order_buyer FOREIGN KEY (buyer_user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: shop_order fk_shop_order_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shop_order
+    ADD CONSTRAINT fk_shop_order_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: spend_discount fk_spend_discount_merchant; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.spend_discount
+    ADD CONSTRAINT fk_spend_discount_merchant FOREIGN KEY (merchant_id) REFERENCES commerce.merchant(id) ON DELETE CASCADE;
+
+
+--
+-- Name: spend_discount_tier fk_spend_discount_tier_discount; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.spend_discount_tier
+    ADD CONSTRAINT fk_spend_discount_tier_discount FOREIGN KEY (merchant_id) REFERENCES commerce.spend_discount(merchant_id) ON DELETE CASCADE;
+
+
+--
+-- Name: wallet_recharge fk_wallet_recharge_user; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.wallet_recharge
+    ADD CONSTRAINT fk_wallet_recharge_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: article_credit article_credit_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_credit
+    ADD CONSTRAINT article_credit_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
+
+
+--
+-- Name: article_credit article_credit_contributor_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_credit
+    ADD CONSTRAINT article_credit_contributor_id_fkey FOREIGN KEY (contributor_id) REFERENCES content.contributor(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: article_revision article_revision_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_revision
+    ADD CONSTRAINT article_revision_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
 
 
 --
@@ -4822,6 +9317,14 @@ ALTER TABLE ONLY content.game_article
 
 
 --
+-- Name: game_download_link fk_game_download_link_release; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_download_link
+    ADD CONSTRAINT fk_game_download_link_release FOREIGN KEY (release_id, article_id) REFERENCES content.game_release(id, article_id) ON DELETE CASCADE;
+
+
+--
 -- Name: game_package fk_game_package_article; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -4835,6 +9338,14 @@ ALTER TABLE ONLY content.game_package
 
 ALTER TABLE ONLY content.game_package
     ADD CONSTRAINT fk_game_package_asset FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: game_package fk_game_package_release; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_package
+    ADD CONSTRAINT fk_game_package_release FOREIGN KEY (release_id, article_id) REFERENCES content.game_release(id, article_id) ON DELETE CASCADE;
 
 
 --
@@ -4918,6 +9429,30 @@ ALTER TABLE ONLY content.music_track
 
 
 --
+-- Name: tag_alias fk_tag_alias_canonical; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias
+    ADD CONSTRAINT fk_tag_alias_canonical FOREIGN KEY (canonical_tag_id) REFERENCES content.tag(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tag_alias fk_tag_alias_created_by; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias
+    ADD CONSTRAINT fk_tag_alias_created_by FOREIGN KEY (created_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tag_alias fk_tag_alias_tag; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias
+    ADD CONSTRAINT fk_tag_alias_tag FOREIGN KEY (tag_id) REFERENCES content.tag(id) ON DELETE CASCADE;
+
+
+--
 -- Name: taxonomy_term fk_taxonomy_term_dimension; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -4979,6 +9514,150 @@ ALTER TABLE ONLY content.video_subtitle
 
 ALTER TABLE ONLY content.video_subtitle
     ADD CONSTRAINT fk_video_subtitle_episode FOREIGN KEY (episode_id) REFERENCES content.video_episode(id) ON DELETE CASCADE;
+
+
+--
+-- Name: game_release game_release_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.game_release
+    ADD CONSTRAINT game_release_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.game_article(article_id) ON DELETE CASCADE;
+
+
+--
+-- Name: literature_chapter literature_chapter_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter
+    ADD CONSTRAINT literature_chapter_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.literature_article(article_id) ON DELETE CASCADE;
+
+
+--
+-- Name: literature_chapter_image literature_chapter_image_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter_image
+    ADD CONSTRAINT literature_chapter_image_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: literature_chapter_image literature_chapter_image_chapter_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.literature_chapter_image
+    ADD CONSTRAINT literature_chapter_image_chapter_id_fkey FOREIGN KEY (chapter_id) REFERENCES content.literature_chapter(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lyrics_credit lyrics_credit_contributor_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.lyrics_credit
+    ADD CONSTRAINT lyrics_credit_contributor_id_fkey FOREIGN KEY (contributor_id) REFERENCES content.contributor(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: lyrics_credit lyrics_credit_lyrics_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.lyrics_credit
+    ADD CONSTRAINT lyrics_credit_lyrics_id_fkey FOREIGN KEY (lyrics_id) REFERENCES content.music_lyrics(id) ON DELETE CASCADE;
+
+
+--
+-- Name: media_upload_part_lease media_upload_part_lease_session_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_upload_part_lease
+    ADD CONSTRAINT media_upload_part_lease_session_id_fkey FOREIGN KEY (session_id) REFERENCES content.media_upload_session(session_id) ON DELETE CASCADE;
+
+
+--
+-- Name: media_upload_work media_upload_work_session_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_upload_work
+    ADD CONSTRAINT media_upload_work_session_id_fkey FOREIGN KEY (session_id) REFERENCES content.media_upload_session(session_id) ON DELETE CASCADE;
+
+
+--
+-- Name: subtitle_credit subtitle_credit_contributor_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.subtitle_credit
+    ADD CONSTRAINT subtitle_credit_contributor_id_fkey FOREIGN KEY (contributor_id) REFERENCES content.contributor(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: subtitle_credit subtitle_credit_subtitle_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.subtitle_credit
+    ADD CONSTRAINT subtitle_credit_subtitle_id_fkey FOREIGN KEY (subtitle_id) REFERENCES content.video_subtitle(id) ON DELETE CASCADE;
+
+
+--
+-- Name: track_credit track_credit_contributor_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.track_credit
+    ADD CONSTRAINT track_credit_contributor_id_fkey FOREIGN KEY (contributor_id) REFERENCES content.contributor(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: track_credit track_credit_track_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.track_credit
+    ADD CONSTRAINT track_credit_track_id_fkey FOREIGN KEY (track_id) REFERENCES content.music_track(id) ON DELETE CASCADE;
+
+
+--
+-- Name: equipped_item fk_equipped_item_catalog_item; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.equipped_item
+    ADD CONSTRAINT fk_equipped_item_catalog_item FOREIGN KEY (item_id, kind) REFERENCES decoration.catalog_item(id, kind);
+
+
+--
+-- Name: equipped_item fk_equipped_item_owned_item; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.equipped_item
+    ADD CONSTRAINT fk_equipped_item_owned_item FOREIGN KEY (user_id, item_id) REFERENCES decoration.owned_item(user_id, item_id) ON DELETE CASCADE;
+
+
+--
+-- Name: owned_item fk_owned_item_catalog_item; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.owned_item
+    ADD CONSTRAINT fk_owned_item_catalog_item FOREIGN KEY (item_id) REFERENCES decoration.catalog_item(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: owned_item fk_owned_item_user; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.owned_item
+    ADD CONSTRAINT fk_owned_item_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: purchase fk_purchase_catalog_item; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.purchase
+    ADD CONSTRAINT fk_purchase_catalog_item FOREIGN KEY (item_id) REFERENCES decoration.catalog_item(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: purchase fk_purchase_user; Type: FK CONSTRAINT; Schema: decoration; Owner: -
+--
+
+ALTER TABLE ONLY decoration.purchase
+    ADD CONSTRAINT fk_purchase_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
 
 
 --
@@ -5198,6 +9877,22 @@ ALTER TABLE ONLY identity.content_access_pass
 
 
 --
+-- Name: content_access_pass_purchase fk_content_access_pass_purchase_plan; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT fk_content_access_pass_purchase_plan FOREIGN KEY (plan_id) REFERENCES identity.content_access_pass_plan(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: content_access_pass_purchase fk_content_access_pass_purchase_user; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT fk_content_access_pass_purchase_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: content_access_pass fk_content_access_pass_revoked_by; Type: FK CONSTRAINT; Schema: identity; Owner: -
 --
 
@@ -5211,6 +9906,14 @@ ALTER TABLE ONLY identity.content_access_pass
 
 ALTER TABLE ONLY identity.content_access_pass
     ADD CONSTRAINT fk_content_access_pass_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: email_verification fk_email_verification_user; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.email_verification
+    ADD CONSTRAINT fk_email_verification_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
 
 
 --
@@ -5278,6 +9981,14 @@ ALTER TABLE ONLY interaction.article_reaction
 
 
 --
+-- Name: comment fk_interaction_comment_deleted_by; Type: FK CONSTRAINT; Schema: interaction; Owner: -
+--
+
+ALTER TABLE ONLY interaction.comment
+    ADD CONSTRAINT fk_interaction_comment_deleted_by FOREIGN KEY (deleted_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
 -- Name: comment_reaction fk_interaction_comment_reaction_user; Type: FK CONSTRAINT; Schema: interaction; Owner: -
 --
 
@@ -5299,6 +10010,14 @@ ALTER TABLE ONLY interaction.comment
 
 ALTER TABLE ONLY interaction.comment
     ADD CONSTRAINT fk_interaction_comment_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: legacy_guest_attribution fk_legacy_guest_attribution_comment; Type: FK CONSTRAINT; Schema: interaction; Owner: -
+--
+
+ALTER TABLE ONLY interaction.legacy_guest_attribution
+    ADD CONSTRAINT fk_legacy_guest_attribution_comment FOREIGN KEY (comment_id) REFERENCES interaction.comment(id) ON DELETE CASCADE;
 
 
 --
@@ -5358,19 +10077,348 @@ ALTER TABLE ONLY message.danmaku
 
 
 --
--- Name: theme fk_theme_author; Type: FK CONSTRAINT; Schema: system; Owner: -
+-- Name: declared_interest fk_declared_interest_tag; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
 --
 
-ALTER TABLE ONLY system.theme
-    ADD CONSTRAINT fk_theme_author FOREIGN KEY (author_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+ALTER TABLE ONLY recommendation.declared_interest
+    ADD CONSTRAINT fk_declared_interest_tag FOREIGN KEY (tag_id) REFERENCES content.tag(id) ON DELETE CASCADE;
 
 
 --
--- Name: theme fk_theme_parent; Type: FK CONSTRAINT; Schema: system; Owner: -
+-- Name: declared_interest fk_declared_interest_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
 --
 
-ALTER TABLE ONLY system.theme
-    ADD CONSTRAINT fk_theme_parent FOREIGN KEY (fork_from_id) REFERENCES system.theme(id) ON DELETE SET NULL;
+ALTER TABLE ONLY recommendation.declared_interest
+    ADD CONSTRAINT fk_declared_interest_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: dismissed_article fk_dismissed_article_article; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.dismissed_article
+    ADD CONSTRAINT fk_dismissed_article_article FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
+
+
+--
+-- Name: dismissed_article fk_dismissed_article_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.dismissed_article
+    ADD CONSTRAINT fk_dismissed_article_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: interest_onboarding fk_interest_onboarding_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.interest_onboarding
+    ADD CONSTRAINT fk_interest_onboarding_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: interest_option fk_interest_option_tag; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.interest_option
+    ADD CONSTRAINT fk_interest_option_tag FOREIGN KEY (tag_id) REFERENCES content.tag(id) ON DELETE CASCADE;
+
+
+--
+-- Name: muted_author fk_muted_author_author; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_author
+    ADD CONSTRAINT fk_muted_author_author FOREIGN KEY (author_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: muted_author fk_muted_author_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_author
+    ADD CONSTRAINT fk_muted_author_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: muted_tag fk_muted_tag_tag; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_tag
+    ADD CONSTRAINT fk_muted_tag_tag FOREIGN KEY (tag_id) REFERENCES content.tag(id) ON DELETE CASCADE;
+
+
+--
+-- Name: muted_tag fk_muted_tag_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.muted_tag
+    ADD CONSTRAINT fk_muted_tag_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: privacy_setting fk_privacy_setting_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.privacy_setting
+    ADD CONSTRAINT fk_privacy_setting_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: view_history fk_view_history_article; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.view_history
+    ADD CONSTRAINT fk_view_history_article FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
+
+
+--
+-- Name: view_history fk_view_history_user; Type: FK CONSTRAINT; Schema: recommendation; Owner: -
+--
+
+ALTER TABLE ONLY recommendation.view_history
+    ADD CONSTRAINT fk_view_history_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: user_theme fk_user_theme_user; Type: FK CONSTRAINT; Schema: theme; Owner: -
+--
+
+ALTER TABLE ONLY theme.user_theme
+    ADD CONSTRAINT fk_user_theme_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- PostgreSQL database dump complete
+--
+
+
+
+--
+-- 迁移播下的种子行（空库迁移后仍有数据的表）
+--
+
+--
+-- PostgreSQL database dump
+--
+
+
+-- Dumped from database version 16.15
+-- Dumped by pg_dump version 16.15
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
+
+--
+-- Data for Name: merchant_tier; Type: TABLE DATA; Schema: commerce; Owner: -
+--
+
+INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-10-12 20:54:55.727107+00', '2026-10-12 20:54:55.727107+00', 0);
+
+
+--
+-- Data for Name: product_category; Type: TABLE DATA; Schema: commerce; Owner: -
+--
+
+INSERT INTO commerce.product_category (id, parent_id, slug, display_name, description, "position", is_active, created_at, updated_at, version) VALUES (1, NULL, 'physical', '实物商品', '需要物流发货的实体商品。', 0, true, '2026-10-12 20:54:55.775785+00', '2026-10-12 20:54:55.775785+00', 0);
+
+
+--
+-- Data for Name: taxonomy_dimension; Type: TABLE DATA; Schema: content; Owner: -
+--
+
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+
+
+--
+-- Data for Name: taxonomy_term; Type: TABLE DATA; Schema: content; Owner: -
+--
+
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+
+
+--
+-- Data for Name: board_category; Type: TABLE DATA; Schema: forum; Owner: -
+--
+
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
+
+
+--
+-- Data for Name: board; Type: TABLE DATA; Schema: forum; Owner: -
+--
+
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 4, 'PUBLIC', 'SIGNIN');
+
+
+--
+-- Data for Name: hot_score_refresh; Type: TABLE DATA; Schema: forum; Owner: -
+--
+
+INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-10-12 20:54:55.591033+00', '2026-10-12 20:54:55.591033+00');
+
+
+--
+-- Data for Name: level_rule; Type: TABLE DATA; Schema: growth; Owner: -
+--
+
+INSERT INTO growth.level_rule (id, icon, level, min_exp, name, privileges) VALUES (1, NULL, 1, 0, '新驻', NULL);
+INSERT INTO growth.level_rule (id, icon, level, min_exp, name, privileges) VALUES (2, NULL, 2, 1000, '常驻', NULL);
+INSERT INTO growth.level_rule (id, icon, level, min_exp, name, privileges) VALUES (3, NULL, 3, 3000, '资深', NULL);
+INSERT INTO growth.level_rule (id, icon, level, min_exp, name, privileges) VALUES (4, NULL, 4, 6000, '核心', NULL);
+INSERT INTO growth.level_rule (id, icon, level, min_exp, name, privileges) VALUES (5, NULL, 5, 10000, '传奇', NULL);
+
+
+--
+-- Data for Name: sign_in_config; Type: TABLE DATA; Schema: growth; Owner: -
+--
+
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (1, 1, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (2, 2, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (3, 3, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (4, 4, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (5, 5, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (6, 6, NULL, false, 5, 5);
+INSERT INTO growth.sign_in_config (id, day_number, extra_reward, is_cycle_end, reward_exp, reward_points) VALUES (7, 7, NULL, true, 15, 15);
+
+
+--
+-- Data for Name: task_rule; Type: TABLE DATA; Schema: growth; Owner: -
+--
+
+INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_active, name, points_reward, task_code, type) VALUES (1, 5, '在社区讨论发布一篇帖子', 10, true, '发布帖子', 5, 'FORUM_POST', 'DAILY');
+INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_active, name, points_reward, task_code, type) VALUES (2, 20, '在社区讨论回复他人帖子', 2, true, '回复帖子', 1, 'FORUM_REPLY', 'DAILY');
+INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_active, name, points_reward, task_code, type) VALUES (3, 10, '你的帖子获得他人加分', 3, true, '帖子被加分', 2, 'FORUM_TOPIC_SCORED', 'DAILY');
+INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_active, name, points_reward, task_code, type) VALUES (4, 3, '你的帖子被版主设为精华', 30, true, '帖子被加精', 20, 'FORUM_TOPIC_FEATURED', 'DAILY');
+
+
+--
+-- Data for Name: cache_revision; Type: TABLE DATA; Schema: system; Owner: -
+--
+
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 0);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 24);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 24);
+
+
+--
+-- Data for Name: storage_location; Type: TABLE DATA; Schema: system; Owner: -
+--
+
+INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at) VALUES (1, 'local', 'local', '2026-10-12 20:54:54.854822+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-10-12 20:54:54.854822+00');
+
+
+--
+-- Name: product_category_id_seq; Type: SEQUENCE SET; Schema: commerce; Owner: -
+--
+
+SELECT pg_catalog.setval('commerce.product_category_id_seq', 2, true);
+
+
+--
+-- Name: taxonomy_dimension_id_seq; Type: SEQUENCE SET; Schema: content; Owner: -
+--
+
+SELECT pg_catalog.setval('content.taxonomy_dimension_id_seq', 5, true);
+
+
+--
+-- Name: taxonomy_term_id_seq; Type: SEQUENCE SET; Schema: content; Owner: -
+--
+
+SELECT pg_catalog.setval('content.taxonomy_term_id_seq', 28, true);
+
+
+--
+-- Name: board_category_id_seq; Type: SEQUENCE SET; Schema: forum; Owner: -
+--
+
+SELECT pg_catalog.setval('forum.board_category_id_seq', 4, true);
+
+
+--
+-- Name: board_id_seq; Type: SEQUENCE SET; Schema: forum; Owner: -
+--
+
+SELECT pg_catalog.setval('forum.board_id_seq', 9, true);
+
+
+--
+-- Name: sys_level_rule_id_seq1; Type: SEQUENCE SET; Schema: growth; Owner: -
+--
+
+SELECT pg_catalog.setval('growth.sys_level_rule_id_seq1', 5, true);
+
+
+--
+-- Name: sys_signin_config_id_seq1; Type: SEQUENCE SET; Schema: growth; Owner: -
+--
+
+SELECT pg_catalog.setval('growth.sys_signin_config_id_seq1', 7, true);
+
+
+--
+-- Name: sys_task_rule_id_seq1; Type: SEQUENCE SET; Schema: growth; Owner: -
+--
+
+SELECT pg_catalog.setval('growth.sys_task_rule_id_seq1', 4, true);
+
+
+--
+-- Name: storage_location_id_seq; Type: SEQUENCE SET; Schema: system; Owner: -
+--
+
+SELECT pg_catalog.setval('system.storage_location_id_seq', 2, true);
 
 
 --

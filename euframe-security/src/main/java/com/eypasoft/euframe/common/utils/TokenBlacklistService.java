@@ -79,6 +79,11 @@ public class TokenBlacklistService {
 
     /**
      * 检查某用户的某条 token 是否因 user-level cutoff 被吊销。
+     *
+     * 按秒比较：JWT 的 iat 只精确到秒，cutoff 却记到毫秒。改密后同一秒内重新登录拿到的新 token，
+     * iat 截断后会比 cutoff 小，按毫秒比就会被当成旧 token 拒掉。按秒比的代价是同一秒里、
+     * 改密前签发的旧 token 也过得了这道闸——改密和封禁都会前进 token_version，它们过不了会话校验。
+     *
      * @param userId  token 的 userId claim
      * @param iatMs   token 的 iat 毫秒时间戳
      * @return        true 表示该 token 已被吊销，filter 应拒绝
@@ -88,7 +93,7 @@ public class TokenBlacklistService {
         String cutoff = redisTemplate.opsForValue().get(USER_CUTOFF_PREFIX + userId);
         if (cutoff == null) return false;
         try {
-            return iatMs < Long.parseLong(cutoff);
+            return iatMs / 1000 < Long.parseLong(cutoff) / 1000;
         } catch (NumberFormatException e) {
             // A malformed cutoff means the revocation state cannot be trusted. Fail closed:
             // the caller leaves the request anonymous until an operator repairs the key.

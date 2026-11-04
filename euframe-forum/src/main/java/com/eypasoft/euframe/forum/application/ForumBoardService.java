@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -38,12 +39,22 @@ public class ForumBoardService implements ForumBoardUseCase {
         return toView(board, followed);
     }
 
+    /**
+     * 关注与取消是两个动词，不提供翻转：翻转要先查再改，页面状态稍一过时（在另一个标签页里取关过）
+     * 就会翻错方向，两个并发请求也会同时判定为未关注。存储层的增删本身幂等，关注数按实际增删的行数调整。
+     */
     @Override
-    public FollowStatus toggleFollow(String slug, long userId) {
-        BoardRecord board = requireBoard(slug);
-        var result = boards.isFollowing(board.id(), userId)
-                ? boards.removeFollow(board.id(), userId)
-                : boards.addFollow(board.id(), userId);
+    public FollowStatus follow(String slug, long userId) {
+        return toStatus(boards.addFollow(requireBoard(slug).id(), userId));
+    }
+
+    @Override
+    public FollowStatus unfollow(String slug, long userId) {
+        return toStatus(boards.removeFollow(requireBoard(slug).id(), userId));
+    }
+
+    /** 查到版块之后它又被停用：增删语句找不到目标，同样按不存在处理 */
+    private static FollowStatus toStatus(Optional<ForumBoardPersistencePort.FollowResult> result) {
         return result
                 .map(r -> new FollowStatus(r.followed(), r.count()))
                 .orElseThrow(() -> new BusinessException(404, "版块不存在"));

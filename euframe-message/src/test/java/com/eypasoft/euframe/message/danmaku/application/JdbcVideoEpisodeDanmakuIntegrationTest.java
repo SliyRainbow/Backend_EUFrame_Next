@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class JdbcVideoEpisodeDanmakuIntegrationTest {
 
     private static final long USER_ID = 9_300_000L;
+    private static final long BANNED_USER_ID = 9_300_002L;
     private static final long ARTICLE_ID = 9_300_001L;
     private static final long ASSET_ID = 9_310_001L;
     private static final long EPISODE_ID = 9_320_001L;
@@ -35,10 +36,16 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
                 ) VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, 'integration-test', 'USER', 1, 0, 0)
                 """, USER_ID, "__danmaku_integration__");
         jdbc.update("""
+                INSERT INTO identity.user_account (
+                    id, created_at, updated_at, username,
+                    password, role, status, version, token_version
+                ) VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, 'integration-test', 'USER', 1, 0, 0)
+                """, BANNED_USER_ID, "__danmaku_integration_banned__");
+        jdbc.update("""
                 INSERT INTO content.media_asset (
-                    id, owner_id, storage_provider, bucket_name, storage_key, media_kind,
+                    id, owner_id, storage_location_code, bucket_name, storage_key, media_kind,
                     mime_type, byte_size, sha256, status
-                ) VALUES (?, ?, 'LOCAL', '', 'integration/video.mp4', 'VIDEO', 'video/mp4', 10, ?, 'READY')
+                ) VALUES (?, ?, 'local', '', 'integration/video.mp4', 'VIDEO', 'video/mp4', 10, ?, 'READY')
                 """, ASSET_ID, USER_ID, "f".repeat(64));
         jdbc.update("""
                 INSERT INTO content.article (
@@ -103,12 +110,43 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
         return payload;
     }
 
+    @Test
+    void timelineWindowHasInclusiveStartExclusiveEndAndItsOwnCursor() {
+        service.save(EPISODE_ID, USER_ID, payload("before", 119.999));
+        service.save(EPISODE_ID, USER_ID, payload("start", 120));
+        service.save(EPISODE_ID, USER_ID, payload("middle", 150));
+        service.save(EPISODE_ID, USER_ID, payload("end", 240));
+        var first = service.historyWindow(EPISODE_ID, null, 1, 120000, 240000);
+        assertEquals("start", first.items().getFirst().text());
+        var second = service.historyWindow(EPISODE_ID, first.nextCursor(), 1, 120000, 240000);
+        assertEquals("middle", second.items().getFirst().text());
+        assertEquals(false, second.hasMore());
+    }
+
+    /** 封禁账号发过的弹幕不再放出来，翻页也不会因为跳过它们而少一页；解封后回来。 */
+    @Test
+    void leavesOutDanmakuOfBannedAccountsUntilUnbanned() {
+        service.save(EPISODE_ID, USER_ID, payload("kept", 1.0));
+        service.save(EPISODE_ID, BANNED_USER_ID, payload("spam", 2.0));
+        service.save(EPISODE_ID, USER_ID, payload("after", 3.0));
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", BANNED_USER_ID);
+
+        var first = service.historyPage(EPISODE_ID, null, 1);
+        var second = service.historyPage(EPISODE_ID, first.nextCursor(), 1);
+        assertEquals("kept", first.items().getFirst().text());
+        assertEquals("after", second.items().getFirst().text());
+        assertEquals(false, second.hasMore());
+
+        jdbc.update("UPDATE identity.user_account SET status = 1 WHERE id = ?", BANNED_USER_ID);
+        assertEquals(3, service.historyPage(EPISODE_ID, null, 10).items().size());
+    }
+
     private void cleanup() {
         if (jdbc == null) return;
         jdbc.update("DELETE FROM message.outbox_event WHERE aggregate_type = 'DANMAKU' AND aggregate_id IN " +
                 "(SELECT message_id::text FROM message.danmaku WHERE episode_id = ?)", EPISODE_ID);
         jdbc.update("DELETE FROM content.article WHERE id = ?", ARTICLE_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE id = ?", ASSET_ID);
-        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", USER_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", USER_ID, BANNED_USER_ID);
     }
 }

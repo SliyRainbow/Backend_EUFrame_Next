@@ -13,7 +13,6 @@ import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInReposi
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.time.Clock;
 import java.time.Instant;

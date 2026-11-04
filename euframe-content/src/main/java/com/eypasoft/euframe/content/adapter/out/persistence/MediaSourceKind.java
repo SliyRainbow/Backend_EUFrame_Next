@@ -29,7 +29,9 @@ enum MediaSourceKind {
     /** content.gallery_image 的 image_asset_id（role=GALLERY_IMAGE）或 thumbnail_asset_id（role=GALLERY_THUMBNAIL）。 */
     GALLERY_IMAGE,
     /** content.game_package.asset_id。 */
-    GAME_PACKAGE;
+    GAME_PACKAGE,
+    /** content.literature_chapter_image.asset_id —— 已发布章节正文里的本站插图（role 恒为 BODY_IMAGE）。 */
+    LITERATURE_CHAPTER_IMAGE;
 
     static MediaSourceKind parse(String value) {
         return valueOf(value.trim());
@@ -103,6 +105,8 @@ enum MediaSourceKind {
                     UPDATE content.game_package SET asset_id = :newAssetId
                     WHERE id = :sourceId AND asset_id = :oldAssetId
                     """;
+            // 插图来自正文里的地址，只换登记会让正文仍指向旧图；审核替换本就排除了 BODY_IMAGE
+            case LITERATURE_CHAPTER_IMAGE -> throw new IllegalStateException("章节正文插图不经媒体替换，要换请改正文");
         };
     }
 

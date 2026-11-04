@@ -4,26 +4,59 @@ import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 public interface ContentFeedReader {
     List<FeedRow> read(FeedRequest request);
 
-    enum FeedSort { LATEST, POPULAR }
+    /** 这些 id 里查看者看得到的作品卡片，顺序不保证（由调用方按自己的顺序重排）。 */
+    List<FeedRow> readByIds(Collection<Long> articleIds, ContentRating viewerRating);
+
+    /**
+     * LATEST 按发布时间；TRENDING 按随时间衰减的互动热度（首页「推荐」的游客版、各频道的「热门」），
+     * 口径见持久化适配器里的 ContentEngagementSql。
+     */
+    enum FeedSort { LATEST, TRENDING }
 
     /**
      * @param viewerRating 查看者分级上限；读取器只返回不超过它的文章
      * @param termIds       子分类筛选：非空时只返回关联了其中任一子分类的文章；空表示不按分类筛选
+     * @param authorIds     作者筛选（关注动态）：非空时只返回这些作者的文章，只支持按发布时间排序；空表示不按作者筛选
+     * @param seed          「换一换」的随机种子，只配合 TRENDING：在热度前列里按名次加权随机排一遍，
+     *                      同一个种子得到同一个顺序（所以能翻页）；null 为不打乱
      */
     record FeedRequest(
             ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
-            ContentRating viewerRating, List<Long> termIds
+            ContentRating viewerRating, List<Long> termIds, List<Long> authorIds, Long seed
     ) {
         public FeedRequest {
             termIds = termIds == null ? List.of() : List.copyOf(termIds);
+            authorIds = authorIds == null ? List.of() : List.copyOf(authorIds);
+            if (!authorIds.isEmpty() && sort != FeedSort.LATEST) {
+                throw new IllegalArgumentException("按作者筛选只支持按发布时间排序");
+            }
+            if (seed != null && sort != FeedSort.TRENDING) {
+                throw new IllegalArgumentException("只有热度排序可以打乱");
+            }
+        }
+
+        public FeedRequest(ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
+                           ContentRating viewerRating, List<Long> termIds, List<Long> authorIds) {
+            this(type, sort, cursor, limit, viewerRating, termIds, authorIds, null);
         }
     }
-    record FeedCursor(Instant publishedAt, long viewCount, long id) { }
+
+    /** keyset 锚点：LATEST 用 (publishedAt, id)，TRENDING 用 (rankKey, id)；用不到的那一项为 null / 0。 */
+    record FeedCursor(Instant publishedAt, double rankKey, long id) {
+        public static FeedCursor latest(Instant publishedAt, long id) {
+            return new FeedCursor(publishedAt, 0, id);
+        }
+
+        public static FeedCursor trending(double rankKey, long id) {
+            return new FeedCursor(null, rankKey, id);
+        }
+    }
     record FeedRow(
             long id,
             long authorId,
@@ -37,7 +70,9 @@ public interface ContentFeedReader {
             long commentCount,
             long favoriteCount,
             List<String> tags,
-            PreviewData preview
+            PreviewData preview,
+            /** TRENDING 的排序键（下一页游标要用）；其他排序恒为 0 */
+            double rankKey
     ) {
         public FeedRow { tags = List.copyOf(tags); }
     }

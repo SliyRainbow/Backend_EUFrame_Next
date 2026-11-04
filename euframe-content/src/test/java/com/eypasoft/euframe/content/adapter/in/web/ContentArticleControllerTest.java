@@ -5,7 +5,6 @@ import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUs
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.in.RecordArticleViewUseCase;
 import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
-import com.eypasoft.euframe.content.domain.model.*;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.security.ClientIpResolver;
@@ -34,6 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
 
 class ContentArticleControllerTest {
 

@@ -356,7 +356,7 @@ class ForumBoardModerationServiceTest {
     private static TopicRecord topic(long boardId, String pinnedScope, String status) {
         return new TopicRecord(TOPIC_ID, boardId, "water", "聊天灌水", 3L, "DISCUSSION", null,
                 "标题", "<p>正文</p>", "", status, "PUBLIC", false, pinnedScope, false,
-                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH);
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), true);
     }
 
     private static BoardRecord board(long id, String slug) {
@@ -369,6 +369,6 @@ class ForumBoardModerationServiceTest {
     }
 
     private static ReplyRecord reply(long id, long topicId) {
-        return new ReplyRecord(id, topicId, 11L, null, null, 1, "<p>回复</p>", 0, false, Instant.EPOCH);
+        return new ReplyRecord(id, topicId, 11L, null, null, 1, "<p>回复</p>", 0, false, Instant.EPOCH, true);
     }
 }

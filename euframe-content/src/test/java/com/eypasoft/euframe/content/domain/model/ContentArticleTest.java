@@ -73,7 +73,8 @@ class ContentArticleTest {
                 0,
                 List.of("tag", "tag"),
                 new ArticleStatistics(1, 2, 3, 4),
-                content
+                content,
+                null
         );
     }
 }

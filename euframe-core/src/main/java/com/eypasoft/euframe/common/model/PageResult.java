@@ -30,6 +30,13 @@ public record PageResult<T>(
         return new PageResult<>(List.of(), 0, 0, Math.max(0, number), Math.max(0, size), true, true, true, 0);
     }
 
+    public static <T> PageResult<T> of(List<T> content, PageWindow page, long total) {
+        long pages = total / page.size() + (total % page.size() == 0 ? 0 : 1);
+        int totalPages = (int) Math.min(Integer.MAX_VALUE, pages);
+        return new PageResult<>(content, total, totalPages, page.number(), page.size(),
+                page.number() == 0, page.number() >= totalPages - 1, content.isEmpty(), content.size());
+    }
+
     public <R> PageResult<R> map(Function<? super T, R> mapper) {
         List<R> mapped = content.stream().map(mapper).toList();
         return new PageResult<>(mapped, totalElements, totalPages, number, size, first, last, mapped.isEmpty(), mapped.size());

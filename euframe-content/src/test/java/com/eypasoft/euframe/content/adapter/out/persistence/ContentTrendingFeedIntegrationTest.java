@@ -1,0 +1,192 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
+import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 首页「推荐」的热度排序（trending），在真 PostgreSQL 上验证：
+ * 排序口径（近期的互动压过陈年的累计）、keyset 翻页不重不漏、分级门禁、「换一换」的可重复与可翻页。
+ *
+ * <p>热度键与时间无关，所以夹具用固定日期；期望顺序的算式写在各个常量旁边（半衰期 90 天）。</p>
+ */
+class ContentTrendingFeedIntegrationTest {
+    private static final long AUTHOR = 9_740_001L;
+    private static final Instant T0 = Instant.parse("2026-06-20T00:00:00Z");
+
+    // 热度键 = ln(1 + 互动分) − ln2 × 早发天数 / 90（相对 T0；互动分只用播放量）
+    /** 刚发 10 天、300 播放：ln 301 − 0.077 ≈ 5.63 */
+    private static final long RECENT = 9_740_101L;
+    /** 400 天前、5000 播放：ln 5001 − 3.08 ≈ 5.44 */
+    private static final long OLD_HIT = 9_740_102L;
+    /** 200 天前、1000 播放：ln 1001 − 1.54 ≈ 5.37 */
+    private static final long LAST_YEAR = 9_740_103L;
+    /** 刚发 5 天、还没人看：ln 1 − 0.04 ≈ −0.04 */
+    private static final long BRAND_NEW = 9_740_104L;
+    /** 分级在 GENERAL 之上的两篇，热度都压过上面所有作品 */
+    private static final long TEEN_HIT = 9_740_105L;
+    private static final long ADULT_HIT = 9_740_106L;
+    /** 不公开的作品：任何人、任何排序都不该出现 */
+    private static final long UNLISTED = 9_740_107L;
+    private static final List<Long> ALL = List.of(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW, TEEN_HIT, ADULT_HIT, UNLISTED);
+
+    private JdbcTemplate jdbc;
+    private ContentFeedQueryService service;
+
+    @BeforeEach
+    void setUp() {
+        var dataSource = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(dataSource);
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
+        service = new ContentFeedQueryService(
+                new JdbcContentFeedReader(named),
+                new JdbcMediaAssetReader(named, new ObjectMapper()),
+                com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
+                        new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                        "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"))),
+                new JdbcTaxonomyCatalogAdapter(named),
+                Optional.empty());
+        cleanup();
+        jdbc.update("""
+                INSERT INTO identity.user_account (id, username, nickname, password, status, role,
+                                                   created_at, updated_at, version, token_version)
+                VALUES (?, ?, 'Trending', 'integration-test', 1, 'USER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, AUTHOR, "trending-it-" + AUTHOR);
+        article(RECENT, "GENERAL", "PUBLIC", 10, 300);
+        article(OLD_HIT, "GENERAL", "PUBLIC", 400, 5000);
+        article(LAST_YEAR, "GENERAL", "PUBLIC", 200, 1000);
+        article(BRAND_NEW, "GENERAL", "PUBLIC", 5, 0);
+        article(TEEN_HIT, "TEEN", "PUBLIC", 1, 50_000);
+        article(ADULT_HIT, "ADULT", "PUBLIC", 1, 90_000);
+        article(UNLISTED, "GENERAL", "UNLISTED", 1, 90_000);
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanup();
+    }
+
+    @Test
+    void recentEngagementOutranksAnOldTotal() {
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null)))
+                .containsExactly(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW);
+    }
+
+    /** 按累计播放量排序已经下线（频道「热门」也改用热度）：不认这个排序，而不是悄悄换成别的。 */
+    @Test
+    void theRetiredAllTimeViewsSortIsRejected() {
+        assertThatThrownBy(() -> page("popular", null, 20, ContentRating.GENERAL, null))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void pagingThroughTrendingVisitsEveryWorkOnceInOrder() {
+        assertThat(walk(null, ContentRating.GENERAL)).containsExactly(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW);
+    }
+
+    @Test
+    void neverRecommendsAWorkAboveTheViewersRating() {
+        assertThat(walk(null, ContentRating.GENERAL)).doesNotContain(TEEN_HIT, ADULT_HIT, UNLISTED);
+        assertThat(walk(42L, ContentRating.GENERAL)).doesNotContain(TEEN_HIT, ADULT_HIT, UNLISTED);
+
+        assertThat(walk(null, ContentRating.TEEN)).contains(TEEN_HIT).doesNotContain(ADULT_HIT, UNLISTED);
+        assertThat(walk(42L, ContentRating.TEEN)).contains(TEEN_HIT).doesNotContain(ADULT_HIT, UNLISTED);
+
+        assertThat(walk(null, ContentRating.ADULT)).startsWith(ADULT_HIT, TEEN_HIT).doesNotContain(UNLISTED);
+        // 分级缺失按最严处理
+        assertThat(walk(null, null)).doesNotContain(TEEN_HIT, ADULT_HIT);
+    }
+
+    @Test
+    void aShuffleIsRepeatableForItsSeedAndCanBePagedThrough() {
+        List<Long> onePage = ids(page("trending", null, 20, ContentRating.GENERAL, 42L));
+        // 同一个种子：一次取完和一条条翻，顺序一致
+        assertThat(walk(42L, ContentRating.GENERAL)).isEqualTo(onePage);
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, 42L))).isEqualTo(onePage);
+        // 打乱的是同一批作品，不多不少
+        assertThat(onePage).containsExactlyInAnyOrder(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW);
+        // 换一个种子，换一个顺序
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, 7L))).isNotEqualTo(onePage);
+    }
+
+    @Test
+    void theShuffleSeedTravelsInTheCursorAndCannotBeSwapped() {
+        ContentFeedView.Page first = page("trending", null, 1, ContentRating.GENERAL, 42L);
+        // 翻页只带游标就接着同一个顺序
+        ContentFeedView.Page second = page("trending", first.nextCursor(), 1, ContentRating.GENERAL, null);
+        assertThat(ids(second)).containsExactly(walk(42L, ContentRating.GENERAL).get(1));
+        // 游标说种子是 42，请求却说 7：拒绝，而不是猜
+        assertThatThrownBy(() -> page("trending", first.nextCursor(), 1, ContentRating.GENERAL, 7L))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void onlyTheTrendingSortCanBeShuffledAndCursorsDoNotCrossSorts() {
+        assertThatThrownBy(() -> page("latest", null, 20, ContentRating.GENERAL, 1L)).isInstanceOf(BusinessException.class);
+
+        String trendingCursor = page("trending", null, 1, ContentRating.GENERAL, null).nextCursor();
+        String latestCursor = page("latest", null, 1, ContentRating.GENERAL, null).nextCursor();
+        assertThatThrownBy(() -> page("latest", trendingCursor, 1, ContentRating.GENERAL, null)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> page("trending", latestCursor, 1, ContentRating.GENERAL, null)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void theFirstTrendingPageIsCachedPerRating() {
+        assertThat(ContentFeedQueryService.cacheKey(null, "trending", 20, ContentRating.GENERAL, null))
+                .isNotEqualTo(ContentFeedQueryService.cacheKey(null, "trending", 20, ContentRating.TEEN, null))
+                .isNotEqualTo(ContentFeedQueryService.cacheKey(null, "latest", 20, ContentRating.GENERAL, null));
+    }
+
+    private List<Long> walk(Long seed, ContentRating rating) {
+        List<Long> visited = new ArrayList<>();
+        ContentFeedView.Page current = page("trending", null, 1, rating, seed);
+        visited.addAll(ids(current));
+        while (current.hasMore()) {
+            current = page("trending", current.nextCursor(), 1, rating, null);
+            visited.addAll(ids(current));
+            assertThat(visited).hasSizeLessThanOrEqualTo(ALL.size());
+        }
+        return visited;
+    }
+
+    private ContentFeedView.Page page(String sort, String cursor, int size, ContentRating rating, Long seed) {
+        return service.getFeed(null, sort, cursor, size, rating, null, seed);
+    }
+
+    private static List<Long> ids(ContentFeedView.Page page) {
+        return page.items().stream().map(item -> Long.parseLong(item.id())).toList();
+    }
+
+    private void article(long id, String rating, String visibility, int daysBeforeT0, long views) {
+        jdbc.update("""
+                INSERT INTO content.article (id, author_id, article_type, status, visibility, title, summary, body_html,
+                                             content_rating, published_at)
+                VALUES (?, ?, 'LITERATURE', 'PUBLISHED', ?, ?, '', '', ?, ?)
+                """, id, AUTHOR, visibility, "trending " + id, rating,
+                Timestamp.from(T0.minusSeconds(daysBeforeT0 * 86_400L)));
+        jdbc.update("INSERT INTO content.article_stat (article_id, view_count) VALUES (?, ?)", id, views);
+    }
+
+    private void cleanup() {
+        if (jdbc == null) return;
+        jdbc.update("DELETE FROM content.article WHERE author_id = ?", AUTHOR);
+        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", AUTHOR);
+    }
+}

@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;

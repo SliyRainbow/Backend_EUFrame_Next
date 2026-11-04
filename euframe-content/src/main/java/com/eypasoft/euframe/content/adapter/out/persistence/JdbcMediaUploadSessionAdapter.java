@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
+import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StoredPart;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
@@ -26,23 +27,36 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Repository
 public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
     private static final String SESSION_COLUMNS = """
-            session_id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+            session_id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
             media_kind, expected_mime_type, expected_size, expires_at, upload_strategy, part_size,
             total_parts, provider_upload_id, idempotency_key, last_activity_at, status, asset_id,
-            failure_code, failure_reason, aborted_at
+            failure_code, failure_reason, aborted_at, purpose
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final com.eypasoft.euframe.common.service.BusinessClock businessClock;
 
-    public JdbcMediaUploadSessionAdapter(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper) {
+    @Autowired
+    public JdbcMediaUploadSessionAdapter(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper,
+                                        com.eypasoft.euframe.common.service.BusinessClock businessClock) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
+        this.businessClock = businessClock;
+    }
+
+    public JdbcMediaUploadSessionAdapter(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper) {
+        this(jdbc, objectMapper, new com.eypasoft.euframe.common.service.BusinessClock() {
+            public Instant now() { return Instant.now(); }
+            public java.time.LocalDate today() { return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")); }
+            public Instant startOfDay(java.time.LocalDate date) { return date.atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant(); }
+        });
     }
 
     @Override
@@ -59,14 +73,14 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
         Map<String, Object> usage = jdbc.queryForMap("""
                 SELECT
-                    count(*) FILTER (WHERE status IN ('CREATED', 'UPLOADING', 'UPLOADED')) AS active_sessions,
+                    count(*) FILTER (WHERE status IN ('CREATED', 'UPLOADING', 'UPLOADED', 'COMPLETING')) AS active_sessions,
                     COALESCE(sum(expected_size) FILTER (
-                        WHERE created_at >= date_trunc('day', CURRENT_TIMESTAMP)
+                        WHERE created_at >= :startOfDay
                           AND status NOT IN ('FAILED', 'EXPIRED', 'ABORTED')
                     ), 0) AS daily_reserved_bytes
                 FROM content.media_upload_session
                 WHERE owner_id = :ownerId
-                """, Map.of("ownerId", session.ownerId()));
+                """, Map.of("ownerId", session.ownerId(), "startOfDay", java.sql.Timestamp.from(businessClock.startOfDay(businessClock.today()))));
         long activeSessions = ((Number) usage.get("active_sessions")).longValue();
         long dailyReservedBytes = ((Number) usage.get("daily_reserved_bytes")).longValue();
         if (activeSessions >= limits.maxActiveSessions()) {
@@ -79,11 +93,11 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
         List<SessionView> inserted = jdbc.query("""
                 INSERT INTO content.media_upload_session (
-                    session_id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
-                    media_kind, expected_mime_type, expected_size, expires_at, idempotency_key
+                    session_id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
+                    media_kind, expected_mime_type, expected_size, expires_at, idempotency_key, purpose
                 ) VALUES (
-                    :sessionId, :ownerId, :provider, :bucket, :storageKey, :filename,
-                    :kind, :mimeType, :size, :expiresAt, :idempotencyKey
+                    :sessionId, :ownerId, :locationCode, :bucket, :storageKey, :filename,
+                    :kind, :mimeType, :size, :expiresAt, :idempotencyKey, :purpose
                 )
                 ON CONFLICT (owner_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
                 RETURNING
@@ -302,12 +316,15 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         if (session.status() == MediaUploadStatus.COMPLETED) return session.assetId();
         boolean legacyUploading = session.status() == MediaUploadStatus.UPLOADING
                 && session.uploadStrategy() == null;
-        if (session.status() != MediaUploadStatus.UPLOADED && !legacyUploading) throw stateConflict(session);
+        if (session.status() != MediaUploadStatus.UPLOADED && session.status() != MediaUploadStatus.COMPLETING
+                && !legacyUploading) {
+            throw stateConflict(session);
+        }
 
         try {
             MapSqlParameterSource asset = new MapSqlParameterSource()
                     .addValue("ownerId", ownerId)
-                    .addValue("provider", session.storageProvider())
+                    .addValue("locationCode", session.storageLocationCode())
                     .addValue("bucket", session.bucketName())
                     .addValue("storageKey", session.storageKey())
                     .addValue("providerObjectId", object.providerObjectId())
@@ -319,14 +336,18 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                     .addValue("width", object.width())
                     .addValue("height", object.height())
                     .addValue("durationMs", object.durationMs())
-                    .addValue("metadata", metadataJson(object));
+                    .addValue("metadata", metadataJson(object))
+                    // 公开展示的站内小图（头像、配图……）存好即是公开素材；作品素材随作品发布才可见
+                    .addValue("publiclyReadable", session.purpose().publiclyReadable());
             Long assetId = jdbc.queryForObject("""
                     INSERT INTO content.media_asset (
-                        owner_id, storage_provider, bucket_name, storage_key, provider_object_id, original_filename,
-                        media_kind, mime_type, byte_size, sha256, width, height, duration_ms, status, metadata
+                        owner_id, storage_location_code, bucket_name, storage_key, provider_object_id, original_filename,
+                        media_kind, mime_type, byte_size, sha256, width, height, duration_ms, status, metadata,
+                        publicly_readable
                     ) VALUES (
-                        :ownerId, :provider, :bucket, :storageKey, :providerObjectId, :filename,
-                        :kind, :mimeType, :size, :sha256, :width, :height, :durationMs, 'READY', CAST(:metadata AS jsonb)
+                        :ownerId, :locationCode, :bucket, :storageKey, :providerObjectId, :filename,
+                        :kind, :mimeType, :size, :sha256, :width, :height, :durationMs, 'READY', CAST(:metadata AS jsonb),
+                        :publiclyReadable
                     ) RETURNING id
                     """, asset, Long.class);
             if (assetId == null) throw new IllegalStateException("PostgreSQL 未返回媒体资产 ID");
@@ -336,7 +357,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                         uploaded_at = COALESCE(uploaded_at, CURRENT_TIMESTAMP), completed_at = CURRENT_TIMESTAMP,
                         last_activity_at = CURRENT_TIMESTAMP, version = version + 1
                     WHERE session_id = :sessionId AND owner_id = :ownerId
-                      AND (status = 'UPLOADED' OR (status = 'UPLOADING' AND upload_strategy IS NULL))
+                      AND (status IN ('UPLOADED','COMPLETING') OR (status = 'UPLOADING' AND upload_strategy IS NULL))
                     """, Map.of("assetId", assetId, "sessionId", sessionId, "ownerId", ownerId));
             if (updated != 1) throw new BusinessException(409, "上传会话完成状态冲突");
             return assetId;
@@ -349,7 +370,8 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         boolean samePayload = Objects.equals(existing.originalFilename(), requested.originalFilename())
                 && existing.mediaKind() == requested.mediaKind()
                 && Objects.equals(existing.expectedMimeType(), requested.expectedMimeType())
-                && existing.expectedSize() == requested.expectedSize();
+                && existing.expectedSize() == requested.expectedSize()
+                && existing.purpose() == requested.purpose();
         if (!samePayload) throw new BusinessException(409, "Idempotency-Key 已被其他上传请求使用");
         return new CreatedSession(existing, true);
     }
@@ -448,7 +470,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         return new MapSqlParameterSource()
                 .addValue("sessionId", session.sessionId())
                 .addValue("ownerId", session.ownerId())
-                .addValue("provider", session.storageProvider())
+                .addValue("locationCode", session.storageLocationCode())
                 .addValue("bucket", session.bucketName())
                 .addValue("storageKey", session.storageKey())
                 .addValue("filename", session.originalFilename())
@@ -456,7 +478,8 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                 .addValue("mimeType", session.expectedMimeType())
                 .addValue("size", session.expectedSize())
                 .addValue("expiresAt", OffsetDateTime.ofInstant(session.expiresAt(), ZoneOffset.UTC))
-                .addValue("idempotencyKey", session.idempotencyKey());
+                .addValue("idempotencyKey", session.idempotencyKey())
+                .addValue("purpose", session.purpose().name());
     }
 
     private MapSqlParameterSource ownerSessionParameters(UUID sessionId, long ownerId) {
@@ -468,7 +491,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                 || session.mediaKind() == null || session.expiresAt() == null) {
             throw new BusinessException("上传会话参数不完整");
         }
-        requiredText(session.storageProvider(), 32, "存储 provider 不能为空或过长");
+        requiredText(session.storageLocationCode(), 64, "存储位置代码不能为空或过长");
         if (session.bucketName() == null || session.bucketName().length() > 128) {
             throw new BusinessException("存储 bucket 无效或过长");
         }
@@ -495,14 +518,15 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         String strategy = rs.getString("upload_strategy");
         return new SessionView(
                 rs.getObject("session_id", UUID.class), rs.getLong("owner_id"),
-                rs.getString("storage_provider"), rs.getString("bucket_name"), rs.getString("storage_key"),
+                rs.getString("storage_location_code"), rs.getString("bucket_name"), rs.getString("storage_key"),
                 rs.getString("original_filename"), MediaKind.valueOf(rs.getString("media_kind")),
                 rs.getString("expected_mime_type"), rs.getLong("expected_size"), instant(rs, "expires_at"),
                 strategy == null ? null : UploadStrategy.valueOf(strategy), nullableLong(rs, "part_size"),
                 nullableInteger(rs, "total_parts"), rs.getString("provider_upload_id"),
                 rs.getObject("idempotency_key", UUID.class), instant(rs, "last_activity_at"),
                 MediaUploadStatus.valueOf(rs.getString("status")), nullableLong(rs, "asset_id"),
-                rs.getString("failure_code"), rs.getString("failure_reason"), nullableInstant(rs, "aborted_at")
+                rs.getString("failure_code"), rs.getString("failure_reason"), nullableInstant(rs, "aborted_at"),
+                UploadPurpose.valueOf(rs.getString("purpose"))
         );
     }
 
@@ -514,7 +538,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
     private ClaimedSession toClaimedSession(SessionView session) {
         return new ClaimedSession(
-                session.sessionId(), session.ownerId(), session.storageProvider(), session.bucketName(),
+                session.sessionId(), session.ownerId(), session.storageLocationCode(), session.bucketName(),
                 session.storageKey(), session.originalFilename(), session.mediaKind(), session.expectedMimeType(),
                 session.expectedSize(), session.expiresAt(), session.status(), session.assetId());
     }

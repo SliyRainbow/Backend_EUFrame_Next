@@ -262,21 +262,21 @@ class JdbcArticleMediaRegistryIntegrationTest {
     /** 鉴权：只看注册表 + 文章状态，不再逐表 UNION。 */
     @Test
     void resolvesMediaReadabilityFromArticleStateAlone() {
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, ContentRating.ADULT));
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(SUBTITLE_FILE_ID, ContentRating.ADULT), "2 跳来源也要能鉴权");
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(LYRICS_FILE_ID, ContentRating.ADULT), "2 跳来源也要能鉴权");
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(UNREFERENCED_IMAGE_ID, ContentRating.ADULT), "游离资产不可读");
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(0L, ContentRating.ADULT));
+        assertTrue(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.ADULT));
+        assertTrue(accessReader.isReadableAt(SUBTITLE_FILE_ID, ContentRating.ADULT), "2 跳来源也要能鉴权");
+        assertTrue(accessReader.isReadableAt(LYRICS_FILE_ID, ContentRating.ADULT), "2 跳来源也要能鉴权");
+        assertFalse(accessReader.isReadableAt(UNREFERENCED_IMAGE_ID, ContentRating.ADULT), "游离资产不可读");
+        assertFalse(accessReader.isReadableAt(0L, ContentRating.ADULT));
 
         // 文章一撤稿，它名下的媒体立刻不可读——注册表只存引用、状态实时从 article 取，
         // 所以这里不存在「投影没跟上」的窗口。
         jdbc.update("UPDATE content.article SET status = 'DRAFT' WHERE id = ?", VIDEO_ARTICLE_ID);
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, ContentRating.ADULT));
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(AUDIO_FILE_ID, ContentRating.ADULT), "别的文章不受影响");
+        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.ADULT));
+        assertTrue(accessReader.isReadableAt(AUDIO_FILE_ID, ContentRating.ADULT), "别的文章不受影响");
 
         jdbc.update("UPDATE content.article SET status = 'PUBLISHED', deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
                 MUSIC_ARTICLE_ID);
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(AUDIO_FILE_ID, ContentRating.ADULT), "软删除的文章不算已发布");
+        assertFalse(accessReader.isReadableAt(AUDIO_FILE_ID, ContentRating.ADULT), "软删除的文章不算已发布");
     }
 
     /**
@@ -287,25 +287,25 @@ class JdbcArticleMediaRegistryIntegrationTest {
     void ratingCapGatesMediaBytesIndependentlyOfListings() {
         jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", VIDEO_ARTICLE_ID);
 
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, ContentRating.GENERAL),
+        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.GENERAL),
                 "GENERAL 上限拿不到 ADULT 文章的正片");
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(SUBTITLE_FILE_ID, ContentRating.TEEN),
+        assertFalse(accessReader.isReadableAt(SUBTITLE_FILE_ID, ContentRating.TEEN),
                 "2 跳来源（字幕）同样被分级挡住");
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, ContentRating.MATURE),
+        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.MATURE),
                 "MATURE 上限仍低于 ADULT");
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, ContentRating.ADULT),
+        assertTrue(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.ADULT),
                 "达到上限即放行");
-        assertTrue(accessReader.isAttachedToPublishedReadableArticle(AUDIO_FILE_ID, ContentRating.GENERAL),
+        assertTrue(accessReader.isReadableAt(AUDIO_FILE_ID, ContentRating.GENERAL),
                 "别的（GENERAL）文章不受影响");
         // 上限缺失必须按最严处理，不是放行
-        assertFalse(accessReader.isAttachedToPublishedReadableArticle(VIDEO_FILE_ID, null));
+        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, null));
     }
 
     /** 管理端审核清单：封面只出现一次，2 跳来源要在列表里，顺序按 role + position。 */
     @Test
     void listsReviewMediaFromTheRegistry() {
         List<ContentAdministrationView.MediaItem> media = administration
-                .findReviewDetail(VIDEO_ARTICLE_ID).orElseThrow().media();
+                .findReviewRecord(VIDEO_ARTICLE_ID).orElseThrow().media();
 
         assertEquals(List.of("ATTACHMENT", "COVER", "POSTER", "SUBTITLE", "VIDEO"),
                 media.stream().map(ContentAdministrationView.MediaItem::role).toList());
@@ -329,7 +329,7 @@ class JdbcArticleMediaRegistryIntegrationTest {
                 VALUES (9760002, ?, ?, 0, '第一张')
                 """, GALLERY_ARTICLE_ID, REPLACEMENT_IMAGE_ID);
         List<ContentAdministrationView.MediaItem> gallery = administration
-                .findReviewDetail(GALLERY_ARTICLE_ID).orElseThrow().media();
+                .findReviewRecord(GALLERY_ARTICLE_ID).orElseThrow().media();
         assertEquals(List.of("第一张", "Page 1"), gallery.stream()
                 .filter(item -> "GALLERY_IMAGE".equals(item.role()))
                 .map(ContentAdministrationView.MediaItem::caption).toList());
@@ -527,11 +527,14 @@ class JdbcArticleMediaRegistryIntegrationTest {
         insertArticle(GAME_ARTICLE_ID, "GAME", "Game under review", null);
         jdbc.update("INSERT INTO content.game_article (article_id, developer, engine) VALUES (?, 'Studio', 'Ren''Py')",
                 GAME_ARTICLE_ID);
+        Long releaseId = jdbc.queryForObject(
+                "INSERT INTO content.game_release (article_id, version_name, position) VALUES (?, '1.0.0', 0) RETURNING id",
+                Long.class, GAME_ARTICLE_ID);
         jdbc.update("""
                 INSERT INTO content.game_package (
-                    id, article_id, asset_id, platform, architecture, version_name, position
-                ) VALUES (?, ?, ?, 'WINDOWS', 'ANY', '1.0.0', 0)
-                """, GAME_PACKAGE_ROW_ID, GAME_ARTICLE_ID, GAME_PACKAGE_ID);
+                    id, article_id, release_id, asset_id, platform, architecture, position
+                ) VALUES (?, ?, ?, ?, 'WINDOWS', 'ANY', 0)
+                """, GAME_PACKAGE_ROW_ID, GAME_ARTICLE_ID, releaseId, GAME_PACKAGE_ID);
 
         // LITERATURE：没有类型化子表，媒体只能挂在 article_asset 上
         insertArticle(LITERATURE_ARTICLE_ID, "LITERATURE", "Literature under review", null);
@@ -557,9 +560,9 @@ class JdbcArticleMediaRegistryIntegrationTest {
     private void insertAsset(long id, String key, String filename, String kind, String mime) {
         jdbc.update("""
                 INSERT INTO content.media_asset (
-                    id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                     media_kind, mime_type, byte_size, sha256, status
-                ) VALUES (?, ?, 'LOCAL', '', ?, ?, ?, ?, 100, ?, 'READY')
+                ) VALUES (?, ?, 'local', '', ?, ?, ?, ?, 100, ?, 'READY')
                 """, id, USER_ID, key, filename, kind, mime,
                 Long.toHexString(id).repeat(64).substring(0, 64));
     }

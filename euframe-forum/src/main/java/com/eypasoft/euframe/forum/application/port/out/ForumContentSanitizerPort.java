@@ -8,4 +8,9 @@ public interface ForumContentSanitizerPort {
     String stripHiddenBlocks(String html);
     /** 详情用：grantedTypes 之外的隐藏块剥掉内容，只留 data-hide-locked 占位供前端渲染引导。 */
     String gateHiddenBlocks(String html, java.util.Set<String> grantedTypes);
+    /**
+     * 列表预览图：隐藏块之外的正文里，按出现顺序去重后的前 limit 张图片地址。
+     * 只收 http(s) 绝对地址与站内相对地址（/ 开头）；隐藏块里的图一张都不能出来。
+     */
+    java.util.List<String> previewImages(String html, int limit);
 }

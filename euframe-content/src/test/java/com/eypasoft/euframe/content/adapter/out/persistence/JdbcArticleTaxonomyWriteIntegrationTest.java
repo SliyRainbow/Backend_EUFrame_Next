@@ -97,7 +97,7 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
     private ContentArticleWriteModel videoModel(String slug, List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy) {
         return new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, slug,
-                "Taxonomy write", "Summary", "<p>Body</p>", null, ContentRating.GENERAL,
+                "Taxonomy write", "Summary", "<p>Body</p>", List.of(), null, ContentRating.GENERAL,
                 Instant.parse("2026-07-19T00:00:00Z"), List.of(), taxonomy,
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
@@ -115,9 +115,9 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
                 """, USER_ID, "taxonomy-write-it-" + USER_ID);
         jdbc.update("""
                 INSERT INTO content.media_asset
-                    (id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    (id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                      media_kind, mime_type, byte_size, sha256, duration_ms, status)
-                VALUES (?, ?, 'S3', 'content', 'video/itw.mp4', 'itw.mp4', 'VIDEO', 'video/mp4', 100, ?, 1000, 'READY')
+                VALUES (?, ?, 's3', 'content', 'video/itw.mp4', 'itw.mp4', 'VIDEO', 'video/mp4', 100, ?, 1000, 'READY')
                 """, ASSET_ID, USER_ID, "f".repeat(64));
         jdbc.update("""
                 INSERT INTO content.taxonomy_dimension

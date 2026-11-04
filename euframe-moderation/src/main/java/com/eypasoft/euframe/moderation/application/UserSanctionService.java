@@ -5,13 +5,17 @@ import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUs
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort.SanctionRow;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * 禁言处置。同时充当业务域的只读查询实现（{@link UserSanctionQuery}），
@@ -25,9 +29,11 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     private static final int MAX_HISTORY = 50;
 
     private final UserSanctionPersistencePort sanctions;
+    private final IdentityAccountDirectory accounts;
 
-    public UserSanctionService(UserSanctionPersistencePort sanctions) {
+    public UserSanctionService(UserSanctionPersistencePort sanctions, IdentityAccountDirectory accounts) {
         this.sanctions = sanctions;
+        this.accounts = accounts;
     }
 
     @Override
@@ -39,11 +45,19 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public java.util.Set<Long> findMutedUserIds(java.util.Collection<Long> userIds) {
+        return userIds.isEmpty() ? java.util.Set.of() : sanctions.findActiveUserIds(userIds);
+    }
+
+    @Override
     @Transactional
     public SanctionRecord mute(long userId, long operatorId, Integer days, String reason) {
         if (userId <= 0) throw new BusinessException("目标用户无效");
         if (userId == operatorId) throw new BusinessException("不能禁言自己");
         if (days != null && days > MAX_DAYS) throw new BusinessException("禁言时长过长，请改用封禁账号");
+        sanctions.lockUser(userId);
+        requireManagementPermission(userId, operatorId);
 
         // 续期语义：先撤掉在生效的，再下一条新的。否则同一个人会挂着多条生效记录，
         // 撤销时到底撤哪条说不清，历史也读不出「当前有效期是多久」。
@@ -51,14 +65,29 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
         Instant expiresAt = days == null || days <= 0
                 ? null
                 : Instant.now().plus(Duration.ofDays(days));
-        return view(sanctions.insertMute(userId, operatorId, expiresAt, normalizeReason(reason)));
+        return views(List.of(sanctions.insertMute(userId, operatorId, expiresAt, normalizeReason(reason)))).get(0);
     }
 
     @Override
     @Transactional
     public void unmute(long userId, long operatorId) {
+        sanctions.lockUser(userId);
+        requireManagementPermission(userId, operatorId);
         if (sanctions.revokeActive(userId, operatorId) == 0) {
             throw new BusinessException("该用户当前没有生效的禁言");
+        }
+    }
+
+    private void requireManagementPermission(long targetId, long operatorId) {
+        var subjects = sanctions.lockSubjects(targetId, operatorId);
+        var actor = subjects.get(operatorId);
+        var target = subjects.get(targetId);
+        if (actor == null || !actor.active() || !List.of("ADMIN", "EDITOR").contains(actor.role())) {
+            throw new BusinessException(403, "无权处置用户禁言");
+        }
+        if (target == null) throw new BusinessException(404, "用户不存在");
+        if ("ADMIN".equals(target.role()) || ("EDITOR".equals(target.role()) && !"ADMIN".equals(actor.role()))) {
+            throw new BusinessException(403, "不能处置受保护的管理账号");
         }
     }
 
@@ -66,7 +95,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     @Transactional(readOnly = true)
     public List<SanctionRecord> history(long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, MAX_HISTORY));
-        return sanctions.history(userId, safeLimit).stream().map(UserSanctionService::view).toList();
+        return views(sanctions.history(userId, safeLimit));
     }
 
     private static String normalizeReason(String reason) {
@@ -75,13 +104,22 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
         return trimmed.length() > 500 ? trimmed.substring(0, 500) : trimmed;
     }
 
-    private static SanctionRecord view(SanctionRow row) {
+    /** 处置人的称呼一次批量取回：历史再长也只查一次身份目录。 */
+    private List<SanctionRecord> views(List<SanctionRow> rows) {
+        if (rows.isEmpty()) return List.of();
+        Map<Long, IdentityAccountView> operators = accounts.findByIds(
+                rows.stream().map(SanctionRow::issuedBy).collect(Collectors.toSet()));
+        return rows.stream().map(row -> view(row, operators.get(row.issuedBy()))).toList();
+    }
+
+    private static SanctionRecord view(SanctionRow row, IdentityAccountView operator) {
         return new SanctionRecord(
                 Long.toString(row.id()),
                 Long.toString(row.userId()),
                 row.type(),
                 row.reason(),
                 Long.toString(row.issuedBy()),
+                operator == null ? "用户" + row.issuedBy() : operator.displayName(),
                 row.startsAt(),
                 row.expiresAt(),
                 row.revokedAt(),

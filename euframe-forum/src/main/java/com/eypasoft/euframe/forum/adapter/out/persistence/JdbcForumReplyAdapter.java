@@ -2,6 +2,7 @@ package com.eypasoft.euframe.forum.adapter.out.persistence;
 
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -19,14 +20,21 @@ import java.util.Set;
 
 @Repository
 public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
+    /**
+     * 楼层照常取出，只多算一列作者账号是否正常（判定归用户模块）：封禁作者的楼层不删不跳号，
+     * 内容由应用层换成屏蔽提示。
+     */
     private static final String SELECT_COLUMNS = """
-            SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
-                   floor_no, content_html, reaction_count, highlighted, created_at
-            FROM forum.reply
-            """;
+            SELECT r.id, r.topic_id, r.author_id, r.parent_reply_id, r.reply_to_user_id,
+                   r.floor_no, r.content_html, r.reaction_count, r.highlighted, r.created_at,
+                   %s AS author_in_good_standing
+            FROM forum.reply r
+            """.formatted(AccountStandingSql.inGoodStanding("r.author_id"));
 
+    /** 刚发出的回复：作者刚通过登录校验，账号一定正常 */
     private static final String INSERT_RETURNING =
-            "RETURNING id, topic_id, author_id, parent_reply_id, reply_to_user_id, floor_no, content_html, reaction_count, highlighted, created_at";
+            "RETURNING id, topic_id, author_id, parent_reply_id, reply_to_user_id, floor_no, content_html, reaction_count, highlighted, created_at,"
+                    + " TRUE AS author_in_good_standing";
 
     private static final RowMapper<ReplyRecord> ROW_MAPPER = JdbcForumReplyAdapter::mapRow;
 
@@ -78,7 +86,8 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
         // 每个主楼只带前 N 条：一个 200 层的楼中楼不该把整页响应撑爆
         return jdbc.query("""
                 SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
-                       floor_no, content_html, reaction_count, highlighted, created_at
+                       floor_no, content_html, reaction_count, highlighted, created_at,
+                       %s AS author_in_good_standing
                   FROM (
                        SELECT r.*, row_number() OVER (PARTITION BY r.parent_reply_id ORDER BY r.id) AS rn
                          FROM forum.reply r
@@ -86,7 +95,8 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                   ) ranked
                  WHERE rn <= :limit
                  ORDER BY parent_reply_id, id
-                """, Map.of("parentIds", parentReplyIds, "limit", limitPerParent), ROW_MAPPER);
+                """.formatted(AccountStandingSql.inGoodStanding("ranked.author_id")),
+                Map.of("parentIds", parentReplyIds, "limit", limitPerParent), ROW_MAPPER);
     }
 
     @Override
@@ -340,7 +350,8 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                 rs.getString("content_html"),
                 rs.getLong("reaction_count"),
                 rs.getBoolean("highlighted"),
-                JdbcForumBoardAdapter.instant(rs, "created_at")
+                JdbcForumBoardAdapter.instant(rs, "created_at"),
+                rs.getBoolean("author_in_good_standing")
         );
     }
 }

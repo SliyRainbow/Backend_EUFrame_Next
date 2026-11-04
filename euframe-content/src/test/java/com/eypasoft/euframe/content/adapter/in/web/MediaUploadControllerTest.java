@@ -44,7 +44,7 @@ class MediaUploadControllerTest {
         var response = new MediaUploadController(useCase).createSession(
                 user,
                 requestId,
-                new CreateMediaUploadSessionRequest(MediaKind.VIDEO, "episode.mp4", "video/mp4", 25 * 1024 * 1024L)
+                new CreateMediaUploadSessionRequest(MediaKind.VIDEO, "episode.mp4", "video/mp4", 25 * 1024 * 1024L, null)
         );
 
         org.junit.jupiter.api.Assertions.assertEquals(201, response.getStatusCode().value());

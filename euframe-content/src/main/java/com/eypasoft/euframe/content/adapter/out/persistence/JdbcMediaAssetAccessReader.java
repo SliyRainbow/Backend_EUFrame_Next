@@ -23,6 +23,8 @@ import java.util.Map;
  * 按 {@code asset_id} 走 {@code idx_article_media_asset}，再按主键 join 回 article 取状态。
  * 实测规划 31ms → <b>11ms</b>、执行 0.63ms → <b>0.055ms</b>。</p>
  *
+ * <p>公开素材（V95 的 {@code publicly_readable}：头像、横幅、论坛与商城图）按主键先判，命中就不再查文章。</p>
+ *
  * <p><b>分级门禁必须在这里判</b>（V35）：feed / 搜索 / 详情的过滤只挡住了列表入口，
  * 媒体字节的 URL 是可猜测的（自增 id），不在这里把 {@code content_rating} 一并判掉，
  * 成人内容的正片与封面就能被直连拉走。同一条查询顺带取分级，零额外往返。</p>
@@ -37,22 +39,21 @@ public class JdbcMediaAssetAccessReader implements MediaAssetAccessReader {
     }
 
     @Override
-    public boolean isAttachedToPublishedReadableArticle(long assetId, ContentRating viewerRating) {
+    public boolean isReadableAt(long assetId, ContentRating viewerRating) {
         if (assetId <= 0) return false;
         // 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
         ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
         Boolean readable = jdbc.queryForObject("""
                 SELECT EXISTS (
+                    SELECT 1 FROM content.media_asset asset WHERE asset.id = :assetId AND asset.publicly_readable
+                ) OR EXISTS (
                     SELECT 1
                     FROM content.article_media media
-                    JOIN content.article article ON article.id = media.article_id
+                    JOIN content.article a ON a.id = media.article_id
                     WHERE media.asset_id = :assetId
-                      AND article.status = 'PUBLISHED'
-                      AND article.visibility IN ('PUBLIC', 'UNLISTED')
-                      AND article.deleted_at IS NULL
-                      AND article.content_rating IN (:viewerRatings)
+                      AND %s
                 )
-                """, Map.of("assetId", assetId, "viewerRatings", effective.atMostNames()), Boolean.class);
+                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER), Map.of("assetId", assetId, "viewerRatings", effective.atMostNames()), Boolean.class);
         return Boolean.TRUE.equals(readable);
     }
 }

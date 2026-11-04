@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.application.port.in;
 
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
+import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 
 import java.io.InputStream;
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 投稿媒体分片上传用例。 */
+/** 媒体分片上传用例：作品素材与站内小图（头像、配图等）共用这一条管线，用途见 {@link UploadPurpose}。 */
 public interface MediaUploadUseCase {
 
     UploadSession createSession(long actorId, UUID idempotencyKey, CreateUploadSession command);
@@ -34,7 +35,16 @@ public interface MediaUploadUseCase {
 
     UploadSession abort(UUID sessionId, long actorId);
 
-    record CreateUploadSession(MediaKind mediaKind, String originalFilename, String mimeType, long byteSize) { }
+    record CreateUploadSession(MediaKind mediaKind, String originalFilename, String mimeType, long byteSize,
+                               UploadPurpose purpose) {
+        public CreateUploadSession {
+            if (purpose == null) purpose = UploadPurpose.WORK;
+        }
+
+        public CreateUploadSession(MediaKind mediaKind, String originalFilename, String mimeType, long byteSize) {
+            this(mediaKind, originalFilename, mimeType, byteSize, UploadPurpose.WORK);
+        }
+    }
 
     record UploadSession(
             UUID sessionId,

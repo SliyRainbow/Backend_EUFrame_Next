@@ -1,16 +1,16 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.common.exception.ApiErrorResponses;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 /**
@@ -42,7 +42,8 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) return false;
         for (Cookie cookie : cookies) {
-            if (JwtAuthenticationFilter.AUTH_COOKIE_NAME.equals(cookie.getName())) return true;
+            if (JwtAuthenticationFilter.AUTH_COOKIE_NAME.equals(cookie.getName())
+                    || "euframe_refresh".equals(cookie.getName())) return true;
         }
         return false;
     }
@@ -58,9 +59,6 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
             return;
         }
 
-        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.getWriter().write("{\"code\":403,\"message\":\"CSRF request rejected\",\"data\":null}");
+        ApiErrorResponses.write(response, HttpStatus.FORBIDDEN, HttpStatus.FORBIDDEN.value(), "请求缺少防跨站校验头，已拒绝");
     }
 }

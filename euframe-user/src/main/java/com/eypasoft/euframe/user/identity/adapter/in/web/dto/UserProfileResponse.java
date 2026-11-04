@@ -1,13 +1,22 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web.dto;
 
+import com.eypasoft.euframe.user.decoration.application.Appearance;
+import com.eypasoft.euframe.user.theme.application.ActiveTheme;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Instant;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
 @Data
 public class UserProfileResponse {
+    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
     private Long id;
+    /**
+     * 账号状态（AccountStatus 的名字）：ACTIVE 以外是封禁（BANNED）或系统占位（SYSTEM）账号，
+     * 这时只下发名字、头像与等级，没有简介、横幅、资料卡与计数。
+     */
+    private String standing;
     private String nickname;
     private String avatar;
     private String banner;
@@ -18,6 +27,16 @@ public class UserProfileResponse {
 
     private Integer level;
     private Long experience;
+
+    /**
+     * 穿着的装扮（头像框、头衔）。封禁与系统占位账号没有这一项。
+     */
+    private Appearance decorations;
+
+    /**
+     * 本人正在用的主题，只在本人看自己时有：服务端渲染首屏时就套上。没做过、停用着为空。
+     */
+    private ActiveTheme theme;
 
     private String username;
     private String email;
@@ -47,7 +66,16 @@ public class UserProfileResponse {
     private long contentCount;
     private long postCount;
     private long commentCount;
+
+    // 三种收藏各自独立下发，不在后端合成一个总数：
+    // 展示层可能要总数（账户中心的统计行），也可能要分项（收藏列表的分类 tab），
+    // 只给总数就把分项信息丢了，只给总数与分项两份又会有对不上的风险。
+    /** 收藏的作品数（collection.*）。 */
     private long favoriteCount;
+    /** 收藏的论坛帖子数（forum.topic_favorite）。 */
+    private long favoriteTopicCount;
+    /** 收藏的商品数（commerce.product_favorite）。 */
+    private long favoriteProductCount;
 
     // 内容细分：分别是 video/music/gallery/game/literature 五类已发布内容的数量。
     // contentCount 是上述类型的总和，不包含未来 Forum 模块中的帖子。

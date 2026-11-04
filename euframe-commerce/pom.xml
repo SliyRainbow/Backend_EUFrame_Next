@@ -1,0 +1,62 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.eypasoft</groupId>
+        <artifactId>euframe-community</artifactId>
+        <version>1.0.0</version>
+    </parent>
+    <artifactId>euframe-commerce</artifactId>
+    <name>EUFrame commerce (merchants, catalog, orders)</name>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <!-- @AuthenticationPrincipal 与方法级鉴权；同 forum/moderation，只取 core 不取整个 starter -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-commerce-contract</artifactId>
+        </dependency>
+        <!-- 钱包扣款与充值入账（WalletPayment）、店主与买家的展示名（IdentityAccountDirectory）：只调 user 的契约，不碰它的实现。 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-user-contract</artifactId>
+        </dependency>
+        <!-- 商品评价是公开发言：被禁言的用户不能评价，与发帖、回帖、评论共用 SpeechGuard 这一道闸。 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-moderation-contract</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 真实 PostgreSQL 容器 + 正式库结构快照：jsonb、部分唯一索引与 CHECK 约束
+             这类语义只有在真库上才验证得了，H2/内存库会给出虚假的绿灯。 -->
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

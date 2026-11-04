@@ -19,13 +19,10 @@ public class JdbcArticleActionPolicyQuery implements GetArticleActionPolicyUseCa
         if (articleId <= 0) return false;
         Boolean allowed = jdbc.queryForObject("""
                 SELECT EXISTS (
-                    SELECT 1 FROM content.article
-                    WHERE id = :articleId
-                      AND status = 'PUBLISHED'
-                      AND visibility IN ('PUBLIC', 'UNLISTED')
-                      AND deleted_at IS NULL
+                    SELECT 1 FROM content.article a
+                    WHERE a.id = :articleId AND %s
                 )
-                """, Map.of("articleId", articleId), Boolean.class);
+                """.formatted(ContentVisibilitySql.READABLE), Map.of("articleId", articleId), Boolean.class);
         return Boolean.TRUE.equals(allowed);
     }
 }

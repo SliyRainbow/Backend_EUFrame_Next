@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 /**
  * Redis 缓存管理器。
@@ -34,9 +35,11 @@ import java.util.concurrent.ThreadLocalRandom;
  *   - key 用 String 序列化，避免乱码
  *
  * 已登记的 cacheName（必须与下方 custom 映射逐一对应）：
- *   content-article   —— 公开文章详情快照（仅缓存与用户身份无关的数据）
- *   content-feed      —— 首页 / 频道列表（键含 type+sort+size+分级+分类）
- *   system-config     —— 站点配置
+ *   content-article          —— 公开文章详情快照（仅缓存与用户身份无关的数据）
+ *   content-feed             —— 首页 / 频道列表（键含 type+sort+size+分级+分类）
+ *   content-creator-ranking  —— 创作者热度榜（键含条数+分级；只靠 TTL 过期，不走 revision）
+ *   recommendation-related   —— 详情页相关推荐的候选 id（键含作品+分级；只靠 TTL 过期，不走 revision）
+ *   system-config            —— 站点配置
  *
  * 新增缓存必须同时在下方 custom 里登记：disableCreateOnMissingCache() 会让未登记的
  * cacheName 在运行期直接抛异常，而不是悄悄按默认 TTL 建一个新缓存空间。
@@ -51,7 +54,7 @@ import java.util.concurrent.ThreadLocalRandom;
 public class RedisCacheConfig {
 
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+    @ConditionalOnProperty(
             name = "app.cache.enabled", havingValue = "true", matchIfMissing = true)
     public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
         RedisCacheConfiguration defaultConfig = baseConfig()
@@ -62,6 +65,10 @@ public class RedisCacheConfig {
                 .entryTtl(jitteredTtl(Duration.ofSeconds(45), Duration.ofSeconds(90))));
         custom.put("content-feed", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofSeconds(20), Duration.ofSeconds(45))));
+        custom.put("content-creator-ranking", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
+        custom.put("recommendation-related", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(10), Duration.ofMinutes(20))));
         custom.put("system-config", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
 
@@ -113,6 +120,13 @@ public class RedisCacheConfig {
                         .allowIfSubType("java.util.")
                         .allowIfSubType("java.time.")
                         .allowIfSubType("java.math.")
+                        // 装箱数值里只有 Integer / Double 是 Jackson 的「自然类型」，其余（如 DTO 里可空的
+                        // Long durationMs）写出时带类型标注。不逐个放行就读不回来——而读失败只会被
+                        // 缓存错误处理器记一条告警然后回源，缓存就悄悄失效了。见 RedisCacheSerializationTest。
+                        .allowIfSubType(Long.class)
+                        .allowIfSubType(Short.class)
+                        .allowIfSubType(Byte.class)
+                        .allowIfSubType(Float.class)
                         .build(),
                 ObjectMapper.DefaultTyping.EVERYTHING
         );

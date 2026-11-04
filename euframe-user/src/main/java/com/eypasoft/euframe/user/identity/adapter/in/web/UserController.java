@@ -8,6 +8,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
 import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
+import com.eypasoft.euframe.user.identity.application.FollowRelationService;
 import com.eypasoft.euframe.user.identity.application.UserService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -16,7 +17,15 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
@@ -26,10 +35,12 @@ import java.util.Map;
 public class UserController {
 
     private final UserService userService;
+    private final FollowRelationService followRelations;
     private final RateLimiter rateLimiter;
 
-    public UserController(UserService userService, RateLimiter rateLimiter) {
+    public UserController(UserService userService, FollowRelationService followRelations, RateLimiter rateLimiter) {
         this.userService = userService;
+        this.followRelations = followRelations;
         this.rateLimiter = rateLimiter;
     }
 
@@ -86,12 +97,27 @@ public class UserController {
         return Result.success(userService.getFollowing(id, page, size));
     }
 
-    @PostMapping("/{id}/follow")
-    public Result<Map<String, Boolean>> toggleFollow(@PathVariable @Positive Long id) {
+    /**
+     * 关注（幂等）：已经关注时照样返回成功。
+     *
+     * <p>关注与取消是两个动词，不提供翻转：翻转依赖页面上的状态是最新的，稍一过时
+     * （在另一个标签页里取关过），「取消关注」就会变成重新关注。</p>
+     */
+    @PutMapping("/{id}/follow")
+    public Result<Map<String, Boolean>> follow(@PathVariable @Positive Long id) {
         Long currentUserId = getCurrentUserId();
         if (currentUserId == null) return Result.error(401, "未登录");
-        boolean followed = userService.followUser(currentUserId, id);
-        return Result.success(Map.of("followed", followed));
+        followRelations.follow(currentUserId, id);
+        return Result.success(Map.of("followed", true));
+    }
+
+    /** 取消关注（幂等）：本来没关注时照样返回成功。 */
+    @DeleteMapping("/{id}/follow")
+    public Result<Map<String, Boolean>> unfollow(@PathVariable @Positive Long id) {
+        Long currentUserId = getCurrentUserId();
+        if (currentUserId == null) return Result.error(401, "未登录");
+        followRelations.unfollow(currentUserId, id);
+        return Result.success(Map.of("followed", false));
     }
 
     @GetMapping("/me/wallet/history")
@@ -101,6 +127,6 @@ public class UserController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         Long userId = getCurrentUserId();
         if (userId == null) return Result.error(401, "未登录");
-        return Result.success(userService.getWalletHistory(userId, type, page, size));
+        return Result.success(userService.getWalletHistory(userId, type, page, size).map(WalletEntryDTO::from));
     }
 }

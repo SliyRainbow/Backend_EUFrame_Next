@@ -1,0 +1,105 @@
+package com.eypasoft.euframe.content.application.query;
+
+import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
+import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
+import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 推荐引擎的内容侧原料：作品特征、标签分布、各路候选。只做参数校验与截断，查询口径在读取适配器里。
+ *
+ * <p>不进缓存：每次输入（某人的画像、排除集合）都不同；标签分布是全站同一份，
+ * 但只在建推荐会话时读一次，千部作品的聚合是毫秒级，到十万级再给它加 TTL 缓存。</p>
+ */
+@Service
+public class ContentRecommendationQueryService implements ContentFeatureQuery, ContentCandidateQuery {
+    private final ContentRecommendationReader reader;
+
+    public ContentRecommendationQueryService(ContentRecommendationReader reader) {
+        this.reader = reader;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating) {
+        List<Long> ids = distinct(articleIds, ContentFeatureQuery.MAX_IDS);
+        return ids.isEmpty() ? Map.of() : reader.features(ids, viewerRating);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TagStatistics tagStatistics() {
+        return reader.tagStatistics();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
+                                            Collection<Long> excludedIds, int limit) {
+        if (tagWeights == null || tagWeights.isEmpty() || limit <= 0) return List.of();
+        Map<Long, Double> positive = new LinkedHashMap<>();
+        tagWeights.forEach((tagId, weight) -> {
+            if (tagId != null && weight != null && weight > 0 && Double.isFinite(weight)) positive.put(tagId, weight);
+        });
+        if (positive.isEmpty()) return List.of();
+        return reader.matchingTags(positive, viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS), bounded(limit));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScoredContent> trending(ContentRating viewerRating, int limit) {
+        return limit <= 0 ? List.of() : reader.trending(viewerRating, bounded(limit));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
+        Objects.requireNonNull(since, "since");
+        return limit <= 0 ? List.of() : reader.publishedSince(since, viewerRating, bounded(limit));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
+                                                       ContentRating viewerRating, int limit) {
+        Objects.requireNonNull(since, "since");
+        List<Long> authors = distinct(authorIds, ContentCandidateQuery.MAX_IDS);
+        if (authors.isEmpty() || limit <= 0) return List.of();
+        return reader.publishedByAuthorsSince(authors, since, viewerRating, bounded(limit));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
+                                          Collection<Long> excludedIds, int perSeedLimit) {
+        List<Long> seeds = distinct(seedArticleIds, ContentCandidateQuery.MAX_TITLE_SEEDS);
+        if (seeds.isEmpty() || perSeedLimit <= 0) return List.of();
+        return reader.similarTitles(seeds, viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS),
+                bounded(perSeedLimit), ContentCandidateQuery.MIN_TITLE_SIMILARITY);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, String> bareTitles(Collection<Long> articleIds, ContentRating viewerRating) {
+        List<Long> ids = distinct(articleIds, ContentFeatureQuery.MAX_IDS);
+        return ids.isEmpty() ? Map.of() : reader.bareTitles(ids, viewerRating);
+    }
+
+    private static int bounded(int limit) {
+        return Math.min(limit, ContentCandidateQuery.MAX_LIMIT);
+    }
+
+    private static List<Long> distinct(Collection<Long> ids, int max) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return ids.stream().filter(Objects::nonNull).distinct().limit(max).toList();
+    }
+}

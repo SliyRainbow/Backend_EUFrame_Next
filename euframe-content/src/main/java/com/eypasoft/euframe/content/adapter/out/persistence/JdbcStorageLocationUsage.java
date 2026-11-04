@@ -17,8 +17,8 @@ public class JdbcStorageLocationUsage implements StorageLocationUsage {
     @Override
     public boolean isReferenced(String locationCode) {
         Boolean referenced = jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM content.media_asset WHERE storage_provider=:code)
-                    OR EXISTS(SELECT 1 FROM content.media_upload_session WHERE storage_provider=:code)
+                SELECT EXISTS(SELECT 1 FROM content.media_asset WHERE storage_location_code=:code)
+                    OR EXISTS(SELECT 1 FROM content.media_upload_session WHERE storage_location_code=:code)
                 """, Map.of("code", locationCode), Boolean.class);
         return Boolean.TRUE.equals(referenced);
     }

@@ -3,6 +3,7 @@ package com.eypasoft.euframe.objectstorage;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * 供应商无关的对象存储 SPI（Service Provider Interface）。
@@ -78,6 +79,21 @@ public interface ObjectStorageProvider {
      */
     void abortUpload(UploadContext upload);
 
+    /** Called only for a durably terminal, unregistered upload; must be retryable. */
+    default void cleanupUpload(UploadContext upload, String providerObjectId) {
+        abortUpload(upload);
+        StorageObjectRef object = new StorageObjectRef(upload.storageKey(), providerObjectId);
+        if (headObject(object).isPresent()) deleteObject(object);
+    }
+
+    /** Recover an initialization whose response was lost before its upload ID was persisted.
+     * The storage key belongs exclusively to this terminal session. Unsupported recovery must
+     * throw so the durable work remains visible instead of falsely acknowledging cleanup.
+     */
+    default void cleanupUninitializedUpload(InitiateUploadCommand command) {
+        throw new UnsupportedStorageOperationException(describe().locationCode(), "cleanupUninitializedUpload");
+    }
+
     /** 查询对象元信息；对象不存在时返回 empty，而不是抛异常。 */
     Optional<ObjectStat> headObject(StorageObjectRef object);
 
@@ -106,7 +122,7 @@ public interface ObjectStorageProvider {
      * 这部分状态不体现在业务数据库会话里。默认无操作；持有本地恢复状态的 provider 应覆盖。
      * 由装配层调度器在任务租约下定时调用，实现必须幂等、单次执行有界。
      */
-    default void recoverOrphanedUploads() {
+    default void recoverOrphanedUploads(Predicate<String> isRegistered, Predicate<String> isUploadAbandoned) {
     }
 
     /** 删除对象。必须幂等：对象不存在时静默成功。 */

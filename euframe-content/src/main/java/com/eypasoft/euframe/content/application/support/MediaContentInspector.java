@@ -79,6 +79,7 @@ public final class MediaContentInspector {
         try (OutputStream output = Files.newOutputStream(temporary)) {
             int read;
             while ((read = input.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("upload inspection cancelled");
                 total += read;
                 if (total > expectedSize) {
                     throw new BusinessException("Uploaded content exceeds the declared session size");
@@ -116,8 +117,12 @@ public final class MediaContentInspector {
             case "application/ttml+xml" -> validUtf8(bytes) && text(bytes).contains("<tt");
             case "application/x-subrip", "text/plain" -> validUtf8(bytes) && !containsNull(bytes);
             case "application/pdf" -> asciiAt(bytes, 0, "%PDF-");
-            case "application/zip", "application/x-zip-compressed" -> starts(bytes, 0x50, 0x4B, 0x03, 0x04)
-                    || starts(bytes, 0x50, 0x4B, 0x05, 0x06) || starts(bytes, 0x50, 0x4B, 0x07, 0x08);
+            case "application/zip", "application/x-zip-compressed", "application/vnd.android.package-archive" ->
+                    starts(bytes, 0x50, 0x4B, 0x03, 0x04) || starts(bytes, 0x50, 0x4B, 0x05, 0x06)
+                            || starts(bytes, 0x50, 0x4B, 0x07, 0x08);
+            case "application/x-7z-compressed" -> starts(bytes, 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C);
+            // RAR 4 与 RAR 5 共用前 6 字节：「Rar!」加 0x1A 0x07
+            case "application/vnd.rar", "application/x-rar-compressed" -> starts(bytes, 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07);
             default -> false;
         };
         if (!valid) throw new BusinessException("File signature does not match the declared MIME type");

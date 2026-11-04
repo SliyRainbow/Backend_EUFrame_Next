@@ -6,7 +6,6 @@ import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePor
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
-import com.eypasoft.euframe.content.domain.model.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -18,9 +17,28 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.MediaAsset;
+import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
 class CreateContentArticleServiceTest {
 
@@ -62,6 +80,259 @@ class CreateContentArticleServiceTest {
         CreateContentArticleService service = service(assets, port, settings);
 
         assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, videoCommand("<p>Body</p>")));
+        verifyNoInteractions(port);
+    }
+
+    @Test
+    void registersTheAuthorsOwnBodyImagesButNotExternalOnes() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(
+                101L, asset(101, 9, MediaKind.VIDEO, 1_000L),
+                102L, asset(102, 9, MediaKind.SUBTITLE, null),
+                103L, asset(103, 9, MediaKind.IMAGE, null)
+        ));
+        when(port.create(any(), eq(9L), anyString(), any())).thenAnswer(invocation -> {
+            ContentArticleWriteModel model = invocation.getArgument(3);
+            assertEquals(List.of(103L), model.bodyImageAssetIds());
+            return new CreateContentArticlePort.CreateResult(88, 0, false);
+        });
+        CreateContentArticleService service = service(assets, port, settings);
+
+        service.create(UUID.randomUUID(), 9, videoCommand("""
+                <p><img src="/api/content/media-assets/103/content" alt="插图"></p>
+                <p><img src="https://cdn.eqmemory.cn/uploads/legacy.png" alt="老站图片"></p>
+                <p><img src="/api/content/media-assets/103/content" alt="同一张图再用一次"></p>
+                """));
+
+        verify(port).create(any(), eq(9L), anyString(), any());
+    }
+
+    @Test
+    void rejectsBodyImagesThatBelongToAnotherUser() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(
+                101L, asset(101, 9, MediaKind.VIDEO, 1_000L),
+                102L, asset(102, 9, MediaKind.SUBTITLE, null),
+                103L, asset(103, 10, MediaKind.IMAGE, null)
+        ));
+        CreateContentArticleService service = service(assets, port, settings);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                videoCommand("<p><img src=\"/api/content/media-assets/103/content\" alt=\"别人的图\"></p>")));
+
+        assertEquals(403, error.getCode());
+        verifyNoInteractions(port);
+    }
+
+    @Test
+    void preparesGalleryImagesInOrderAndDefaultsTheLayoutToMasonry() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(
+                201L, asset(201, 9, MediaKind.IMAGE, null),
+                202L, asset(202, 9, MediaKind.IMAGE, null)
+        ));
+        when(port.create(any(), eq(9L), anyString(), any())).thenAnswer(invocation -> {
+            ContentArticleWriteModel model = invocation.getArgument(3);
+            var gallery = (ContentArticleWriteModel.GalleryWriteModel) model.content();
+            assertEquals(GalleryLayout.MASONRY, gallery.layout());
+            assertEquals(List.of(202L, 201L), gallery.images().stream()
+                    .map(ContentArticleWriteModel.GalleryImageWriteModel::imageAssetId).toList());
+            assertEquals("第一页", gallery.images().getFirst().caption());
+            assertNull(gallery.images().getFirst().altText());
+            return new CreateContentArticlePort.CreateResult(90, 0, false);
+        });
+
+        service(assets, port, settings).create(UUID.randomUUID(), 9, galleryCommand("<p>说明</p>", List.of(
+                new CreateContentArticleCommand.GalleryImageCommand(null, 202, 0, null, " 第一页 ", "  "),
+                new CreateContentArticleCommand.GalleryImageCommand(null, 201, 1, "封底", null, null)
+        )));
+
+        verify(port).create(any(), eq(9L), anyString(), any());
+    }
+
+    @Test
+    void rejectsImagesInsideTheGalleryDescription() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(201L, asset(201, 9, MediaKind.IMAGE, null)));
+        CreateContentArticleService service = service(assets, port, mock(RuntimeSettingsProvider.class));
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                galleryCommand("<p><img src=\"https://cdn.eqmemory.cn/uploads/a.png\" alt=\"\"></p>", List.of(
+                        new CreateContentArticleCommand.GalleryImageCommand(null, 201, 0, null, null, null)
+                ))));
+
+        assertTrue(error.getMessage().contains("图集区"));
+        verifyNoInteractions(port);
+    }
+
+    @Test
+    void requiresAnImageToSubmitAGalleryButNotToSaveADraft() {
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(port.create(any(), eq(9L), anyString(), any())).thenReturn(new CreateContentArticlePort.CreateResult(91, 0, false));
+        CreateContentArticleService service = service(mock(MediaAssetReader.class), port, mock(RuntimeSettingsProvider.class));
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, galleryCommand("", List.of())));
+        var draft = new CreateContentArticleCommand(
+                ArticleType.GALLERY, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, null, "空图集草稿", null, "", null,
+                ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.GalleryCommand(null, List.of())
+        );
+        assertEquals("91", service.create(UUID.randomUUID(), 9, draft).articleId());
+    }
+
+    @Test
+    void aNovelIsSubmittedTogetherWithItsChaptersInOneGo() {
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(port.create(any(), eq(9L), anyString(), any())).thenReturn(new CreateContentArticlePort.CreateResult(92, 0, false));
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(settings.requireReviewBeforePublish()).thenReturn(true);
+        CreateContentArticleService service = service(mock(MediaAssetReader.class), port, settings);
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, novel(ArticleStatus.PUBLISHED)));
+        BusinessException blank = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                novel(ArticleStatus.PUBLISHED, chapter(null, "第一章", "<p> </p>"))));
+        assertTrue(blank.getMessage().contains("第一章"));
+        verifyNoInteractions(port);
+
+        assertEquals("92", service.create(UUID.randomUUID(), 9, novel(ArticleStatus.DRAFT)).articleId());
+        service.create(UUID.randomUUID(), 9, novel(ArticleStatus.PUBLISHED,
+                chapter(null, " 第一章 ", "<p>晨光<script>x</script></p>"), chapter(null, "第二章", "<p>正午</p>")));
+        verify(port).create(any(), eq(9L), anyString(), argThat(model ->
+                model.status() == ArticleStatus.IN_REVIEW
+                        && model.content() instanceof ContentArticleWriteModel.LiteratureWriteModel literature
+                        && literature.chapters().size() == 2
+                        && literature.chapters().getFirst().title().equals("第一章")
+                        && literature.chapters().getFirst().text().sanitizedBodyHtml().equals("<p>晨光</p>")
+                        && literature.chapters().getFirst().text().wordCount() == 2
+                        && literature.chapters().get(1).position() == 1));
+    }
+
+    @Test
+    void chapterImagesMustBelongToTheAuthorAndANewNovelCannotReuseChapterIds() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(301L, asset(301, 10, MediaKind.IMAGE, null)));
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        CreateContentArticleService service = service(assets, port, mock(RuntimeSettingsProvider.class));
+
+        BusinessException foreignImage = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                novel(ArticleStatus.DRAFT, chapter(null, "插图", "<p><img src=\"/api/content/media-assets/301/content\"></p>"))));
+        assertEquals(403, foreignImage.getCode());
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                novel(ArticleStatus.DRAFT, chapter(5L, "第一章", "<p>正文</p>"))));
+        verifyNoInteractions(port);
+    }
+
+    private CreateContentArticleCommand novel(ArticleStatus status, CreateContentArticleCommand.LiteratureChapterCommand... chapters) {
+        return new CreateContentArticleCommand(
+                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, null, "小说", null, "<p>作品介绍</p>", null,
+                ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.LiteratureCommand(List.of(chapters))
+        );
+    }
+
+    private static CreateContentArticleCommand.LiteratureChapterCommand chapter(Long id, String title, String bodyHtml) {
+        return new CreateContentArticleCommand.LiteratureChapterCommand(id, title, bodyHtml);
+    }
+
+    @Test
+    void rejectsTheSameImageTwiceInOneGallery() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(201L, asset(201, 9, MediaKind.IMAGE, null)));
+        CreateContentArticleService service = service(assets, port, mock(RuntimeSettingsProvider.class));
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, galleryCommand("", List.of(
+                new CreateContentArticleCommand.GalleryImageCommand(null, 201, 0, null, null, null),
+                new CreateContentArticleCommand.GalleryImageCommand(null, 201, 1, null, null, null)
+        ))));
+        verifyNoInteractions(port);
+    }
+
+    @Test
+    void preparesGameReleasesAcceptingLegacyPackagesAndWhitelistedLinks() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        RuntimeSettingsProvider settings = gameSettings();
+        when(assets.findAllById(any())).thenReturn(Map.of(
+                301L, asset(301, 9, MediaKind.ARCHIVE, null),
+                302L, asset(302, 9, MediaKind.OTHER, null)
+        ));
+        when(port.create(any(), eq(9L), anyString(), any())).thenAnswer(invocation -> {
+            ContentArticleWriteModel model = invocation.getArgument(3);
+            var game = (ContentArticleWriteModel.GameWriteModel) model.content();
+            assertEquals("Studio", game.developer());
+            var release = game.releases().getFirst();
+            assertEquals("1.0", release.versionName());
+            assertEquals(List.of(301L, 302L), release.packages().stream()
+                    .map(ContentArticleWriteModel.GamePackageWriteModel::assetId).toList());
+            assertEquals(GamePlatform.OTHER, release.packages().get(1).platform());
+            assertEquals(GameArchitecture.ANY, release.packages().get(1).architecture());
+            var link = release.links().getFirst();
+            assertEquals("https://Pan.Baidu.com/s/1abc", link.url());
+            assertEquals("百度网盘", link.label());
+            assertEquals("x1y2", link.extractionCode());
+            return new CreateContentArticlePort.CreateResult(92, 0, false);
+        });
+
+        service(assets, port, settings).create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.PUBLISHED, List.of(
+                gameRelease(" 1.0 ", 0,
+                        List.of(gamePackage(301, 0, GamePlatform.WINDOWS), gamePackage(302, 1, null)),
+                        List.of(gameLink("HTTPS://Pan.Baidu.com/s/1abc", " x1y2 ", 0)))
+        )));
+
+        verify(port).create(any(), eq(9L), anyString(), any());
+    }
+
+    @Test
+    void acceptsLinksOnlyOverHttpsToWhitelistedHostsAndTheirSubdomains() {
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(port.create(any(), eq(9L), anyString(), any())).thenReturn(new CreateContentArticlePort.CreateResult(93, 0, false));
+        CreateContentArticleService service = service(mock(MediaAssetReader.class), port, gameSettings());
+
+        for (String rejected : List.of(
+                "http://pan.baidu.com/s/1abc", "https://evil.example/s/1abc", "https://pan.baidu.com@evil.example/s/1",
+                "https://pan.baidu.com.evil.example/s/1", "https://pan baidu.com/s/1", "javascript:alert(1)")) {
+            assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.PUBLISHED,
+                    List.of(gameRelease("1.0", 0, List.of(), List.of(gameLink(rejected, null, 0)))))), rejected);
+        }
+        assertEquals("93", service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.PUBLISHED, List.of(
+                gameRelease("1.0", 0, List.of(), List.of(gameLink("https://www.pan.baidu.com/s/1abc", null, 0)))
+        ))).articleId());
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.PUBLISHED,
+                List.of(gameRelease("1.0", 0, List.of(), List.of(gameLink("https://pan.baidu.com/s/1abc", "x1 y2", 0)))))));
+    }
+
+    @Test
+    void requiresADownloadResourceToSubmitAGameButNotToSaveADraft() {
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(port.create(any(), eq(9L), anyString(), any())).thenReturn(new CreateContentArticlePort.CreateResult(94, 0, false));
+        CreateContentArticleService service = service(mock(MediaAssetReader.class), port, gameSettings());
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
+                gameCommand(ArticleStatus.PUBLISHED, List.of(gameRelease("1.0", 0, List.of(), List.of())))));
+        assertTrue(error.getMessage().contains("下载资源"));
+        assertEquals("94", service.create(UUID.randomUUID(), 9,
+                gameCommand(ArticleStatus.DRAFT, List.of(gameRelease("1.0", 0, List.of(), List.of())))).articleId());
+    }
+
+    @Test
+    void rejectsDuplicateVersionNamesASecondUnnamedReleaseAndNonArchivePackages() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(assets.findAllById(any())).thenReturn(Map.of(303L, asset(303, 9, MediaKind.IMAGE, null)));
+        CreateContentArticleService service = service(assets, port, gameSettings());
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.DRAFT, List.of(
+                gameRelease("v1", 0, List.of(), List.of()), gameRelease("V1", 1, List.of(), List.of())))));
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.DRAFT, List.of(
+                gameRelease(null, 0, List.of(), List.of()), gameRelease("  ", 1, List.of(), List.of())))));
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, gameCommand(ArticleStatus.DRAFT, List.of(
+                gameRelease("1.0", 0, List.of(gamePackage(303, 0, null)), List.of())))));
         verifyNoInteractions(port);
     }
 
@@ -175,7 +446,7 @@ class CreateContentArticleServiceTest {
     ) {
         return new CreateContentArticleService(
                 assets, port, taxonomyCatalog,
-                html -> html.replaceAll("(?s)<script.*?</script>", ""),
+                new StubRichTextSanitizer(),
                 settings, new ObjectMapper(),
                 Clock.fixed(Instant.parse("2026-07-19T00:00:00Z"), ZoneOffset.UTC)
         );
@@ -198,6 +469,49 @@ class CreateContentArticleServiceTest {
                         ))
                 ))
         );
+    }
+
+    private CreateContentArticleCommand galleryCommand(
+            String html, List<CreateContentArticleCommand.GalleryImageCommand> images
+    ) {
+        return new CreateContentArticleCommand(
+                ArticleType.GALLERY, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null, "图集", null, html, null,
+                ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.GalleryCommand(null, images)
+        );
+    }
+
+    private RuntimeSettingsProvider gameSettings() {
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(settings.downloadPolicy()).thenReturn(new RuntimeSettingsProvider.DownloadPolicy(
+                true, new RuntimeSettingsProvider.DownloadPolicy.Tier(20, 200),
+                new RuntimeSettingsProvider.DownloadPolicy.Tier(60, 600), 400, List.of("pan.baidu.com")));
+        return settings;
+    }
+
+    private CreateContentArticleCommand gameCommand(
+            ArticleStatus status, List<CreateContentArticleCommand.GameReleaseCommand> releases
+    ) {
+        return new CreateContentArticleCommand(
+                ArticleType.GAME, status, ArticleVisibility.PUBLIC, null, "游戏", null, "<p>介绍</p>", null,
+                ContentRating.GENERAL, List.of(), List.of(),
+                new CreateContentArticleCommand.GameCommand(" Studio ", null, null, releases)
+        );
+    }
+
+    private CreateContentArticleCommand.GameReleaseCommand gameRelease(
+            String versionName, int position,
+            List<CreateContentArticleCommand.GamePackageCommand> packages,
+            List<CreateContentArticleCommand.GameDownloadLinkCommand> links
+    ) {
+        return new CreateContentArticleCommand.GameReleaseCommand(null, versionName, null, null, position, packages, links);
+    }
+
+    private CreateContentArticleCommand.GamePackageCommand gamePackage(long assetId, int position, GamePlatform platform) {
+        return new CreateContentArticleCommand.GamePackageCommand(null, assetId, null, platform, null, position);
+    }
+
+    private CreateContentArticleCommand.GameDownloadLinkCommand gameLink(String url, String code, int position) {
+        return new CreateContentArticleCommand.GameDownloadLinkCommand(null, " 百度网盘 ", url, code, null, position);
     }
 
     private MediaAsset asset(long id, long ownerId, MediaKind kind, Long duration) {

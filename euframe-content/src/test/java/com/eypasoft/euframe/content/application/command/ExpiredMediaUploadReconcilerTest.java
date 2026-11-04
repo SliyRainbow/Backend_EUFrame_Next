@@ -30,7 +30,8 @@ class ExpiredMediaUploadReconcilerTest {
     private final ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
     private final ScheduledTaskRunner taskLock = mock(ScheduledTaskRunner.class);
     private final ExpiredMediaUploadReconciler reconciler =
-            new ExpiredMediaUploadReconciler(sessions, providers, taskLock);
+            new ExpiredMediaUploadReconciler(sessions, providers, taskLock,
+                    mock(com.eypasoft.euframe.content.application.port.out.MediaObjectRegistrationQuery.class));
 
     private void runDirectlyUnderTheLease() {
         doAnswer(call -> {
@@ -39,16 +40,16 @@ class ExpiredMediaUploadReconcilerTest {
         }).when(taskLock).tryRun(anyString(), any(Duration.class), any(Runnable.class));
     }
 
-    private static ObjectStorageProvider provider(String providerId) {
+    private static ObjectStorageProvider provider(String locationCode) {
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
         ProviderDescriptor descriptor = mock(ProviderDescriptor.class);
-        when(descriptor.providerId()).thenReturn(providerId);
+        when(descriptor.locationCode()).thenReturn(locationCode);
         when(provider.describe()).thenReturn(descriptor);
         return provider;
     }
 
     @Test
-    void expiredSessionsAreAbortedAndMarkedComplete() {
+    void legacyReconcilerDoesNotBypassDurableWorkForExpiredSessions() {
         runDirectlyUnderTheLease();
         UUID sessionId = UUID.randomUUID();
         MediaUploadSessionPort.SessionView session = new MediaUploadSessionPort.SessionView(
@@ -60,12 +61,12 @@ class ExpiredMediaUploadReconcilerTest {
         when(sessions.findExpiredRemoteUploads(50)).thenReturn(List.of(session));
         ObjectStorageProvider provider = provider("local");
         when(providers.require("local")).thenReturn(provider);
-        when(providers.all()).thenReturn(List.of(provider));
+        when(providers.recoveryLocationCodes()).thenReturn(List.of("local"));
 
         reconciler.reconcile();
 
-        verify(provider).abortUpload(session.uploadContext());
-        verify(sessions).markRemoteCleanupComplete(sessionId);
+        verify(provider, never()).abortUpload(session.uploadContext());
+        verify(sessions, never()).markRemoteCleanupComplete(sessionId);
     }
 
     @Test
@@ -74,13 +75,16 @@ class ExpiredMediaUploadReconcilerTest {
         when(sessions.findExpiredRemoteUploads(50)).thenReturn(List.of());
         ObjectStorageProvider healthy = provider("pan123");
         ObjectStorageProvider broken = provider("s3");
-        doThrow(new IllegalStateException("boom")).when(broken).recoverOrphanedUploads();
-        when(providers.all()).thenReturn(List.of(broken, healthy));
+        doThrow(new IllegalStateException("boom")).when(broken).recoverOrphanedUploads(any(), any());
+        when(providers.recoveryLocationCodes()).thenReturn(List.of("disabled-broken", "s3", "pan123"));
+        when(providers.require("disabled-broken")).thenThrow(new IllegalStateException("construction failed"));
+        when(providers.require("s3")).thenReturn(broken);
+        when(providers.require("pan123")).thenReturn(healthy);
 
         reconciler.reconcile();
 
-        verify(broken).recoverOrphanedUploads();
-        verify(healthy).recoverOrphanedUploads();
+        verify(broken).recoverOrphanedUploads(any(), any());
+        verify(healthy).recoverOrphanedUploads(any(), any());
         verify(sessions, never()).markRemoteCleanupComplete(any());
     }
 }

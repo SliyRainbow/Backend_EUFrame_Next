@@ -25,7 +25,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 跨域举报中心。
@@ -82,7 +81,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
         int pageIndex = Math.max(0, page - 1);
 
         long total = reports.count(normalizedStatus, normalizedType);
-        List<ReportRecord> rows = reports.page(normalizedStatus, normalizedType, pageIndex * pageSize, pageSize);
+        List<ReportRecord> rows = reports.page(normalizedStatus, normalizedType, (long) pageIndex * pageSize, pageSize);
 
         Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
         // 被举报内容的作者也要进人名表（列表要显示"谁发的"并支持一键禁言）
@@ -90,9 +89,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
         Set<Long> authorIds = collectTargetAuthorIds(rows, resolved);
         peopleIds.addAll(authorIds);
         Map<Long, IdentityAccountView> people = accounts.findByIds(peopleIds);
-        Set<Long> mutedAuthors = authorIds.stream()
-                .filter(id -> sanctions.findActiveMute(id).isPresent())
-                .collect(Collectors.toSet());
+        Set<Long> mutedAuthors = sanctions.findMutedUserIds(authorIds);
 
         List<ReportView.Item> items = rows.stream()
                 .map(row -> toItem(row, resolved, people, mutedAuthors))

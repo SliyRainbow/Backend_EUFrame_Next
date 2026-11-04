@@ -22,6 +22,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * poll 的 EXISTS、board_follow 的 EXISTS），mock 掉 JdbcTemplate 就什么都没验到。
  */
 class JdbcForumTopicFilterIntegrationTest {
+
+    @Test
+    void searchCannotRevealRestrictedBoardsOrMatchHiddenBodyText() {
+        var anonymous = com.eypasoft.euframe.forum.application.query.ForumSearchViewer.anonymous();
+        var member = new com.eypasoft.euframe.forum.application.query.ForumSearchViewer(FOLLOWER_ID, false, false);
+        adapter.updateContent(plain, new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicContentPatch(
+                null, null, "public-search-title",
+                "<p>searchablepublic</p><div data-hide=\"signin\">secretneedle<div>nestedsecret</div></div>", null, "PUBLIC"));
+        assertEquals(1, adapter.countPublishedByKeyword("searchablepublic", anonymous));
+        assertEquals(0, adapter.countPublishedByKeyword("secretneedle", member));
+        assertEquals(0, adapter.countPublishedByKeyword("nestedsecret", member));
+        assertEquals(0, adapter.countPublishedByKeyword("data-hide", anonymous));
+
+        jdbc.update("UPDATE forum.board SET view_access = 'SIGNIN' WHERE id = ?", BOARD_ID);
+        assertEquals(0, adapter.countPublishedByKeyword("public-search-title", anonymous));
+        assertTrue(adapter.searchPublished("public-search-title", 0, 20, anonymous).isEmpty());
+        assertEquals(1, adapter.countPublishedByKeyword("public-search-title", member));
+
+        jdbc.update("UPDATE forum.board SET view_access = 'PUBLIC' WHERE id = ?", BOARD_ID);
+        jdbc.update("UPDATE forum.topic SET view_access = 'REPLY' WHERE id = ?", plain);
+        assertEquals(0, adapter.countPublishedByKeyword("searchablepublic", member));
+        var rows = adapter.searchPublished("public-search-title", 0, 20, member);
+        assertEquals(1, rows.size());
+        assertEquals("", rows.getFirst().contentHtml());
+    }
     private static final long BOARD_ID = 9_500_001L;
     private static final long AUTHOR_ID = 9_500_101L;
     private static final long FOLLOWER_ID = 9_500_102L;
@@ -38,7 +63,8 @@ class JdbcForumTopicFilterIntegrationTest {
     void setUp() {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
-        adapter = new JdbcForumTopicAdapter(new NamedParameterJdbcTemplate(dataSource));
+        adapter = new JdbcForumTopicAdapter(new NamedParameterJdbcTemplate(dataSource),
+                new com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer());
         cleanup();
 
         seedUser(AUTHOR_ID, "forum-filter-author-");
@@ -81,8 +107,9 @@ class JdbcForumTopicFilterIntegrationTest {
 
     private long seedTopic(String title, String type, boolean isFeatured, String pinnedScope) {
         return jdbc.queryForObject("""
-                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, featured, pinned_scope)
-                VALUES (?, ?, ?, ?, '<p>正文</p>', 'PUBLISHED', ?, COALESCE(?, 'NONE')) RETURNING id
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, published_at,
+                                         featured, pinned_scope)
+                VALUES (?, ?, ?, ?, '<p>正文</p>', 'PUBLISHED', CURRENT_TIMESTAMP, ?, COALESCE(?, 'NONE')) RETURNING id
                 """, Long.class, BOARD_ID, AUTHOR_ID, type, title, isFeatured, pinnedScope);
     }
 

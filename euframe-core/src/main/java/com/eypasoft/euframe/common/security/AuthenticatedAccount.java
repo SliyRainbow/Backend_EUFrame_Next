@@ -13,4 +13,6 @@ public interface AuthenticatedAccount extends AuthenticatedUser {
     Integer getStatus();
 
     Long getTokenVersion();
+
+    default Long getSessionId() { return null; }
 }

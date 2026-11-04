@@ -4,6 +4,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * @param rejectionReason 作品被驳回、或被下架退回时审核员写给作者的原因；其它状态为 null。只给作者与审核员看，公开详情里没有
+ */
 public record ContentArticle(
         long id,
         long authorId,
@@ -22,7 +25,8 @@ public record ContentArticle(
         long version,
         List<String> tags,
         ArticleStatistics statistics,
-        ArticleContent content
+        ArticleContent content,
+        String rejectionReason
 ) {
     public ContentArticle {
         if (id <= 0 || authorId <= 0) throw new IllegalArgumentException("article and author IDs must be positive");

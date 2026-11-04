@@ -53,6 +53,19 @@ class LocalDiskStorageProviderTest {
     }
 
     @Test
+    void retryCannotReplaceAnAlreadyPublishedObjectEvenWhenStagingStillExists() throws Exception {
+        byte[] original = bytes(17, 1);
+        byte[] delayed = bytes(17, 2);
+        UploadContext upload = initiate("retry/file.bin", original.length);
+        provider.uploadProxyPart(upload, 1, delayed.length, new ByteArrayInputStream(delayed));
+        Path published = provider.resolveForRead(upload.storageKey());
+        Files.createDirectories(published.getParent());
+        Files.write(published, original);
+        provider.completeUpload(upload);
+        assertArrayEquals(original, Files.readAllBytes(published));
+    }
+
+    @Test
     void supportsMultipartResumeListingAndOrderedAssembly() throws Exception {
         long size = 9 * MIB + 17;
         UploadContext upload = initiate("multi/file.bin", size);

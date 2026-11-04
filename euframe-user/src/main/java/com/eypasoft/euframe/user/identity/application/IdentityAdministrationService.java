@@ -5,7 +5,9 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
+import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
@@ -26,9 +28,6 @@ import java.util.Objects;
 
 @Service
 public class IdentityAdministrationService implements IdentityAdministration {
-    private static final int STATUS_ACTIVE = 1;
-    private static final int STATUS_BANNED = 0;
-
     private final UserRepository users;
     private final UserWalletService walletService;
     private final UserGrowthService growthService;
@@ -61,11 +60,11 @@ public class IdentityAdministrationService implements IdentityAdministration {
         Page<User> result = users.searchAdminUsers(normalizedKeyword,
                 PageRequest.of(safePage - 1, safeSize, Sort.by("id").descending()));
         List<Long> ids = result.getContent().stream().map(User::getId).toList();
-        Map<Long, UserWalletService.WalletSnapshot> walletByUser = walletService.getWalletSnapshots(ids);
+        Map<Long, WalletBalance> walletByUser = walletService.getWalletSnapshots(ids);
         Map<Long, UserGrowthService.GrowthAccountSnapshot> growthByUser = growthService.getAccountSnapshots(ids);
         Page<AdminAccountView> mapped = result.map(user -> view(
                 user,
-                walletByUser.getOrDefault(user.getId(), UserWalletService.WalletSnapshot.empty()),
+                walletByUser.getOrDefault(user.getId(), WalletBalance.opening()),
                 growthByUser.getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty())
         ));
         return pageResult(mapped);
@@ -100,9 +99,9 @@ public class IdentityAdministrationService implements IdentityAdministration {
             authenticationChanged = true;
         }
         if (command.status() != null) {
-            int targetStatus = "ACTIVE".equalsIgnoreCase(command.status()) ? STATUS_ACTIVE : STATUS_BANNED;
-            if (!Integer.valueOf(targetStatus).equals(user.getStatus())) {
-                user.setStatus(targetStatus);
+            AccountStatus targetStatus = "ACTIVE".equalsIgnoreCase(command.status()) ? AccountStatus.ACTIVE : AccountStatus.BANNED;
+            if (!Integer.valueOf(targetStatus.code()).equals(user.getStatus())) {
+                user.setStatus(targetStatus.code());
                 authenticationChanged = true;
             }
         }
@@ -127,7 +126,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     @Transactional
     public void adjustWallet(Long userId, WalletAdjustment command, AuthenticatedAccount operator) {
         requireAdministrator(operator);
-        requireUser(userId);
+        requireNotSystem(requireUser(userId));
         if (command.balance() == null && command.points() == null) {
             throw new BusinessException("余额和积分至少填写一项");
         }
@@ -137,6 +136,16 @@ public class IdentityAdministrationService implements IdentityAdministration {
 
     private User requireUser(Long id) {
         return users.findById(id).orElseThrow(() -> new BusinessException("用户不存在"));
+    }
+
+    /**
+     * 系统占位账号（比如承接老站游客评论的「历史访客」）不对应真人：给它改密码、改状态就成了一个能登录的冒名账号，
+     * 给它加钱更没有对象。后台对它只读。
+     */
+    private static void requireNotSystem(User user) {
+        if (AccountStatus.of(user.getStatus()) == AccountStatus.SYSTEM) {
+            throw new BusinessException(409, "系统账号不能修改");
+        }
     }
 
     private void requireBackoffice(AuthenticatedAccount operator) {
@@ -153,6 +162,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
 
     private void enforceUpdateBoundary(
             AuthenticatedAccount operator, User target, AccountUpdateCommand command) {
+        requireNotSystem(target);
         boolean administrator = isAdministrator(operator.getRole());
         boolean targetIsBackoffice = isBackoffice(target.getRole());
         if (!administrator) {
@@ -194,7 +204,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     }
 
     private AdminAccountView view(
-            User user, UserWalletService.WalletSnapshot wallet,
+            User user, WalletBalance wallet,
             UserGrowthService.GrowthAccountSnapshot growth) {
         return new AdminAccountView(
                 user.getId(), user.getUsername(), user.getEmail(), user.getPhone(), user.getNickname(),

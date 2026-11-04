@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.model.PageWindow;
+
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.model.PageResult;
@@ -7,8 +9,6 @@ import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCa
 import com.eypasoft.euframe.content.application.port.out.CreatorDashboardReader;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,12 +51,10 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
     ) {
         int pageIndex = Math.max(0, page - 1);
         int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        Page<CreatorDashboardView.Item> result = reader.works(
+        PageResult<CreatorDashboardView.Item> result = reader.works(
                 ownerId, type, status, sort == null ? WorkSort.UPDATED : sort,
-                PageRequest.of(pageIndex, pageSize));
-        return new PageResult<>(result.getContent(), result.getTotalElements(), result.getTotalPages(),
-                result.getNumber(), result.getSize(), result.isFirst(), result.isLast(), result.isEmpty(),
-                result.getNumberOfElements());
+                new PageWindow(pageIndex, pageSize));
+        return result;
     }
 
     private static Map<String, Long> completeStatusCounts(Map<ArticleStatus, Long> counts) {

@@ -10,6 +10,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
+import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,15 +37,15 @@ public class ForumSearchQueryService implements SearchForumUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<ForumSearchView.Item> search(String keyword, int page, int size) {
+    public PageResult<ForumSearchView.Item> search(String keyword, int page, int size, ForumSearchViewer viewer) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         int pageIndex = Math.max(0, page - 1);
         if (keyword == null || keyword.isBlank()) {
             return PageResult.empty(pageIndex, pageSize);
         }
         String trimmed = keyword.trim();
-        long total = topics.countPublishedByKeyword(trimmed);
-        List<TopicRecord> rows = topics.searchPublished(trimmed, pageIndex * pageSize, pageSize);
+        long total = topics.countPublishedByKeyword(trimmed, viewer);
+        List<TopicRecord> rows = topics.searchPublished(trimmed, (long) pageIndex * pageSize, pageSize, viewer);
         Map<Long, AuthorSummary> authorMap = authors.findByIds(
                 rows.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));
         List<ForumSearchView.Item> items = rows.stream()

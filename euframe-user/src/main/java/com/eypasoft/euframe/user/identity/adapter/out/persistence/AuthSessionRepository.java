@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -13,6 +14,11 @@ import java.util.Optional;
 
 @Repository
 public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> {
+
+    boolean existsByIdAndUserIdAndRevokedAtIsNullAndExpiresAtAfter(Long id, Long userId, Instant at);
+
+    @Query("select s.userId from AuthSession s where s.refreshSelector = :selector")
+    Optional<Long> findOwnerIdBySelector(String selector);
 
     /** 轮换必须持有行锁：并发提交同一 selector 时只有一个事务能完成替换。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -39,14 +45,18 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> 
             + " and s.revokedAt is null and s.expiresAt > :at")
     int revokeAllForUser(Long userId, Instant at);
 
-    /** 只读清理任务用：撤销与过期行按 expires_at 升序批量取。 */
-    @Query("select s from AuthSession s where s.revokedAt is null and s.expiresAt < :cutoff"
-            + " order by s.expiresAt asc")
-    List<AuthSession> findExpired(Instant cutoff);
-
+    /** Delete from the oldest end of each chain, preserving rotation/FK constraints. */
+    @Transactional
     @Modifying
-    @Query("delete from AuthSession s where s.expiresAt < :cutoff and s.rotatedAt is not null")
-    int deleteRotatedBefore(Instant cutoff);
+    @Query(value = """
+            DELETE FROM identity.auth_session WHERE id IN (
+                SELECT s.id FROM identity.auth_session s
+                WHERE s.expires_at < :cutoff
+                  AND NOT EXISTS (SELECT 1 FROM identity.auth_session previous WHERE previous.replaced_by_id = s.id)
+                ORDER BY s.expires_at, s.id LIMIT :limit FOR UPDATE OF s SKIP LOCKED
+            )
+            """, nativeQuery = true)
+    int deleteExpiredBatch(Instant cutoff, int limit);
 
     /** 从 auth_session_id_seq 取下一个值：登录开新族时的 family_id 来源（与主键同源，不可复用）。 */
     @Query(value = "select nextval('identity.auth_session_id_seq')", nativeQuery = true)

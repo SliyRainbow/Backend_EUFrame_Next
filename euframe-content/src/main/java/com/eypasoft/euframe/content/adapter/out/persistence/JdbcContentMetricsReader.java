@@ -26,10 +26,8 @@ public class JdbcContentMetricsReader implements ContentMetricsReader {
                     COALESCE(SUM(s.like_count), 0) AS received_like_count
                 FROM content.article a
                 LEFT JOIN content.article_stat s ON s.article_id = a.id
-                WHERE a.author_id = :userId
-                  AND a.status = 'PUBLISHED'
-                  AND a.deleted_at IS NULL
-                """, Map.of("userId", userId));
+                WHERE a.author_id = :userId AND %s
+                """.formatted(ContentVisibilitySql.PUBLIC), Map.of("userId", userId));
         Long favoriteCount = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM collection.user_collection c

@@ -33,13 +33,19 @@ public class VideoEpisodeDanmakuRestController {
             @PathVariable long episodeId,
             @AuthenticationPrincipal AuthenticatedUser viewer,
             @RequestParam(defaultValue = "") String cursor,
-            @RequestParam(defaultValue = "200") @Min(1) @Max(VideoEpisodeDanmakuService.MAX_HISTORY_PAGE_SIZE) int limit
+            @RequestParam(defaultValue = "200") @Min(1) @Max(VideoEpisodeDanmakuService.MAX_HISTORY_PAGE_SIZE) int limit,
+            @RequestParam(required = false) @Min(0) Long fromMs,
+            @RequestParam(required = false) @Min(1) @Max(Integer.MAX_VALUE) Long toMs
     ) {
         // 端点 permitAll，登录用户的分级（角色/通行证）靠 principal 解析；游客传 null 走访客分级。
         // 早前这里写死 null，导致持通行证的登录用户也被当访客而看不到分级受限分集的弹幕。
         if (!access.canAccess(viewer == null ? null : viewer.getId(), episodeId)) {
             throw new com.eypasoft.euframe.common.exception.BusinessException(404, "视频分集不存在或不可访问");
         }
-        return Result.success(danmaku.historyPage(episodeId, cursor, limit));
+        if (fromMs == null && toMs == null) return Result.success(danmaku.historyPage(episodeId, cursor, limit));
+        if (fromMs == null || toMs == null || toMs <= fromMs || toMs - fromMs > 300_000) {
+            throw new com.eypasoft.euframe.common.exception.BusinessException(400, "弹幕时间窗口必须在五分钟以内");
+        }
+        return Result.success(danmaku.historyWindow(episodeId, cursor, limit, fromMs, toMs));
     }
 }

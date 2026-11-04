@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Set;
+import jakarta.validation.constraints.NotEmpty;
 
 @RestController
 @RequestMapping("/api/forum/topics")
@@ -76,9 +77,9 @@ public class ForumTopicController {
     public Result<TopicPage> listFavorites(
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size,
-            @AuthenticationPrincipal AuthenticatedUser user
+            @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return Result.success(topics.listFavorites(requireUserId(user), cursor, size));
+        return Result.success(topics.listFavorites(requireUserId(user), cursor, size, toViewer(user, authentication)));
     }
 
     @GetMapping("/{topicId}")
@@ -95,9 +96,10 @@ public class ForumTopicController {
     @GetMapping("/{topicId}/related")
     public Result<List<ForumTopicUseCase.TopicSummary>> listRelated(
             @PathVariable long topicId,
-            @RequestParam(defaultValue = "5") int size
+            @RequestParam(defaultValue = "5") int size,
+            @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return Result.success(topics.listRelated(topicId, size));
+        return Result.success(topics.listRelated(topicId, size, toViewer(user, authentication)));
     }
 
     @PostMapping
@@ -213,7 +215,7 @@ public class ForumTopicController {
 
     record PollRequest(String kind, Integer durationDays, @Size(max = 8) List<@Size(max = 64) String> options) { }
 
-    record VotePollRequest(@jakarta.validation.constraints.NotEmpty @Size(max = 8) List<Long> optionIds) { }
+    record VotePollRequest(@NotEmpty @Size(max = 8) List<Long> optionIds) { }
 
     record ScoreRequest(int delta) { }
 

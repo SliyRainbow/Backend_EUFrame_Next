@@ -2,6 +2,7 @@ package com.eypasoft.euframe.moderation.application.query;
 
 import java.time.Instant;
 import java.util.Map;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
 /** 管理端读模型。 */
 public final class ReportView {
@@ -14,9 +15,9 @@ public final class ReportView {
      * @param targetMissing 目标已不存在——处置人据此知道"内容已经没了"
      */
     public record Item(
-            long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
             String targetType,
-            long targetId,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long targetId,
             String targetExcerpt,
             String targetLink,
             boolean targetMissing,
@@ -24,16 +25,16 @@ public final class ReportView {
              * 被举报内容的作者（USER 类型举报时就是被举报人本人）；目标已删除时为 null。
              * 管理端据此在处置时一键禁言，不必再去业务页面翻是谁发的。
              */
-            Long targetAuthorId,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long targetAuthorId,
             String targetAuthorName,
             /** 该作者当前是否处于禁言中，避免管理员重复处置。 */
             boolean targetAuthorMuted,
-            long reporterId,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long reporterId,
             String reporterName,
             String reason,
             String detail,
             String status,
-            Long handledBy,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long handledBy,
             String handledByName,
             String handledNote,
             Instant handledAt,

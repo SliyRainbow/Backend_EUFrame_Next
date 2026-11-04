@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
 import com.eypasoft.euframe.content.application.query.MediaAssetCatalogView;
 import com.eypasoft.euframe.content.application.query.OwnedMediaAssetQueryService;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
@@ -168,10 +167,10 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
     ) {
         jdbc.update("""
                 INSERT INTO content.media_asset (
-                    id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                     media_kind, mime_type, byte_size, sha256, width, height, duration_ms, status,
                     metadata, created_at, updated_at, version
-                ) VALUES (?, ?, 'LOCAL', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, 0)
+                ) VALUES (?, ?, 'local', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, 0)
                 """, id, ownerId, "catalog/" + ownerId + "/" + id, filename, kind, mimeType, byteSize,
                 Long.toHexString(id).repeat(64).substring(0, 64), width, height, durationMs, status,
                 "{\"storageClass\":\"secret\"}", java.time.OffsetDateTime.ofInstant(createdAt, java.time.ZoneOffset.UTC),

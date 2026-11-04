@@ -14,6 +14,7 @@ import java.util.List;
  */
 public interface SearchContentUseCase {
     List<String> suggestions(String keyword, int size, ContentRating viewerRating);
+    java.util.Map<ArticleType, PageResult<ContentSearchView.Item>> overview(String keyword, int size, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> search(String keyword, ArticleType type, int page, int size, boolean popularFirst, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size);

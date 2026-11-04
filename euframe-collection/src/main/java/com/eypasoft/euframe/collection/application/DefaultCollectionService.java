@@ -2,20 +2,26 @@ package com.eypasoft.euframe.collection.application;
 
 import com.eypasoft.euframe.collection.application.port.in.DefaultCollectionUseCase;
 import com.eypasoft.euframe.collection.application.port.out.ArticleCollectionAccessPort;
+import com.eypasoft.euframe.collection.application.port.out.CollectionChangePort;
 import com.eypasoft.euframe.collection.application.port.out.CollectionPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CacheConfig;
 
 @Service
+@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class DefaultCollectionService implements DefaultCollectionUseCase {
     private final CollectionPersistencePort persistence;
     private final ArticleCollectionAccessPort access;
+    private final CollectionChangePort collectionChanges;
 
-    public DefaultCollectionService(CollectionPersistencePort persistence, ArticleCollectionAccessPort access) {
+    public DefaultCollectionService(CollectionPersistencePort persistence, ArticleCollectionAccessPort access,
+                                    CollectionChangePort collectionChanges) {
         this.persistence = persistence;
         this.access = access;
+        this.collectionChanges = collectionChanges;
     }
 
     @Override
@@ -29,7 +35,7 @@ public class DefaultCollectionService implements DefaultCollectionUseCase {
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean add(long articleId, long actorId) {
         requireAccessible(articleId, actorId);
-        persistence.addToDefaultCollection(articleId, actorId);
+        if (persistence.addToDefaultCollection(articleId, actorId)) collectionChanges.collectionChanged(actorId);
         return true;
     }
 
@@ -37,7 +43,7 @@ public class DefaultCollectionService implements DefaultCollectionUseCase {
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean remove(long articleId, long actorId) {
         requireAccessible(articleId, actorId);
-        persistence.removeFromDefaultCollection(articleId, actorId);
+        if (persistence.removeFromDefaultCollection(articleId, actorId)) collectionChanges.collectionChanged(actorId);
         return false;
     }
 

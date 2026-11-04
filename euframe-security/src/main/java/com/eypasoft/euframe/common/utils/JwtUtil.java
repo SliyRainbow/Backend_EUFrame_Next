@@ -51,6 +51,10 @@ public class JwtUtil {
      * 后续任何带这个 jti 的请求都会被 Filter 拒绝，达到"服务端吊销"的效果。
      */
     public String generateToken(Long userId, long tokenVersion) {
+        return generateToken(userId, tokenVersion, null);
+    }
+
+    public String generateToken(Long userId, long tokenVersion, Long sessionId) {
         return Jwts.builder()
                 .setSubject(String.valueOf(userId))
                 .setIssuer(issuer)
@@ -59,6 +63,7 @@ public class JwtUtil {
                 .claim("userId", userId)
                 .claim("tokenVersion", tokenVersion)
                 .claim("scope", ACCESS_SCOPE)
+                .claim("sid", sessionId)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expirationTime))
                 .signWith(key, SignatureAlgorithm.HS256)
@@ -72,6 +77,10 @@ public class JwtUtil {
      * 寿命固定 5 分钟——足够建立连接，但即使被 XSS 偷走也只能在很短窗口内冒用。
      */
     public String generateShortLivedTicket(Long userId, long tokenVersion) {
+        return generateShortLivedTicket(userId, tokenVersion, null);
+    }
+
+    public String generateShortLivedTicket(Long userId, long tokenVersion, Long sessionId) {
         long fiveMinutes = 5L * 60 * 1000;
         return Jwts.builder()
                 .setSubject(String.valueOf(userId))
@@ -81,6 +90,7 @@ public class JwtUtil {
                 .claim("userId", userId)
                 .claim("tokenVersion", tokenVersion)
                 .claim("scope", WEBSOCKET_SCOPE)
+                .claim("sid", sessionId)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + fiveMinutes))
                 .signWith(key, SignatureAlgorithm.HS256)
@@ -132,8 +142,13 @@ public class JwtUtil {
         Date issuedAt = claims.getIssuedAt();
         return new VerifiedToken(claims.get("userId", Long.class),
                 version == null ? -1 : version.longValue(), claims.get("scope", String.class),
-                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime());
+                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime(), claims.get("sid", Long.class));
     }
 
-    public record VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis) { }
+    public record VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis,
+                                Long sessionId) {
+        public VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis) {
+            this(userId, tokenVersion, scope, jti, issuedAtMillis, null);
+        }
+    }
 }

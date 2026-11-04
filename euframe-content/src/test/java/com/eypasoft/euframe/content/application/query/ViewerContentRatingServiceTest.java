@@ -57,6 +57,14 @@ class ViewerContentRatingServiceTest {
         assertEquals(ContentRating.ADULT, service("GENERAL", "TEEN").viewerRating(member(2L, "EDITOR")));
     }
 
+    /** TEEN 要有通行证：登录但没有通行证的人，在缺省配置下只能看 GENERAL。 */
+    @Test
+    void memberWithoutPassSeesOnlyGeneralUnderTheDefaultPolicy() {
+        assertEquals(ContentRating.GENERAL, service("GENERAL", "GENERAL").viewerRating(member(7L, "USER")));
+        assertEquals(ContentRating.TEEN, service("GENERAL", "GENERAL", 7L, ContentRating.TEEN).viewerRating(member(7L, "USER")));
+        assertEquals(ContentRating.GENERAL, ViewerContentRatingService.MEMBER_FALLBACK);
+    }
+
     /** 配置值烂掉时必须收紧到缺省档，而不是放大权限。 */
     @Test
     void unparseableConfigurationFailsClosed() {

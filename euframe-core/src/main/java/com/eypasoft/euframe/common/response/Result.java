@@ -1,12 +1,15 @@
 package com.eypasoft.euframe.common.response;
 
 import lombok.Data;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 @Data
 public class Result<T> {
     private Integer code; // 业务状态码：200成功，400失败
     private String message;
     private T data;
+    @JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String messageKey;
 
     // 成功时的构造
     public static <T> Result<T> success(T data) {

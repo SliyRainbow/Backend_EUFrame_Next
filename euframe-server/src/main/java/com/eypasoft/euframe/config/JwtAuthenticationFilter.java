@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.common.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
-import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -11,7 +11,8 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -21,9 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Objects;
 
 @Component
 @Slf4j
@@ -39,14 +38,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String EXPIRED_TOKEN_ATTRIBUTE = "euframe.auth.token-expired";
 
     private final JwtUtil jwtUtil;
-    private final IdentityAccountDirectory accounts;
     private final TokenBlacklistService tokenBlacklist;
+    private final AccessSessionVerifier sessions;
 
-    public JwtAuthenticationFilter(JwtUtil jwtUtil, IdentityAccountDirectory accounts,
-                                   TokenBlacklistService tokenBlacklist) {
+    public JwtAuthenticationFilter(JwtUtil jwtUtil,
+                                   TokenBlacklistService tokenBlacklist, AccessSessionVerifier sessions) {
         this.jwtUtil = jwtUtil;
-        this.accounts = accounts;
         this.tokenBlacklist = tokenBlacklist;
+        this.sessions = sessions;
     }
 
     @Override
@@ -62,12 +61,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 // Credentials could not be checked: do not silently turn this request into a guest request.
                 SecurityContextHolder.clearContext();
                 log.error("JWT authentication unavailable exceptionType={}", failure.getClass().getSimpleName());
-                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                response.setHeader("Cache-Control", "no-store");
-                response.setHeader("Retry-After", "5");
-                response.getWriter().write("{\"code\":503,\"message\":\"Authentication service unavailable\",\"data\":null}");
+                response.setHeader(HttpHeaders.RETRY_AFTER, "5");
+                ApiErrorResponses.write(response, HttpStatus.SERVICE_UNAVAILABLE,
+                        HttpStatus.SERVICE_UNAVAILABLE.value(), "登录校验暂不可用，请稍后再试");
                 return;
             }
         }
@@ -96,12 +92,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || token.userId() <= 0 || token.tokenVersion() < 0) return;
         if (token.jti() != null && tokenBlacklist.isRevoked(token.jti())) return;
         if (tokenBlacklist.isUserTokenRevoked(token.userId(), token.issuedAtMillis())) return;
+        // Legacy tokens without a session claim must renew through the refresh cookie.
+        if (token.sessionId() == null) {
+            request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
+            return;
+        }
+        if (token.sessionId() <= 0) return;
+        var user = sessions.authenticate(token.userId(), token.sessionId(), token.tokenVersion()).orElse(null);
+        if (user == null) return;
 
-        IdentityAccountView user = accounts.findById(token.userId()).orElse(null);
-        if (user == null || !Objects.equals(user.id(), token.userId()) || !user.active()
-                || user.currentTokenVersion() != token.tokenVersion()) return;
-
-        String role = user.role() == null ? "USER" : user.role();
+        String role = user.getRole() == null ? "USER" : user.getRole();
         var authentication = new UsernamePasswordAuthenticationToken(user, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

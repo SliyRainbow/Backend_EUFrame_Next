@@ -37,8 +37,10 @@ public class MessageController {
     }
 
     @GetMapping("/conversations")
-    public Result<List<ConversationDTO>> getConversations() {
-        return Result.success(messageService.listConversations(currentUserId()));
+    public Result<List<ConversationDTO>> getConversations(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
+        return Result.success(messageService.listConversations(currentUserId(), page, size));
     }
 
     @GetMapping("/unread-total")

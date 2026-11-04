@@ -1,0 +1,250 @@
+package com.eypasoft.euframe;
+
+import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
+import com.eypasoft.euframe.system.service.SysConfigService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.RabbitMQContainer;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Actual HTTP, authentication, JDK gateway client, transactions and PostgreSQL; no payment-service mocks. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.config.import=", "spring.profiles.active=dev",
+        "app.security.cookie-secure=false", "app.content.media-upload.malware-scan.mode=disabled",
+        "jwt.secret=0123456789abcdef0123456789abcdef", "jwt.issuer=euframe", "jwt.audience=euframe-web",
+        "app.security.configuration-master-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        "spring.data.redis.username=", "spring.data.redis.password="
+})
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class PaymentHttpIntegrationTest {
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+    private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management-alpine")
+            .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
+    private static final String KEY = "payment-integration-test-key";
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Map<String, GatewayOrder> GATEWAY_ORDERS = new ConcurrentHashMap<>();
+    private static HttpServer gateway;
+
+    @DynamicPropertySource
+    static void infrastructure(DynamicPropertyRegistry properties) throws Exception {
+        POSTGRES.start();
+        REDIS.start();
+        RABBIT.start();
+        properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        properties.add("spring.datasource.username", POSTGRES::getUsername);
+        properties.add("spring.datasource.password", POSTGRES::getPassword);
+        properties.add("spring.data.redis.host", REDIS::getHost);
+        properties.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        properties.add("spring.rabbitmq.host", RABBIT::getHost);
+        properties.add("spring.rabbitmq.port", RABBIT::getAmqpPort);
+        properties.add("spring.rabbitmq.username", RABBIT::getAdminUsername);
+        properties.add("spring.rabbitmq.password", RABBIT::getAdminPassword);
+        properties.add("stomp.relay.host", RABBIT::getHost);
+        properties.add("stomp.relay.port", () -> RABBIT.getMappedPort(61613));
+        properties.add("stomp.relay.login", RABBIT::getAdminUsername);
+        properties.add("stomp.relay.passcode", RABBIT::getAdminPassword);
+        gateway = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        gateway.createContext("/api.php", exchange -> {
+            var query = queryParams(exchange.getRequestURI());
+            var order = GATEWAY_ORDERS.get(query.get("out_trade_no"));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("code", order == null ? -1 : 1);
+            if (order != null) {
+                response.put("pid", "1000");
+                response.put("out_trade_no", query.get("out_trade_no"));
+                response.put("trade_no", "T-" + query.get("out_trade_no"));
+                response.put("money", order.amount());
+                response.put("status", order.paid() ? "1" : "0");
+                response.put("param", null);
+                response.put("payurl", null);
+            }
+            byte[] bytes = JSON.writeValueAsBytes(response);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        gateway.start();
+    }
+
+    @AfterAll
+    static void stopGateway() {
+        if (gateway != null) gateway.stop(0);
+    }
+
+    @LocalServerPort int port;
+    private final SysConfigService settings;
+    private final JdbcTemplate jdbc;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+    @Autowired
+    PaymentHttpIntegrationTest(SysConfigService settings, JdbcTemplate jdbc) {
+        this.settings = settings;
+        this.jdbc = jdbc;
+    }
+
+    @Test
+    void rechargeReturnCreditsOnceAndSerializesTheBuyerContract() throws Exception {
+        Session buyer = login("rechargeprobe");
+        configureGateway();
+        JsonNode initiated = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"));
+        String payNo = initiated.path("payNo").asText();
+        String syncPath = "/api/commerce/payments/wallet-recharge/" + payNo + "/sync";
+        GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", false));
+        JsonNode pending = data(post(syncPath, buyer.cookie(), "{}"));
+        assertThat(pending.path("status").asText()).isEqualTo("CREATED");
+        assertThat(pending.path("payNo").asText()).isEqualTo(payNo);
+
+        GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", true));
+        JsonNode paid = data(post(syncPath, buyer.cookie(), "{}"));
+        assertThat(paid.path("status").asText()).isEqualTo("PAID");
+        assertThat(paid.path("amount").asText()).isEqualTo("0.10");
+        assertThat(paid.hasNonNull("paidAt")).isTrue();
+        assertThat(paid.has("rawNotify")).isFalse();
+        assertThat(paid.has("userId")).isFalse();
+        assertThat(data(post(syncPath, buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(notifyPaid(payNo, "0.10").body()).isEqualTo("success");
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id = ?",
+                java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0.10");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key = ?",
+                Integer.class, payNo)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT jsonb_exists(raw_notify, 'param') AND raw_notify->'param' = 'null'::jsonb"
+                + " FROM commerce.wallet_recharge WHERE pay_no = ?", Boolean.class, payNo)).isTrue();
+    }
+
+    @Test
+    void orderReturnQueriesTheGatewayAndCommitsPaymentInsteadOfTrustingTheReturnUrl() throws Exception {
+        Session buyer = login("orderpayprobe");
+        configureGateway();
+        Long merchantId = jdbc.queryForObject("INSERT INTO commerce.merchant(owner_user_id, display_name)"
+                + " VALUES (?, 'Payment test shop') RETURNING id", Long.class, buyer.id());
+        Long orderId = jdbc.queryForObject("INSERT INTO commerce.shop_order(order_no, buyer_user_id, merchant_id, total_amount)"
+                + " VALUES ('payment-http-order', ?, ?, 0.10) RETURNING id", Long.class, buyer.id(), merchantId);
+        jdbc.update("INSERT INTO commerce.order_line(order_id, product_title, sku_name, unit_price_amount, quantity, line_total_amount)"
+                + " VALUES (?, 'Payment test item', 'Default', 0.10, 1, 0.10)", orderId);
+        String orderPath = "/api/commerce/orders/" + orderId;
+        var detailResponse = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + orderPath))
+                .header("Cookie", buyer.cookie()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        var orderDetail = data(detailResponse).path("order");
+        assertThat(orderDetail.hasNonNull("createdAt")).isTrue();
+        assertThat(orderDetail.path("merchantName").asText()).isEqualTo("Payment test shop");
+        String payUrl = data(post(orderPath + "/pay", buyer.cookie(), "{\"method\":\"CASH\"}")).path("payUrl").asText();
+        String payNo = queryParams(URI.create(payUrl)).get("out_trade_no");
+
+        // An unknown gateway order is a query error, not an unpaid result or a successful payment.
+        assertThat(post(orderPath + "/sync-payment", buyer.cookie(), "{}").statusCode()).isEqualTo(502);
+        assertThat(jdbc.queryForObject("SELECT status FROM commerce.shop_order WHERE id = ?", String.class, orderId))
+                .isEqualTo("PENDING_PAYMENT");
+        GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", true));
+        assertThat(data(post(orderPath + "/sync-payment", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(notifyPaid(payNo, "0.10").body()).isEqualTo("success");
+        assertThat(data(post(orderPath + "/sync-payment", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.order_event WHERE order_id = ? AND to_status = 'PAID'",
+                Integer.class, orderId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM commerce.payment_attempt WHERE pay_no = ?", String.class, payNo))
+                .isEqualTo("PAID");
+    }
+
+    @Test
+    void notificationCreditsBeforeReturnAndSyncRejectsAnotherAccount() throws Exception {
+        Session buyer = login("notifyprobe");
+        Session other = login("otherpayprobe");
+        configureGateway();
+        String payNo = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"))
+                .path("payNo").asText();
+        String path = "/api/commerce/payments/wallet-recharge/" + payNo + "/sync";
+        assertThat(post(path, other.cookie(), "{}").statusCode()).isEqualTo(404);
+        assertThat(notifyPaid(payNo, "0.01").body()).isEqualTo("fail");
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id = ?",
+                java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0.00");
+        assertThat(notifyPaid(payNo, "0.10").body()).isEqualTo("success");
+        assertThat(data(post(path, buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key = ?",
+                Integer.class, payNo)).isEqualTo(1);
+    }
+
+    private void configureGateway() {
+        settings.saveConfig("mall_payment", "Payment test", Map.of("epayEnabled", true,
+                "epayGateway", "http://127.0.0.1:" + gateway.getAddress().getPort(), "epayPid", "1000", "epayKey", KEY), null);
+        settings.saveConfig("site_basic", "Site", Map.of("siteUrl", "http://localhost:" + port), null);
+    }
+
+    private Session login(String username) throws Exception {
+        data(post("/api/auth/register", "", JSON.writeValueAsString(Map.of("username", username,
+                "email", username + "@example.test", "password", "Password1234"))));
+        var response = post("/api/auth/login", "", JSON.writeValueAsString(Map.of("account", username, "password", "Password1234")));
+        long userId = data(response).path("id").asLong();
+        String cookie = response.headers().allValues("set-cookie").stream().map(value -> value.split(";", 2)[0])
+                .collect(Collectors.joining("; "));
+        assertThat(userId).isPositive();
+        return new Session(userId, cookie);
+    }
+
+    private HttpResponse<String> notifyPaid(String payNo, String amount) throws Exception {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("pid", "1000");
+        params.put("out_trade_no", payNo);
+        params.put("trade_no", "T-" + payNo);
+        params.put("money", amount);
+        params.put("trade_status", "TRADE_SUCCESS");
+        params.put("sign", EpaySigner.sign(params, KEY));
+        params.put("sign_type", "MD5");
+        String query = params.entrySet().stream().map(entry -> entry.getKey() + "="
+                + URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8)).collect(Collectors.joining("&"));
+        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
+                + "/api/commerce/payments/epay/notify?" + query)).GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(String path, String cookie, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20))
+                .header("Content-Type", "application/json").header("X-EUFrame-CSRF", "1");
+        if (!cookie.isEmpty()) request.header("Cookie", cookie);
+        return http.send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static JsonNode data(HttpResponse<String> response) throws Exception {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        JsonNode body = JSON.readTree(response.body());
+        assertThat(body.path("code").asInt()).as(response.body()).isEqualTo(200);
+        return body.path("data");
+    }
+
+    private static Map<String, String> queryParams(URI uri) {
+        Map<String, String> params = new LinkedHashMap<>();
+        for (String pair : uri.getRawQuery().split("&")) {
+            String[] parts = pair.split("=", 2);
+            params.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+        }
+        return params;
+    }
+
+    private record GatewayOrder(String amount, boolean paid) { }
+    private record Session(long id, String cookie) { }
+}

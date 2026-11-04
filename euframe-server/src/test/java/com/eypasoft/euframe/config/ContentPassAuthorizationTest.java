@@ -1,0 +1,169 @@
+package com.eypasoft.euframe.config;
+
+import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.accesspass.adapter.in.web.MyContentPassController;
+import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
+import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;
+import com.eypasoft.euframe.user.accesspass.application.PassOverview;
+import com.eypasoft.euframe.user.accesspass.application.PassPurchaseReceipt;
+import com.eypasoft.euframe.user.accesspass.domain.PassChange;
+import com.eypasoft.euframe.user.accesspass.domain.PassRating;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
+import jakarta.servlet.Filter;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.MethodValidationPostProcessor;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 用户中心买通行证的 URL 门禁，走生产的 {@link SecurityConfig} 与真实过滤器链：
+ * 看与买都要登录、只作用于登录的那个人；购买不带 Idempotency-Key、不带确认价不受理；
+ * 是否同意「升级后更早到期」与成年声明照原样交给用例，缺省为不同意、未声明。
+ */
+class ContentPassAuthorizationTest {
+    private static final long VIEWER = 42L;
+
+    private AnnotationConfigWebApplicationContext context;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        context = new AnnotationConfigWebApplicationContext();
+        context.setServletContext(new MockServletContext());
+        org.springframework.boot.test.util.TestPropertyValues.of(
+                "jwt.secret=0123456789abcdef0123456789abcdef", "jwt.expiration=60000",
+                "jwt.issuer=euframe", "jwt.audience=euframe-web").applyTo(context);
+        context.register(TestConfiguration.class);
+        context.refresh();
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+        if (context != null) context.close();
+    }
+
+    @Test
+    void visitorsCanNeitherSeeNorBuyAPass() throws Exception {
+        mvc.perform(anonymous(get("/api/users/me/content-pass"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "k")
+                        .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(shop());
+    }
+
+    @Test
+    void theOverviewIsTheSignedInAccountsOwn() throws Exception {
+        when(shop().overviewOf(VIEWER)).thenReturn(new PassOverview(null, List.of()));
+
+        mvc.perform(signedIn(get("/api/users/me/content-pass")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.plans").isArray());
+
+        verify(shop()).overviewOf(VIEWER);
+    }
+
+    @Test
+    void aPurchaseCarriesTheKeyTheConfirmedPriceAndTheBuyersConsent() throws Exception {
+        when(shop().purchase(eq(VIEWER), any())).thenReturn(new PassPurchaseReceipt("P20261005080000abcd1234", 3L,
+                PassRating.ADULT, PassChange.UPGRADE, WalletAsset.POINTS, 500L, null, Instant.parse("2026-11-04T08:00:00Z")));
+
+        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(purchaseBody(",\"acceptShorterPass\":true,\"ageAttested\":true"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.change").value("UPGRADE"));
+        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
+                .andExpect(status().isOk());
+
+        verify(shop()).purchase(VIEWER, new PurchaseCommand(3L, WalletAsset.POINTS, new BigDecimal("500"), true, true, "click-1"));
+        verify(shop()).purchase(VIEWER, new PurchaseCommand(3L, WalletAsset.POINTS, new BigDecimal("500"), false, false, "click-2"));
+    }
+
+    @Test
+    void aPurchaseWithoutAKeyOrAConfirmedPriceIsRefused() throws Exception {
+        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases")
+                        .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"planId\":3,\"paymentMethod\":\"POINTS\"}")))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(shop());
+    }
+
+    private ContentPassShopService shop() {
+        return context.getBean(ContentPassShopService.class);
+    }
+
+    private static String purchaseBody(String extra) {
+        return "{\"planId\":3,\"paymentMethod\":\"POINTS\",\"confirmedPrice\":500" + extra + "}";
+    }
+
+    private static MockHttpServletRequestBuilder anonymous(MockHttpServletRequestBuilder request) {
+        return request.header(CookieCsrfFilter.HEADER_NAME, "1");
+    }
+
+    private MockHttpServletRequestBuilder signedIn(MockHttpServletRequestBuilder request) {
+        when(context.getBean(IdentityAccountDirectory.class).findById(VIEWER)).thenReturn(Optional.of(
+                new IdentityAccountView(VIEWER, "buyer", "Buyer", "", "", "USER", 1, 3L, 1)));
+        return anonymous(request)
+                .header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+            MyContentPassController.class, GlobalExceptionHandler.class})
+    static class TestConfiguration {
+        @Bean JwtUtil jwtUtil() { return new JwtUtil(); }
+        @Bean IdentityAccountDirectory accounts() { return mock(IdentityAccountDirectory.class); }
+        @Bean AccessSessionVerifier sessions(IdentityAccountDirectory accounts) {
+            var verifier = mock(AccessSessionVerifier.class);
+            when(verifier.authenticate(VIEWER, 10L, 3L)).thenAnswer(call -> accounts.findById(VIEWER)
+                    .map(account -> new com.eypasoft.euframe.common.security.AuthenticatedSession(account, 10L)));
+            return verifier;
+        }
+        @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
+        @Bean ContentPassShopService shop() { return mock(ContentPassShopService.class); }
+        @Bean RateLimiter rateLimiter() { return mock(RateLimiter.class); }
+        @Bean static MethodValidationPostProcessor methodValidation() { return new MethodValidationPostProcessor(); }
+    }
+}

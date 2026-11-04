@@ -4,6 +4,8 @@ import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,7 @@ class JwtAuthenticationFilterTest {
     private IdentityAccountDirectory users;
     private TokenBlacklistService blacklist;
     private JwtAuthenticationFilter filter;
+    private AccessSessionVerifier sessions;
 
     @BeforeEach
     void setUp() {
@@ -44,7 +47,11 @@ class JwtAuthenticationFilterTest {
         jwtUtil.init();
         users = mock(IdentityAccountDirectory.class);
         blacklist = mock(TokenBlacklistService.class);
-        filter = new JwtAuthenticationFilter(jwtUtil, users, blacklist);
+        sessions = mock(AccessSessionVerifier.class);
+        when(sessions.authenticate(42L, 10L, 3L)).thenAnswer(call -> users.findById(42L)
+                .filter(account -> account.active() && account.currentTokenVersion() == 3L)
+                .map(account -> new com.eypasoft.euframe.common.security.AuthenticatedSession(account, 10L)));
+        filter = new JwtAuthenticationFilter(jwtUtil, blacklist, sessions);
     }
 
     @AfterEach
@@ -57,10 +64,12 @@ class JwtAuthenticationFilterTest {
         IdentityAccountView user = account(3L);
         when(users.findById(42L)).thenReturn(java.util.Optional.of(user));
 
-        run(jwtUtil.generateToken(42L, 3L));
+        run(jwtUtil.generateToken(42L, 3L, 10L));
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
-        assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal()).isSameAs(user);
+        var principal = (AuthenticatedAccount) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        assertThat(principal.getId()).isEqualTo(user.id());
+        assertThat(principal.getSessionId()).isEqualTo(10L);
     }
 
     @Test
@@ -76,7 +85,7 @@ class JwtAuthenticationFilterTest {
         IdentityAccountView user = account(4L);
         when(users.findById(42L)).thenReturn(java.util.Optional.of(user));
 
-        run(jwtUtil.generateToken(42L, 3L));
+        run(jwtUtil.generateToken(42L, 3L, 10L));
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
@@ -96,7 +105,7 @@ class JwtAuthenticationFilterTest {
 
     @Test
     void tamperedTokenSetsNoExpiredMarker() throws Exception {
-        String tampered = jwtUtil.generateToken(42L, 3L) + "x";
+        String tampered = jwtUtil.generateToken(42L, 3L, 10L) + "x";
 
         MockHttpServletRequest request = request(tampered);
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
@@ -108,7 +117,7 @@ class JwtAuthenticationFilterTest {
     /** 用真实签名密钥生成"签名有效但已过期"的令牌：exp 在签发前。 */
     private String expiredToken() {
         ReflectionTestUtils.setField(jwtUtil, "expirationTime", -60_000L);
-        String token = jwtUtil.generateToken(42L, 3L);
+        String token = jwtUtil.generateToken(42L, 3L, 10L);
         ReflectionTestUtils.setField(jwtUtil, "expirationTime", 60_000L);
         return token;
     }
@@ -122,7 +131,7 @@ class JwtAuthenticationFilterTest {
     @Test
     void redisFailureReturnsServiceUnavailableWithoutExecutingTheRequest() throws Exception {
         when(blacklist.isRevoked(anyString())).thenThrow(new DataAccessResourceFailureException("private connection detail"));
-        var request = request(jwtUtil.generateToken(42L, 3L));
+        var request = request(jwtUtil.generateToken(42L, 3L, 10L));
         var response = new MockHttpServletResponse();
         var chain = mock(FilterChain.class);
 
@@ -131,6 +140,7 @@ class JwtAuthenticationFilterTest {
         assertThat(response.getStatus()).isEqualTo(503);
         assertThat(response.getContentAsString()).contains("\"code\":503").doesNotContain("private connection detail");
         assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        assertThat(response.getHeader("Retry-After")).isEqualTo("5");
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         org.mockito.Mockito.verifyNoInteractions(chain, users);
     }
@@ -141,7 +151,7 @@ class JwtAuthenticationFilterTest {
         var response = new MockHttpServletResponse();
         var chain = mock(FilterChain.class);
 
-        filter.doFilter(request(jwtUtil.generateToken(42L, 3L)), response, chain);
+        filter.doFilter(request(jwtUtil.generateToken(42L, 3L, 10L)), response, chain);
 
         assertThat(response.getStatus()).isEqualTo(503);
         org.mockito.Mockito.verifyNoInteractions(chain);
@@ -166,14 +176,17 @@ class JwtAuthenticationFilterTest {
     @ValueSource(strings = {"websocket", "revoked", "user-revoked", "valid"})
     void downstreamFailurePropagatesOnce(String scenario) throws Exception {
         String token = scenario.equals("websocket")
-                ? jwtUtil.generateShortLivedTicket(42L, 3L) : jwtUtil.generateToken(42L, 3L);
+                ? jwtUtil.generateShortLivedTicket(42L, 3L) : jwtUtil.generateToken(42L, 3L, 10L);
         when(blacklist.isRevoked(anyString())).thenReturn(scenario.equals("revoked"));
         when(blacklist.isUserTokenRevoked(org.mockito.ArgumentMatchers.eq(42L),
                 org.mockito.ArgumentMatchers.anyLong())).thenReturn(scenario.equals("user-revoked"));
         when(users.findById(42L)).thenReturn(java.util.Optional.of(account(3L)));
         var calls = new AtomicInteger();
         var failure = new IOException("downstream");
-        FilterChain chain = (request, response) -> { calls.incrementAndGet(); throw failure; };
+        FilterChain chain = (request, response) -> {
+            calls.incrementAndGet();
+            throw failure;
+        };
 
         assertThatThrownBy(() -> filter.doFilter(request(token), new MockHttpServletResponse(), chain))
                 .isSameAs(failure);
@@ -189,5 +202,31 @@ class JwtAuthenticationFilterTest {
     private IdentityAccountView account(long tokenVersion) {
         return new IdentityAccountView(42L, "user42", "User 42", "", "", "USER", 1,
                 tokenVersion, 1);
+    }
+
+    @Test
+    void revokedSessionRejectsEveryAccessTokenItIssued() throws Exception {
+        when(users.findById(42L)).thenReturn(java.util.Optional.of(account(3L)));
+        when(sessions.authenticate(42L, 10L, 3L)).thenReturn(java.util.Optional.empty());
+        run(jwtUtil.generateToken(42L, 3L, 10L));
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void legacyAccessRequiresRefreshInsteadOfBypassingSessionRevocation() throws Exception {
+        var request = request(jwtUtil.generateToken(42L, 3L));
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getAttribute(JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE)).isEqualTo(true);
+    }
+
+    @Test
+    void sessionStoreFailureIsUnavailableRatherThanAnonymous() throws Exception {
+        when(sessions.authenticate(42L, 10L, 3L)).thenThrow(new DataAccessResourceFailureException("private detail"));
+        var response = new MockHttpServletResponse();
+        var chain = mock(FilterChain.class);
+        filter.doFilter(request(jwtUtil.generateToken(42L, 3L, 10L)), response, chain);
+        assertThat(response.getStatus()).isEqualTo(503);
+        org.mockito.Mockito.verifyNoInteractions(chain);
     }
 }

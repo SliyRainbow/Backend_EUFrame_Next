@@ -1,10 +1,10 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.objectstorage.DeliveryMode;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderFactory;
-import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
-import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
 import com.eypasoft.euframe.objectstorage.StorageAdapterDescriptor;
+import com.eypasoft.euframe.objectstorage.StorageAdapterRegistry;
 import com.eypasoft.euframe.objectstorage.StorageLocationCatalog;
 import com.eypasoft.euframe.objectstorage.StorageLocationDefinition;
 import org.junit.jupiter.api.Test;
@@ -23,6 +23,23 @@ import static org.assertj.core.api.Assertions.assertThat;
  * provider 桩用动态代理实现 SPI 的全部方法，close() 计数。
  */
 class ObjectStorageConfigurationTest {
+
+    @Test
+    void repeatedHotUpdatesRetainEveryRetiredInstanceUntilShutdown() {
+        StubFactory factory = new StubFactory();
+        StubCatalog catalog = new StubCatalog(location("a", Instant.parse("2026-01-01T00:00:00Z")));
+        var registry = new ObjectStorageConfiguration.LocationAwareRegistry(catalog, new StorageAdapterRegistry(List.of(factory)));
+        registry.active();
+        catalog.switchTo(location("b", Instant.parse("2026-02-01T00:00:00Z")));
+        registry.active();
+        catalog.switchTo(location("c", Instant.parse("2026-03-01T00:00:00Z")));
+        registry.active();
+        registry.close();
+        assertThat(factory.created).hasSize(3);
+        assertThat(factory.created).allSatisfy(p -> assertThat(p.closeCount.get()).isEqualTo(1));
+        registry.close();
+        assertThat(factory.created).allSatisfy(p -> assertThat(p.closeCount.get()).isEqualTo(1));
+    }
 
     /** close() 可计数的 provider 桩：ObjectStorageProvider 的方法全部抛 UnsupportedOperationException。 */
     private static final class StubProvider {
@@ -55,15 +72,20 @@ class ObjectStorageConfigurationTest {
     }
 
     private static final class StubFactory implements ObjectStorageProviderFactory {
-        final List<StubProvider> created = new ArrayList<>();
+        final List<StubProvider> created = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.CyclicBarrier creationBarrier;
 
         @Override
         public StorageAdapterDescriptor descriptor() {
-            return new StorageAdapterDescriptor("stub", "Stub", "test", List.of(), List.of());
+            return new StorageAdapterDescriptor("stub", "Stub", "test", List.of(), List.of(DeliveryMode.APPLICATION_STREAM));
         }
 
         @Override
         public ObjectStorageProvider create(StorageLocationDefinition location) {
+            if (creationBarrier != null) {
+                try { creationBarrier.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (Exception failure) { throw new IllegalStateException(failure); }
+            }
             StubProvider provider = new StubProvider(location.settings().getOrDefault("instance", "default"));
             created.add(provider);
             return provider.proxy;
@@ -100,11 +122,14 @@ class ObjectStorageConfigurationTest {
         public List<StorageLocationDefinition> allEnabled() {
             return List.of(current);
         }
+
+        @Override
+        public List<String> allLocationCodes() { return List.of(current.locationCode()); }
     }
 
     private static StorageLocationDefinition location(String instance, Instant updatedAt) {
         return new StorageLocationDefinition("loc-1", "Location 1", "stub", true, true,
-                "DIRECT", "", java.util.Map.of("instance", instance), java.util.Map.of(), updatedAt);
+                DeliveryMode.APPLICATION_STREAM, "", java.util.Map.of("instance", instance), java.util.Map.of(), updatedAt);
     }
 
     @Test
@@ -112,7 +137,7 @@ class ObjectStorageConfigurationTest {
         StubFactory factory = new StubFactory();
         StubCatalog catalog = new StubCatalog(location("a", Instant.parse("2026-01-01T00:00:00Z")));
         ObjectStorageConfiguration.LocationAwareRegistry registry =
-                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, List.of(factory));
+                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, new StorageAdapterRegistry(List.of(factory)));
 
         ObjectStorageProvider first = registry.active();
         ObjectStorageProvider second = registry.active();
@@ -128,7 +153,7 @@ class ObjectStorageConfigurationTest {
         StubFactory factory = new StubFactory();
         StubCatalog catalog = new StubCatalog(location("a", Instant.parse("2026-01-01T00:00:00Z")));
         ObjectStorageConfiguration.LocationAwareRegistry registry =
-                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, List.of(factory));
+                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, new StorageAdapterRegistry(List.of(factory)));
 
         ObjectStorageProvider oldProvider = registry.active();
         catalog.switchTo(location("b", Instant.parse("2026-02-01T00:00:00Z")));
@@ -148,9 +173,10 @@ class ObjectStorageConfigurationTest {
         StubFactory factory = new StubFactory();
         StubCatalog catalog = new StubCatalog(location("a", Instant.parse("2026-01-01T00:00:00Z")));
         ObjectStorageConfiguration.LocationAwareRegistry registry =
-                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, List.of(factory));
+                new ObjectStorageConfiguration.LocationAwareRegistry(catalog, new StorageAdapterRegistry(List.of(factory)));
 
         int threads = 8;
+        factory.creationBarrier = new java.util.concurrent.CyclicBarrier(threads);
         List<java.util.concurrent.Future<ObjectStorageProvider>> results = new ArrayList<>();
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
         for (int i = 0; i < threads; i++) {

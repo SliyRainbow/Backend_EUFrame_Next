@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 /**
  管理端统一 DTO 容器
  */
@@ -47,6 +48,26 @@ public class AdminDTO {
 
         @Size(max = 64, message = "原因分类最长 64 字符")
         private String reasonCode;
+
+        @Size(max = 1000, message = "内部备注最长 1000 字")
+        private String note;
+
+        @NotNull(message = "稿件版本不能为空")
+        @Min(value = 0, message = "稿件版本无效")
+        private Long version;
+    }
+
+    /** 下架退回、删除作品：原因分类与写给作者的原因都必填，内部备注只有审核员看得到 */
+    @Data
+    @NoArgsConstructor
+    public static class ContentActionRequest {
+        @NotBlank(message = "请选择原因分类")
+        @Size(max = 64, message = "原因分类最长 64 字符")
+        private String reasonCode;
+
+        @NotBlank(message = "请填写原因")
+        @Size(max = 500, message = "原因最长 500 字")
+        private String reason;
 
         @Size(max = 1000, message = "内部备注最长 1000 字")
         private String note;
@@ -145,6 +166,7 @@ public class AdminDTO {
     @Data
     @NoArgsConstructor
     public static class AdminUserView {
+        @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
         private Long id;
         private String username;
         private String email;

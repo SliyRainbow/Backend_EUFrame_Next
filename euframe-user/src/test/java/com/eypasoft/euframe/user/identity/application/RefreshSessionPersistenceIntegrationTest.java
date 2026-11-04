@@ -49,16 +49,24 @@ class RefreshSessionPersistenceIntegrationTest {
         factory.setDataSource(source);
         factory.setPackagesToScan(AuthSession.class.getPackageName());
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setJpaPropertyMap(java.util.Map.of("hibernate.physical_naming_strategy",
+                "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
         PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
         tx = new TransactionTemplate(transactions);
-        repository = new JpaRepositoryFactory(
+        AuthSessionRepository rawRepository = new JpaRepositoryFactory(
                 SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
                 .getRepository(AuthSessionRepository.class);
+        ProxyFactory repositoryProxy = new ProxyFactory(rawRepository);
+        repositoryProxy.addAdvice(new TransactionInterceptor(transactions,
+                new AnnotationTransactionAttributeSource()));
+        repository = (AuthSessionRepository) repositoryProxy.getProxy();
         // @Transactional 只在代理上生效：裸 new 的 service 不会开事务（与
         // UserProfileTransactionIntegrationTest 相同的代理装配方式）。
-        RefreshSessionService raw = new RefreshSessionService(repository,
+        var users = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
+                .getRepository(com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository.class);
+        RefreshSessionService raw = new RefreshSessionService(repository, users,
                 (taskName, lease, task) -> false, 30);
         ProxyFactory proxyFactory = new ProxyFactory(raw);
         proxyFactory.addAdvice(new TransactionInterceptor(transactions,
@@ -67,7 +75,7 @@ class RefreshSessionPersistenceIntegrationTest {
         executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                 + " updated_at, username, version, token_version)"
                 + " VALUES (" + PROBE_USER_ID + ", 'x', 'USER', 1, now(), now(),"
-                + " 'refresh_probe_" + PROBE_USER_ID + "', 0, 0)");
+                + " 'refresh_probe_" + PROBE_USER_ID + "', 0, 2)");
     }
 
     @AfterEach
@@ -84,7 +92,7 @@ class RefreshSessionPersistenceIntegrationTest {
 
         long familyId = tx.execute(status ->
                 repository.findById(first.sessionId()).orElseThrow().getFamilyId());
-        RefreshSessionService.RotatedSession rotated = service.rotate(first.cookieValue(), 2L);
+        RefreshSessionService.RotatedSession rotated = service.rotate(first.cookieValue());
 
         assertThat(rotated.userId()).isEqualTo(PROBE_USER_ID);
         AuthSession oldRow = tx.execute(status -> repository.findById(first.sessionId()).orElseThrow());
@@ -103,10 +111,10 @@ class RefreshSessionPersistenceIntegrationTest {
         RefreshSessionService.IssuedSession first = service.openSession(PROBE_USER_ID, 2L);
         long familyId = tx.execute(status ->
                 repository.findById(first.sessionId()).orElseThrow().getFamilyId());
-        String rotatedOnce = service.rotate(first.cookieValue(), 2L).next().cookieValue();
-        service.rotate(rotatedOnce, 2L);
+        String rotatedOnce = service.rotate(first.cookieValue()).next().cookieValue();
+        service.rotate(rotatedOnce);
 
-        assertThatThrownBy(() -> service.rotate(rotatedOnce, 2L))
+        assertThatThrownBy(() -> service.rotate(rotatedOnce))
                 .isInstanceOfSatisfying(BusinessException.class, error ->
                         assertThat(error.getCode())
                                 .isEqualTo(RefreshSessionService.REFRESH_REJECTED_CODE));
@@ -155,6 +163,80 @@ class RefreshSessionPersistenceIntegrationTest {
             // 生产路径（Spring Data 代理）会转译为 DataIntegrityViolationException。
         })).isInstanceOf(org.hibernate.exception.ConstraintViolationException.class)
                 .hasMessageContaining("ck_auth_session_rotation");
+    }
+
+    @Test
+    void logoutInvalidatesAccessSessionsForEveryRotatedMember() {
+        var first = service.openSession(PROBE_USER_ID, 2L);
+        var next = service.rotate(first.cookieValue()).next();
+        var verifier = new AccessSessionVerificationService(repository,
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
+        assertThat(verifier.isActive(PROBE_USER_ID, first.sessionId())).isTrue();
+        assertThat(verifier.isActive(PROBE_USER_ID, next.sessionId())).isTrue();
+        service.revokeByRefreshToken(next.cookieValue());
+        assertThat(verifier.isActive(PROBE_USER_ID, first.sessionId())).isFalse();
+        assertThat(verifier.isActive(PROBE_USER_ID, next.sessionId())).isFalse();
+    }
+
+    @Test
+    void authenticationProjectionObservesRoleVersionAndAccountRevocationWithoutGrowthReads() {
+        var session = service.openSession(PROBE_USER_ID, 2L);
+        var verifier = new AccessSessionVerificationService(repository,
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
+        // No growth or wallet rows exist for this account. Authentication needs neither.
+        assertThat(verifier.authenticate(PROBE_USER_ID, session.sessionId(), 2L)).isPresent();
+        assertThat(verifier.authenticate(PROBE_USER_ID + 1, session.sessionId(), 2L)).isEmpty();
+        executeSql("UPDATE identity.user_account SET role='EDITOR' WHERE id=" + PROBE_USER_ID);
+        assertThat(verifier.authenticate(PROBE_USER_ID, session.sessionId(), 2L).orElseThrow().getRole()).isEqualTo("EDITOR");
+        executeSql("UPDATE identity.user_account SET token_version=3 WHERE id=" + PROBE_USER_ID);
+        assertThat(verifier.authenticate(PROBE_USER_ID, session.sessionId(), 2L)).isEmpty();
+        executeSql("UPDATE identity.user_account SET token_version=2,status=0 WHERE id=" + PROBE_USER_ID);
+        assertThat(verifier.authenticate(PROBE_USER_ID, session.sessionId(), 2L)).isEmpty();
+    }
+
+    @Test
+    void selectorAloneCannotLogOutAnotherSession() {
+        var first = service.openSession(PROBE_USER_ID, 2L);
+        service.revokeByRefreshToken(first.selector() + ".wrong-verifier");
+        assertThat(new AccessSessionVerificationService(repository,
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()))
+                .isActive(PROBE_USER_ID, first.sessionId())).isTrue();
+    }
+
+    @Test
+    void cleanupHasItsOwnTransactionAndRemovesExpiredUnrotatedSessions() {
+        var first = service.openSession(PROBE_USER_ID, 2L);
+        var next = service.rotate(first.cookieValue()).next();
+        executeSql("UPDATE identity.auth_session SET expires_at = now() - interval '90 days' WHERE user_id = " + PROBE_USER_ID);
+        // Delete the predecessor first so the FK never nulls a live rotation link.
+        assertThat(repository.deleteExpiredBatch(Instant.now().minusSeconds(3600), 1000)).isEqualTo(1);
+        assertThat(repository.existsById(next.sessionId())).isTrue();
+        assertThat(repository.deleteExpiredBatch(Instant.now().minusSeconds(3600), 1000)).isEqualTo(1);
+        assertThat(repository.existsById(next.sessionId())).isFalse();
+    }
+
+    @Test
+    void concurrentReuseAndRotationCannotLeaveAnUnrevokedSuccessor() throws Exception {
+        var first = service.openSession(PROBE_USER_ID, 2L);
+        var next = service.rotate(first.cookieValue()).next();
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var rotate = pool.submit(() -> {
+                start.await();
+                try { service.rotate(next.cookieValue()); } catch (BusinessException rejected) { }
+                return null;
+            });
+            var reuse = pool.submit(() -> {
+                start.await();
+                assertThatThrownBy(() -> service.rotate(first.cookieValue())).isInstanceOf(BusinessException.class);
+                return null;
+            });
+            start.countDown();
+            rotate.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            reuse.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertThat(executeQuery("SELECT count(*) FROM identity.auth_session WHERE user_id = " + PROBE_USER_ID
+                + " AND revoked_at IS NULL")).isZero();
     }
 
     private static void executeSql(String sql) {

@@ -29,7 +29,18 @@ import static org.mockito.Mockito.when;
 class RefreshSessionServiceTest {
 
     private static RefreshSessionService service(AuthSessionRepository sessions) {
-        return new RefreshSessionService(sessions, mock(ScheduledTaskRunner.class), 30);
+        return service(sessions, 2L);
+    }
+
+    private static RefreshSessionService service(AuthSessionRepository sessions, long version) {
+        var users = mock(com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository.class);
+        var user = new com.eypasoft.euframe.user.identity.adapter.out.persistence.User();
+        user.setId(42L);
+        user.setStatus(1);
+        user.setTokenVersion(version);
+        when(sessions.findOwnerIdBySelector(any())).thenReturn(Optional.of(42L));
+        when(users.findByIdForUpdate(42L)).thenReturn(Optional.of(user));
+        return new RefreshSessionService(sessions, users, mock(ScheduledTaskRunner.class), 30);
     }
 
     private static AuthSession openRow(String selector, String verifierHash, long userId, long familyId) {
@@ -80,7 +91,7 @@ class RefreshSessionServiceTest {
             return row;
         });
 
-        RefreshSessionService.RotatedSession rotated = service(sessions).rotate("sel-old.ver-old", 2L);
+        RefreshSessionService.RotatedSession rotated = service(sessions).rotate("sel-old.ver-old");
 
         assertEquals(42L, rotated.userId());
         assertEquals(2L, rotated.tokenVersion());
@@ -101,7 +112,7 @@ class RefreshSessionServiceTest {
         when(sessions.findBySelectorForUpdate("sel-old")).thenReturn(Optional.of(stolenRow));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service(sessions).rotate("sel-old.ver-old", 2L));
+                () -> service(sessions).rotate("sel-old.ver-old"));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
@@ -114,7 +125,7 @@ class RefreshSessionServiceTest {
         when(sessions.findBySelectorForUpdate("sel")).thenReturn(Optional.of(row));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service(sessions).rotate("sel.forged-verifier", 2L));
+                () -> service(sessions).rotate("sel.forged-verifier"));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
@@ -128,7 +139,7 @@ class RefreshSessionServiceTest {
 
         // 用户改密后 token_version 从 2 前进到 3，旧会话的刷新资格终止。
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service(sessions).rotate("sel.ver", 3L));
+                () -> service(sessions, 3L).rotate("sel.ver"));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
         verify(sessions, never()).revokeFamily(anyLong(), anyLong(), any(Instant.class));
@@ -142,7 +153,7 @@ class RefreshSessionServiceTest {
         when(sessions.findBySelectorForUpdate("sel")).thenReturn(Optional.of(row));
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service(sessions).rotate("sel.ver", 2L));
+                () -> service(sessions).rotate("sel.ver"));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
     }
@@ -153,7 +164,7 @@ class RefreshSessionServiceTest {
 
         for (String bad : new String[]{"", "nodot", ".leading", "trailing.", null}) {
             BusinessException error = assertThrows(BusinessException.class,
-                    () -> service(sessions).rotate(bad, 2L));
+                    () -> service(sessions).rotate(bad));
             assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
         }
         verify(sessions, never()).findBySelectorForUpdate(any());

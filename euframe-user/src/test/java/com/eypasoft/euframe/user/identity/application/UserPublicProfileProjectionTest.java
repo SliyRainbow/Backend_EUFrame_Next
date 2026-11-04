@@ -1,6 +1,12 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.api.AccountStatus;
+import com.eypasoft.euframe.user.decoration.application.Appearance;
+import com.eypasoft.euframe.user.decoration.application.WardrobeService;
+import com.eypasoft.euframe.user.theme.application.ActiveTheme;
+import com.eypasoft.euframe.user.theme.application.ThemeService;
+import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
@@ -21,8 +27,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,9 +44,10 @@ class UserPublicProfileProjectionTest {
     private final UserFollowRepository follows = mock(UserFollowRepository.class);
     private final UserGrowthService growth = mock(UserGrowthService.class);
     private final ExternalAccountRepository externalAccounts = mock(ExternalAccountRepository.class);
-    private final UserService service = new UserService(users, follows, mock(UserWalletService.class), growth,
-            externalAccounts, mock(PasswordEncoder.class), mock(TokenBlacklistService.class),
-            604800000L, Optional.empty(), Optional.empty());
+    private final ThemeService themes = mock(ThemeService.class);
+    private final UserService service = new UserService(users, follows, mock(UserWalletService.class), growth, noDecorations(),
+            themes, externalAccounts, mock(PasswordEncoder.class), mock(TokenBlacklistService.class),
+            604800000L, Optional.empty(), Optional.empty(), Optional.empty());
 
     private static User sensitiveUser(Long id, String privacy) {
         User user = new User();
@@ -51,6 +61,7 @@ class UserPublicProfileProjectionTest {
         user.setBanner("https://cdn.example.com/banner.png");
         user.setBio("简介");
         user.setRole("USER");
+        user.setStatus(AccountStatus.ACTIVE.code());
         user.setPrivacy(privacy);
         user.setBirthday(LocalDate.of(2000, 1, 1));
         user.setGender("FEMALE");
@@ -68,6 +79,7 @@ class UserPublicProfileProjectionTest {
         UserProfileResponse profile = service.getUserProfile(7L, 99L);
 
         assertThat(profile.getNickname()).isEqualTo("昵称7");
+        assertThat(profile.getStanding()).isEqualTo("ACTIVE");
         assertThat(profile.getUsername()).isNull();
         assertThat(profile.getEmail()).isNull();
         assertThat(profile.getPhone()).isNull();
@@ -97,6 +109,48 @@ class UserPublicProfileProjectionTest {
         assertThat(profile.getLocation()).isNull();
     }
 
+    /**
+     * 封禁账号与系统占位账号没有公开主页：名字和头像还在（评论、楼层上要认得出是谁），
+     * 简介、横幅、资料卡都不给，计数与关注状态也不去查。
+     */
+    @Test
+    void bannedAndSystemAccountsKeepOnlyTheirNameAndAvatar() {
+        for (AccountStatus status : List.of(AccountStatus.BANNED, AccountStatus.SYSTEM)) {
+            User user = sensitiveUser(7L, "PUBLIC");
+            user.setStatus(status.code());
+            when(users.findById(7L)).thenReturn(Optional.of(user));
+            when(growth.getAccountSnapshot(7L)).thenReturn(UserGrowthService.GrowthAccountSnapshot.empty());
+
+            UserProfileResponse profile = service.getUserProfile(7L, 99L);
+
+            assertThat(profile.getStanding()).isEqualTo(status.name());
+            assertThat(profile.getNickname()).isEqualTo("昵称7");
+            assertThat(profile.getAvatar()).isEqualTo("https://cdn.example.com/avatar.png");
+            assertThat(profile.getBio()).isNull();
+            assertThat(profile.getBanner()).isNull();
+            assertThat(profile.getGender()).isNull();
+            assertThat(profile.getLocation()).isNull();
+            assertThat(profile.getFollowerCount()).isZero();
+            assertThat(profile.isFollowed()).isFalse();
+        }
+        verify(follows, never()).countByFollowingId(anyLong());
+    }
+
+    /** 主题是本人自己做的、只对本人生效：看自己时带上，别人看不到，也不替别人去查。 */
+    @Test
+    void theThemeComesOnlyWithOnesOwnProfile() {
+        when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
+        when(growth.getAccountSnapshot(7L)).thenReturn(UserGrowthService.GrowthAccountSnapshot.empty());
+        ActiveTheme mine = new ActiveTheme(ThemeSettings.SCHEMA_VERSION,
+                new ThemeSettings(null, ThemeSettings.Corners.LARGE, null, null, null, null, null, null));
+        when(themes.activeThemeOf(7L)).thenReturn(Optional.of(mine));
+
+        assertThat(service.getUserProfile(7L, 7L).getTheme()).isEqualTo(mine);
+        assertThat(service.getUserProfile(7L, 99L).getTheme()).isNull();
+        assertThat(service.getUserProfile(7L, null).getTheme()).isNull();
+        verify(themes).activeThemeOf(7L);
+    }
+
     @Test
     void followerListUsesTheSamePublicProjection() {
         UserFollow relation = new UserFollow();
@@ -116,5 +170,12 @@ class UserPublicProfileProjectionTest {
         assertThat(item.getBalance()).isNull();
         assertThat(item.getGender()).isNull();
         assertThat(item.getLocation()).isNull();
+    }
+
+    /** 资料接口顺带取装扮；这里不关心装扮，给一个什么都没穿的衣柜。 */
+    private static WardrobeService noDecorations() {
+        WardrobeService wardrobe = mock(WardrobeService.class);
+        when(wardrobe.appearanceOf(anyLong())).thenReturn(Appearance.NONE);
+        return wardrobe;
     }
 }

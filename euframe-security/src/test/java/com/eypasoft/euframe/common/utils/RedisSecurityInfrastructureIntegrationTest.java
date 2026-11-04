@@ -63,6 +63,16 @@ class RedisSecurityInfrastructureIntegrationTest {
     }
 
     @Test
+    void tokenIssuedInTheSameSecondAfterTheCutoffIsNotRevoked() {
+        TokenBlacklistService blacklist = new TokenBlacklistService(REDIS);
+        REDIS.opsForValue().set("jwt:user-cutoff:42", "1790000000750");
+
+        // 改密后同一秒内重新登录：iat 只到秒，截成 ...000，仍是改密后的新 token
+        assertThat(blacklist.isUserTokenRevoked(42L, 1_790_000_000_000L)).isFalse();
+        assertThat(blacklist.isUserTokenRevoked(42L, 1_789_999_999_000L)).isTrue();
+    }
+
+    @Test
     void malformedUserCutoffFailsClosed() {
         TokenBlacklistService blacklist = new TokenBlacklistService(REDIS);
         REDIS.opsForValue().set("jwt:user-cutoff:42", "not-a-timestamp");

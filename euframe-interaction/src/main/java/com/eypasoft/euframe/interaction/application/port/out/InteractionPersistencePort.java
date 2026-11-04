@@ -6,6 +6,8 @@ import java.util.Optional;
 
 public interface InteractionPersistencePort {
     boolean isArticleLiked(long articleId, long actorId);
+    /** 这些作品里被该用户点过赞的那几篇（走 (article_id, user_id, reaction_type) 唯一索引）。 */
+    java.util.Set<Long> findLikedArticleIds(long actorId, java.util.Collection<Long> articleIds);
     boolean addArticleLike(long articleId, long actorId);
     boolean removeArticleLike(long articleId, long actorId);
     /** hot=true 按 (like_count, id) 倒序 keyset 翻页；否则按 id 倒序。游标为上一页末条根评论 id。 */
@@ -20,14 +22,21 @@ public interface InteractionPersistencePort {
     /** 提及通知的展示快照；文章不存在时返回 empty。 */
     Optional<ArticleSummary> findArticleSummary(long articleId);
 
-    record CommentTarget(long id, long userId, Long parentId) { }
+    /** authorInGoodStanding：评论者没被封禁（AccountStandingSql 判定）；封禁账号的评论不能再被点赞 */
+    record CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding) { }
     record ArticleSummary(long id, String title, String articleType) { }
     record CommentSlice(List<CommentRecord> roots, Long nextCursor, boolean hasMore) {
         public CommentSlice { roots = List.copyOf(roots); }
     }
+    /**
+     * @param authorInGoodStanding 评论者没被封禁（AccountStandingSql 判定）；封禁账号的评论楼层照留，内容换成屏蔽提示
+     * @param guestAuthorName      老站游客写的评论：他当时填的昵称（账号是系统占位账号「历史访客」）；其余为 null
+     * @param guestReplyToName     回复的是老站游客：那位游客的昵称（被回复者的账号同样是那个占位账号）；其余为 null
+     */
     record CommentRecord(
             long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
-            long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children
+            long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
+            boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName
     ) {
         public CommentRecord {
             children = List.copyOf(children);

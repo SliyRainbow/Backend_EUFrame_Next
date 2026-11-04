@@ -13,8 +13,6 @@ import com.eypasoft.euframe.user.growth.adapter.out.persistence.TaskRuleReposito
 import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserGrowthAccountRepository;
 import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecordRepository;
 import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRepository;
-import com.eypasoft.euframe.user.growth.application.BusinessTimeProvider;
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

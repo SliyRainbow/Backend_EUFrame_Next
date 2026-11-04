@@ -1,0 +1,170 @@
+package com.eypasoft.euframe.message.notification;
+
+import com.eypasoft.euframe.message.notification.adapter.out.persistence.JdbcNotificationPersistenceAdapter;
+import com.eypasoft.euframe.message.notification.adapter.out.realtime.NotificationOutboxAdapter;
+import com.eypasoft.euframe.message.notification.application.NotificationService;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
+import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class NotificationPersistenceIntegrationTest {
+    private static final long RECIPIENT = 9860810;
+    private static final long OTHER = 9860811;
+    private static final long ACTOR = 9860812;
+    private JdbcTemplate jdbc;
+    private JdbcNotificationPersistenceAdapter persistence;
+    private DataSourceTransactionManager manager;
+    private NotificationService service;
+    private NotificationEventPort events;
+    private IdentityAccountDirectory accounts;
+    private ObjectMapper mapper;
+
+    @BeforeEach void setUp() {
+        var source = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(source);
+        var namedJdbc = new NamedParameterJdbcTemplate(source);
+        manager = new DataSourceTransactionManager(source);
+        mapper = new ObjectMapper().findAndRegisterModules();
+        persistence = new JdbcNotificationPersistenceAdapter(namedJdbc, mapper);
+        events = new NotificationOutboxAdapter(new RealtimeOutboxService(namedJdbc, mapper));
+        accounts = mock(IdentityAccountDirectory.class);
+        when(accounts.findByIds(anyCollection())).thenReturn(Map.of(ACTOR,
+                new IdentityAccountView(ACTOR, "actor", "Actor", "", "", "USER", 1, 0L, 1)));
+        service = proxied(events);
+        for (long id : new long[]{RECIPIENT, OTHER, ACTOR}) {
+            jdbc.update("""
+                    INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version)
+                    VALUES(?,?,'x','USER',1,now(),now(),0,0)
+                    """, id, "notification-test-" + id);
+        }
+    }
+
+    @AfterEach void cleanUp() {
+        jdbc.update("DELETE FROM message.outbox_event WHERE aggregate_type='NOTIFICATION' AND payload->>'userId' IN (?,?)",
+                Long.toString(RECIPIENT), Long.toString(OTHER));
+        jdbc.update("DELETE FROM message.notification WHERE user_id IN (?,?)", RECIPIENT, OTHER);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?,?,?)", RECIPIENT, OTHER, ACTOR);
+    }
+
+    @Test void concurrentDuplicateRecordsCreateExactlyOneNotificationAndOneDeliveryWork() throws Exception {
+        String key = "notification-test:" + UUID.randomUUID();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> record(service, RECIPIENT, key));
+            var second = pool.submit(() -> record(service, RECIPIENT, key));
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(notificationCount()).isEqualTo(1);
+        assertThat(outboxCount()).isEqualTo(1);
+        var row = service.list(RECIPIENT, null, 20).list().getFirst();
+        var payload = mapper.readTree(jdbc.queryForObject("""
+                SELECT payload::text FROM message.outbox_event
+                WHERE aggregate_type='NOTIFICATION' AND payload->>'userId'=?
+                """, String.class, Long.toString(RECIPIENT)));
+        assertThat(payload.path("notification").path("id").isTextual()).isTrue();
+        assertThat(payload.path("notification").path("id").asText()).isEqualTo(row.id());
+        assertThat(payload.path("notification").path("actorId").asText()).isEqualTo(Long.toString(ACTOR));
+    }
+
+    @Test void deliveryEnqueueFailureRollsBackBothTheNotificationAndTheOutboxInsert() {
+        var failing = proxied((userId, view) -> {
+            events.enqueueCreated(userId, view);
+            throw new IllegalStateException("failure after outbox insert");
+        });
+        assertThatThrownBy(() -> record(failing, RECIPIENT, "rollback:" + UUID.randomUUID()))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(notificationCount()).isZero();
+        assertThat(outboxCount()).isZero();
+    }
+
+    @Test void theIndependentNotificationTransactionSurvivesAnOuterRollback() {
+        var transaction = new TransactionTemplate(manager);
+        transaction.executeWithoutResult(status -> {
+            record(service, RECIPIENT, "independent:" + UUID.randomUUID());
+            status.setRollbackOnly();
+        });
+        assertThat(notificationCount()).isEqualTo(1);
+        assertThat(outboxCount()).isEqualTo(1);
+    }
+
+    @Test void keysetPaginationIsBoundedAndActorLookupIsBatchedPerPage() {
+        for (int i = 0; i < 3; i++) record(service, RECIPIENT, "page:" + i + ":" + UUID.randomUUID());
+        record(service, OTHER, "other:" + UUID.randomUUID());
+        clearInvocations(accounts);
+        var first = service.list(RECIPIENT, null, 2);
+        assertThat(first.list()).hasSize(2).allMatch(item -> "Actor".equals(item.actorName()));
+        assertThat(first.hasMore()).isTrue();
+        assertThat(first.nextCursor()).isEqualTo(first.list().getLast().id());
+        assertThat(first.unreadCount()).isEqualTo(3);
+        verify(accounts, times(1)).findByIds(java.util.Set.of(ACTOR));
+        var second = service.list(RECIPIENT, Long.valueOf(first.nextCursor()), 2);
+        assertThat(second.list()).hasSize(1);
+        assertThat(second.hasMore()).isFalse();
+        assertThat(second.nextCursor()).isNull();
+        assertThat(second.list()).noneMatch(first.list()::contains);
+        assertThatThrownBy(() -> persistence.findBefore(RECIPIENT, null, 1000))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void readMutationsAreRecipientScopedAndIdempotent() {
+        record(service, RECIPIENT, "read:" + UUID.randomUUID());
+        long id = Long.parseLong(service.list(RECIPIENT, null, 20).list().getFirst().id());
+        assertThat(service.markRead(OTHER, id)).isZero();
+        assertThat(service.unreadCount(RECIPIENT)).isEqualTo(1);
+        assertThat(service.markRead(RECIPIENT, id)).isEqualTo(1);
+        assertThat(service.markRead(RECIPIENT, id)).isZero();
+        record(service, OTHER, "other-read:" + UUID.randomUUID());
+        assertThat(service.markAllRead(RECIPIENT)).isZero();
+        assertThat(service.unreadCount(OTHER)).isEqualTo(1);
+    }
+
+    private void record(NotificationService target, long recipient, String key) {
+        target.record(recipient, "MENTION", ACTOR, "TOPIC", "42", Map.of("title", "Snapshot"), key);
+    }
+
+    private NotificationService proxied(NotificationEventPort port) {
+        var factory = new ProxyFactory(new NotificationService(persistence, port, accounts));
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        return (NotificationService) factory.getProxy();
+    }
+
+    private int notificationCount() {
+        return jdbc.queryForObject("SELECT count(*) FROM message.notification WHERE user_id IN (?,?)",
+                Integer.class, RECIPIENT, OTHER);
+    }
+
+    private int outboxCount() {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM message.outbox_event
+                WHERE aggregate_type='NOTIFICATION' AND payload->>'userId' IN (?,?)
+                """, Integer.class, Long.toString(RECIPIENT), Long.toString(OTHER));
+    }
+}

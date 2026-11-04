@@ -1,6 +1,12 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.objectstorage.*;
+import com.eypasoft.euframe.objectstorage.ObjectStorageException;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProviderFactory;
+import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
+import com.eypasoft.euframe.objectstorage.StorageAdapterRegistry;
+import com.eypasoft.euframe.objectstorage.StorageLocationCatalog;
+import com.eypasoft.euframe.objectstorage.StorageLocationDefinition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -8,10 +14,9 @@ import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -25,10 +30,16 @@ import java.util.concurrent.atomic.AtomicReference;
 @Configuration
 public class ObjectStorageConfiguration {
 
+    /** Every adapter plugin on the classpath, by provider kind; shared by the registry and the admin console. */
+    @Bean
+    StorageAdapterRegistry storageAdapterRegistry(List<ObjectStorageProviderFactory> factories) {
+        return new StorageAdapterRegistry(factories);
+    }
+
     @Bean
     ObjectStorageProviderRegistry objectStorageProviderRegistry(
-            StorageLocationCatalog locations, List<ObjectStorageProviderFactory> factoryList) {
-        return new LocationAwareRegistry(locations, factoryList);
+            StorageLocationCatalog locations, StorageAdapterRegistry adapters) {
+        return new LocationAwareRegistry(locations, adapters);
     }
 
     /**
@@ -49,19 +60,16 @@ public class ObjectStorageConfiguration {
         private static final Duration CLOSE_GRACE = Duration.ofMinutes(5);
 
         private final StorageLocationCatalog locations;
-        private final Map<String, ObjectStorageProviderFactory> factories;
+        private final StorageAdapterRegistry adapters;
         private final ConcurrentHashMap<String, CachedProvider> providers = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<String, RetiredProvider> retired = new ConcurrentHashMap<>();
+        private final Set<RetiredProvider> retired = ConcurrentHashMap.newKeySet();
         private final ScheduledExecutorService closer;
+        private final Object lifecycle = new Object();
+        private volatile boolean closed;
 
-        LocationAwareRegistry(StorageLocationCatalog locations, List<ObjectStorageProviderFactory> factoryList) {
+        LocationAwareRegistry(StorageLocationCatalog locations, StorageAdapterRegistry adapters) {
             this.locations = locations;
-            Map<String, ObjectStorageProviderFactory> map = new HashMap<>();
-            for (ObjectStorageProviderFactory f : factoryList) {
-                String kind = normalize(f.descriptor().providerKind());
-                if (map.put(kind, f) != null) throw new IllegalStateException("duplicate storage adapter: " + kind);
-            }
-            this.factories = Map.copyOf(map);
+            this.adapters = adapters;
             this.closer = Executors.newSingleThreadScheduledExecutor(task -> {
                 Thread thread = new Thread(task, "euframe-storage-closer");
                 thread.setDaemon(true);
@@ -88,55 +96,74 @@ public class ObjectStorageConfiguration {
             return locations.allEnabled().stream().map(this::provider).toList();
         }
 
+        @Override
+        public List<String> recoveryLocationCodes() {
+            return locations.allLocationCodes();
+        }
+
         private ObjectStorageProvider provider(StorageLocationDefinition location) {
+            if (closed) throw new IllegalStateException("Storage registry is closed");
             CachedProvider current = providers.get(location.locationCode());
             if (current != null && current.updatedAt().equals(location.updatedAt())) return current.provider();
 
             // 锁外创建：工厂初始化可能包含网络 I/O，不能阻塞其他线程的缓存读取。
             ObjectStorageProvider created = create(location);
             AtomicReference<ObjectStorageProvider> winner = new AtomicReference<>(created);
-            providers.compute(location.locationCode(), (code, existing) -> {
-                if (existing != null && existing.updatedAt().equals(location.updatedAt())) {
-                    winner.set(existing.provider()); // 并发竞态的赢家已入驻，复用它。
-                    return existing;
+            boolean rejected;
+            synchronized (lifecycle) {
+                rejected = closed;
+                if (!rejected) {
+                    providers.compute(location.locationCode(), (code, existing) -> {
+                        if (existing != null && !existing.updatedAt().isBefore(location.updatedAt())) {
+                            winner.set(existing.provider());
+                            return existing;
+                        }
+                        if (existing != null) retire(existing.provider(), location.locationCode());
+                        return new CachedProvider(location.updatedAt(), created);
+                    });
                 }
-                return new CachedProvider(location.updatedAt(), created);
-            });
+            }
+            if (rejected) {
+                closeQuietly(created, "registry-closed-during-creation");
+                throw new IllegalStateException("Storage registry is closed");
+            }
             ObjectStorageProvider chosen = winner.get();
             if (chosen != created) {
                 // 输掉了竞态：自己的实例从未发布，可安全立即关闭。
                 closeQuietly(created, "unused-race-creation");
-            } else if (current != null && current.provider() != chosen) {
-                retire(current.provider(), location.locationCode());
             }
             return chosen;
         }
 
         private ObjectStorageProvider create(StorageLocationDefinition location) {
-            ObjectStorageProviderFactory factory = factories.get(normalize(location.providerKind()));
-            if (factory == null) throw new ObjectStorageException(ObjectStorageException.ErrorKind.CONFIGURATION,
-                    "未安装存储适配器：" + location.providerKind());
+            ObjectStorageProviderFactory factory = adapters.find(location.providerKind()).orElseThrow(() ->
+                    new ObjectStorageException(ObjectStorageException.ErrorKind.CONFIGURATION,
+                            "未安装存储适配器：" + location.providerKind()));
             return factory.create(location);
         }
 
         /** 旧 provider 进入宽限期后异步关闭；宽限期内注册表关闭则立即执行。 */
         private void retire(ObjectStorageProvider provider, String locationCode) {
             RetiredProvider entry = new RetiredProvider(provider, Instant.now().plus(CLOSE_GRACE));
-            retired.merge(locationCode, entry, (a, b) -> a); // 已有待关闭项时保留最早的。
+            retired.add(entry);
             closer.schedule(() -> {
-                RetiredProvider pending = retired.remove(locationCode);
-                if (pending != null) closeQuietly(pending.provider(), "grace-elapsed:" + locationCode);
+                if (retired.remove(entry)) closeQuietly(entry.provider(), "grace-elapsed:" + locationCode);
             }, CLOSE_GRACE.toMillis(), TimeUnit.MILLISECONDS);
             log.info("Storage provider retired for location {}; closes after grace {}", locationCode, CLOSE_GRACE);
         }
 
         @Override
         public void close() {
-            closer.shutdownNow();
-            retired.values().forEach(p -> closeQuietly(p.provider(), "registry-close"));
-            retired.clear();
-            providers.values().forEach(p -> closeQuietly(p.provider(), "registry-close"));
-            providers.clear();
+            List<ObjectStorageProvider> remaining = new ArrayList<>();
+            synchronized (lifecycle) {
+                if (closed) return;
+                closed = true;
+                closer.shutdownNow();
+                for (var entry : retired) if (retired.remove(entry)) remaining.add(entry.provider());
+                providers.values().forEach(p -> remaining.add(p.provider()));
+                providers.clear();
+            }
+            remaining.forEach(p -> closeQuietly(p, "registry-close"));
         }
 
         private static void closeQuietly(ObjectStorageProvider provider, String reason) {
@@ -147,10 +174,6 @@ public class ObjectStorageConfiguration {
                     log.warn("Failed to close storage provider ({}): {}", reason, exception.getMessage());
                 }
             }
-        }
-
-        private static String normalize(String value) {
-            return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
         }
 
         private record CachedProvider(Instant updatedAt, ObjectStorageProvider provider) {}

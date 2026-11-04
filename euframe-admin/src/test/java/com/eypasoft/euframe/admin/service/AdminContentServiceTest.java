@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.admin.service;
 
 import com.eypasoft.euframe.admin.dto.AdminDTO;
+import com.eypasoft.euframe.content.application.port.in.ContentReviewQuery;
 import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,7 @@ class AdminContentServiceTest {
     @Test
     void mapsApproveAndRejectActionsToContentContract() {
         ManageContentUseCase content = mock(ManageContentUseCase.class);
-        AdminContentService service = new AdminContentService(content);
+        AdminContentService service = new AdminContentService(content, mock(ContentReviewQuery.class));
 
         AdminDTO.ReviewRequest approve = new AdminDTO.ReviewRequest();
         approve.setAction("APPROVE");
@@ -34,9 +35,26 @@ class AdminContentServiceTest {
     }
 
     @Test
+    void mapsTakeDownAndDeletionToContentContract() {
+        ManageContentUseCase content = mock(ManageContentUseCase.class);
+        AdminContentService service = new AdminContentService(content, mock(ContentReviewQuery.class));
+        AdminDTO.ContentActionRequest request = new AdminDTO.ContentActionRequest();
+        request.setReasonCode("COPYRIGHT");
+        request.setReason("未授权转载");
+        request.setNote("读者举报");
+        request.setVersion(5L);
+
+        service.takeDown(11L, request, 7L);
+        service.delete(12L, request, 7L);
+
+        verify(content).takeDown(11L, "COPYRIGHT", "未授权转载", "读者举报", 5L, 7L);
+        verify(content).delete(12L, "COPYRIGHT", "未授权转载", "读者举报", 5L, 7L);
+    }
+
+    @Test
     void mapsModeratorRevisionToContentContract() {
         ManageContentUseCase content = mock(ManageContentUseCase.class);
-        AdminContentService service = new AdminContentService(content);
+        AdminContentService service = new AdminContentService(content, mock(ContentReviewQuery.class));
         AdminDTO.ReviewRevisionRequest request = new AdminDTO.ReviewRevisionRequest();
         request.setTitle("revised title");
         request.setSummary("summary");

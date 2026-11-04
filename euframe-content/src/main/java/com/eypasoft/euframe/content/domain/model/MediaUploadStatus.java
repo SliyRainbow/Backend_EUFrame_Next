@@ -4,6 +4,7 @@ public enum MediaUploadStatus {
     CREATED,
     UPLOADING,
     UPLOADED,
+    COMPLETING,
     COMPLETED,
     EXPIRED,
     FAILED,

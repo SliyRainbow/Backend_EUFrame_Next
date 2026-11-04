@@ -11,6 +11,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PageResultTest {
 
     @Test
+    void deepPagesAreRejectedWithoutIntegerOverflowAndTotalsStayAccurate() {
+        var window = new PageWindow(Integer.MAX_VALUE, 100);
+        org.junit.jupiter.api.Assertions.assertThrows(com.eypasoft.euframe.common.exception.BusinessException.class, window::offset);
+        assertThat(new PageWindow(100, 100).offset()).isEqualTo(10000);
+        var empty = PageResult.of(java.util.List.of(), new PageWindow(2, 20), 21);
+        org.junit.jupiter.api.Assertions.assertTrue(empty.last());
+        org.junit.jupiter.api.Assertions.assertFalse(empty.first());
+        org.junit.jupiter.api.Assertions.assertEquals(2, empty.totalPages());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new PageWindow(0, 0));
+    }
+
+    @Test
     void preservesSpringPageCompatibleJsonFieldsWithoutSpringDataDependency() throws Exception {
         PageResult<String> page = new PageResult<>(List.of("value"), 3, 2, 0, 2,
                 true, false, false, 1);

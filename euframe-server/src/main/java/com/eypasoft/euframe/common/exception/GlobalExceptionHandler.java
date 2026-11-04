@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.common.exception;
 
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.response.Result;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
@@ -15,6 +16,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -35,10 +37,19 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<?>> handleBusinessException(BusinessException e) {
         log.warn("业务异常: {}", e.getMessage());
         HttpStatus status = HttpStatus.resolve(e.getCode());
+        if (Integer.valueOf(ApiBusinessCode.ACCESS_EXPIRED).equals(e.getCode())
+                || Integer.valueOf(ApiBusinessCode.REFRESH_REJECTED).equals(e.getCode())) {
+            status = HttpStatus.UNAUTHORIZED;
+        }
         if (status == null || (!status.is4xxClientError() && !status.is5xxServerError())) {
             status = HttpStatus.BAD_REQUEST;
         }
-        return ResponseEntity.status(status).body(Result.error(e.getCode(), e.getMessage()));
+        Result<?> result = Result.error(e.getCode(), e.getMessage());
+        result.setMessageKey(e.getMessageKey());
+        if (e.getMessageKey() != null) {
+            result.setMessage(ApiMessages.resolve(e.getMessageKey(), e.getMessageArguments(), e.getMessage()));
+        }
+        return ResponseEntity.status(status).body(result);
     }
 
     /**
@@ -69,18 +80,30 @@ public class GlobalExceptionHandler {
 
     /**
      * 请求体格式错误（JSON 解析失败、空 body 等）。返回 400 而非 500，避免暴露堆栈。
+     *
+     * <p>请求体直接读成领域值对象时（如主题设置），值对象在构造时自己校验，不合规抛的是业务异常、
+     * 被 JSON 解析包了一层——按业务异常回给前端，用户能看到具体哪里不对，而不是一句「格式错误」。</p>
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Result<?> handleNotReadable(HttpMessageNotReadableException e) {
-        log.warn("请求体解析失败: {}", e.getMostSpecificCause().getMessage());
-        return Result.error(400, "请求体格式错误");
+    public ResponseEntity<Result<?>> handleNotReadable(HttpMessageNotReadableException e) {
+        for (Throwable cause = e.getCause(); cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+            if (cause instanceof BusinessException business) return handleBusinessException(business);
+        }
+        log.warn("请求体解析失败 exceptionType={}", e.getMostSpecificCause().getClass().getSimpleName());
+        return ResponseEntity.badRequest().body(Result.error(400, "请求体格式错误"));
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Result<?> handleMissingParam(MissingServletRequestParameterException e) {
         return Result.error(400, "缺少必要参数：" + e.getParameterName());
+    }
+
+    /** 必填请求头缺失（如购买必须带的 Idempotency-Key）：是调用方的错，不是 500。 */
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Result<?> handleMissingHeader(MissingRequestHeaderException e) {
+        return Result.error(400, "缺少必要请求头：" + e.getHeaderName());
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -95,27 +118,36 @@ public class GlobalExceptionHandler {
         return Result.error(404, "接口不存在");
     }
 
+    /**
+     * IAE 兜底只回固定文案（B39）：库代码/工具类的 IAE 消息可能含内部类名、
+     * 路径与实现细节，不能直接透传给客户端；原始消息仅保留在服务端日志。
+     * 业务校验应抛 BusinessException（携带面向用户的文案），system 模块已迁移。
+     */
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Result<?> handleIllegalArgument(IllegalArgumentException e) {
-        String msg = e.getMessage();
-        log.warn("请求参数无效: {}", msg);
-        return Result.error(400, msg == null || msg.isBlank() ? "请求参数无效" : msg);
+        log.warn("请求参数无效 exceptionType={}", e.getClass().getSimpleName());
+        return Result.error(400, "请求参数无效");
     }
 
+    /**
+     * 方法上的 {@code @PreAuthorize} 拒绝、业务代码抛的 AccessDeniedException：原样交回 Spring Security。
+     *
+     * <p>该回 401 还是 403 看这个请求有没有登录——没登录要先登录（令牌过期还得回 40101 让客户端刷新），
+     * 登录了才是无权操作。这个判断由 ExceptionTranslationFilter 来做，和 URL 规则的拒绝走同一条路
+     * （config 包的 ApiAuthenticationEntryPoint / ApiAccessDeniedHandler 写响应）。
+     * 在这里就地回 403，没登录的人就会看到「无权操作」。下面兜底的 Exception 处理会把它当成 500，所以这里要接住再抛。</p>
+     */
     @ExceptionHandler(AccessDeniedException.class)
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public Result<?> handleAccessDenied(AccessDeniedException e) {
-        log.warn("访问被拒绝: {}", e.getMessage());
-        return Result.error(403, e.getMessage() == null || e.getMessage().isBlank()
-                ? "无权执行当前操作" : e.getMessage());
+    public void handleAccessDenied(AccessDeniedException e) {
+        throw e;
     }
 
     @ExceptionHandler({ExpiredJwtException.class, JwtException.class})
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public Result<?> handleJwtException(Exception e) {
         // 不需要打印堆栈，只打印消息即可，因为过期是正常现象
-        log.warn("JWT 认证失败/过期: {}", e.getMessage());
+        log.warn("JWT 认证失败/过期 exceptionType={}", e.getClass().getSimpleName());
         return Result.error(401, "登录已过期，请重新登录");
     }
 

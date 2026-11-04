@@ -131,17 +131,18 @@ class DatabaseMigrationTest {
                     FROM pg_tables
                     WHERE (schemaname, tablename) IN (
                         ('system', 'configuration'),
-                        ('system', 'theme'),
                         ('system', 'storage_location'),
                         ('message', 'chat_message'),
                         ('identity', 'user_follow')
                     )
-                    """)).isEqualTo(5);
+                    """)).isEqualTo(4);
+            // 老站的主题表 V4 搬进了 system.theme，V94 改由用户自己做主题（theme.user_theme）后删掉了
+            assertThat(singleLong(statement, "SELECT count(*) FROM pg_tables WHERE (schemaname, tablename) = ('system', 'theme')"))
+                    .isZero();
+            // Fresh installations only have the generic local location, not an imported site's R2 bucket.
             assertThat(singleLong(statement, "SELECT count(*) FROM system.storage_location"))
                     .isEqualTo(1);
             assertThat(singleLong(statement, "SELECT count(*) FROM system.configuration"))
-                    .isEqualTo(migratedConfigurationCount);
-            assertThat(singleLong(statement, "SELECT count(*) FROM system.theme"))
                     .isEqualTo(migratedConfigurationCount);
             assertThat(singleLong(statement, """
                     SELECT count(*)
@@ -158,8 +159,8 @@ class DatabaseMigrationTest {
                         ('ledger', 'user_wallet', 'updated_at'),
                         ('ledger', 'wallet_entry', 'created_at'),
                         ('message', 'chat_message', 'created_at'),
-                        ('system', 'theme', 'created_at'),
-                        ('system', 'theme', 'updated_at')
+                        ('theme', 'user_theme', 'created_at'),
+                        ('theme', 'user_theme', 'updated_at')
                     )
                       AND data_type = 'timestamp with time zone'
                     """)).isEqualTo(13);
@@ -167,20 +168,18 @@ class DatabaseMigrationTest {
                     SELECT count(*)
                     FROM information_schema.columns
                     WHERE (table_schema, table_name, column_name) IN (
-                        ('identity', 'user_follow', 'create_time'),
-                        ('system', 'theme', 'create_time'),
-                        ('system', 'theme', 'update_time')
+                        ('identity', 'user_follow', 'create_time')
                     )
                     """)).isZero();
             assertThat(singleLong(statement, """
                     SELECT count(*)
                     FROM pg_constraint
                     WHERE conname IN (
-                        'pk_configuration', 'pk_theme', 'pk_chat_message', 'pk_user_follow',
+                        'pk_configuration', 'pk_chat_message', 'pk_user_follow',
                         'fk_chat_message_sender', 'fk_chat_message_receiver',
                         'fk_user_follow_follower', 'fk_user_follow_following'
                     )
-                    """)).isEqualTo(8);
+                    """)).isEqualTo(7);
         }
     }
 

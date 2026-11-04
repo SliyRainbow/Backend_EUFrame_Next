@@ -1,0 +1,477 @@
+package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
+
+import com.eypasoft.euframe.commerce.domain.OrderStatus;
+import com.eypasoft.euframe.commerce.domain.PaymentMethod;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.domain.OrderActor;
+import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
+import com.eypasoft.euframe.commerce.order.domain.OrderLine;
+import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
+import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
+import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import jakarta.persistence.EntityManagerFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.orm.jpa.SharedEntityManagerCreator;
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import javax.sql.DataSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
+
+/**
+ * 订单聚合在真实 PostgreSQL 上的持久化语义。
+ *
+ * <p>特意跑真库而不是内存库：本用例要证的几件事——快照行在商品删除后保留
+ * （SET NULL）、幂等唯一索引、行总额 CHECK、事件只追加——都是数据库约束在兜底，
+ * 在 H2 上行为不同，绿灯会是假的。</p>
+ *
+ * <p>商品与规格是原生 SQL 夹具：本类的焦点是订单持久化，商品侧的行为由
+ * {@code ProductPersistenceIntegrationTest} 覆盖，不借道它的包私有适配器。</p>
+ */
+class OrderPersistenceIntegrationTest {
+
+    private static final long BUYER_ID = 9961L;
+    private static final long OWNER_ID = 9962L;
+    /** 第二家店的店主：跨商户结算要两家店。 */
+    private static final long SECOND_OWNER_ID = 9963L;
+    private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
+
+    private EntityManagerFactory entityManagerFactory;
+    private OrderStoragePort orders;
+    private long merchantId;
+
+    @BeforeEach
+    void setUp() {
+        DataSource source = PostgresIntegrationDatabase.dataSource();
+        LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
+        factory.setDataSource(source);
+        factory.setPackagesToScan(CartItemEntity.class.getPackageName());
+        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.afterPropertiesSet();
+        entityManagerFactory = factory.getObject();
+
+        PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
+        var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+        JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
+        orders = new JpaOrderStorageAdapter(
+                transactional(repositories.getRepository(ShopOrderRepository.class), transactions),
+                transactional(repositories.getRepository(OrderLineRepository.class), transactions),
+                transactional(repositories.getRepository(OrderEventRepository.class), transactions),
+                transactional(repositories.getRepository(OrderShipmentRepository.class), transactions),
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+
+        for (long id : new long[]{BUYER_ID, OWNER_ID, SECOND_OWNER_ID}) {
+            executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
+                    + " updated_at, username, version, token_version)"
+                    + " VALUES (" + id + ", 'x', 'USER', 1, now(), now(), 'order_probe_" + id + "', 0, 1)");
+        }
+        merchantId = insertMerchant(OWNER_ID);
+    }
+
+    @AfterEach
+    void tearDown() {
+        // 顺序即依赖方向：事件/行引用订单、订单引用买家与商户、商品引用商户、商户引用账号。
+        executeSql("DELETE FROM commerce.order_event WHERE order_id IN"
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
+        executeSql("DELETE FROM commerce.order_line WHERE order_id IN"
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
+        executeSql("DELETE FROM commerce.order_shipment WHERE order_id IN"
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
+        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID);
+        executeSql("DELETE FROM commerce.shipping_address WHERE user_id = " + BUYER_ID);
+        executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
+                + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
+        executeSql("DELETE FROM commerce.product WHERE merchant_id = " + merchantId);
+        executeSql("DELETE FROM commerce.merchant WHERE owner_user_id IN (" + OWNER_ID + ", " + SECOND_OWNER_ID + ")");
+        executeSql("DELETE FROM identity.user_account WHERE id IN ("
+                + BUYER_ID + ", " + OWNER_ID + ", " + SECOND_OWNER_ID + ")");
+        entityManagerFactory.close();
+    }
+
+    @Test
+    void savingAssignsIdsAndRoundTripsTheWholeAggregate() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609200001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 2),
+                        line(null, null, "金属徽章", "标准款", "15.00", 500L, 1)),
+                "key-1", FIXED_NOW));
+
+        assertThat(saved.id()).isPositive();
+        assertThat(saved.lines()).allSatisfy(line -> assertThat(line.id()).isPositive());
+
+        ShopOrder reloaded = orders.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(reloaded.totalAmount()).isEqualByComparingTo("94.80");
+        assertThat(reloaded.totalPoints()).isEqualTo(500L);
+        assertThat(reloaded.lines()).hasSize(2);
+        assertThat(reloaded.lines().getFirst().productTitle()).isEqualTo("亚克力立牌");
+        assertThat(reloaded.idempotencyKey()).isEqualTo("key-1");
+        assertThat(saved.createdAt()).isEqualTo(FIXED_NOW);
+        assertThat(reloaded.createdAt()).isEqualTo(FIXED_NOW);
+
+        reloaded.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(60));
+        ShopOrder paid = orders.save(reloaded);
+        assertThat(paid.createdAt()).isEqualTo(FIXED_NOW);
+        ShopOrder paidReloaded = orders.findById(saved.id()).orElseThrow();
+        assertThat(paidReloaded.createdAt()).isEqualTo(FIXED_NOW);
+        // 退款要原路退回：付款方式随订单落库
+        assertThat(paidReloaded.paymentMethod()).isEqualTo(PaymentMethod.CASH);
+    }
+
+    @Test
+    void looksUpTheSkuNameSnapshotsOfLinesInOneQuery() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609240001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "云宝黛西款", "39.00", null, 1),
+                        line(null, null, "亚克力立牌", "紫悦款", "39.00", null, 1)), null, FIXED_NOW));
+        List<Long> lineIds = saved.lines().stream().map(OrderLine::id).toList();
+
+        // 评价列表靠它显示"购买规格"；查不到的 id 不出现在结果里
+        assertThat(orders.findSkuNamesByLineIds(List.of(lineIds.get(0), lineIds.get(1), 987_654_321L)))
+                .containsOnly(entry(lineIds.get(0), "云宝黛西款"), entry(lineIds.get(1), "紫悦款"));
+        assertThat(orders.findSkuNamesByLineIds(List.of())).isEmpty();
+    }
+
+    @Test
+    void theIdempotencyUniqueIndexIsTheLastLineOfDefence() {
+        orders.save(OrderTestFixtures.pendingOrder("202609200002", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-dup", FIXED_NOW));
+
+        // 绕过应用层的先查后插：同一买家同一幂等键的第二张单必须被数据库拒绝
+        assertThatThrownBy(() -> executeSql(
+                "INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, idempotency_key)"
+                        + " VALUES ('202609200003', " + BUYER_ID + ", " + merchantId + ", 'key-dup')"))
+                .hasMessageContaining("uk_shop_order_idempotency");
+    }
+
+    @Test
+    void oneCheckoutAcrossTwoMerchantsSharesItsKeyAndReplaysAsAWhole() {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID);
+
+        // 一次结算按商户拆成两张单，两张单带同一个键——V62 之前第二张会撞 uk_shop_order_idempotency
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609240010", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-batch", FIXED_NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609240011", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "金属徽章", "标准款", null, 500L, 1)), "key-batch", FIXED_NOW));
+
+        // 回放取回一整批，按建单顺序
+        assertThat(orders.findByBuyerAndIdempotencyKey(BUYER_ID, "key-batch"))
+                .extracting(ShopOrder::id).containsExactly(first.id(), second.id());
+        assertThat(orders.findByBuyerAndIdempotencyKey(BUYER_ID, "key-unknown")).isEmpty();
+    }
+
+    @Test
+    void orderLinesSurviveProductDeletionAsSnapshots() {
+        long productId = insertProduct("亚克力立牌");
+        long skuId = insertSku(productId, "标准款", "39.90");
+
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609200004", BUYER_ID, merchantId,
+                List.of(OrderLine.of(productId, skuId, "亚克力立牌", "标准款",
+                        new BigDecimal("39.90"), null, 1)), "key-4", FIXED_NOW));
+
+        // 删除商品（连带规格）：订单行必须留下，快照完整，溯源引用置空
+        executeSql("DELETE FROM commerce.product_sku WHERE id = " + skuId);
+        executeSql("DELETE FROM commerce.product WHERE id = " + productId);
+
+        ShopOrder reloaded = orders.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.lines()).singleElement().satisfies(line -> {
+            assertThat(line.productId()).isNull();
+            assertThat(line.skuId()).isNull();
+            assertThat(line.productTitle()).isEqualTo("亚克力立牌");
+            assertThat(line.unitPriceAmount()).isEqualByComparingTo("39.90");
+        });
+    }
+
+    @Test
+    void eventsAreAppendedInOrder() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609200005", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-5", FIXED_NOW));
+        orders.appendEvent(saved.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, BUYER_ID, null);
+        saved.markPaid(PaymentMethod.CASH, FIXED_NOW);
+        orders.save(saved);
+        orders.appendEvent(saved.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.PAID,
+                OrderActor.BUYER, BUYER_ID, null);
+
+        List<OrderStoragePort.OrderEventRecord> events = orders.findEvents(saved.id());
+
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).from()).isNull();
+        assertThat(events.get(0).to()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(events.get(1).to()).isEqualTo(OrderStatus.PAID);
+        assertThat(events.get(1).actor()).isEqualTo(OrderActor.BUYER);
+    }
+
+    // ------------------------------------------------------------------
+    // 数据库层的兜底：绕过领域层写入时，约束仍然必须拦下来
+    // ------------------------------------------------------------------
+
+    @Test
+    void theShippingAndDiscountChargedAtCheckoutAreKeptWithTheOrder() {
+        ShopOrder saved = orders.save(ShopOrder.create("202610200001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", 400L, 2)), "key-ship", FIXED_NOW,
+                OrderShipment.of(OrderTestFixtures.consignee()),
+                new OrderCharges(new BigDecimal("8.00"), 80L, new BigDecimal("5.00"))));
+
+        ShopOrder reloaded = orders.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.shippingAmount()).isEqualByComparingTo("8.00");
+        assertThat(reloaded.shippingPoints()).isEqualTo(80L);
+        assertThat(reloaded.discountAmount()).isEqualByComparingTo("5.00");
+        // 79.80 − 5 + 8；积分不减
+        assertThat(reloaded.totalAmount()).isEqualByComparingTo("82.80");
+        assertThat(reloaded.totalPoints()).isEqualTo(880L);
+    }
+
+    @Test
+    void theDatabaseRefusesShippingOutsideTheTotal() {
+        // 运费是总额的一部分：不为负，也不比总额还多
+        String insert = "INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, status, total_amount,"
+                + " total_points, shipping_amount, shipping_points) VALUES ('%s', " + BUYER_ID + ", " + merchantId
+                + ", 'PENDING_PAYMENT', %s)";
+        assertThatThrownBy(() -> executeSql(insert.formatted("202610200002", "8.00, 0, 9.00, 0")))
+                .hasMessageContaining("ck_shop_order_shipping");
+        assertThatThrownBy(() -> executeSql(insert.formatted("202610200003", "8.00, 0, -1.00, 0")))
+                .hasMessageContaining("ck_shop_order_shipping");
+        assertThatThrownBy(() -> executeSql(insert.formatted("202610200004", "0, 50, 0, 60")))
+                .hasMessageContaining("ck_shop_order_shipping");
+    }
+
+    @Test
+    void theDatabaseRefusesANegativeDiscount() {
+        assertThatThrownBy(() -> executeSql("INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id,"
+                + " status, total_amount, total_points, discount_amount) VALUES ('202610200005', " + BUYER_ID + ", "
+                + merchantId + ", 'PENDING_PAYMENT', 8.00, 0, -1.00)"))
+                .hasMessageContaining("ck_shop_order_discount");
+    }
+
+    @Test
+    void theDatabaseRefusesAPaidOrderWithoutPaidAt() {
+        assertThatThrownBy(() -> executeSql(
+                "INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, status)"
+                        + " VALUES ('202609200006', " + BUYER_ID + ", " + merchantId + ", 'PAID')"))
+                .hasMessageContaining("ck_shop_order_paid");
+    }
+
+    @Test
+    void theDatabaseRefusesAPaidOrderWithoutAPaymentMethod() {
+        // 退款要原路退回：付清了却说不清是怎么付的，这样的行不该存在
+        assertThatThrownBy(() -> executeSql(
+                "INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, status, paid_at)"
+                        + " VALUES ('202609200008', " + BUYER_ID + ", " + merchantId + ", 'PAID', now())"))
+                .hasMessageContaining("ck_shop_order_paid_method");
+    }
+
+    @Test
+    void theDatabaseRefusesALineTotalThatDoesNotMatchPriceTimesQuantity() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609200007", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-7", FIXED_NOW));
+
+        // 39.90 × 2 应该是 79.80，写 10.00 的账必须被拒
+        assertThatThrownBy(() -> executeSql(
+                "INSERT INTO commerce.order_line (order_id, product_title, sku_name,"
+                        + " unit_price_amount, quantity, line_total_amount)"
+                        + " VALUES (" + saved.id() + ", '亚克力立牌', '标准款', 39.90, 2, 10.00)"))
+                .hasMessageContaining("ck_order_line_total_amount");
+    }
+
+    private static OrderLine line(Long productId, Long skuId, String title, String skuName,
+                                  String cash, Long points, int quantity) {
+        return OrderLine.of(productId, skuId, title, skuName,
+                cash == null ? null : new BigDecimal(cash), points, quantity);
+    }
+
+    // ------------------------------------------------------------------
+    // 发货记录（V57）
+    // ------------------------------------------------------------------
+
+    @Test
+    void theShipmentRoundTripsWithTheOrderAndKeepsItsSnapshot() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609220010", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-ship-1", FIXED_NOW));
+
+        ShopOrder reloaded = orders.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.shipment().consignee().name()).isEqualTo(OrderTestFixtures.consignee().name());
+        assertThat(reloaded.shipment().consignee().fullAddress())
+                .isEqualTo(OrderTestFixtures.consignee().fullAddress());
+        assertThat(reloaded.shipment().isShipped()).isFalse();
+
+        reloaded.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(60));
+        orders.save(reloaded);
+        ShopOrder paid = orders.findById(saved.id()).orElseThrow();
+        paid.ship("顺丰速运", "SF1234567890", "已附赠品", FIXED_NOW.plusSeconds(120));
+        orders.save(paid);
+
+        ShopOrder shipped = orders.findById(saved.id()).orElseThrow();
+        assertThat(shipped.status()).isEqualTo(OrderStatus.SHIPPED);
+        assertThat(shipped.shipment().carrier()).isEqualTo("顺丰速运");
+        assertThat(shipped.shipment().trackingNo()).isEqualTo("SF1234567890");
+        assertThat(shipped.shipment().shippedAt()).isEqualTo(FIXED_NOW.plusSeconds(120));
+        // 收货快照没有被这次更新改写
+        assertThat(shipped.shipment().consignee().name()).isEqualTo(OrderTestFixtures.consignee().name());
+
+        shipped.confirmReceipt(FIXED_NOW.plusSeconds(180));
+        orders.save(shipped);
+        assertThat(orders.findById(saved.id()).orElseThrow().status()).isEqualTo(OrderStatus.FULFILLED);
+    }
+
+    @Test
+    void theDatabaseRejectsATrackingNumberWithoutACarrier() {
+        // 领域层已经拦了，这里证的是绕过领域层的写入路径同样拦得住
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609220012", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-ship-3", FIXED_NOW));
+
+        assertThatThrownBy(() -> executeSql("UPDATE commerce.order_shipment SET tracking_no = 'SF1'"
+                + " WHERE order_id = " + saved.id()))
+                .hasMessageContaining("ck_order_shipment_shipped");
+    }
+
+    @Test
+    void theDatabaseRejectsConfirmingBeforeShipping() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609220013", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-ship-4", FIXED_NOW));
+
+        assertThatThrownBy(() -> executeSql("UPDATE commerce.order_shipment SET confirmed_at = now()"
+                + " WHERE order_id = " + saved.id()))
+                .hasMessageContaining("ck_order_shipment_confirmed");
+    }
+
+    @Test
+    void deletingAnOrderCascadesToItsShipment() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609220014", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-ship-5", FIXED_NOW));
+        assertThat(countShipmentsOf(saved.id())).isEqualTo(1);
+
+        executeSql("DELETE FROM commerce.order_line WHERE order_id = " + saved.id());
+        executeSql("DELETE FROM commerce.shop_order WHERE id = " + saved.id());
+
+        assertThat(countShipmentsOf(saved.id())).isZero();
+    }
+
+    @Test
+    void theAdminListFiltersByStatusNewestFirst() {
+        ShopOrder older = orders.save(OrderTestFixtures.pendingOrder("202610030001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-a-1", FIXED_NOW));
+        ShopOrder newer = orders.save(OrderTestFixtures.pendingOrder("202610030002", BUYER_ID, merchantId,
+                List.of(line(null, null, "帆布包", "标准款", "59.00", null, 1)), "key-a-2", FIXED_NOW.plusSeconds(1)));
+        newer.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(2));
+        orders.save(newer);
+
+        // 库里可能还有别的用例留下的单：只看这两张的相对位置
+        assertThat(orders.findAll(null, new PageWindow(0, 100)).content()).extracting(ShopOrder::id)
+                .containsSubsequence(newer.id(), older.id());
+        assertThat(orders.findAll(OrderStatus.PAID, new PageWindow(0, 100)).content()).extracting(ShopOrder::id)
+                .contains(newer.id()).doesNotContain(older.id());
+    }
+
+    @Test
+    void merchantScopedQueriesSeeOnlyThatMerchantsOrders() {
+        ShopOrder mine = orders.save(OrderTestFixtures.pendingOrder("202609220015", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-m-1", FIXED_NOW));
+        mine.markPaid(PaymentMethod.CASH, FIXED_NOW);
+        orders.save(mine);
+        orders.save(OrderTestFixtures.pendingOrder("202609220016", BUYER_ID, merchantId,
+                List.of(line(null, null, "帆布包", "标准款", "59.00", null, 1)), "key-m-2", FIXED_NOW));
+
+        assertThat(orders.findByMerchant(merchantId, null, new PageWindow(0, 20)).content())
+                .hasSize(2);
+        assertThat(orders.findByMerchant(merchantId, OrderStatus.PAID, new PageWindow(0, 20)).content())
+                .extracting(ShopOrder::id).containsExactly(mine.id());
+        // 别家店看不到
+        assertThat(orders.findByMerchant(merchantId + 9999, null, new PageWindow(0, 20)).content()).isEmpty();
+
+        assertThat(orders.countByMerchantGroupedByStatus(merchantId))
+                .containsEntry(OrderStatus.PAID, 1L)
+                .containsEntry(OrderStatus.PENDING_PAYMENT, 1L);
+    }
+
+    private int countShipmentsOf(long orderId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("SELECT count(*) FROM commerce.order_shipment WHERE order_id = " + orderId);
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private long insertMerchant(long ownerId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.merchant (owner_user_id, display_name)"
+                    + " VALUES (" + ownerId + ", '订单测试商户 " + ownerId + "') RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private long insertProduct(String title) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.product (merchant_id, title, status)"
+                    + " VALUES (" + merchantId + ", '" + title + "', 'DRAFT') RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private long insertSku(long productId, String name, String cash) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.product_sku (product_id, display_name, price_amount,"
+                    + " stock_quantity) VALUES (" + productId + ", '" + name + "', " + cash + ", 100)"
+                    + " RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T transactional(T repository, PlatformTransactionManager transactions) {
+        ProxyFactory proxy = new ProxyFactory(repository);
+        proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        return (T) proxy.getProxy();
+    }
+
+    private void executeSql(String sql) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+}

@@ -36,6 +36,28 @@ jobs:
       - name: Build and test
         run: mvn -B --no-transfer-progress verify
 
+      - name: Set up Node.js for dependency audit
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate production dependency SBOM
+        run: mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
+
+      - name: Audit Maven dependencies against OSV
+        run: node scripts/audit-maven-sbom.mjs
+
+      - name: Preserve dependency audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit
+          path: |
+            target/bom.json
+            target/osv-audit.json
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4

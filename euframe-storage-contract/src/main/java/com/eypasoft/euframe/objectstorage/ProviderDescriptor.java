@@ -4,24 +4,25 @@ import java.util.Set;
 
 /**
  * provider 自描述：身份 + 策略 + 能力 + 约束。上层据此协商行为，
- * 不允许出现基于 providerId 字符串的厂商分支。
+ * 不允许出现基于位置代码或厂商名称的分支。
  *
- * @param providerId   稳定标识（如 "s3"、"local"、"123pan"），落库到会话与资产行
+ * @param locationCode 所属存储位置的代码（如 {@code r2-primary}、{@code local}），落库到上传会话与资产行的
+ *                     {@code storage_location_code}
  * @param bucketName   逻辑桶名（本地磁盘等无桶概念的实现可返回固定值）
  * @param strategy     上传策略
  * @param capabilities 能力集合
  * @param constraints  硬性约束
  */
 public record ProviderDescriptor(
-        String providerId,
+        String locationCode,
         String bucketName,
         UploadStrategy strategy,
         Set<StorageCapability> capabilities,
         StorageConstraints constraints
 ) {
     public ProviderDescriptor {
-        if (providerId == null || providerId.isBlank()) {
-            throw new IllegalArgumentException("providerId must not be blank");
+        if (locationCode == null || locationCode.isBlank()) {
+            throw new IllegalArgumentException("locationCode must not be blank");
         }
         if (bucketName == null) bucketName = "";
         if (strategy == null) throw new IllegalArgumentException("strategy must not be null");

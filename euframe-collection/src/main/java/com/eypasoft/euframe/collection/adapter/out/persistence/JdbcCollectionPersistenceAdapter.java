@@ -1,10 +1,13 @@
 package com.eypasoft.euframe.collection.adapter.out.persistence;
 
+import com.eypasoft.euframe.collection.application.port.in.CollectedArticleQuery.CollectedArticle;
 import com.eypasoft.euframe.collection.application.port.out.CollectionPersistencePort;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 
 @Repository
@@ -77,5 +80,21 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                 SET favorite_count = GREATEST(0, favorite_count - 1), updated_at = CURRENT_TIMESTAMP
                 WHERE article_id = :articleId AND EXISTS (SELECT 1 FROM deleted)
                 """, Map.of("articleId", articleId, "actorId", actorId)) > 0;
+    }
+
+    /** 收藏夹按 owner_id 走 uk_user_collection_name 的前缀，夹内作品走主键前缀；一个人的收藏量级不需要额外索引。 */
+    @Override
+    public List<CollectedArticle> findRecentlyCollected(long ownerId, int limit) {
+        return jdbc.query("""
+                SELECT ca.article_id, max(ca.created_at) AS collected_at
+                FROM collection.user_collection c
+                JOIN collection.collection_article ca ON ca.collection_id = c.id
+                WHERE c.owner_id = :ownerId
+                GROUP BY ca.article_id
+                ORDER BY collected_at DESC, ca.article_id DESC
+                LIMIT :limit
+                """, Map.of("ownerId", ownerId, "limit", limit),
+                (rs, rowNumber) -> new CollectedArticle(
+                        rs.getLong("article_id"), rs.getObject("collected_at", OffsetDateTime.class).toInstant()));
     }
 }

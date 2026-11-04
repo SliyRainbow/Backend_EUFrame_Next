@@ -1,5 +1,6 @@
 server:
-  forward-headers-strategy: framework
+  # ForwardedHeaderFilter rewrites remoteAddr before the application's proxy allow-list check.
+  forward-headers-strategy: none
 
 spring:
   jpa:

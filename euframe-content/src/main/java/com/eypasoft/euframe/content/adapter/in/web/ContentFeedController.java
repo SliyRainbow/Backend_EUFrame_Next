@@ -34,8 +34,9 @@ public class ContentFeedController {
             @RequestParam(required = false) @Size(max = 256) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) @Size(max = 64) String category,
+            @RequestParam(required = false) Long seed,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(feed.getFeed(type, sort, cursor, size, viewerRatings.viewerRating(viewer), category));
+        return Result.success(feed.getFeed(type, sort, cursor, size, viewerRatings.viewerRating(viewer), category, seed));
     }
 }

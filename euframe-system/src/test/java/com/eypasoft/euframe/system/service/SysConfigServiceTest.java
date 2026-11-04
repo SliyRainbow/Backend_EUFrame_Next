@@ -1,17 +1,21 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.system.entity.SysConfig;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,35 +23,101 @@ import static org.mockito.Mockito.when;
 class SysConfigServiceTest {
 
     private SysConfigRepository repository;
+    private SystemConfigurationSecrets secrets;
     private SysConfigService service;
 
     @BeforeEach
     void setUp() {
         repository = mock(SysConfigRepository.class);
-        service = new SysConfigService(repository);
+        var cipher = new ConfigurationSecretCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+                new org.springframework.mock.env.MockEnvironment(), new com.fasterxml.jackson.databind.ObjectMapper());
+        secrets = new SystemConfigurationSecrets(repository, cipher, mock(org.springframework.transaction.PlatformTransactionManager.class));
+        service = new SysConfigService(repository, secrets);
     }
 
     @Test
     void rejectsUnknownConfigAndFieldsWithReadableMessages() {
-        IllegalArgumentException unknownConfig = assertThrows(IllegalArgumentException.class,
+        BusinessException unknownConfig = assertThrows(BusinessException.class,
                 () -> service.saveConfig("unknown", null, Map.of(), null));
         assertEquals("不支持的配置项", unknownConfig.getMessage());
 
-        IllegalArgumentException unknownField = assertThrows(IllegalArgumentException.class,
+        BusinessException unknownField = assertThrows(BusinessException.class,
                 () -> service.saveConfig("oauth_config", null, Map.of("secret", "x"), null));
         assertEquals("配置包含未知字段", unknownField.getMessage());
     }
 
+    /** 上传限制搬到了 upload_policy；内容策略里那两个只做展示的旧字段不再收，库里的旧值随下次保存清掉 */
     @Test
-    void acceptsAllowedContentFileTypeLists() {
-        when(repository.findById("content_policy")).thenReturn(Optional.empty());
+    void theMallPolicyKeepsOnlyFieldsTheShopActuallyUses() {
+        Map<String, Object> policy = new HashMap<>(Map.of("mallEnabled", true, "allowPointsPayment", true,
+                "requireProductReview", true, "minWithdrawAmount", 50));
+        assertDoesNotThrow(() -> service.saveConfig("mall_policy", "商城", policy, null));
 
-        assertDoesNotThrow(() -> service.saveConfig("content_policy", null,
-                Map.of("allowedFileTypes", "mp4,mp3,jpg,png,gif,pdf,epub"), null));
+        // 货币符号、积分兑换比例、全站运费已退役
+        for (String retired : List.of("currencySymbol", "pointsPerCurrency", "shippingFee")) {
+            Map<String, Object> withRetired = new HashMap<>(policy);
+            withRetired.put(retired, retired.equals("currencySymbol") ? "¥" : 10);
+            assertEquals("配置包含未知字段", assertThrows(BusinessException.class,
+                    () -> service.saveConfig("mall_policy", "商城", withRetired, null)).getMessage());
+        }
+    }
+
+    @Test
+    void theMinimumWithdrawalIsAPositiveAmountInCents() {
+        for (Object accepted : List.of(100, 0.01, 99.5, 100000)) {
+            assertDoesNotThrow(() -> service.saveConfig("mall_policy", "商城",
+                    new HashMap<>(Map.of("minWithdrawAmount", accepted)), null), String.valueOf(accepted));
+        }
+        for (Object rejected : List.of(0, -1, 0.001, 100000.01, "100", Double.NaN)) {
+            BusinessException invalid = assertThrows(BusinessException.class, () -> service.saveConfig("mall_policy",
+                    "商城", new HashMap<>(Map.of("minWithdrawAmount", rejected)), null), String.valueOf(rejected));
+            assertTrue(invalid.getMessage().contains("最低提现额"), invalid.getMessage());
+        }
+    }
+
+    @Test
+    void retiresTheDisplayOnlyUploadFieldsOfTheContentPolicy() {
+        SysConfig stored = new SysConfig();
+        stored.setConfigKey("content_policy");
+        stored.setConfigValue(new HashMap<>(Map.of("allowComments", false, "maxUploadSizeMb", 1024, "allowedFileTypes", "mp4,pdf")));
+        when(repository.findByIdForUpdate("content_policy")).thenReturn(Optional.of(stored));
+
+        BusinessException retired = assertThrows(BusinessException.class, () -> service.saveConfig("content_policy", null,
+                Map.of("allowedFileTypes", "mp4"), null));
+        service.saveConfig("content_policy", null, Map.of("allowComments", true), null);
+
+        assertEquals("配置包含未知字段", retired.getMessage());
+        verify(repository).save(org.mockito.ArgumentMatchers.argThat(config ->
+                Map.of("allowComments", true).equals(config.getConfigValue())));
+    }
+
+    @Test
+    void storesUploadRulesNormalizedToTheCatalog() {
+        service.saveConfig("upload_policy", null, Map.of(
+                "imageExtensions", List.of("PNG", ".jpg", "png"),
+                "imageMaxSizeMb", 30,
+                "archiveExtensions", List.of()), null);
 
         verify(repository).save(org.mockito.ArgumentMatchers.argThat(config ->
-                "content_policy".equals(config.getConfigKey())
-                        && "mp4,mp3,jpg,png,gif,pdf,epub".equals(config.getConfigValue().get("allowedFileTypes"))));
+                "upload_policy".equals(config.getConfigKey())
+                        && List.of("jpg", "png").equals(config.getConfigValue().get("imageExtensions"))
+                        && Long.valueOf(30).equals(config.getConfigValue().get("imageMaxSizeMb"))
+                        && List.of().equals(config.getConfigValue().get("archiveExtensions"))));
+    }
+
+    @Test
+    void rejectsUploadRulesOutsideTheCatalogOrLimits() {
+        BusinessException format = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
+                Map.of("imageExtensions", List.of("png", "svg", "html")), null));
+        BusinessException size = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
+                Map.of("archiveMaxSizeMb", 20481), null));
+        BusinessException shape = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
+                Map.of("videoExtensions", "mp4,webm"), null));
+
+        assertEquals("图片不支持这些格式：svg、html", format.getMessage());
+        assertEquals("游戏资源的大小上限应在 1 到 20480 MB 之间", size.getMessage());
+        assertEquals("视频的格式必须是扩展名列表", shape.getMessage());
+        verify(repository, org.mockito.Mockito.never()).save(any());
     }
 
     @Test
@@ -70,15 +140,28 @@ class SysConfigServiceTest {
     }
 
     @Test
+    void validatesEveryDownloadLinkHostBeforeSaving() {
+        when(repository.findById("download_policy")).thenReturn(Optional.empty());
+        assertDoesNotThrow(() -> service.saveConfig("download_policy", null,
+                new HashMap<>(Map.of("linkHosts", "pan.baidu.com\nalipan.com")), null));
+
+        BusinessException invalid = assertThrows(BusinessException.class, () -> service.saveConfig("download_policy", null,
+                Map.of("linkHosts", "pan.baidu.com\nexample dot com"), null));
+        assertTrue(invalid.getMessage().contains("网盘域名格式不正确"));
+        assertThrows(BusinessException.class, () -> service.saveConfig("download_policy", null,
+                Map.of("linkHosts", List.of("pan.baidu.com")), null));
+    }
+
+    @Test
     void rejectsNonBooleanRequireLoginSwitch() {
-        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.saveConfig("download_policy", null, Map.of("requireLogin", "true"), null));
         assertEquals("开关字段必须为布尔值", exception.getMessage());
     }
 
     @Test
     void stillRejectsNonBooleanSwitchValues() {
-        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.saveConfig("content_policy", null, Map.of("allowComments", "true"), null));
         assertEquals("开关字段必须为布尔值", exception.getMessage());
     }
@@ -88,7 +171,7 @@ class SysConfigServiceTest {
         SysConfig existing = new SysConfig();
         existing.setConfigKey("oauth_config");
         existing.setConfigValue(new HashMap<>(Map.of("qqAppKey", "saved")));
-        when(repository.findById("oauth_config")).thenReturn(Optional.of(existing));
+        when(repository.findByIdForUpdate("oauth_config")).thenReturn(Optional.of(existing));
 
         service.saveConfig("oauth_config", null, new HashMap<>(Map.of(
                 "qqEnabled", true,
@@ -97,6 +180,113 @@ class SysConfigServiceTest {
                 "qqRedirectUri", "https://example.com/callback"
         )), null);
 
-        assertEquals("saved", existing.getConfigValue().get("qqAppKey"));
+        assertEquals("", existing.getConfigValue().get("qqAppKey"));
+        org.junit.jupiter.api.Assertions.assertFalse(existing.getEncryptedSecrets().contains("saved"));
+    }
+
+    @Test
+    void patchPreservesFieldsReadUnderTheWriteLock() {
+        SysConfig existing = new SysConfig();
+        existing.setConfigKey("announcement");
+        existing.setConfigValue(Map.of("maintenanceMode", true));
+        when(repository.findByIdForUpdate("announcement")).thenReturn(Optional.of(existing));
+        service.saveConfig("announcement", null, Map.of("announcementText", "new"), null);
+        assertEquals(Map.of("maintenanceMode", true, "announcementText", "new"), existing.getConfigValue());
+    }
+
+    /** 查单协议把商户密钥放在请求地址里：网关只收 https；本机回环地址上的 http 不出本机，联调桩与同机代理可用 */
+    @Test
+    void acceptsOnlyPaymentGatewaysThatKeepTheMerchantKeyOffThePlainNetwork() {
+        for (String rejected : new String[]{"http://pay.example.com", "https://user:pw@pay.example.com",
+                "https://pay.example.com/?pid=1001", "https://pay.example.com/#submit", "ftp://pay.example.com",
+                "http://127.0.0.2.example.com"}) {
+            assertTrue(assertThrows(BusinessException.class, () -> service.saveConfig("mall_payment", null,
+                    Map.of("epayGateway", rejected), null)).getMessage().startsWith("支付网关必须是 https 地址"), rejected);
+        }
+        verify(repository, org.mockito.Mockito.never()).save(any());
+
+        when(repository.findByIdForUpdate("mall_payment")).thenReturn(Optional.empty());
+        for (String accepted : new String[]{"https://pay.example.com/", "http://127.0.0.1:8090", "http://localhost/epay"}) {
+            assertDoesNotThrow(() -> service.saveConfig("mall_payment", null, Map.of("epayGateway", accepted), null),
+                    accepted);
+        }
+    }
+
+    @Test
+    void validatesMailFieldsThatGoIntoTheConnectionOrTheHeaders() {
+        assertEquals("SMTP 端口必须是 1 至 65535 的整数", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("smtpPort", 70000), null)).getMessage());
+        assertEquals("加密方式无效", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("smtpSecurity", "TLS"), null)).getMessage());
+        assertEquals("发件人名称与标题前缀不能换行", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("subjectPrefix", "[站]\r\nBcc: x@example.test"), null)).getMessage());
+        assertEquals("发件人邮箱格式不正确", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("fromAddress", "support"), null)).getMessage());
+        assertEquals("开关字段必须为布尔值", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("smtpAuth", "yes"), null)).getMessage());
+        // 旧版表单里只做了展示的 useSsl 已经换成三种加密方式
+        assertEquals("配置包含未知字段", assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("useSsl", true), null)).getMessage());
+        verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void storesTheSmtpPasswordEncryptedAndKeepsItWhenTheFormLeavesItBlank() {
+        Map<String, Object> first = new HashMap<>(mailConfig());
+        first.put("smtpPassword", "app-password");
+        service.saveConfig("mail_config", null, first, null);
+        var saved = org.mockito.ArgumentCaptor.forClass(SysConfig.class);
+        verify(repository).save(saved.capture());
+        SysConfig stored = saved.getValue();
+        assertEquals("", stored.getConfigValue().get("smtpPassword"));
+        org.junit.jupiter.api.Assertions.assertFalse(stored.getEncryptedSecrets().contains("app-password"));
+        assertEquals("app-password", secrets.secret(stored, "smtpPassword"));
+
+        when(repository.findByIdForUpdate("mail_config")).thenReturn(Optional.of(stored));
+        Map<String, Object> resaved = new HashMap<>(mailConfig());
+        resaved.put("smtpPassword", "");
+        resaved.put("subjectPrefix", "[EquestriaMemory]");
+        service.saveConfig("mail_config", null, resaved, null);
+
+        assertEquals("app-password", secrets.secret(stored, "smtpPassword"));
+        assertEquals("[EquestriaMemory]", stored.getConfigValue().get("subjectPrefix"));
+    }
+
+    @Test
+    void emailVerificationCanOnlyBeRequiredWhileMailCanBeSent() {
+        BusinessException noMail = assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("requireEmailVerification", true), null));
+        assertTrue(noMail.getMessage().contains("邮件"));
+
+        SysConfig mail = savedMail("app-password");
+        when(repository.findById("mail_config")).thenReturn(Optional.of(mail));
+        assertDoesNotThrow(() -> service.saveConfig("user_policy", null, Map.of("requireEmailVerification", true), null));
+
+        // 开着注册验证时，邮件不能停，也不能把密码之类的必填项弄没
+        SysConfig policy = new SysConfig();
+        policy.setConfigKey("user_policy");
+        policy.setConfigValue(Map.of("requireEmailVerification", true));
+        when(repository.findById("user_policy")).thenReturn(Optional.of(policy));
+        when(repository.findByIdForUpdate("mail_config")).thenReturn(Optional.of(mail));
+        BusinessException disabling = assertThrows(BusinessException.class,
+                () -> service.saveConfig("mail_config", null, Map.of("mailEnabled", false), null));
+        assertTrue(disabling.getMessage().contains("用户策略"));
+        assertDoesNotThrow(() -> service.saveConfig("mail_config", null, Map.of("footerText", "此信为系统邮件，请不要直接回复"), null));
+    }
+
+    private static Map<String, Object> mailConfig() {
+        return Map.of(
+                "mailEnabled", true, "smtpHost", "smtp.example.test", "smtpPort", 465, "smtpSecurity", "SSL",
+                "smtpAuth", true, "smtpUsername", "support@example.test", "fromAddress", "support@example.test",
+                "fromName", "EYPA.Team");
+    }
+
+    private SysConfig savedMail(String password) {
+        SysConfig entity = new SysConfig();
+        entity.setConfigKey("mail_config");
+        Map<String, Object> submitted = new HashMap<>(mailConfig());
+        submitted.put("smtpPassword", password);
+        secrets.protect(entity, submitted);
+        return entity;
     }
 }

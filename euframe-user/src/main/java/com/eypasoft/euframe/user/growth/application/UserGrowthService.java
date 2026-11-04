@@ -2,6 +2,10 @@ package com.eypasoft.euframe.user.growth.application;
 
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.user.growth.domain.GrowthAccount;
+import com.eypasoft.euframe.user.growth.domain.GrowthMovement;
+import com.eypasoft.euframe.user.growth.domain.LevelLadder;
+import com.eypasoft.euframe.user.growth.domain.LevelThreshold;
 import com.eypasoft.euframe.user.growth.adapter.in.web.dto.UserGrowthDTO;
 import com.eypasoft.euframe.user.growth.adapter.out.persistence.ExperienceEntry;
 import com.eypasoft.euframe.user.growth.adapter.out.persistence.LevelRule;
@@ -33,7 +37,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -302,12 +305,13 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 exp, points, operatorUserId, description));
 
         if (exp != 0) {
-            long before = growth.getExperience();
-            long after = Math.addExact(before, exp);
-            if (after < 0) throw new BusinessException("经验值不能小于 0");
-            growth.setExperience(after);
-            growth.setLevel(resolveLevel(after));
-            experienceEntries.save(ExperienceEntry.create(userId, taskCode, exp, after,
+            // 等级由聚合按经验推导，不允许调用方单独设置——这是经验/等级不漂移的唯一保证。
+            // 阶梯在本次调用内加载一次并复用，避免「重建聚合」和「增减经验」各查一次全表。
+            LevelLadder ladder = loadLevelLadder();
+            GrowthMovement movement = GrowthAccount.of(growth.getExperience(), ladder).gain(exp, ladder);
+            growth.setExperience(movement.after());
+            growth.setLevel(movement.result().level());
+            experienceEntries.save(ExperienceEntry.create(userId, taskCode, exp, movement.after(),
                     businessType, businessKey, operatorUserId, description));
             growthAccounts.save(growth);
         }
@@ -315,12 +319,16 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
         return true;
     }
 
-    private int resolveLevel(long experience) {
-        return levelRules.findAllByOrderByMinExpDesc().stream()
-                .filter(rule -> experience >= rule.getMinExp())
-                .map(LevelRule::getLevel)
-                .findFirst()
-                .orElse(1);
+    /**
+     * 加载当前等级阶梯。
+     *
+     * <p>刻意<b>不</b>缓存在字段上：本类是 Spring 单例，实例字段会跨请求跨线程共享，
+     * 管理员改完等级规则后还会读到旧阈值。调用方在一次操作内复用返回值即可。</p>
+     */
+    private LevelLadder loadLevelLadder() {
+        return new LevelLadder(levelRules.findAllByOrderByMinExpDesc().stream()
+                .map(rule -> new LevelThreshold(rule.getLevel(), rule.getMinExp()))
+                .toList());
     }
 
     private UserGrowthAccount requireGrowth(Long userId) {

@@ -1,5 +1,8 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
+import com.eypasoft.euframe.content.application.query.ArticleDetailViewAssembler;
+import com.eypasoft.euframe.content.application.query.ArticleRevisionViewAssembler;
 import com.eypasoft.euframe.content.application.query.ContentArticleDetailQueryService;
 import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
@@ -10,6 +13,7 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 import com.eypasoft.euframe.content.domain.model.VideoContent;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -31,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 class JdbcContentIntegrationTest {
 
@@ -77,11 +82,13 @@ class JdbcContentIntegrationTest {
         assertTrue(assets.containsKey(9_110_002L));
 
         var detailService = new ContentArticleDetailQueryService(
-                articleReader, assetReader,
-                (asset, disposition) -> new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
-                        "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z")),
-                new JdbcArticleTaxonomyReader(new NamedParameterJdbcTemplate(jdbc.getDataSource())),
-                Optional.empty()
+                articleReader, new ArticleDetailViewAssembler(assetReader,
+                        com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
+                                new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                                "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"))),
+                        new JdbcArticleTaxonomyReader(new NamedParameterJdbcTemplate(jdbc.getDataSource())),
+                        Optional.empty()),
+                mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class)
         );
         ContentArticleDetailView detail = detailService.getPublicDetail(ARTICLE_ID).orElseThrow();
         var detailVideo = (ContentArticleDetailView.VideoContentView) detail.content();
@@ -112,7 +119,7 @@ class JdbcContentIntegrationTest {
         createRequestId = UUID.randomUUID();
         var model = new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                "jdbc-writer-integration", "Writer integration", "Summary", "<p>Body</p>",
+                "jdbc-writer-integration", "Writer integration", "Summary", "<p>Body</p>", List.of(),
                 null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"),
                 List.of("writer-integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
@@ -143,7 +150,7 @@ class JdbcContentIntegrationTest {
         );
         uploadSessionId = UUID.randomUUID();
         uploads.create(new MediaUploadSessionPort.NewSession(
-                uploadSessionId, TEST_USER_ID, "LOCAL", "", "content/" + TEST_USER_ID + "/integration.png", "integration.png",
+                uploadSessionId, TEST_USER_ID, "local", "", "content/" + TEST_USER_ID + "/integration.png", "integration.png",
                 MediaKind.IMAGE, "image/png", 8, Instant.now().plusSeconds(300)
         ), new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
 
@@ -160,6 +167,32 @@ class JdbcContentIntegrationTest {
                 "SELECT status FROM content.media_upload_session WHERE session_id = ?", String.class, uploadSessionId
         ));
         assertEquals("UPLOADING", claimed.status().name());
+        // 作品素材随作品发布才可见，不是公开素材
+        assertEquals(false, jdbc.queryForObject(
+                "SELECT publicly_readable FROM content.media_asset WHERE id = ?", Boolean.class, uploadedAssetId));
+    }
+
+    @Test
+    void publicSiteImagesAreRegisteredAsPublicMaterial() {
+        JdbcMediaUploadSessionAdapter uploads = new JdbcMediaUploadSessionAdapter(
+                new NamedParameterJdbcTemplate(jdbc.getDataSource()), new ObjectMapper()
+        );
+        uploadSessionId = UUID.randomUUID();
+        var created = uploads.create(new MediaUploadSessionPort.NewSession(
+                uploadSessionId, TEST_USER_ID, "local", "", "content/" + TEST_USER_ID + "/avatar.png", "avatar.png",
+                MediaKind.IMAGE, "image/png", 8, Instant.now().plusSeconds(300), null, UploadPurpose.PUBLIC_IMAGE
+        ), new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
+        assertEquals(UploadPurpose.PUBLIC_IMAGE, created.session().purpose());
+
+        uploads.claim(uploadSessionId, TEST_USER_ID);
+        uploadedAssetId = uploads.complete(uploadSessionId, TEST_USER_ID, new MediaUploadSessionPort.StoredMediaObject(
+                null, "image/png", 8, "f".repeat(64), 64, 64, null, Map.of()
+        ));
+
+        // 头像、配图存好就是公开素材：谁都能经内容端点看到
+        assertEquals(true, jdbc.queryForObject(
+                "SELECT publicly_readable FROM content.media_asset WHERE id = ?", Boolean.class, uploadedAssetId));
+        assertEquals(UploadPurpose.PUBLIC_IMAGE, uploads.get(uploadSessionId, TEST_USER_ID).purpose());
     }
 
     @Test
@@ -169,7 +202,7 @@ class JdbcContentIntegrationTest {
         );
         var model = new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                "jdbc-integration-updated", "Updated title", "Updated summary", "<p>Updated</p>",
+                "jdbc-integration-updated", "Updated title", "Updated summary", "<p>Updated</p>", List.of(),
                 null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"), List.of("integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
@@ -204,9 +237,9 @@ class JdbcContentIntegrationTest {
                 """, TEST_USER_ID, "content-aggregate-it-" + TEST_USER_ID);
         jdbc.batchUpdate("""
                 INSERT INTO content.media_asset
-                    (id, owner_id, storage_provider, bucket_name, storage_key, original_filename,
+                    (id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
                      media_kind, mime_type, byte_size, sha256, duration_ms, status)
-                VALUES (?, ?, 'S3', 'content', ?, ?, ?, ?, 100, ?, ?, 'READY')
+                VALUES (?, ?, 's3', 'content', ?, ?, ?, ?, 100, ?, ?, 'READY')
                 """, List.of(
                 new Object[]{ASSET_IDS.get(0), TEST_USER_ID, "video/one.mp4", "one.mp4", "VIDEO", "video/mp4", "a".repeat(64), 1000L},
                 new Object[]{ASSET_IDS.get(1), TEST_USER_ID, "subtitle/one.vtt", "one.vtt", "SUBTITLE", "text/vtt", "b".repeat(64), null},

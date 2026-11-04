@@ -6,12 +6,9 @@ import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
-import org.jsoup.nodes.Node;
-import org.jsoup.nodes.TextNode;
 import org.jsoup.safety.Safelist;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -35,7 +32,7 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
             .addAttributes("span", "data-mention")
             .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https")
-            // 站内上传返回的是相对地址（/api/uploads/…）。不保留相对链接的话，Jsoup 会把它
+            // 站内图片是相对地址（/api/content/media-assets/…）。不保留相对链接的话，Jsoup 会把它
             // 按空 baseUri 解析成空串、再被协议白名单判掉——自家图片一贴就消失。
             // 相对地址天然带不了 javascript: 这类协议；精确规则由 SafeHtmlUrls 统一把关。
             .preserveRelativeLinks(true);
@@ -78,6 +75,26 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
         document.select("div[data-hide]").remove();
         document.outputSettings().prettyPrint(false);
         return document.body().html();
+    }
+
+    @Override
+    public java.util.List<String> previewImages(String html, int limit) {
+        if (html == null || html.isBlank() || limit <= 0) return java.util.List.of();
+        Document document = Jsoup.parseBodyFragment(html);
+        document.select("div[data-hide]").remove();
+        var sources = new java.util.LinkedHashSet<String>();
+        for (Element image : document.select("img[src]")) {
+            String source = image.attr("src").trim();
+            if (isPreviewable(source) && sources.add(source) && sources.size() == limit) break;
+        }
+        return java.util.List.copyOf(sources);
+    }
+
+    /** 入库前已经过 SafeHtmlUrls，这里再按预览场景收紧一次：只要能直接当 <img src> 用的地址。 */
+    private static boolean isPreviewable(String source) {
+        String lower = source.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("https://") || lower.startsWith("http://")
+                || (source.startsWith("/") && !source.startsWith("//"));
     }
 
     @Override

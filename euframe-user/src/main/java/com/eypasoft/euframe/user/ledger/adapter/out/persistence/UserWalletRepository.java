@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.user.ledger.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.UserWallet;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;

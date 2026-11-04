@@ -14,8 +14,8 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
  * <ul>
  *   <li>未登录 → 站点配置 {@code content_policy.guestViewerRating}（缺省 GENERAL）</li>
  *   <li>ADMIN / EDITOR → ADULT（审核职责需要看到全部内容）</li>
- *   <li>已登录 → 配置 {@code content_policy.defaultViewerRating}（缺省 TEEN）
- *       与有效通行证分级二者取高</li>
+ *   <li>已登录 → 配置 {@code content_policy.defaultViewerRating}（缺省 GENERAL）
+ *       与有效通行证分级二者取高。TEEN 及以上要有通行证，登录本身不抬高分级</li>
  * </ul>
  */
 public interface GetViewerContentRatingUseCase {

@@ -10,6 +10,7 @@ import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
 import com.eypasoft.euframe.message.realtime.RealtimeEventPayloads;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessageRepository;
+import com.eypasoft.euframe.message.chat.adapter.out.persistence.ConversationReadRepository;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.data.domain.Page;
@@ -34,20 +35,29 @@ public class MessageService {
     private final ChatMessageRepository chatMessageRepository;
     private final IdentityAccountDirectory accounts;
     private final RealtimeOutboxService outbox;
+    private final ConversationReadRepository conversationReads;
 
     public MessageService(
             ChatMessageRepository chatMessageRepository,
             IdentityAccountDirectory accounts,
-            RealtimeOutboxService outbox
+            RealtimeOutboxService outbox, ConversationReadRepository conversationReads
     ) {
         this.chatMessageRepository = chatMessageRepository;
         this.accounts = accounts;
         this.outbox = outbox;
+        this.conversationReads = conversationReads;
     }
 
     @Transactional(readOnly = true)
     public List<ConversationDTO> listConversations(Long currentUserId) {
-        List<ChatMessage> latest = chatMessageRepository.findRecentConversations(currentUserId);
+        return listConversations(currentUserId, 0, 100);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ConversationDTO> listConversations(Long currentUserId, int page, int size) {
+        int boundedSize = Math.max(1, Math.min(size, 100));
+        List<ChatMessage> latest = chatMessageRepository.findRecentConversations(currentUserId,
+                (long) Math.max(0, page) * boundedSize, boundedSize);
         if (latest.isEmpty()) return List.of();
 
         Set<Long> otherIds = new LinkedHashSet<>();
@@ -118,6 +128,7 @@ public class MessageService {
             throw new BusinessException(404, "接收用户不存在");
         }
 
+        conversationReads.lockConversation(senderId, request.receiverId());
         ChatMessage message = new ChatMessage();
         message.setSenderId(senderId);
         message.setReceiverId(request.receiverId());
@@ -152,17 +163,17 @@ public class MessageService {
 
     @Transactional
     public int markConversationAsRead(Long currentUserId, Long otherUserId) {
-        List<Long> ids = chatMessageRepository.findUnreadIdsBySenderAndReceiver(otherUserId, currentUserId);
-        int affected = chatMessageRepository.markConversationAsRead(otherUserId, currentUserId);
-        if (!ids.isEmpty()) {
+        conversationReads.lockConversation(currentUserId, otherUserId);
+        var result = conversationReads.markRead(otherUserId, currentUserId);
+        if (result.affected() > 0) {
             outbox.enqueue(
                     "CHAT_CONVERSATION",
                     otherUserId + ":" + currentUserId,
                     RealtimeEventConsumer.PRIVATE_CONVERSATION_READ,
-                    new RealtimeEventPayloads.ConversationRead(otherUserId, List.copyOf(ids))
+                    new RealtimeEventPayloads.ConversationRead(otherUserId, List.of(), currentUserId, result.readThroughId())
             );
         }
-        return affected;
+        return result.affected();
     }
 
 }

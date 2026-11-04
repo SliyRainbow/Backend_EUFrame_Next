@@ -20,10 +20,8 @@ import com.eypasoft.euframe.objectstorage.internal.PartStagingArea;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -48,17 +46,17 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
     private static final int MAX_PARTS = 10_000;
     private static final long MAX_OBJECT_SIZE = 64L * 1024 * 1024 * 1024;
 
-    private final String providerId;
+    private final String locationCode;
     private final Path root;
     private final PartStagingArea staging;
     private final ProviderDescriptor descriptor;
 
-    public LocalDiskStorageProvider(String providerId, Path root) {
-        this.providerId = providerId;
+    public LocalDiskStorageProvider(String locationCode, Path root) {
+        this.locationCode = locationCode;
         this.root = root.toAbsolutePath().normalize();
         this.staging = new PartStagingArea(this.root.resolve(".multipart-staging"));
         this.descriptor = new ProviderDescriptor(
-                providerId,
+                locationCode,
                 "",
                 com.eypasoft.euframe.objectstorage.UploadStrategy.PROXY_MULTIPART,
                 Set.of(
@@ -99,12 +97,12 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
             throw new ObjectStorageException(ObjectStorageException.ErrorKind.INTERNAL,
                     "target object already exists for key");
         }
-        return new InitiatedUpload(staging.initiate(), layout);
+        return new InitiatedUpload(staging.initiateForKey(command.storageKey()), layout);
     }
 
     @Override
     public PartUploadGrant authorizePart(UploadContext upload, int partNumber, long contentLength) {
-        throw new UnsupportedStorageOperationException(providerId, "authorizePart");
+        throw new UnsupportedStorageOperationException(locationCode, "authorizePart");
     }
 
     @Override
@@ -137,6 +135,7 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
         Path assembled = staging.assemble(upload);
         try {
             Files.createDirectories(target.getParent());
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("upload execution cancelled");
             moveAtomicallyWithoutOverwrite(assembled, target);
         } catch (java.nio.file.FileAlreadyExistsException e) {
             return headObject(StorageObjectRef.ofKey(upload.storageKey()))
@@ -158,6 +157,12 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
     @Override
     public void abortUpload(UploadContext upload) {
         staging.cleanup(upload.providerUploadId());
+    }
+
+    @Override
+    public void cleanupUninitializedUpload(InitiateUploadCommand command) {
+        staging.cleanup(PartStagingArea.uploadIdForKey(command.storageKey()));
+        deleteObject(StorageObjectRef.ofKey(command.storageKey()));
     }
 
     @Override
@@ -185,7 +190,7 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
 
     @Override
     public ReadGrant createReadGrant(ReadGrantCommand command) {
-        throw new UnsupportedStorageOperationException(providerId, "createReadGrant");
+        throw new UnsupportedStorageOperationException(locationCode, "createReadGrant");
     }
 
     @Override
@@ -212,10 +217,10 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
     }
 
     private static void moveAtomicallyWithoutOverwrite(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
-        }
+        // ATOMIC_MOVE is allowed to replace an existing target on some file systems.
+        // A hard-link publishes the completely assembled inode atomically and fails if
+        // the target exists. Staging and objects must share a file system.
+        Files.createLink(target, source);
+        Files.delete(source);
     }
 }

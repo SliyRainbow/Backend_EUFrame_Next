@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.application.query;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
 
 import java.util.List;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
 /** Read-only projections of the operator-managed content taxonomy catalog. */
 public final class ContentTaxonomyView {
@@ -15,7 +16,7 @@ public final class ContentTaxonomyView {
     }
 
     public record Dimension(
-            long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
             ArticleType articleType,
             String key,
             String nameZh,
@@ -32,13 +33,13 @@ public final class ContentTaxonomyView {
     }
 
     public record Term(
-            long id,
-            long dimensionId,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long dimensionId,
             String key,
             String nameZh,
             String nameEn,
             String description,
-            Long parentId,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long parentId,
             boolean active,
             int position
     ) { }

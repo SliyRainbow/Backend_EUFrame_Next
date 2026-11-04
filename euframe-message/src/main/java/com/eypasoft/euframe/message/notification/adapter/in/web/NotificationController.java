@@ -3,7 +3,7 @@ package com.eypasoft.euframe.message.notification.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.message.notification.adapter.in.web.dto.NotificationPageDTO;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -31,7 +31,7 @@ public class NotificationController {
     }
 
     @GetMapping
-    public Result<NotificationPageDTO> list(
+    public Result<NotificationPageView> list(
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedUser user

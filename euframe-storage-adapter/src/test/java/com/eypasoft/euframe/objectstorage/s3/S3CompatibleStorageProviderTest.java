@@ -5,7 +5,6 @@ import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.PartUploadGrant;
-import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadContext;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -117,6 +116,20 @@ class S3CompatibleStorageProviderTest {
         ObjectStorageException exception = assertThrows(ObjectStorageException.class,
                 () -> provider.listParts(upload));
         assertEquals(ObjectStorageException.ErrorKind.UPLOAD_NOT_FOUND, exception.kind());
+    }
+
+    @Test
+    void lostInitializationResponseCleansOnlyTheExactSessionKey() {
+        UploadContext first = initiate("objects/lost.bin", 11);
+        UploadContext duplicate = initiate("objects/lost.bin", 11);
+        UploadContext unrelated = initiate("objects/lost.bin-other", 11);
+        var command = new InitiateUploadCommand("objects/lost.bin", 11, "application/octet-stream", "lost.bin");
+        provider.cleanupUninitializedUpload(command);
+        provider.cleanupUninitializedUpload(command);
+        assertThrows(ObjectStorageException.class, () -> provider.listParts(first));
+        assertThrows(ObjectStorageException.class, () -> provider.listParts(duplicate));
+        assertTrue(provider.listParts(unrelated).isEmpty());
+        provider.abortUpload(unrelated);
     }
 
     @Test

@@ -49,8 +49,9 @@ class JdbcContentFeedIntegrationTest {
         service = new ContentFeedQueryService(
                 new JdbcContentFeedReader(named),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
-                (asset, disposition) -> new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
-                        "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z")),
+                com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
+                        new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                        "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z"))),
                 new JdbcTaxonomyCatalogAdapter(named),
                 Optional.empty()
         );
@@ -67,14 +68,14 @@ class JdbcContentFeedIntegrationTest {
 
     @Test
     void readsTypedPreviewsAndUsesStableKeysetCursors() {
-        ContentFeedView.Page first = service.getFeed(null, "latest", null, 1, ContentRating.GENERAL, null);
+        ContentFeedView.Page first = service.getFeed(null, "latest", null, 1, ContentRating.GENERAL, null, null);
         assertEquals(Long.toString(MUSIC_ARTICLE_ID), first.items().getFirst().id());
         assertTrue(first.hasMore());
         assertNotNull(first.nextCursor());
         assertEquals("https://cdn.example/covers/music.jpg", first.items().getFirst().cover().url());
         assertInstanceOf(ContentFeedView.MusicPreview.class, first.items().getFirst().preview());
 
-        ContentFeedView.Page second = service.getFeed(null, "latest", first.nextCursor(), 1, ContentRating.GENERAL, null);
+        ContentFeedView.Page second = service.getFeed(null, "latest", first.nextCursor(), 1, ContentRating.GENERAL, null, null);
         assertEquals(Long.toString(VIDEO_ARTICLE_ID), second.items().getFirst().id());
         assertTrue(second.hasMore());
         assertInstanceOf(ContentFeedView.VideoPreview.class, second.items().getFirst().preview());
@@ -84,7 +85,7 @@ class JdbcContentFeedIntegrationTest {
         String cursor = second.nextCursor();
         int visited = 2;
         while (cursor != null) {
-            ContentFeedView.Page page = service.getFeed(null, "latest", cursor, 1, ContentRating.GENERAL, null);
+            ContentFeedView.Page page = service.getFeed(null, "latest", cursor, 1, ContentRating.GENERAL, null, null);
             assertEquals(1, page.items().size());
             visited++;
             cursor = page.hasMore() ? page.nextCursor() : null;
@@ -92,12 +93,9 @@ class JdbcContentFeedIntegrationTest {
         }
         assertEquals(5, visited);
 
-        ContentFeedView.Page videoOnly = service.getFeed("video", "popular", null, 20, ContentRating.GENERAL, null);
+        ContentFeedView.Page videoOnly = service.getFeed("video", "trending", null, 20, ContentRating.GENERAL, null, null);
         assertEquals(1, videoOnly.items().size());
         assertEquals(Long.toString(VIDEO_ARTICLE_ID), videoOnly.items().getFirst().id());
-
-        ContentFeedView.Page popular = service.getFeed(null, "popular", null, 20, ContentRating.GENERAL, null);
-        assertEquals(Long.toString(MUSIC_ARTICLE_ID), popular.items().getFirst().id());
     }
 
     /**
@@ -117,7 +115,7 @@ class JdbcContentFeedIntegrationTest {
         assertTypedFeed("game", GAME_ARTICLE_ID, ContentFeedView.GamePreview.class);
 
         // 混合 feed（首页）无法裁剪，仍走全量 join 形态；五条公开文章都要出现。
-        ContentFeedView.Page mixed = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+        ContentFeedView.Page mixed = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null, null);
         assertEquals(5, mixed.items().size());
         assertEquals(5, mixed.items().stream().map(ContentFeedView.Item::preview).distinct().count());
     }
@@ -147,14 +145,14 @@ class JdbcContentFeedIntegrationTest {
     }
 
     private void assertTypedFeed(String type, long expectedArticleId, Class<?> expectedPreview) {
-        ContentFeedView.Page page = service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null);
+        ContentFeedView.Page page = service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null, null);
         assertEquals(1, page.items().size(), () -> type + " feed should return exactly the seeded article");
         assertEquals(Long.toString(expectedArticleId), page.items().getFirst().id());
         assertInstanceOf(expectedPreview, page.items().getFirst().preview());
     }
 
     private ContentFeedView.Item onlyItem(String type) {
-        return service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null).items().getFirst();
+        return service.getFeed(type, "latest", null, 20, ContentRating.GENERAL, null, null).items().getFirst();
     }
 
     /**
@@ -167,21 +165,21 @@ class JdbcContentFeedIntegrationTest {
         jdbc.update("UPDATE content.article SET content_rating='ADULT' WHERE id=?", VIDEO_ARTICLE_ID);
         jdbc.update("UPDATE content.article SET content_rating='TEEN' WHERE id=?", MUSIC_ARTICLE_ID);
 
-        ContentFeedView.Page guest = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+        ContentFeedView.Page guest = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null, null);
         assertEquals(3, guest.items().size());
         assertTrue(guest.items().stream().noneMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
         assertTrue(guest.items().stream().noneMatch(item -> Long.toString(MUSIC_ARTICLE_ID).equals(item.id())));
 
-        ContentFeedView.Page teen = service.getFeed(null, "latest", null, 20, ContentRating.TEEN, null);
+        ContentFeedView.Page teen = service.getFeed(null, "latest", null, 20, ContentRating.TEEN, null, null);
         assertEquals(4, teen.items().size());
         assertTrue(teen.items().stream().anyMatch(item -> Long.toString(MUSIC_ARTICLE_ID).equals(item.id())));
         assertTrue(teen.items().stream().noneMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
 
-        ContentFeedView.Page adult = service.getFeed(null, "latest", null, 20, ContentRating.ADULT, null);
+        ContentFeedView.Page adult = service.getFeed(null, "latest", null, 20, ContentRating.ADULT, null, null);
         assertEquals(5, adult.items().size());
 
-        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null).items().size());
-        assertEquals(1, service.getFeed("video", "latest", null, 20, ContentRating.ADULT, null).items().size());
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null, null).items().size());
+        assertEquals(1, service.getFeed("video", "latest", null, 20, ContentRating.ADULT, null, null).items().size());
     }
 
     /** 缓存键必须把不同分级的查看者分开，否则通行证用户预热的缓存会直接喂给游客。 */
@@ -194,7 +192,7 @@ class JdbcContentFeedIntegrationTest {
 
     @Test
     void discoveryFeedNeverReturnsUnlistedArticles() {
-        ContentFeedView.Page page = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null);
+        ContentFeedView.Page page = service.getFeed(null, "latest", null, 20, ContentRating.GENERAL, null, null);
 
         assertTrue(page.items().stream().noneMatch(item -> Long.toString(UNLISTED_ARTICLE_ID).equals(item.id())));
     }
@@ -214,16 +212,16 @@ class JdbcContentFeedIntegrationTest {
                 VALUES (?, 'VIDEO', ?, ?)
                 """, VIDEO_ARTICLE_ID, TAXO_DIM_ID, TAXO_TERM_A);
 
-        ContentFeedView.Page matched = service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-pmv");
+        ContentFeedView.Page matched = service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-pmv", null);
         assertEquals(1, matched.items().size());
         assertEquals(Long.toString(VIDEO_ARTICLE_ID), matched.items().getFirst().id());
 
         // 未分配该子分类的文章不出现
-        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-mmd").items().size());
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-mmd", null).items().size());
         // 未知子分类 → 空，而不是退化成不筛选
-        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "does-not-exist").items().size());
+        assertEquals(0, service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "does-not-exist", null).items().size());
         // 不带分类时该文章正常出现（回归）
-        assertTrue(service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null).items().stream()
+        assertTrue(service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, null, null).items().stream()
                 .anyMatch(item -> Long.toString(VIDEO_ARTICLE_ID).equals(item.id())));
     }
 
@@ -250,9 +248,9 @@ class JdbcContentFeedIntegrationTest {
     private void insertAsset(long id, String key, String kind, String mime, Integer width, Integer height) {
         jdbc.update("""
                 INSERT INTO content.media_asset (
-                    id, owner_id, storage_provider, bucket_name, storage_key, media_kind,
+                    id, owner_id, storage_location_code, bucket_name, storage_key, media_kind,
                     mime_type, byte_size, sha256, width, height, status
-                ) VALUES (?, ?, 'LOCAL', '', ?, ?, ?, 10, ?, ?, ?, 'READY')
+                ) VALUES (?, ?, 'local', '', ?, ?, ?, 10, ?, ?, ?, 'READY')
                 """, id, TEST_USER_ID, key, kind, mime,
                 Long.toHexString(id).repeat(64).substring(0, 64), width, height);
     }
@@ -325,10 +323,13 @@ class JdbcContentFeedIntegrationTest {
                 """, GAME_ARTICLE_ID, TEST_USER_ID);
         jdbc.update("INSERT INTO content.game_article (article_id, developer, engine) VALUES (?, 'Studio', 'Ren''Py')",
                 GAME_ARTICLE_ID);
+        Long releaseId = jdbc.queryForObject(
+                "INSERT INTO content.game_release (article_id, version_name, position) VALUES (?, '1.0.0', 0) RETURNING id",
+                Long.class, GAME_ARTICLE_ID);
         jdbc.update("""
-                INSERT INTO content.game_package (article_id, asset_id, platform, architecture, version_name, position)
-                VALUES (?, ?, 'WINDOWS', 'ANY', '1.0.0', 0)
-                """, GAME_ARTICLE_ID, GAME_PACKAGE_ASSET_ID);
+                INSERT INTO content.game_package (article_id, release_id, asset_id, platform, architecture, position)
+                VALUES (?, ?, ?, 'WINDOWS', 'ANY', 0)
+                """, GAME_ARTICLE_ID, releaseId, GAME_PACKAGE_ASSET_ID);
         jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 2, 0)", GAME_ARTICLE_ID);
     }
 

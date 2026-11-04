@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccount;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;

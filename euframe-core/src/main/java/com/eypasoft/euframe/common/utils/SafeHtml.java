@@ -17,7 +17,7 @@ import java.util.List;
  *
  * <ol>
  *   <li>用**保留相对地址**的 {@code Jsoup.clean(html, safelist)} 重载。带 OutputSettings 的
- *       四参重载会把站内上传的 {@code /api/uploads/…} 判掉，{@code preserveRelativeLinks} 也救不回来。</li>
+ *       四参重载会把站内相对地址（如 {@code /api/content/media-assets/…}）判掉，{@code preserveRelativeLinks} 也救不回来。</li>
  *   <li>清掉排版换行。clean 的默认输出会在块级标签之间和 {@code <br>} 之后插换行，
  *       而展示层把源码换行当 {@code <br>} 渲染，留着就是每段之间凭空多一行空行。</li>
  * </ol>

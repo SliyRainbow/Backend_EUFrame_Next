@@ -17,7 +17,8 @@ import org.springframework.stereotype.Service;
 public class ViewerContentRatingService implements GetViewerContentRatingUseCase {
 
     static final ContentRating GUEST_FALLBACK = ContentRating.GENERAL;
-    static final ContentRating MEMBER_FALLBACK = ContentRating.TEEN;
+    /** 与配置缺省一致：TEEN 及以上要有通行证，登录本身不抬高分级。 */
+    static final ContentRating MEMBER_FALLBACK = ContentRating.GENERAL;
 
     private final RuntimeSettingsProvider settings;
     private final ViewerAccessPassPort passes;

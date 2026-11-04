@@ -1,9 +1,13 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.model.PageWindow;
+
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
+import com.eypasoft.euframe.common.model.AuthorSummary;
+import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
@@ -12,14 +16,14 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class ContentSearchQueryService implements SearchContentUseCase {
@@ -27,15 +31,19 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     private final ContentSearchReader reader;
     private final MediaAssetReader assets;
     private final MediaDeliveryPort delivery;
+    /** 与 ContentFeedQueryService 同款：用户模块可以整个不部署，届时作者信息留空而不是让查询挂掉 */
+    private final Optional<ArticleAuthorPort> authors;
 
     public ContentSearchQueryService(
             ContentSearchReader reader,
             MediaAssetReader assets,
-            MediaDeliveryPort delivery
+            MediaDeliveryPort delivery,
+            Optional<ArticleAuthorPort> authors
     ) {
         this.reader = reader;
         this.assets = assets;
         this.delivery = delivery;
+        this.authors = authors;
     }
 
     @Override
@@ -43,6 +51,26 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     public List<String> suggestions(String keyword, int size, ContentRating viewerRating) {
         if (keyword == null || keyword.isBlank()) return List.of();
         return reader.suggestions(keyword.trim(), Math.max(1, Math.min(size, 20)), viewerRating);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<ArticleType, PageResult<ContentSearchView.Item>> overview(String keyword, int size, ContentRating viewerRating) {
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
+        if (keyword == null || keyword.isBlank()) return Map.of();
+        var grouped = reader.overview(keyword.trim(), pageSize, viewerRating);
+        var ids = new LinkedHashSet<Long>();
+        var authorIds = new LinkedHashSet<Long>();
+        // 跨所有分组收集一次，而不是每组各查一遍——概览一次最多五组，那就是五倍往返
+        grouped.values().forEach(page -> page.content().forEach(row -> {
+            if (row.coverAssetId() != null) ids.add(row.coverAssetId());
+            authorIds.add(row.authorId());
+        }));
+        var covers = assets.findAllById(ids);
+        var authorDirectory = authorDirectory(authorIds);
+        var result = new java.util.EnumMap<ArticleType, PageResult<ContentSearchView.Item>>(ArticleType.class);
+        grouped.forEach((type, page) -> result.put(type, page.map(row -> toView(row, covers, authorDirectory))));
+        return Map.copyOf(result);
     }
 
     @Override
@@ -58,8 +86,8 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         if (keyword == null || keyword.isBlank()) return PageResult.empty(0, Math.max(1, size));
         int pageIndex = Math.max(0, page - 1);
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
-        Page<ContentSearchReader.SearchRow> rows = reader.search(
-                keyword.trim(), type, PageRequest.of(pageIndex, pageSize), popularFirst, viewerRating
+        PageResult<ContentSearchReader.SearchRow> rows = reader.search(
+                keyword.trim(), type, new PageWindow(pageIndex, pageSize), popularFirst, viewerRating
         );
         return map(rows);
     }
@@ -82,31 +110,43 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         return map(reader.findFavorites(ownerId, viewerId, pageRequest(page, size), viewerRating));
     }
 
-    private PageRequest pageRequest(int page, int size) {
+    private PageWindow pageRequest(int page, int size) {
         int pageIndex = Math.max(0, page - 1);
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
-        return PageRequest.of(pageIndex, pageSize);
+        return new PageWindow(pageIndex, pageSize);
     }
 
-    private PageResult<ContentSearchView.Item> map(Page<ContentSearchReader.SearchRow> rows) {
+    private PageResult<ContentSearchView.Item> map(PageResult<ContentSearchReader.SearchRow> rows) {
         LinkedHashSet<Long> assetIds = new LinkedHashSet<>();
-        rows.forEach(row -> { if (row.coverAssetId() != null) assetIds.add(row.coverAssetId()); });
+        LinkedHashSet<Long> authorIds = new LinkedHashSet<>();
+        rows.content().forEach(row -> {
+            if (row.coverAssetId() != null) assetIds.add(row.coverAssetId());
+            authorIds.add(row.authorId());
+        });
         Map<Long, MediaAsset> covers = assets.findAllById(assetIds);
-        Page<ContentSearchView.Item> mapped = rows.map(row -> toView(row, covers));
-        return new PageResult<>(mapped.getContent(), mapped.getTotalElements(), mapped.getTotalPages(),
-                mapped.getNumber(), mapped.getSize(), mapped.isFirst(), mapped.isLast(), mapped.isEmpty(),
-                mapped.getNumberOfElements());
+        Map<Long, AuthorSummary> authorDirectory = authorDirectory(authorIds);
+        return rows.map(row -> toView(row, covers, authorDirectory));
+    }
+
+    /** 一页一次批量查询；作者多半重复（同一作者的作品列表尤其），去重后往往只剩一个 id。 */
+    private Map<Long, AuthorSummary> authorDirectory(Set<Long> authorIds) {
+        return authors.map(port -> port.findByIds(authorIds)).orElseGet(Map::of);
     }
 
     private ContentSearchView.Item toView(
             ContentSearchReader.SearchRow row,
-            Map<Long, MediaAsset> covers
+            Map<Long, MediaAsset> covers,
+            Map<Long, AuthorSummary> authorDirectory
     ) {
         MediaAsset cover = row.coverAssetId() == null ? null : covers.get(row.coverAssetId());
         String coverUrl = cover != null && cover.status() == MediaAssetStatus.READY && cover.kind() == MediaKind.IMAGE
                 ? delivery.publicUrl(cover) : null;
+        AuthorSummary author = authorDirectory.get(row.authorId());
         return new ContentSearchView.Item(
-                row.id(), row.authorId(), row.title(), row.summary(), coverUrl, row.type(), row.status(), row.rating(),
+                row.id(), row.authorId(),
+                author == null ? null : author.displayName(),
+                author == null ? null : author.avatarUrl(),
+                row.title(), row.summary(), coverUrl, row.type(), row.status(), row.rating(),
                 row.tags(), row.viewCount(), row.likeCount(), row.createdAt(), row.updatedAt()
         );
     }

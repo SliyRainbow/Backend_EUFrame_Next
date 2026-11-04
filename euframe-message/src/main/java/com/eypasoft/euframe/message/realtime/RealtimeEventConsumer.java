@@ -63,14 +63,17 @@ public class RealtimeEventConsumer {
         RealtimeEventPayloads.MessageRead payload = objectMapper.convertValue(
                 event.payload(), RealtimeEventPayloads.MessageRead.class);
         messages.convertAndSendToUser(String.valueOf(payload.senderId()),
-                "/exchange/amq.direct/read", payload.messageId());
+                "/exchange/amq.direct/read", String.valueOf(payload.messageId()));
     }
 
     private void conversationRead(RealtimeEvent event) {
         RealtimeEventPayloads.ConversationRead payload = objectMapper.convertValue(
                 event.payload(), RealtimeEventPayloads.ConversationRead.class);
-        messages.convertAndSendToUser(String.valueOf(payload.senderId()),
-                "/exchange/amq.direct/read-bulk", payload.messageIds());
+        Object receipt = payload.readThroughId() == null
+                ? payload.messageIds().stream().map(String::valueOf).toList()
+                : java.util.Map.of("readerId", String.valueOf(payload.readerId()),
+                    "readThroughId", String.valueOf(payload.readThroughId()));
+        messages.convertAndSendToUser(String.valueOf(payload.senderId()), "/exchange/amq.direct/read-bulk", receipt);
     }
 
     private void danmaku(RealtimeEvent event) {

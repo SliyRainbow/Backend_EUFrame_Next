@@ -26,6 +26,7 @@ public class AuthService {
     private final UserGrowthService userGrowthService;
     private final UserWalletService userWalletService;
     private final RefreshSessionService refreshSessions;
+    private final EmailVerificationService emailVerification;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -33,7 +34,8 @@ public class AuthService {
                        RuntimeSettingsProvider runtimeSettings,
                        UserGrowthService userGrowthService,
                        UserWalletService userWalletService,
-                       RefreshSessionService refreshSessions) {
+                       RefreshSessionService refreshSessions,
+                       EmailVerificationService emailVerification) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
@@ -41,6 +43,19 @@ public class AuthService {
         this.userGrowthService = userGrowthService;
         this.userWalletService = userWalletService;
         this.refreshSessions = refreshSessions;
+        this.emailVerification = emailVerification;
+    }
+
+    /**
+     * 注册前发邮箱验证码：只在后台要求注册验证邮箱时开放。邮箱已注册就直说——
+     * 注册本身也会这样提示，这里藏着不说挡不住枚举，只会让人白等一封收不到的信。
+     */
+    public void sendRegistrationCode(String email) {
+        if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
+        if (!runtimeSettings.requireEmailVerification()) throw new BusinessException("当前注册不需要验证邮箱");
+        validateEmail(email);
+        if (userRepository.existsByEmail(email)) throw new BusinessException("该邮箱已被注册");
+        emailVerification.send(EmailVerificationPurpose.REGISTER, email, null, null);
     }
 
     /**
@@ -48,18 +63,23 @@ public class AuthService {
      */
     @Transactional // 加上事务，确保用户保存和任务触发的一致性
     public RegisteredAccount register(RegisterRequest req) {
-        if (!runtimeSettings.allowRegistration()) throw new BusinessException("当前已关闭新用户注册");
+        if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
         // 基础格式校验：用户名 / 邮箱
         validateUsername(req.getUsername());
         validateEmail(req.getEmail());
         // 密码强度：长度 ≥8 + 含字母 + 含数字 + 不等于用户名
-        validatePassword(req.getPassword(), req.getUsername());
+        PasswordPolicy.requireAcceptable(req.getPassword(), req.getUsername());
 
         if (userRepository.existsByUsername(req.getUsername())) {
             throw new BusinessException("用户名已存在，请换一个试试");
         }
         if (userRepository.existsByEmail(req.getEmail())) {
             throw new BusinessException("该邮箱已被注册");
+        }
+        // 验证码最后核对：用户名被占这类可以改了重交的错误不会白白用掉它；后面写入失败回滚时它也恢复可用
+        if (runtimeSettings.requireEmailVerification()) {
+            if (!emailVerification.mailAvailable()) throw new BusinessException(503, "注册暂时不可用：邮件服务没有配置好，请联系管理员");
+            emailVerification.consume(EmailVerificationPurpose.REGISTER, req.getEmail(), null, req.getCode());
         }
 
         User user = new User();
@@ -119,11 +139,11 @@ public class AuthService {
                     "$2a$10$0000000000000000000000.0000000000000000000000000000000000000");
         }
         if (!passwordOk) {
-            throw new BusinessException("账号或密码错误");
+            throw new BusinessException(400, "auth.invalid_credentials", "账号或密码错误");
         }
 
         if (user.getStatus() != 1) {
-            throw new BusinessException("账号已被封禁，请联系管理员");
+            throw new BusinessException(400, "auth.account_disabled", "账号已被封禁，请联系管理员");
         }
 
         if (passwordEncoder.upgradeEncoding(user.getPassword())) {
@@ -140,7 +160,8 @@ public class AuthService {
         User updatedUser = userRepository.findById(user.getId()).orElse(user);
 
         // 5. 生成 Token + 打开会话（B6：登录即签发刷新令牌，与登录同事务）
-        String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser));
+        var refresh = refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser));
+        String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser), refresh.sessionId());
 
         // 6. 构建浏览器可见的用户响应。长期 token 只保留在内部结果中，
         // controller 用它设置 HttpOnly cookie，绝不序列化进 JSON body。
@@ -148,29 +169,11 @@ public class AuthService {
         BeanUtils.copyProperties(updatedUser, resp);
         resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(updatedUser.getAvatar()));
 
-        return new LoginResult(token, resp,
-                refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser)));
-    }
-
-    /**
-     * 刷新端点取当前 token_version：先按刷新令牌 selector 查会话归属用户，
-     * 再读该用户当前 token_version。selector 不存在或用户已删除时返回 0，
-     * 由 RefreshSessionService 的版本比对拒绝刷新。
-     */
-    @Transactional(readOnly = true)
-    public long currentTokenVersionForRefresh(String presentedRefreshToken) {
-        int dot = presentedRefreshToken.indexOf('.');
-        if (dot <= 0) return 0L;
-        Long userId = refreshSessions.userIdOfSelector(presentedRefreshToken.substring(0, dot));
-        if (userId == null) return 0L;
-        return userRepository.findById(userId)
-                .map(user -> user.getTokenVersion() == null ? 0L : user.getTokenVersion())
-                .orElse(0L);
+        return new LoginResult(token, resp, refresh);
     }
 
     // ==================== 输入校验 ====================
-    // 这些规则故意写得相对宽松（避免误伤老用户），但能挡住空字符串、纯数字密码、密码同用户名等
-    // 最常见的低强度账号。前端表单也会校验一遍，这里是 server-side 二次校验防绕过。
+    // 用户名与邮箱的格式；密码强度见 PasswordPolicy（找回密码、修改密码也用它）。
 
     private static final java.util.regex.Pattern USERNAME_RE = java.util.regex.Pattern.compile("^[A-Za-z0-9_]{3,32}$");
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
@@ -184,27 +187,6 @@ public class AuthService {
     private void validateEmail(String email) {
         if (email == null || email.length() > 100 || !EMAIL_RE.matcher(email).matches()) {
             throw new BusinessException("邮箱格式不正确");
-        }
-    }
-
-    private void validatePassword(String password, String username) {
-        if (password == null || password.length() < 8) {
-            throw new BusinessException("密码至少 8 位");
-        }
-        if (password.length() > 64) {
-            throw new BusinessException("密码长度不超过 64 位");
-        }
-        boolean hasLetter = false, hasDigit = false;
-        for (int i = 0; i < password.length(); i++) {
-            char c = password.charAt(i);
-            if (Character.isLetter(c)) hasLetter = true;
-            else if (Character.isDigit(c)) hasDigit = true;
-        }
-        if (!hasLetter || !hasDigit) {
-            throw new BusinessException("密码必须同时包含字母和数字");
-        }
-        if (username != null && password.equalsIgnoreCase(username)) {
-            throw new BusinessException("密码不能与用户名相同");
         }
     }
 

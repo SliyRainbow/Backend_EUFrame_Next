@@ -1,10 +1,12 @@
 # EUFrame NEXT · 后端
 
 小马同人内容收录与整理平台的后端服务。提供五类作品（视频 / 音乐 / 图集 / 文学 / 游戏）的
-发布与浏览、论坛、评论收藏、账号成长、私信通知与弹幕、媒体分片上传与对象存储交付，
+浏览与已开放的视频/音乐投稿、论坛、评论收藏、账号成长、私信通知与弹幕、媒体分片上传与对象存储交付，
 以及一套运营后台。
 
 配套前端：[Frontend_EUFrame_Next](https://github.com/SliyRainbow/Frontend_EUFrame_Next)
+
+文档从 [docs/README.md](docs/README.md) 进入，包含当前规范、业务设计、缺陷台账和实施路线图。当前职责及允许依赖由 euframe-server/src/test/resources/architecture/module-boundaries.json 与自动化门禁共同约束。
 
 ---
 
@@ -25,7 +27,7 @@
 
 ## 架构说明
 
-这是一个**模块化单体**：21 个 Maven 模块装配进单个 Spring Boot 进程，按限界上下文划分，
+这是一个**模块化单体**：21 个 Maven 模块包含业务实现、公开契约、基础设施、组合入口和测试支持，
 数据库按业务域分 10 个 schema。模块边界是编译期约束，不是部署边界。
 
 内容、论坛、互动、收藏、审核这几个核心模块采用**端口-适配器（六边形）**风格：
@@ -33,7 +35,7 @@
 ```
 adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter/out/{persistence,...}
                               ↑
-                        domain/model（仅 content 模块）
+                        domain/model（按业务规则复杂度设置）
 ```
 
 跨模块协作走 `*-contract` 或 core 的稳定契约（接口、不可变值对象及无框架依赖的纯映射，
@@ -43,9 +45,9 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 公开契约不泄漏 JPA 类型、应用层不依赖适配器、存储 SPI 不依赖业务模块与厂商 SDK。
 
 > **如实说明**：上述六边形结构目前覆盖 content / forum / interaction / collection / moderation
-> 五个模块。`euframe-user` 与 `euframe-message` 沿用了六边形的目录命名但尚未抽出端口，
-> 应用层直接依赖适配器；`admin` / `system` / `search` / `storage` / `security` 是传统三层。
-> ArchUnit 的依赖方向规则当前只覆盖已合规的模块。开发边界见 [开发规范](docs/DEVELOPMENT_GUIDE.md) 与 [事务边界审计](docs/TRANSACTION_BOUNDARIES.md)，数据库与运行说明见 [数据库变更规范](docs/DATABASE_CHANGE_GUIDE.md)、[运维手册](docs/OPERATIONS_RUNBOOK.md)；当前缺陷状态见 [修复台账](docs/ARCHITECTURE_DIAGNOSIS.md)。
+> 五个模块。`euframe-user` 与 `euframe-message` 仍有应用层直接依赖适配器的迁移区，
+> ledger 与 notification 已完成出站端口化；admin/search 采用薄组合，system 等按具体职责组织，不要求统一层数。
+> 已合规模块保持依赖方向规则；user/message 现有 13 类、77 条适配器依赖按具体边冻结，只能减少，不能悄悄扩大。ledger 已使用出站端口。开发边界见 [模块基线](docs/MODULE_BOUNDARY_BASELINE.md)，数据与运行见 [数据库变更规范](docs/DATABASE_CHANGE_GUIDE.md)、[运维手册](docs/OPERATIONS_RUNBOOK.md)。
 
 ### 模块一览
 
@@ -53,8 +55,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 | --- | --- |
 | `euframe-core` | `Result` / `PageResult` / 业务异常 / 认证主体接口 / 运行策略 SPI |
 | `euframe-security` | JWT 签发与校验、吊销黑名单、Redis 限流、可信代理 IP 解析 |
-| `euframe-storage-contract` / `-adapter` | 对象存储 SPI 与 Local / S3 / 123pan 实现 |
-| `euframe-storage` | 早期的头像/横幅图片上传与静态文件访问（待并入上面的 SPI） |
+| `euframe-storage-contract` / `-adapter` | 对象存储 SPI（含交付方式 `DeliveryMode` 与适配器注册表）与 Local / S3 / 123pan / R2（只读，经媒体网关）实现；所有上传（作品素材与头像、配图等站内小图）都经它存进后台配置的存储位置。新增厂商只加适配器，并让它通过公共测试 `ObjectStorageProviderContract` |
 | `euframe-*-contract` | user / content / forum / moderation 的跨模块公开契约 |
 | `euframe-user` | identity 账号与关注与内容通行证、growth 签到任务经验、ledger 钱包流水 |
 | `euframe-content` | 五类作品、feed 与搜索、创作与审核、分类体系、媒体资产与分片上传交付 |

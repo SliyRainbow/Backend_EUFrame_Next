@@ -66,12 +66,41 @@ class Pan123StorageProviderTest {
                 temporaryRoot,
                 1,
                 Set.of(".123pan.com"));
-        provider = new Pan123StorageProvider("pan123", properties, new ObjectMapper(), client);
+        provider = new Pan123StorageProvider("pan123", properties, new ObjectMapper().findAndRegisterModules(), client);
     }
 
     @AfterEach
     void tearDown() throws Exception {
         server.close();
+    }
+
+    @Test
+    void orphanRecoveryPreservesAnObjectCommittedBeforeTheProcessCrashed() throws Exception {
+        Path journal = oldJournal();
+        provider.recoverOrphanedUploads(objectId -> {
+            assertEquals("55", objectId);
+            return true;
+        }, uploadId -> true);
+        assertFalse(java.nio.file.Files.exists(journal));
+        assertEquals(0, server.getRequestCount(), "registered object must never be trashed");
+    }
+
+    @Test
+    void orphanRecoveryDoesNotDeleteWhenTheRegistrationDatabaseIsUnavailable() throws Exception {
+        Path journal = oldJournal();
+        provider.recoverOrphanedUploads(objectId -> { throw new IllegalStateException("database unavailable"); }, uploadId -> true);
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.exists(journal));
+        assertEquals(0, server.getRequestCount());
+    }
+
+    private Path oldJournal() throws Exception {
+        Path directory = temporaryRoot.resolve("orphan-journal");
+        java.nio.file.Files.createDirectories(directory);
+        Path journal = directory.resolve("file-55.json");
+        new ObjectMapper().findAndRegisterModules().writeValue(journal.toFile(),
+                new Pan123UploadJournal.Entry("staging-id", "upload-id", 55L,
+                        java.time.Instant.now().minusSeconds(7200)));
+        return journal;
     }
 
     @Test

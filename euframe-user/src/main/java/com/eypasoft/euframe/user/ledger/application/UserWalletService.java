@@ -2,154 +2,257 @@ package com.eypasoft.euframe.user.ledger.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.UserWallet;
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.WalletEntry;
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.UserWalletRepository;
-import com.eypasoft.euframe.user.ledger.adapter.out.persistence.WalletEntryRepository;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.user.api.WalletPayment;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
+import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
+import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
+import com.eypasoft.euframe.user.ledger.domain.WalletMovement;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.Collection;
-import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.EnumMap;
+import java.util.Objects;
 
+/**
+ * 钱包用例编排：加锁、幂等判定、调用聚合、持久化。
+ *
+ * <p>余额规则（非负、精度、差额推导）全部在 {@link WalletBalance} 里，这里不再重复实现；
+ * 持久化细节在 {@link WalletStoragePort} 后面，本类不认识 JPA。</p>
+ */
 @Service
-public class UserWalletService {
-    public static final String BALANCE = "BALANCE";
-    public static final String POINTS = "POINTS";
+public class UserWalletService implements WalletPayment {
 
-    private final UserWalletRepository wallets;
-    private final WalletEntryRepository entries;
+    private static final String ACCOUNT_OPENING = "ACCOUNT_OPENING";
+    private static final String ADMIN_ADJUST = "ADMIN_ADJUST";
+    private static final int MAX_PAGE_SIZE = 100;
 
-    public UserWalletService(UserWalletRepository wallets, WalletEntryRepository entries) {
-        this.wallets = wallets;
-        this.entries = entries;
+    private final WalletStoragePort storage;
+
+    public UserWalletService(WalletStoragePort storage) {
+        this.storage = storage;
     }
 
+    /** 开户：写入零余额并为每种资产各记一条开户流水，便于日后对账从第一条开始。 */
     @Transactional
     public void initializeAccount(Long userId) {
-        if (wallets.existsById(userId)) return;
-        wallets.save(UserWallet.empty(userId));
-        entries.save(WalletEntry.create(userId, BALANCE, BigDecimal.ZERO, BigDecimal.ZERO,
-                BigDecimal.ZERO, "ACCOUNT_OPENING", "ACCOUNT_OPENING", null, "账户开户"));
-        entries.save(WalletEntry.create(userId, POINTS, BigDecimal.ZERO, BigDecimal.ZERO,
-                BigDecimal.ZERO, "ACCOUNT_OPENING", "ACCOUNT_OPENING", null, "账户开户"));
+        if (storage.exists(userId)) return;
+        WalletBalance opening = WalletBalance.opening();
+        storage.create(userId, opening);
+        for (WalletAsset asset : WalletAsset.values()) {
+            storage.appendEntry(userId, opening.moveTo(asset, opening.amountOf(asset)),
+                    ACCOUNT_OPENING, ACCOUNT_OPENING, null, "账户开户");
+        }
     }
 
     @Transactional(readOnly = true)
-    public UserWallet getWallet(Long userId) {
-        return wallets.findById(userId).orElseThrow(() -> new BusinessException("用户钱包不存在"));
+    public WalletBalance getWallet(Long userId) {
+        return storage.find(userId)
+                .orElseThrow(() -> new BusinessException(404, "wallet.not_found", "用户钱包不存在"));
     }
 
     @Transactional(readOnly = true)
-    public Map<Long, WalletSnapshot> getWalletSnapshots(Collection<Long> userIds) {
-        if (userIds == null || userIds.isEmpty()) return Map.of();
-        return wallets.findAllById(userIds).stream().collect(Collectors.toUnmodifiableMap(
-                UserWallet::getUserId,
-                wallet -> new WalletSnapshot(wallet.getBalance(), wallet.getPoints())
-        ));
+    public Map<Long, WalletBalance> getWalletSnapshots(Collection<Long> userIds) {
+        return storage.findAll(userIds);
+    }
+
+    /** 主页等展示场景：钱包尚未开户时按零余额展示，不抛异常。 */
+    @Transactional(readOnly = true)
+    public WalletBalance getWalletSnapshot(Long userId) {
+        return storage.find(userId).orElseGet(WalletBalance::opening);
     }
 
     @Transactional(readOnly = true)
-    public WalletSnapshot getWalletSnapshot(Long userId) {
-        return wallets.findById(userId)
-                .map(wallet -> new WalletSnapshot(wallet.getBalance(), wallet.getPoints()))
-                .orElse(WalletSnapshot.empty());
+    public PageResult<WalletHistoryEntry> getHistory(Long userId, String type, int page, int size) {
+        int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
+        return storage.history(userId, WalletAsset.parse(type),
+                new PageWindow(Math.max(1, page) - 1, safeSize));
     }
 
-    @Transactional(readOnly = true)
-    public PageResult<WalletEntryDTO> getHistory(Long userId, String type, int page, int size) {
-        String assetType = normalizeType(type);
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, size), 100);
-        Pageable pageable = PageRequest.of(safePage - 1, safeSize);
-        Page<WalletEntryDTO> history = entries
-                .findByUserIdAndAssetTypeOrderByCreatedAtDescIdDesc(userId, assetType, pageable)
-                .map(WalletEntryDTO::from);
-        return new PageResult<>(
-                history.getContent(), history.getTotalElements(), history.getTotalPages(), history.getNumber(),
-                history.getSize(), history.isFirst(), history.isLast(), history.isEmpty(), history.getNumberOfElements()
-        );
-    }
-
-    /** Called by growth/reward transactions after the reward fact has been reserved. */
+    /** 成长奖励在 reward fact 落库后调用；businessKey 保证同一奖励只入账一次。 */
     @Transactional
     public void creditPoints(Long userId, long amount, String businessType, String businessKey,
                              Long operatorUserId, String description) {
         if (amount == 0) return;
-        UserWallet wallet = requireForUpdate(userId);
-        if (entries.existsByUserIdAndAssetTypeAndBusinessKey(userId, POINTS, businessKey)) return;
+        requireBusinessKey(businessKey);
+        WalletBalance current = requireForUpdate(userId);
+        var previous = storage.findChanges(userId, businessKey);
+        if (!previous.isEmpty()) {
+            var recorded = previous.getFirst();
+            if (previous.size() != 1 || recorded.asset() != WalletAsset.POINTS
+                    || recorded.amount().compareTo(BigDecimal.valueOf(amount)) != 0
+                    || !sameOperation(recorded, businessType, operatorUserId, description)) throw keyConflict();
+            return;
+        }
 
-        BigDecimal before = BigDecimal.valueOf(wallet.getPoints());
-        long afterValue = Math.addExact(wallet.getPoints(), amount);
-        if (afterValue < 0) throw new BusinessException("积分余额不足");
-        BigDecimal after = BigDecimal.valueOf(afterValue);
-
-        wallet.setPoints(afterValue);
-        entries.save(WalletEntry.create(userId, POINTS, BigDecimal.valueOf(amount), before, after,
-                businessType, businessKey, operatorUserId, description));
-        wallets.save(wallet);
+        WalletMovement movement = current.credit(WalletAsset.POINTS, BigDecimal.valueOf(amount));
+        storage.appendEntry(userId, movement, businessType, businessKey, operatorUserId, description);
+        storage.save(userId, movement.result());
     }
 
+    /**
+     * 扣减积分（商城订单结算）。与 {@link #creditPoints} 是同一套协议：
+     * 行锁下先查流水回放幂等，键已被不同请求占用是 409；扣减以负差额入账，
+     * 余额不足由 {@link WalletBalance#credit} 拒绝（400 wallet.balance_insufficient）。
+     */
+    @Override
     @Transactional
-    public UserWallet adjustTo(Long userId, BigDecimal targetBalance, Long targetPoints,
-                               String businessKey, Long operatorUserId, String description) {
-        UserWallet wallet = requireForUpdate(userId);
-        boolean balanceRequested = targetBalance != null;
-        boolean pointsRequested = targetPoints != null;
-        boolean balanceDone = !balanceRequested
-                || entries.existsByUserIdAndAssetTypeAndBusinessKey(userId, BALANCE, businessKey);
-        boolean pointsDone = !pointsRequested
-                || entries.existsByUserIdAndAssetTypeAndBusinessKey(userId, POINTS, businessKey);
-
-        if (balanceDone && pointsDone) return wallet;
-        if (balanceDone || pointsDone) {
-            throw new BusinessException(409, "幂等键已被不同的钱包调整请求使用");
+    public void debitPoints(long userId, long amount, String businessType, String businessKey,
+                            String description) {
+        if (amount <= 0) {
+            throw new BusinessException(400, "wallet.debit_amount_invalid", "扣减金额必须为正");
+        }
+        requireBusinessKey(businessKey);
+        WalletBalance current = requireForUpdate(userId);
+        var previous = storage.findChanges(userId, businessKey);
+        if (!previous.isEmpty()) {
+            var recorded = previous.getFirst();
+            // 重放只认「同一笔扣款」：资产、金额（扣减记负数差额）、业务类型与描述都必须一致，
+            // 否则是同一个幂等键被另一笔请求占用。
+            if (previous.size() != 1 || recorded.asset() != WalletAsset.POINTS
+                    || recorded.amount().compareTo(BigDecimal.valueOf(-amount)) != 0
+                    || !sameOperation(recorded, businessType, null, description)) throw keyConflict();
+            return;
         }
 
-        if (balanceRequested) {
-            BigDecimal before = wallet.getBalance();
-            BigDecimal normalizedTarget = targetBalance.setScale(2, java.math.RoundingMode.UNNECESSARY);
-            BigDecimal delta = normalizedTarget.subtract(before);
-            wallet.setBalance(normalizedTarget);
-            entries.save(WalletEntry.create(userId, BALANCE, delta, before, normalizedTarget,
-                    "ADMIN_ADJUST", businessKey, operatorUserId, description));
-        }
-
-        if (pointsRequested) {
-            long beforeValue = wallet.getPoints();
-            long delta = Math.subtractExact(targetPoints, beforeValue);
-            wallet.setPoints(targetPoints);
-            entries.save(WalletEntry.create(userId, POINTS, BigDecimal.valueOf(delta),
-                    BigDecimal.valueOf(beforeValue), BigDecimal.valueOf(targetPoints),
-                    "ADMIN_ADJUST", businessKey, operatorUserId, description));
-        }
-
-        return wallets.save(wallet);
+        WalletMovement movement = current.credit(WalletAsset.POINTS, BigDecimal.valueOf(-amount));
+        storage.appendEntry(userId, movement, businessType, businessKey, null, description);
+        storage.save(userId, movement.result());
     }
 
-    private UserWallet requireForUpdate(Long userId) {
-        return wallets.findByUserIdForUpdate(userId)
-                .orElseThrow(() -> new BusinessException("用户钱包不存在"));
+    /** 退回买家为订单付出的积分（商城售后退款）：就是一笔以退款单号为幂等键、没有操作人的积分入账。 */
+    @Override
+    @Transactional
+    public void refundPoints(long userId, long amount, String businessType, String businessKey,
+                             String description) {
+        if (amount <= 0) {
+            throw new BusinessException(400, "wallet.refund_amount_invalid", "退回金额必须为正");
+        }
+        creditPoints(userId, amount, businessType, businessKey, null, description);
     }
 
-    public record WalletSnapshot(BigDecimal balance, long points) {
-        public static WalletSnapshot empty() {
-            return new WalletSnapshot(BigDecimal.ZERO, 0L);
+    /** 商城结算：把买家为订单付出的积分记给店主。与退回积分一样，是一笔没有操作人的积分入账。 */
+    @Override
+    @Transactional
+    public void settlePoints(long userId, long amount, String businessType, String businessKey,
+                             String description) {
+        if (amount <= 0) {
+            throw new BusinessException(400, "wallet.settle_amount_invalid", "结算积分必须为正");
+        }
+        creditPoints(userId, amount, businessType, businessKey, null, description);
+    }
+
+    /** 扣减现金余额（商城订单结算）。幂等协议与 {@link #debitPoints} 相同，资产是 BALANCE。 */
+    @Override
+    @Transactional
+    public void debitBalance(long userId, BigDecimal amount, String businessType, String businessKey,
+                             String description) {
+        moveBalance(userId, amount, businessType, businessKey, description, false);
+    }
+
+    /** 充值入账（商城余额充值结算）。幂等键是充值单号：重复通知/补单不重复入账。 */
+    @Override
+    @Transactional
+    public void creditBalance(long userId, BigDecimal amount, String businessType, String businessKey,
+                              String description) {
+        moveBalance(userId, amount, businessType, businessKey, description, true);
+    }
+
+    /**
+     * 现金余额的统一增减入口。与积分同一套协议：行锁 → findChanges 幂等回放
+     * （资产/金额/业务类型/描述必须一致，键冲突 409）→ 聚合算出流水三元组 → 落库。
+     * 扣减以负差额入账，余额不足由聚合拒绝（400 wallet.balance_insufficient）。
+     */
+    private void moveBalance(long userId, BigDecimal amount, String businessType, String businessKey,
+                             String description, boolean credit) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessException(400, "wallet.debit_amount_invalid", "金额必须为正");
+        }
+        requireBusinessKey(businessKey);
+        WalletBalance current = requireForUpdate(userId);
+        var previous = storage.findChanges(userId, businessKey);
+        if (!previous.isEmpty()) {
+            var recorded = previous.getFirst();
+            BigDecimal expectedDelta = credit ? amount : amount.negate();
+            if (previous.size() != 1 || recorded.asset() != WalletAsset.BALANCE
+                    || recorded.amount().compareTo(expectedDelta) != 0
+                    || !sameOperation(recorded, businessType, null, description)) throw keyConflict();
+            return;
+        }
+
+        WalletMovement movement = current.credit(WalletAsset.BALANCE, credit ? amount : amount.negate());
+        storage.appendEntry(userId, movement, businessType, businessKey, null, description);
+        storage.save(userId, movement.result());
+    }
+
+    /**
+     * 管理员把余额/积分调整到目标值。
+     *
+     * <p>允许只调整一种资产。重放必须与原请求的资产集合、目标值、操作人和原因一致，
+     * 未填写的资产不算“已执行”。校验和写入都在钱包行锁下进行。</p>
+     */
+    @Transactional
+    public WalletBalance adjustTo(Long userId, BigDecimal targetBalance, Long targetPoints,
+                                  String businessKey, Long operatorUserId, String description) {
+        if (targetBalance == null && targetPoints == null) {
+            throw new BusinessException(400, "wallet.adjustment_required", "余额和积分至少填写一项");
+        }
+        requireBusinessKey(businessKey);
+        WalletBalance current = requireForUpdate(userId);
+        var targets = new EnumMap<WalletAsset, BigDecimal>(WalletAsset.class);
+        if (targetBalance != null) targets.put(WalletAsset.BALANCE, current.moveTo(WalletAsset.BALANCE, targetBalance).after());
+        if (targetPoints != null) targets.put(WalletAsset.POINTS, current.moveTo(WalletAsset.POINTS, BigDecimal.valueOf(targetPoints)).after());
+        var previous = storage.findChanges(userId, businessKey);
+        if (!previous.isEmpty()) {
+            if (previous.size() != targets.size() || previous.stream().anyMatch(entry ->
+                    !targets.containsKey(entry.asset()) || targets.get(entry.asset()).compareTo(entry.after()) != 0
+                            || !sameOperation(entry, ADMIN_ADJUST, operatorUserId, description))) throw keyConflict();
+            return current;
+        }
+
+        WalletBalance next = current;
+        if (targetBalance != null) {
+            next = applyAdjustment(userId, next, WalletAsset.BALANCE, targetBalance, businessKey,
+                    operatorUserId, description);
+        }
+        if (targetPoints != null) {
+            next = applyAdjustment(userId, next, WalletAsset.POINTS, BigDecimal.valueOf(targetPoints),
+                    businessKey, operatorUserId, description);
+        }
+        storage.save(userId, next);
+        return next;
+    }
+
+    private WalletBalance applyAdjustment(Long userId, WalletBalance current, WalletAsset asset,
+                                          BigDecimal target, String businessKey, Long operatorUserId,
+                                          String description) {
+        WalletMovement movement = current.moveTo(asset, target);
+        storage.appendEntry(userId, movement, ADMIN_ADJUST, businessKey, operatorUserId, description);
+        return movement.result();
+    }
+
+    private WalletBalance requireForUpdate(Long userId) {
+        return storage.lockForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(404, "wallet.not_found", "用户钱包不存在"));
+    }
+
+    private static boolean sameOperation(WalletStoragePort.RecordedChange entry, String businessType,
+                                         Long operator, String description) {
+        return Objects.equals(entry.businessType(), businessType) && Objects.equals(entry.operatorUserId(), operator)
+                && Objects.equals(entry.description(), description);
+    }
+
+    private static void requireBusinessKey(String key) {
+        if (key == null || key.isBlank() || key.length() > 160) {
+            throw new BusinessException(400, "wallet.business_key_invalid", "钱包操作幂等键无效");
         }
     }
 
-    private static String normalizeType(String type) {
-        String value = type == null ? BALANCE : type.trim().toUpperCase(Locale.ROOT);
-        if (!BALANCE.equals(value) && !POINTS.equals(value)) {
-            throw new BusinessException("钱包流水类型不支持");
-        }
-        return value;
+    private static BusinessException keyConflict() {
+        return new BusinessException(409, "wallet.idempotency_key_conflict", "幂等键已被不同的钱包调整请求使用");
     }
 }

@@ -1,0 +1,33 @@
+package com.eypasoft.euframe.recommendation.history.application.port.out;
+
+import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
+import com.eypasoft.euframe.recommendation.history.domain.HistoryPosition;
+import com.eypasoft.euframe.recommendation.history.domain.ViewedArticle;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+
+public interface ViewHistoryPort {
+
+    /**
+     * 有就刷新时间，没有就新建。上次浏览早于 startOfToday（业务时区的今天零点）时，打开天数 + 1。
+     */
+    void upsert(long userId, long articleId, Instant viewedAt, Instant startOfToday);
+
+    /** after 之后（更早）的 limit 条，按 (最近浏览时间, 作品 id) 倒序；after 为 null 从最新一条开始。 */
+    List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit);
+
+    boolean delete(long userId, long articleId);
+
+    int deleteAll(long userId);
+
+    /** 最近一次浏览早于 cutoff 的行，一次最多删 batchSize 条；返回删掉的条数。 */
+    int deleteViewedBefore(Instant cutoff, int batchSize);
+
+    /**
+     * 共现统计。每部种子只取最近看过它的 viewersPerSeed 个人来展开，热门作品的成本才有上限；
+     * 返回的种子一侧人数是这批样本的人数，与共同人数同一口径。
+     */
+    List<CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId, int viewersPerSeed, int perSeedLimit);
+}

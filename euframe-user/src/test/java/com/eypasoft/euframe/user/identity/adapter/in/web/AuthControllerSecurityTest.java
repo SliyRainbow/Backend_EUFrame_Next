@@ -40,9 +40,45 @@ import static org.mockito.Mockito.when;
 
 class AuthControllerSecurityTest {
 
+    @Test
+    void oauthCallbackRequiresTheBrowserThatStartedTheLogin() {
+        var oauth = mock(QqOAuthService.class);
+        var controller = new AuthController(mock(AuthService.class), mock(JwtUtil.class),
+                mock(TokenBlacklistService.class), mock(RateLimiter.class), oauth,
+                mock(ClientIpResolver.class), mock(RefreshSessionService.class), false);
+        when(oauth.authorizationUrl("/")).thenReturn("https://graph.qq.com/oauth2.0/authorize?state=browser-state");
+        var start = new MockHttpServletResponse();
+        controller.qqStart("/", start);
+        assertTrue(start.getHeaders(HttpHeaders.SET_COOKIE).stream().anyMatch(cookie ->
+                cookie.contains("euframe_qq_state=browser-state") && cookie.contains("HttpOnly")));
+        var request = new MockHttpServletRequest();
+        assertThrows(BusinessException.class, () -> controller.qqCallback("code", "browser-state", request, new MockHttpServletResponse()));
+        request.setCookies(new Cookie("euframe_qq_state", "another-browser"));
+        assertThrows(BusinessException.class, () -> controller.qqCallback("code", "browser-state", request, new MockHttpServletResponse()));
+        verify(oauth, never()).callback(anyString(), anyString());
+        request.setCookies(new Cookie("euframe_qq_state", "browser-state"));
+        when(oauth.callback("code", "browser-state")).thenReturn(new QqOAuthService.CallbackResult("/", "binding-ticket", null));
+        assertEquals(302, controller.qqCallback("code", "browser-state", request, new MockHttpServletResponse()).getStatusCode().value());
+    }
+
     private static RefreshSessionService.IssuedSession refresh(long sessionId) {
         return new RefreshSessionService.IssuedSession(sessionId, "selector-value", "verifier-value",
                 Instant.now().plusSeconds(1800));
+    }
+
+    @Test
+    void oauthRedirectHandsOffWithoutMutatingSessionCookies() {
+        var oauth = mock(QqOAuthService.class);
+        var controller = new AuthController(mock(AuthService.class), mock(JwtUtil.class), mock(TokenBlacklistService.class),
+                mock(RateLimiter.class), oauth, mock(ClientIpResolver.class), mock(RefreshSessionService.class), false);
+        var request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("euframe_qq_state", "state"));
+        when(oauth.callback("code", "state")).thenReturn(new QqOAuthService.CallbackResult("/account", null, "a".repeat(64)));
+        var response = new MockHttpServletResponse();
+        var result = controller.qqCallback("code", "state", request, response);
+        assertTrue(result.getHeaders().getLocation().getPath().equals("/auth/qq/complete"));
+        assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).isEmpty());
+        assertEquals("no-referrer", response.getHeader("Referrer-Policy"));
     }
 
     @Test
@@ -130,7 +166,7 @@ class AuthControllerSecurityTest {
                 () -> controller.refresh(new MockHttpServletRequest(), response));
 
         assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
-        verify(refreshSessions, never()).rotate(anyString(), anyLong());
+        verify(refreshSessions, never()).rotate(anyString());
         // 拒绝时清提示 cookie：客户端 boot 不再反复撞无效刷新。
         assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).stream()
                 .anyMatch(c -> c.startsWith(AuthController.SESSION_HINT_COOKIE_NAME + "=")
@@ -156,9 +192,8 @@ class AuthControllerSecurityTest {
         );
         when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
         when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
-        when(authService.currentTokenVersionForRefresh("sel-old.ver-old")).thenReturn(3L);
-        when(jwtUtil.generateToken(42L, 3L)).thenReturn("fresh-access-jwt");
-        when(refreshSessions.rotate("sel-old.ver-old", 3L)).thenReturn(
+        when(jwtUtil.generateToken(42L, 3L, 11L)).thenReturn("fresh-access-jwt");
+        when(refreshSessions.rotate("sel-old.ver-old")).thenReturn(
                 new RefreshSessionService.RotatedSession(42L, 3L, refresh(11L)));
 
         MockHttpServletRequest request = new MockHttpServletRequest();

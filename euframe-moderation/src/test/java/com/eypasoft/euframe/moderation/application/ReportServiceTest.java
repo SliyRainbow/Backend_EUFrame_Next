@@ -139,7 +139,7 @@ class ReportServiceTest {
     void marksTargetsThatHaveSinceDisappeared() {
         // 举报单还在，但内容已被删 —— 处置人需要知道"东西已经没了"
         when(reports.count(any(), any())).thenReturn(1L);
-        when(reports.page(any(), any(), anyInt(), anyInt()))
+        when(reports.page(any(), any(), anyLong(), anyInt()))
                 .thenReturn(List.of(record(1L, "TOPIC", 42L, "OPEN")));
         ReportService service = service(topicResolver(Map.of()));
 
@@ -152,7 +152,7 @@ class ReportServiceTest {
     @Test
     void fillsExcerptAndLinkFromTheOwningDomain() {
         when(reports.count(any(), any())).thenReturn(1L);
-        when(reports.page(any(), any(), anyInt(), anyInt()))
+        when(reports.page(any(), any(), anyLong(), anyInt()))
                 .thenReturn(List.of(record(1L, "TOPIC", 42L, "OPEN")));
         ReportService service = service(topicResolver(
                 Map.of(42L, new ReportTarget(42L, AUTHOR, "被举报的标题", "/community/topic/42"))));
@@ -167,7 +167,7 @@ class ReportServiceTest {
     @Test
     void resolvesReporterNamesFromIdentity() {
         when(reports.count(any(), any())).thenReturn(1L);
-        when(reports.page(any(), any(), anyInt(), anyInt()))
+        when(reports.page(any(), any(), anyLong(), anyInt()))
                 .thenReturn(List.of(record(1L, "TOPIC", 42L, "OPEN")));
         when(accounts.findByIds(any())).thenReturn(Map.of(
                 REPORTER, new IdentityAccountView(REPORTER, "reporter", "举报人", null, null, "USER", 1, 0L, 1)));
@@ -189,7 +189,7 @@ class ReportServiceTest {
 
         assertThrows(BusinessException.class, () -> service.list("NOPE", null, 1, 20));
         assertThrows(BusinessException.class, () -> service.list(null, "NOPE", 1, 20));
-        verify(reports, never()).page(any(), any(), anyInt(), anyInt());
+        verify(reports, never()).page(any(), any(), anyLong(), anyInt());
     }
 
     // ---------- 处置 ----------

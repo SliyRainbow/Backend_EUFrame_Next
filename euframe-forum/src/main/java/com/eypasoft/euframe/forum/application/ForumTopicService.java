@@ -49,7 +49,6 @@ import java.util.stream.Stream;
 
 @Service
 public class ForumTopicService implements ForumTopicUseCase {
-    private static final int EXCERPT_LENGTH = 160;
     private static final int MAX_TAGS = 5;
     private static final int MIN_POLL_OPTIONS = 2;
     private static final int MAX_POLL_OPTIONS = 8;
@@ -159,7 +158,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     /** 浏览去重标记只保留近两天，凌晨清理。 */
-    @Scheduled(cron = "${app.forum.view-dedup-cleanup-cron:0 40 4 * * *}")
+    @Scheduled(fixedDelayString = "${app.forum.view-dedup-cleanup-delay-ms:60000}")
     public void purgeStaleViewMarks() {
         taskLock.tryRun("forum:view-dedup-cleanup", java.time.Duration.ofMinutes(10),
                 () -> topics.purgeViewMarksBefore(clock.today().minusDays(1)));
@@ -170,17 +169,24 @@ public class ForumTopicService implements ForumTopicUseCase {
      * 否则"新帖加成"只会停在上一次写入的那一刻。10 分钟对齐老站的缓存周期。
      * 发帖/回帖/评分那几条路径会顺手刷单个帖子，这里兜住浏览量、收藏这类不方便逐次刷的。
      */
-    @Scheduled(fixedDelayString = "${app.forum.hot-score-refresh-ms:600000}", initialDelay = 60_000)
+    @Scheduled(fixedDelayString = "${app.forum.hot-score-refresh-ms:30000}", initialDelay = 60_000)
     public void refreshHotScores() {
         taskLock.tryRun("forum:hot-score-refresh", java.time.Duration.ofMinutes(15), topics::syncAllHotScores);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<TopicSummary> listRelated(long topicId, int size) {
+    public List<TopicSummary> listRelated(long topicId, int size, Viewer viewer) {
         TopicRecord topic = topics.findById(topicId)
                 .filter(t -> "PUBLISHED".equals(t.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+
+        Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
+        boolean boardAllowed = (safeViewer.present() && safeViewer.id() == topic.authorId())
+                || canModerate(topic, safeViewer) || "PUBLIC".equals(topic.boardViewAccess())
+                || ("SIGNIN".equals(topic.boardViewAccess()) && safeViewer.present())
+                || ("VIP".equals(topic.boardViewAccess()) && safeViewer.vip());
+        if (!boardAllowed) throw new BusinessException(404, "帖子不存在");
         int limit = size <= 0 ? 5 : Math.min(size, 10);
         List<TopicRecord> related = topics.listRelated(topic.boardId(), topicId, limit);
         Map<Long, AuthorSummary> authorMap = loadAuthorMap(related);
@@ -342,15 +348,15 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public TopicPage listByAuthor(long authorId, String cursor, int size) {
-        return authorPage(authorId, Set.of("PUBLISHED"), cursor, size);
+    public TopicPage listByAuthor(long authorId, String cursor, int size, Viewer viewer) {
+        return authorPage(authorId, Set.of("PUBLISHED"), cursor, size, viewer);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public TopicPage listFavorites(long userId, String cursor, int size) {
+    public TopicPage listFavorites(long userId, String cursor, int size, Viewer viewer) {
         int limit = clampSize(size);
-        List<FavoriteRecord> rows = topics.listFavorites(userId, parseTimeCursor(cursor), limit + 1);
+        List<FavoriteRecord> rows = topics.listFavorites(userId, parseTimeCursor(cursor), limit + 1, searchViewer(viewer));
         boolean hasMore = rows.size() > limit;
         List<FavoriteRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore
@@ -361,8 +367,12 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private TopicPage authorPage(long authorId, Set<String> statuses, String cursor, int size) {
+        return authorPage(authorId, statuses, cursor, size, new Viewer(authorId, false, false));
+    }
+
+    private TopicPage authorPage(long authorId, Set<String> statuses, String cursor, int size, Viewer viewer) {
         int limit = clampSize(size);
-        List<TopicRecord> rows = topics.listByAuthor(authorId, statuses, parseTimeCursor(cursor), limit + 1);
+        List<TopicRecord> rows = topics.listByAuthor(authorId, statuses, parseTimeCursor(cursor), limit + 1, searchViewer(viewer));
         boolean hasMore = rows.size() > limit;
         List<TopicRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore
@@ -377,9 +387,18 @@ public class ForumTopicService implements ForumTopicUseCase {
         return mapSummaries(records, authorMap, labelMap);
     }
 
+    private static com.eypasoft.euframe.forum.application.query.ForumSearchViewer searchViewer(Viewer viewer) {
+        Viewer safe = viewer == null ? Viewer.GUEST : viewer;
+        return new com.eypasoft.euframe.forum.application.query.ForumSearchViewer(safe.id(), safe.vip(), safe.moderator());
+    }
+
     @Override
     public ReactionStatus toggleFavorite(long topicId, long userId) {
-        var result = topics.hasFavorite(topicId, userId)
+        boolean favorited = topics.hasFavorite(topicId, userId);
+        if (!favorited) {
+            topics.findById(topicId).ifPresent(topic -> BannedAuthorContent.requireInteractive(topic.authorInGoodStanding()));
+        }
+        var result = favorited
                 ? topics.removeFavorite(topicId, userId)
                 : topics.addFavorite(topicId, userId);
         return result
@@ -428,9 +447,10 @@ public class ForumTopicService implements ForumTopicUseCase {
     @Override
     @Transactional
     public PollView votePoll(long topicId, long userId, List<Long> optionIds) {
-        topics.findById(topicId)
+        TopicRecord topic = topics.findById(topicId)
                 .filter(t -> "PUBLISHED".equals(t.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        BannedAuthorContent.requireInteractive(topic.authorInGoodStanding());
         PollRecord poll = polls.findByTopicId(topicId)
                 .orElseThrow(() -> new BusinessException(404, "该帖没有投票"));
         if (poll.endAt() != null && poll.endAt().isBefore(Instant.now())) {
@@ -558,11 +578,13 @@ public class ForumTopicService implements ForumTopicUseCase {
         return Set.of(normalized);
     }
 
-    /** 帖子级门槛 + 内联隐藏块的双层裁剪。 */
+    /** 帖子级门槛 + 内联隐藏块的双层裁剪；封禁作者的帖子对非治理方整篇换成屏蔽提示。 */
     private TopicDetail toDetail(TopicRecord topic, Viewer viewer, boolean favorited, int myScore) {
         boolean isAuthor = viewer.present() && viewer.id() == topic.authorId();
+        boolean moderator = canModerate(topic, viewer);
         // 版主要审的帖子可能带阅读门槛，看不到正文就没法审——治理身份等同于作者的阅读权限
-        boolean privileged = isAuthor || canModerate(topic, viewer);
+        boolean privileged = isAuthor || moderator;
+        boolean masked = BannedAuthorContent.masked(topic.authorInGoodStanding(), moderator);
         boolean hasReplied = viewer.present()
                 && ("REPLY".equals(topic.viewAccess()) || hasHiddenBlockNeed(topic.contentHtml()))
                 && replies.hasUserReplied(topic.id(), viewer.id());
@@ -577,7 +599,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         };
 
         String contentHtml = "";
-        if (accessible) {
+        if (accessible && !masked) {
             Set<String> granted = new HashSet<>();
             if (privileged) {
                 granted.addAll(Set.of("signin", "reply", "vip", "pay"));
@@ -590,9 +612,9 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
 
         AuthorSummary author = authors.findByIds(Set.of(topic.authorId())).get(topic.authorId());
-        List<LabelRecord> labels = tags.listByTopicIds(List.of(topic.id()))
+        List<LabelRecord> labels = masked ? List.of() : tags.listByTopicIds(List.of(topic.id()))
                 .getOrDefault(topic.id(), List.of());
-        PollView poll = accessible ? loadPoll(topic.id(), viewer) : null;
+        PollView poll = accessible && !masked ? loadPoll(topic.id(), viewer) : null;
 
         return new TopicDetail(
                 String.valueOf(topic.id()),
@@ -602,9 +624,9 @@ public class ForumTopicService implements ForumTopicUseCase {
                 topic.acceptedReplyId() != null,
                 topic.acceptedReplyId() == null ? null : String.valueOf(topic.acceptedReplyId()),
                 topic.status(),
-                topic.title(),
+                masked ? "" : topic.title(),
                 contentHtml,
-                topic.coverImage(),
+                masked ? "" : topic.coverImage(),
                 effectiveAccess,
                 accessible,
                 toAuthor(topic.authorId(), author),
@@ -619,7 +641,9 @@ public class ForumTopicService implements ForumTopicUseCase {
                 favorited,
                 topic.scoreTotal(),
                 myScore,
-                topic.createdAt()
+                topic.createdAt(),
+                !topic.authorInGoodStanding(),
+                masked
         );
     }
 
@@ -772,8 +796,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                         topic.status(),
                         topic.acceptedReplyId() != null,
                         topic.title(),
-                        // 摘要先剥隐藏块，受限内容绝不进入列表流
-                        sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(topic.contentHtml()), EXCERPT_LENGTH),
+                        ForumTopicListing.excerpt(topic, sanitizer),
                         topic.coverImage(),
                         toAuthor(topic.authorId(), authorMap.get(topic.authorId())),
                         mapLabels(labelMap.get(topic.id())),

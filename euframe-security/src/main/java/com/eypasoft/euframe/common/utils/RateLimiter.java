@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.common.utils;
 
+import com.eypasoft.euframe.common.service.RequestRateLimiter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Distributed fixed-window limiter with a bounded per-instance outage fallback. */
 @Component
 @Slf4j
-public class RateLimiter {
+public class RateLimiter implements RequestRateLimiter {
 
     private static final String KEY_PREFIX = "rate-limit:";
     private static final int MAX_LOCAL_KEYS = 100_000;
@@ -37,6 +38,7 @@ public class RateLimiter {
         this.redisTemplate = redisTemplate;
     }
 
+    @Override
     public boolean tryAcquire(String key, int limit, long windowSeconds) {
         if (key == null || key.isBlank() || limit <= 0 || windowSeconds <= 0) return true;
         String fullKey = KEY_PREFIX + key;

@@ -1,0 +1,180 @@
+package com.eypasoft.euframe.commerce.product.application;
+
+import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.domain.ProductSku;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+
+import java.math.BigDecimal;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 商品存储端口的内存替身。
+ *
+ * <p>手写而不是 Mockito：这个端口的关键行为是"保存时给新聚合与新规格分配 id"，
+ * 用打桩表达要在每个用例里重复一遍保存语义，很快就会各写各的。真库行为由
+ * {@code ProductPersistenceIntegrationTest} 覆盖。</p>
+ */
+public final class InMemoryProducts implements ProductStoragePort {
+
+    private final Map<Long, Product> stored = new LinkedHashMap<>();
+    private final AtomicLong productSequence = new AtomicLong();
+    private final AtomicLong skuSequence = new AtomicLong();
+
+    @Override
+    public Product save(Product product) {
+        long id = product.id() == Product.UNSAVED_ID ? productSequence.incrementAndGet() : product.id();
+        List<ProductSku> persisted = product.skus().stream().map(this::withId).toList();
+        Product saved = Product.rehydrate(id, product.merchantId(), product.listing(), product.media(),
+                product.status(), product.reviewerUserId(), product.reviewNote(),
+                product.reviewedAt(), product.listedAt(), persisted);
+        stored.put(id, saved);
+        return saved;
+    }
+
+    @Override
+    public Optional<Product> findById(long productId) {
+        return Optional.ofNullable(stored.get(productId));
+    }
+
+    @Override
+    public Optional<Product> findBySkuId(long skuId) {
+        return stored.values().stream()
+                .filter(p -> p.skus().stream().anyMatch(s -> s.id() == skuId))
+                .findFirst();
+    }
+
+    @Override
+    public PageResult<Product> findByMerchant(long merchantId, ProductStatus status, PageWindow window) {
+        return page(stored.values().stream()
+                .filter(p -> p.merchantId() == merchantId)
+                .filter(p -> status == null || p.status() == status)
+                .sorted(Comparator.comparingLong(Product::id).reversed())
+                .toList(), window);
+    }
+
+    @Override
+    public PageResult<Product> findByStatus(ProductStatus status, PageWindow window) {
+        return page(stored.values().stream()
+                .filter(p -> p.status() == status)
+                .sorted(Comparator.comparingLong(Product::id))
+                .toList(), window);
+    }
+
+    @Override
+    public PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort,
+                                          PageWindow window) {
+        return page(stored.values().stream()
+                .filter(p -> p.status() == ProductStatus.LISTED)
+                .filter(p -> categoryIds == null || categoryIds.isEmpty()
+                        || categoryIds.contains(p.listing().categoryId()))
+                .filter(p -> keyword == null || matchesKeyword(p, keyword))
+                .sorted(orderFor(sort))
+                .toList(), window);
+    }
+
+    @Override
+    public List<String> suggestListedTitles(String keyword, int limit) {
+        if (keyword == null || keyword.isBlank() || limit <= 0) return List.of();
+        String lowered = keyword.trim().toLowerCase(Locale.ROOT);
+        // 与 JPA 查询同口径：只匹配标题，不匹配副标题
+        return stored.values().stream()
+                .filter(p -> p.status() == ProductStatus.LISTED)
+                .map(p -> p.listing().title())
+                .filter(title -> title.toLowerCase(Locale.ROOT).contains(lowered))
+                .limit(limit)
+                .toList();
+    }
+
+    /** 端口约定 keyword 是原始关键词（拼 LIKE 模式是 JPA 适配器的事），这里按小写包含匹配。 */
+    private static boolean matchesKeyword(Product product, String keyword) {
+        String lowered = keyword.trim().toLowerCase(Locale.ROOT);
+        return product.listing().title().toLowerCase(Locale.ROOT).contains(lowered)
+                || (product.listing().subtitle() != null
+                    && product.listing().subtitle().toLowerCase(Locale.ROOT).contains(lowered));
+    }
+
+    private static Comparator<Product> orderFor(StorefrontSort sort) {
+        return switch (sort) {
+            case LATEST -> Comparator.comparing(Product::listedAt,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(Comparator.comparingLong(Product::id).reversed());
+            case PRICE_ASC -> Comparator.comparing(InMemoryProducts::minCashPrice,
+                            Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparingLong(Product::id);
+            case PRICE_DESC -> Comparator.comparing(InMemoryProducts::minCashPrice,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparingLong(Product::id);
+        };
+    }
+
+    /** 现金起价：在售规格的最低现金价。纯积分商品得 null，排序时沉底——与真库的 NULLS LAST 对齐。 */
+    private static BigDecimal minCashPrice(Product product) {
+        return product.skus().stream()
+                .filter(ProductSku::isActive)
+                .map(sku -> sku.pricing().amount())
+                .filter(Objects::nonNull)
+                .min(Comparator.naturalOrder())
+                .orElse(null);
+    }
+
+    @Override
+    public void deleteById(long productId) {
+        stored.remove(productId);
+    }
+
+    @Override
+    public List<Product> findListedByIds(java.util.Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return List.of();
+        // 与真实适配器同约定：只返回在售的，且不保证与入参同序
+        return productIds.stream()
+                .map(stored::get)
+                .filter(product -> product != null && product.status() == ProductStatus.LISTED)
+                .toList();
+    }
+
+    /** 直接塞入一件已落库的商品，省去测试里先 draft 再 save 的铺垫。 */
+    public Product seed(Product product) {
+        return save(product);
+    }
+
+    public boolean contains(long productId) {
+        return stored.containsKey(productId);
+    }
+
+    private ProductSku withId(ProductSku sku) {
+        return sku.id() != ProductSku.UNSAVED_ID ? sku : ProductSku.rehydrate(
+                skuSequence.incrementAndGet(), sku.skuCode(), sku.displayName(), sku.pricing(),
+                sku.stockQuantity(), sku.position(), sku.isActive(), sku.imageUrl());
+    }
+
+    private static PageResult<Product> page(List<Product> matched, PageWindow window) {
+        return PageResult.of(matched, window, matched.size());
+    }
+
+    @Override
+    public Map<Long, String> findTitles(java.util.Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return Map.of();
+        Map<Long, String> titles = new LinkedHashMap<>();
+        // 与 JPA 实现同口径：不论状态
+        for (Product product : stored.values()) {
+            if (productIds.contains(product.id())) titles.put(product.id(), product.listing().title());
+        }
+        return titles;
+    }
+
+    @Override
+    public boolean isListed(long productId) {
+        Product product = stored.get(productId);
+        return product != null && product.status() == ProductStatus.LISTED;
+    }
+}

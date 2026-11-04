@@ -3,12 +3,14 @@ package com.eypasoft.euframe.interaction.application;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
 import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentAuthorDirectoryPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentContentSanitizerPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentNotificationPort;
+import com.eypasoft.euframe.interaction.application.port.out.EngagementChangePort;
 import com.eypasoft.euframe.interaction.application.port.out.InteractionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
@@ -21,8 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.springframework.cache.annotation.CacheConfig;
 
 @Service
+@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ArticleInteractionService implements ArticleInteractionUseCase {
     private static final Pattern FORBIDDEN_CONTROLS = Pattern.compile(
             "[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]"
@@ -36,6 +40,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     private final ArticleInteractionAccessPort access;
     private final CommentAuthorDirectoryPort authors;
     private final CommentNotificationPort notifications;
+    private final EngagementChangePort engagementChanges;
     private final CommentContentSanitizerPort sanitizer;
     private final UserSanctionQuery sanctions;
     private final RuntimeSettingsProvider settings;
@@ -45,6 +50,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             ArticleInteractionAccessPort access,
             CommentAuthorDirectoryPort authors,
             CommentNotificationPort notifications,
+            EngagementChangePort engagementChanges,
             CommentContentSanitizerPort sanitizer,
             UserSanctionQuery sanctions,
             RuntimeSettingsProvider settings
@@ -53,6 +59,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         this.access = access;
         this.authors = authors;
         this.notifications = notifications;
+        this.engagementChanges = engagementChanges;
         this.sanitizer = sanitizer;
         this.sanctions = sanctions;
         this.settings = settings;
@@ -70,7 +77,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     public boolean addArticleLike(long articleId, long actorId) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
-        persistence.addArticleLike(articleId, actorId);
+        if (persistence.addArticleLike(articleId, actorId)) engagementChanges.engagementChanged(actorId);
         return true;
     }
 
@@ -79,7 +86,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     public boolean removeArticleLike(long articleId, long actorId) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
-        persistence.removeArticleLike(articleId, actorId);
+        if (persistence.removeArticleLike(articleId, actorId)) engagementChanges.engagementChanged(actorId);
         return false;
     }
 
@@ -102,10 +109,14 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
 
     @Override
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
+    @Transactional
     public CommentView createComment(long articleId, long actorId, CreateComment command) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
-        if (!settings.allowComments()) throw new BusinessException(403, "评论功能已关闭");
+        // 专用业务码：客户端据此隐藏评论输入区，不能靠匹配文案判断（换语言即失效）
+        if (!settings.allowComments()) {
+            throw new BusinessException(ApiBusinessCode.COMMENTS_CLOSED, "interaction.comments_closed", "评论功能已关闭");
+        }
         SpeechGuard.requireCanSpeak(sanctions, actorId);
         if (command == null) throw new BusinessException("评论参数不能为空");
         // 正文按富文本收：净化后入库，再派生纯文本投影给通知/列表用
@@ -132,6 +143,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         InteractionPersistencePort.CommentRecord created = persistence.createComment(
                 articleId, actorId, rootId, replyToUserId, contentText, contentHtml, mentions
         );
+        engagementChanges.engagementChanged(actorId);
         Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(created));
         notifyMentions(articleId, actorId, created, directory);
         return view(created, directory);
@@ -196,9 +208,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     public boolean addCommentLike(long articleId, long commentId, long actorId) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
-        if (!persistence.findVisibleComment(articleId, commentId).isPresent()) {
-            throw new BusinessException(404, "评论不存在");
-        }
+        InteractionPersistencePort.CommentTarget target = persistence.findVisibleComment(articleId, commentId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        // 被屏蔽的评论别人已经看不到了，不能再点赞；取消已有的赞不受影响
+        if (!target.authorInGoodStanding()) throw new BusinessException(403, "作者已被封禁，内容已屏蔽");
         persistence.addCommentLike(articleId, commentId, actorId);
         return true;
     }
@@ -285,15 +298,24 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         AuthorSummary author = directory.get(comment.userId());
         AuthorSummary reply = comment.replyToUserId() == null
                 ? null : directory.get(comment.replyToUserId());
+        // 封禁账号的评论：楼层照留（别人对它的回复还要有着落），内容换成屏蔽提示
+        boolean masked = !comment.authorInGoodStanding();
+        // 老站游客：署名用他当时填的昵称，不用承接这批评论的占位账号的昵称；游客没有头像
+        boolean authorGuest = comment.guestAuthorName() != null;
+        boolean replyToGuest = comment.guestReplyToName() != null;
+        String authorName = authorGuest ? comment.guestAuthorName()
+                : author == null ? "用户" + comment.userId() : author.displayName();
+        String avatarUrl = authorGuest || author == null || author.avatarUrl() == null ? "" : author.avatarUrl();
+        String replyToName = replyToGuest ? comment.guestReplyToName() : reply == null ? null : reply.displayName();
         return new CommentView(
-                Long.toString(comment.id()), Long.toString(comment.userId()),
-                author == null ? "用户" + comment.userId() : author.displayName(),
-                author == null || author.avatarUrl() == null ? "" : author.avatarUrl(),
-                comment.content(), comment.contentHtml(), comment.createdAt(), comment.likeCount(), comment.liked(),
+                Long.toString(comment.id()), Long.toString(comment.userId()), authorName, avatarUrl,
+                masked ? "" : comment.content(), masked ? "" : comment.contentHtml(),
+                comment.createdAt(), comment.likeCount(), comment.liked(),
                 comment.replyToUserId() == null ? null : Long.toString(comment.replyToUserId()),
-                reply == null ? null : reply.displayName(),
-                mentions(comment, directory),
-                comment.children().stream().map(child -> view(child, directory)).toList()
+                replyToName,
+                masked ? List.of() : mentions(comment, directory),
+                comment.children().stream().map(child -> view(child, directory)).toList(),
+                masked, authorGuest, replyToGuest
         );
     }
 

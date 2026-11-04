@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 
 /** 个人主页的论坛数据（公开）。 */
 @RestController
@@ -27,9 +29,13 @@ public class ForumProfileController {
     public Result<TopicPage> listUserTopics(
             @PathVariable long userId,
             @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(topics.listByAuthor(userId, cursor, size));
+        var access = viewer == null ? ForumTopicUseCase.Viewer.GUEST
+                : new ForumTopicUseCase.Viewer(viewer.getId(), "VIP".equals(viewer.getRole()),
+                "ADMIN".equals(viewer.getRole()) || "EDITOR".equals(viewer.getRole()));
+        return Result.success(topics.listByAuthor(userId, cursor, size, access));
     }
 
     /** 累计评分：该用户所有已发布帖子的评分之和（老站个人页展示的那个数字）。 */

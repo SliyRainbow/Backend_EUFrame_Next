@@ -8,6 +8,7 @@ import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanma
 import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
 import com.eypasoft.euframe.message.realtime.RealtimeEventPayloads;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
+import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -16,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -29,6 +29,8 @@ public class VideoEpisodeDanmakuService {
     private static final java.util.regex.Pattern FORBIDDEN = java.util.regex.Pattern.compile(
             "[\\x00-\\x1F\\x7F-\\x9F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]"
     );
+    private static final String AUTHOR_IN_GOOD_STANDING = AccountStandingSql.inGoodStanding("d.user_id");
+
     private final NamedParameterJdbcTemplate jdbc;
     private final RealtimeOutboxService outbox;
 
@@ -39,26 +41,35 @@ public class VideoEpisodeDanmakuService {
 
     @Transactional(readOnly = true)
     public VideoEpisodeDanmakuPage historyPage(long episodeId, String cursor, int requestedLimit) {
+        return historyWindow(episodeId, cursor, requestedLimit, 0, Integer.MAX_VALUE);
+    }
+
+    @Transactional(readOnly = true)
+    public VideoEpisodeDanmakuPage historyWindow(long episodeId, String cursor, int requestedLimit, long fromMs, long toMs) {
+        if (fromMs < 0 || toMs <= fromMs || toMs > Integer.MAX_VALUE) throw new BusinessException(400, "弹幕时间范围无效");
         int limit = Math.max(1, Math.min(requestedLimit, MAX_HISTORY_PAGE_SIZE));
         Cursor decodedCursor = decodeCursor(cursor);
         String cursorPredicate = decodedCursor == null
                 ? ""
-                : " AND (video_time_ms, id) > (:cursorTimeMs, :cursorId)";
+                : " AND (d.video_time_ms, d.id) > (:cursorTimeMs, :cursorId)";
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("episodeId", episodeId)
+                .addValue("fromMs", fromMs).addValue("toMs", toMs)
                 .addValue("limit", limit + 1);
         if (decodedCursor != null) {
             parameters.addValue("cursorTimeMs", decodedCursor.videoTimeMs())
                     .addValue("cursorId", decodedCursor.id());
         }
 
-        List<HistoryRow> rows = jdbc.query("""
-                SELECT id, message_id, episode_id, user_id, video_time_ms, content_text, color, mode
-                FROM message.danmaku
-                WHERE episode_id = :episodeId AND status = 'VISIBLE'""" + cursorPredicate + """
-                ORDER BY video_time_ms ASC, id ASC
-                LIMIT :limit
-                """, parameters, (rs, rowNumber) -> new HistoryRow(
+        // 封禁账号发过的弹幕不再放出来（与作品、论坛同一条判定）
+        String sql = """
+                SELECT d.id, d.message_id, d.episode_id, d.user_id, d.video_time_ms, d.content_text, d.color, d.mode
+                FROM message.danmaku d
+                WHERE d.episode_id = :episodeId AND d.status = 'VISIBLE'
+                    AND d.video_time_ms>=:fromMs AND d.video_time_ms<:toMs
+                """ + "AND " + AUTHOR_IN_GOOD_STANDING + cursorPredicate
+                + " ORDER BY d.video_time_ms ASC, d.id ASC LIMIT :limit";
+        List<HistoryRow> rows = jdbc.query(sql, parameters, (rs, rowNumber) -> new HistoryRow(
                 rs.getLong("video_time_ms"), rs.getLong("id"), new VideoEpisodeDanmakuView(
                         rs.getObject("message_id", UUID.class).toString(), Long.toString(rs.getLong("episode_id")),
                         nullableId(rs.getObject("user_id", Long.class)), rs.getString("content_text"),

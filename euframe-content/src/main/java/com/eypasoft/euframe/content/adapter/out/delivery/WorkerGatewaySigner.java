@@ -1,160 +1,197 @@
 package com.eypasoft.euframe.content.adapter.out.delivery;
 
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
-/** Issues Worker media-gateway v1 tokens without exposing the HMAC secret outside the server. */
+/**
+ * Issues media gateway v2 links: one object, one browser session, a short lifetime.
+ *
+ * <p>The protocol is defined by {@code infrastructure/cloudflare/media-gateway/src/token.js}; the two
+ * implementations share a test vector (WorkerGatewaySignerTest / test/token.test.js). The HMAC secret
+ * never leaves the server.</p>
+ */
 public final class WorkerGatewaySigner {
 
-    static final Duration PREVIEW_TTL = Duration.ofHours(1);
-    static final Duration DOWNLOAD_TTL = Duration.ofMinutes(5);
-    private static final String VERSION = "v1";
+    private static final String SIGNATURE_DOMAIN = "EUFRAME-MEDIA-V2";
+    private static final String DOWNLOAD_SIGNATURE_DOMAIN = "EUFRAME-MEDIA-DOWNLOAD-V3";
+    private static final SecureRandom DOWNLOAD_RANDOM = new SecureRandom();
+    private static final String SESSION_DOMAIN = "EUFRAME-MEDIA-SESSION-V1";
     private static final int MAX_KEY_BYTES = 1024;
     private static final int MAX_FILENAME_LENGTH = 240;
     private static final Pattern KEY_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
     private static final Pattern STANDARD_BASE64 = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
+    private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
 
-    private final URI baseUrl;
+    private final String baseUrl;
     private final String audience;
     private final String keyId;
     private final byte[] secret;
-    private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final Supplier<String> downloadNonce;
 
+    /**
+     * @param baseUrl  the gateway origin that browsers reach directly
+     * @param audience the gateway's own host, the {@code MEDIA_GATEWAY_AUDIENCE} of the Worker
+     */
     public WorkerGatewaySigner(
             String baseUrl,
             String audience,
             String keyId,
             String encodedSecret,
             boolean production,
-            ObjectMapper objectMapper,
             Clock clock
     ) {
-        this.baseUrl = validateBaseUrl(baseUrl, production);
-        this.audience = requireText(audience, "MEDIA_GATEWAY_AUDIENCE").toLowerCase();
-        if (!this.audience.equals(this.baseUrl.getAuthority().toLowerCase())) {
-            throw new IllegalStateException("MEDIA_GATEWAY_AUDIENCE must equal the gateway host (including port)");
-        }
-        this.keyId = requireText(keyId, "MEDIA_GATEWAY_TOKEN_KID");
-        if (!KEY_ID.matcher(this.keyId).matches()) {
-            throw new IllegalStateException("MEDIA_GATEWAY_TOKEN_KID is invalid");
-        }
-        this.secret = decodeSecret(encodedSecret);
-        this.objectMapper = objectMapper;
-        this.clock = clock;
+        this(baseUrl, audience, keyId, encodedSecret, production, clock, () -> {
+            byte[] nonce = new byte[16];
+            DOWNLOAD_RANDOM.nextBytes(nonce);
+            return BASE64_URL.encodeToString(nonce);
+        });
     }
 
-    public MediaDeliveryPort.AccessGrant issue(
-            String storageKey,
-            String filename,
-            MediaDeliveryPort.Disposition disposition
+    WorkerGatewaySigner(String baseUrl, String audience, String keyId, String encodedSecret,
+                        boolean production, Clock clock, Supplier<String> downloadNonce) {
+        this.audience = requireText(audience, "workerGatewayAudience").toLowerCase(java.util.Locale.ROOT);
+        this.baseUrl = validateBaseUrl(baseUrl, this.audience, production);
+        this.keyId = requireText(keyId, "workerGatewayKeyId");
+        if (!KEY_ID.matcher(this.keyId).matches()) throw new IllegalStateException("workerGatewayKeyId is invalid");
+        this.secret = decodeSecret(encodedSecret);
+        this.clock = clock;
+        this.downloadNonce = downloadNonce;
+    }
+
+    /**
+     * An inline link. Its expiry is rounded up to a whole {@code step} so the same browser gets the
+     * same URL for a while and can reuse what it already downloaded; it stays valid for at least
+     * {@code minimum}.
+     */
+    public MediaDeliveryPort.AccessGrant inline(
+            String storageKey, MediaDeliveryPort.BrowserSession session, Duration minimum, Duration step
+    ) {
+        long now = clock.instant().getEpochSecond();
+        long stepSeconds = Math.max(1, step.toSeconds());
+        long expires = Math.floorDiv(now, stepSeconds) * stepSeconds + stepSeconds + minimum.toSeconds();
+        return link(storageKey, session, expires, null, null);
+    }
+
+    /** A download link: saved under {@code filename}, usable for {@code lifetime}. */
+    public MediaDeliveryPort.AccessGrant attachment(
+            String storageKey, String filename, MediaDeliveryPort.BrowserSession session, Duration lifetime
+    ) {
+        long expires = clock.instant().getEpochSecond() + lifetime.toSeconds();
+        return link(storageKey, session, expires, normalizedFilename(filename), downloadNonce.get());
+    }
+
+    /** The value a link carries for the browser that holds this session cookie. */
+    static String binding(MediaDeliveryPort.BrowserSession session) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((SESSION_DOMAIN + "\n" + session.value()).getBytes(StandardCharsets.UTF_8));
+            return BASE64_URL.encodeToString(digest);
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private MediaDeliveryPort.AccessGrant link(
+            String storageKey, MediaDeliveryPort.BrowserSession session, long expires, String filename, String nonce
     ) {
         byte[] keyBytes = requireText(storageKey, "media object key").getBytes(StandardCharsets.UTF_8);
-        if (keyBytes.length > MAX_KEY_BYTES) {
-            throw new IllegalArgumentException("Media object key length is invalid");
+        if (keyBytes.length > MAX_KEY_BYTES) throw new IllegalArgumentException("Media object key length is invalid");
+        String path = "/v2/o/" + BASE64_URL.encodeToString(keyBytes);
+        String binding = binding(session);
+        String input = String.join("\n", filename == null ? SIGNATURE_DOMAIN : DOWNLOAD_SIGNATURE_DOMAIN,
+                audience, path, Long.toString(expires), binding,
+                filename == null ? "inline" : "attachment", filename == null ? "" : filename);
+        if (filename != null) {
+            if (nonce == null || !nonce.matches("[A-Za-z0-9_-]{22}")) {
+                throw new IllegalStateException("Download nonce must contain 128 random bits");
+            }
+            input += "\n" + nonce;
         }
-        String path = "/v1/o/" + Base64.getUrlEncoder().withoutPadding().encodeToString(keyBytes);
-        Instant issuedAt = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        Duration ttl = disposition == MediaDeliveryPort.Disposition.ATTACHMENT ? DOWNLOAD_TTL : PREVIEW_TTL;
-        Instant expiresAt = issuedAt.plus(ttl);
+        String signature = BASE64_URL.encodeToString(hmac(input));
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("aud", audience);
-        payload.put("path", path);
-        payload.put("key", storageKey);
-        payload.put("cap", "read");
-        payload.put("disp", disposition == MediaDeliveryPort.Disposition.ATTACHMENT ? "attachment" : "inline");
-        payload.put("filename", normalizedFilename(filename));
-        payload.put("iat", issuedAt.getEpochSecond());
-        payload.put("exp", expiresAt.getEpochSecond());
-
-        String payloadPart = base64Url(json(payload));
-        String signingInput = VERSION + "." + keyId + "." + payloadPart;
-        String token = signingInput + "." + base64Url(hmac(signingInput));
-        String url = baseUrl + path + "?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
-        return new MediaDeliveryPort.AccessGrant(url, expiresAt);
-    }
-
-    private byte[] json(Map<String, Object> payload) {
-        try {
-            return objectMapper.writeValueAsBytes(payload);
-        } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Unable to serialize media gateway token", exception);
+        StringBuilder url = new StringBuilder(baseUrl).append(path)
+                .append("?e=").append(expires).append("&b=").append(binding).append("&k=").append(keyId);
+        if (filename != null) {
+            url.append("&d=1&n=").append(BASE64_URL.encodeToString(filename.getBytes(StandardCharsets.UTF_8)));
+            url.append("&j=").append(nonce);
         }
+        url.append("&s=").append(signature);
+        return new MediaDeliveryPort.AccessGrant(url.toString(), Instant.ofEpochSecond(expires));
     }
 
     private byte[] hmac(String signingInput) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            return mac.doFinal(signingInput.getBytes(StandardCharsets.US_ASCII));
-        } catch (java.security.GeneralSecurityException exception) {
+            return mac.doFinal(signingInput.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException exception) {
             throw new IllegalStateException("HMAC-SHA256 is unavailable", exception);
         }
     }
 
-    private static String base64Url(byte[] bytes) {
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
     private static String normalizedFilename(String filename) {
-        String normalized = filename == null || filename.isBlank() ? "download" : filename;
+        String cleaned = filename == null ? "" : filename.replaceAll("[\\p{Cntrl}]", "").trim();
+        String normalized = cleaned.isEmpty() ? "download" : cleaned;
         return normalized.substring(0, Math.min(normalized.length(), MAX_FILENAME_LENGTH));
     }
 
-    private static URI validateBaseUrl(String value, boolean production) {
+    private static String validateBaseUrl(String value, String audience, boolean production) {
+        String base = requireText(value, "delivery base URL");
         URI uri;
         try {
-            uri = URI.create(requireText(value, "MEDIA_GATEWAY_BASE_URL"));
+            uri = URI.create(base);
         } catch (IllegalArgumentException exception) {
-            throw new IllegalStateException("MEDIA_GATEWAY_BASE_URL is invalid", exception);
+            throw new IllegalStateException("The gateway base URL is invalid", exception);
         }
         boolean allowedScheme = "https".equalsIgnoreCase(uri.getScheme())
                 || (!production && "http".equalsIgnoreCase(uri.getScheme()));
         if (!allowedScheme || uri.getHost() == null) {
-            throw new IllegalStateException("MEDIA_GATEWAY_BASE_URL must use HTTPS in production");
+            throw new IllegalStateException("The gateway base URL must use HTTPS in production");
         }
         if (uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
                 || !(uri.getPath().isEmpty() || "/".equals(uri.getPath()))) {
-            throw new IllegalStateException("MEDIA_GATEWAY_BASE_URL must be an origin without path, query, or credentials");
+            throw new IllegalStateException("The gateway base URL must be an origin");
         }
-        return URI.create(uri.getScheme().toLowerCase() + "://" + uri.getAuthority());
+        if (!audience.equals(uri.getAuthority().toLowerCase(java.util.Locale.ROOT))) {
+            throw new IllegalStateException("workerGatewayAudience must equal the gateway host (including port)");
+        }
+        return uri.getScheme().toLowerCase(java.util.Locale.ROOT) + "://" + uri.getAuthority();
     }
 
     private static byte[] decodeSecret(String value) {
-        String encoded = requireText(value, "MEDIA_GATEWAY_TOKEN_SECRET");
+        String encoded = requireText(value, "workerGatewayTokenSecret");
         if (!STANDARD_BASE64.matcher(encoded).matches()) {
-            throw new IllegalStateException("MEDIA_GATEWAY_TOKEN_SECRET must be standard Base64");
+            throw new IllegalStateException("workerGatewayTokenSecret must be standard Base64");
         }
         byte[] decoded;
         try {
             decoded = Base64.getDecoder().decode(encoded);
         } catch (IllegalArgumentException exception) {
-            throw new IllegalStateException("MEDIA_GATEWAY_TOKEN_SECRET must be standard Base64", exception);
+            throw new IllegalStateException("workerGatewayTokenSecret must be standard Base64", exception);
         }
         String canonical = Base64.getEncoder().encodeToString(decoded).replaceFirst("=+$", "");
         if (decoded.length < 32 || !canonical.equals(encoded.replaceFirst("=+$", ""))) {
-            throw new IllegalStateException("MEDIA_GATEWAY_TOKEN_SECRET must encode at least 32 random bytes");
+            throw new IllegalStateException("workerGatewayTokenSecret must encode at least 32 random bytes");
         }
         return decoded;
     }
 
     private static String requireText(String value, String name) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
+        if (value == null || value.isBlank()) throw new IllegalStateException(name + " is required");
         return value.trim();
     }
 }

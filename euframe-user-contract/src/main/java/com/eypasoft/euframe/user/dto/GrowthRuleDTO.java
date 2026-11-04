@@ -6,12 +6,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
 public final class GrowthRuleDTO {
     private GrowthRuleDTO() { }
 
     public record Level(
-            Long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long id,
             @NotNull @Min(1) @Max(999) Integer level,
             @NotNull @Min(0) Integer minExp,
             @NotBlank @Size(max = 100) String name,
@@ -20,7 +21,7 @@ public final class GrowthRuleDTO {
     ) { }
 
     public record Task(
-            Long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long id,
             @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Z0-9_]+$") String taskCode,
             @NotBlank @Size(max = 100) String name,
             @Size(max = 500) String description,
@@ -32,7 +33,7 @@ public final class GrowthRuleDTO {
     ) { }
 
     public record SignIn(
-            Long id,
+            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long id,
             @NotNull @Min(1) @Max(31) Integer dayNumber,
             @NotNull @Min(0) Integer rewardPoints,
             @NotNull @Min(0) Integer rewardExp,

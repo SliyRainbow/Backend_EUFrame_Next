@@ -2,6 +2,7 @@ package com.eypasoft.euframe.interaction.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.interaction.application.port.out.InteractionPersistencePort;
+import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -22,6 +23,9 @@ import java.util.Optional;
 
 @Repository
 public class JdbcInteractionPersistenceAdapter implements InteractionPersistencePort {
+    /** 评论者没被封禁（判定归用户模块）；刚发出的评论不用查——评论者刚通过登录校验 */
+    private static final String COMMENTER_IN_GOOD_STANDING = AccountStandingSql.inGoodStanding("c.user_id");
+
     private final NamedParameterJdbcTemplate jdbc;
 
     public JdbcInteractionPersistenceAdapter(NamedParameterJdbcTemplate jdbc) {
@@ -37,6 +41,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 )
                 """, Map.of("articleId", articleId, "actorId", actorId), Boolean.class);
         return Boolean.TRUE.equals(liked);
+    }
+
+    @Override
+    public java.util.Set<Long> findLikedArticleIds(long actorId, java.util.Collection<Long> articleIds) {
+        return java.util.Set.copyOf(jdbc.queryForList("""
+                SELECT article_id FROM interaction.article_reaction
+                WHERE user_id = :actorId AND reaction_type = 'LIKE' AND article_id IN (:articleIds)
+                """, new MapSqlParameterSource("actorId", actorId).addValue("articleIds", articleIds), Long.class));
     }
 
     @Override
@@ -95,10 +107,13 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                        EXISTS (
                            SELECT 1 FROM interaction.comment_reaction cr
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
-                       ) AS liked
+                       ) AS liked,
+                       %s AS author_in_good_standing,
+                       g.author_name AS guest_author_name, g.reply_to_name AS guest_reply_to_name
                 FROM interaction.comment c
+                LEFT JOIN interaction.legacy_guest_attribution g ON g.comment_id = c.id
                 WHERE c.article_id = :articleId AND c.parent_id IS NULL AND c.status = 'VISIBLE'
-                """ + cursorClause + orderClause + """
+                """.formatted(COMMENTER_IN_GOOD_STANDING) + cursorClause + orderClause + """
                 LIMIT :limit
                 """, parameters, this::mapComment);
 
@@ -113,11 +128,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                        EXISTS (
                            SELECT 1 FROM interaction.comment_reaction cr
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
-                       ) AS liked
+                       ) AS liked,
+                       %s AS author_in_good_standing,
+                       g.author_name AS guest_author_name, g.reply_to_name AS guest_reply_to_name
                 FROM interaction.comment c
+                LEFT JOIN interaction.legacy_guest_attribution g ON g.comment_id = c.id
                 WHERE c.parent_id IN (:rootIds) AND c.status = 'VISIBLE'
                 ORDER BY c.parent_id, c.id ASC
-                """, new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {
+                """.formatted(COMMENTER_IN_GOOD_STANDING), new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {
             while (rs.next()) {
                 childrenByRoot.computeIfAbsent(rs.getLong("parent_id"), ignored -> new ArrayList<>())
                         .add(mapComment(rs, 0));
@@ -128,7 +146,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         List<CommentRecord> assembled = roots.stream().map(root -> new CommentRecord(
                 root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(), root.createdAt(),
                 root.likeCount(), root.liked(), root.mentionUserIds(),
-                childrenByRoot.getOrDefault(root.id(), List.of())
+                childrenByRoot.getOrDefault(root.id(), List.of()), root.authorInGoodStanding(),
+                root.guestAuthorName(), root.guestReplyToName()
         )).toList();
         Long nextCursor = hasMore ? assembled.getLast().id() : null;
         return new CommentSlice(assembled, nextCursor, hasMore);
@@ -137,11 +156,11 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     public Optional<CommentTarget> findVisibleComment(long articleId, long commentId) {
         return jdbc.query("""
-                SELECT id, user_id, parent_id
-                FROM interaction.comment
-                WHERE id = :commentId AND article_id = :articleId AND status = 'VISIBLE'
-                """, Map.of("articleId", articleId, "commentId", commentId), (rs, rowNumber) -> new CommentTarget(
-                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id")
+                SELECT c.id, c.user_id, c.parent_id, %s AS author_in_good_standing
+                FROM interaction.comment c
+                WHERE c.id = :commentId AND c.article_id = :articleId AND c.status = 'VISIBLE'
+                """.formatted(COMMENTER_IN_GOOD_STANDING), Map.of("articleId", articleId, "commentId", commentId), (rs, rowNumber) -> new CommentTarget(
+                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id"), rs.getBoolean("author_in_good_standing")
         )).stream().findFirst();
     }
 
@@ -194,7 +213,9 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                     updated_at = CURRENT_TIMESTAMP
                 """, Map.of("articleId", articleId));
         return jdbc.query("""
-                SELECT id, user_id, reply_to_user_id, content_text, content_html, created_at, like_count, mention_user_ids, FALSE AS liked
+                SELECT id, user_id, reply_to_user_id, content_text, content_html, created_at, like_count, mention_user_ids, FALSE AS liked,
+                       TRUE AS author_in_good_standing,
+                       NULL::varchar AS guest_author_name, NULL::varchar AS guest_reply_to_name
                 FROM interaction.comment WHERE id = :commentId
                 """, Map.of("commentId", commentId), this::mapComment).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(500, "评论保存后读取失败"));
@@ -238,13 +259,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Transactional(readOnly = true)
     public UserCommentSlice findUserComments(long userId, int offset, int size) {
         Map<String, Object> parameters = Map.of("userId", userId, "offset", offset, "limit", size);
+        // 封禁账号的评论不再列在他的主页上；评在了封禁作者的作品下（作品已打不开）的也不列
         String predicate = """
                 c.user_id = :userId
                 AND c.status = 'VISIBLE'
                 AND a.status = 'PUBLISHED'
                 AND a.visibility IN ('PUBLIC', 'UNLISTED')
                 AND a.deleted_at IS NULL
-                """;
+                """ + " AND " + COMMENTER_IN_GOOD_STANDING + " AND " + AccountStandingSql.inGoodStanding("a.author_id") + " ";
         List<UserCommentRecord> items = jdbc.query("""
                 SELECT c.id, c.content_text, c.created_at,
                        a.id AS article_id, a.title AS article_title, a.article_type
@@ -282,7 +304,9 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "reply_to_user_id"),
                 rs.getString("content_text"), rs.getString("content_html"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of()
+                rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of(),
+                rs.getBoolean("author_in_good_standing"),
+                rs.getString("guest_author_name"), rs.getString("guest_reply_to_name")
         );
     }
 

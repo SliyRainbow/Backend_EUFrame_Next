@@ -1,13 +1,14 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.model.PageWindow;
+
+import com.eypasoft.euframe.common.model.PageResult;
+
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase.WorkSort;
 import com.eypasoft.euframe.content.application.port.out.CreatorDashboardReader;
 import com.eypasoft.euframe.content.application.query.CreatorDashboardView;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -22,13 +23,15 @@ import java.util.Map;
 @Repository
 public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
     private static final String ITEM_SELECT = """
-            SELECT a.id, a.article_type, a.status, a.title, a.summary, a.updated_at, a.created_at,
+            SELECT a.id, a.article_type, a.status, a.title, a.summary, a.updated_at, a.created_at, a.version,
+                   revision.status AS revision_status,
                    COALESCE(s.view_count, 0) AS view_count,
                    COALESCE(s.like_count, 0) AS like_count,
                    COALESCE(s.comment_count, 0) AS comment_count,
                    COALESCE(s.favorite_count, 0) AS favorite_count
             FROM content.article a
             LEFT JOIN content.article_stat s ON s.article_id = a.id
+            LEFT JOIN content.article_revision revision ON revision.article_id = a.id
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -85,9 +88,9 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
     public List<CreatorDashboardView.Item> pendingItems(long ownerId, int limit) {
         return jdbc.query(ITEM_SELECT + """
                 WHERE a.author_id = :ownerId
-                  AND a.status IN ('REJECTED', 'DRAFT', 'IN_REVIEW')
+                  AND (a.status IN ('REJECTED', 'DRAFT', 'IN_REVIEW') OR revision.status IS NOT NULL)
                   AND a.deleted_at IS NULL
-                ORDER BY CASE a.status WHEN 'REJECTED' THEN 0 ELSE 1 END,
+                ORDER BY CASE WHEN a.status = 'REJECTED' OR revision.status = 'REJECTED' THEN 0 ELSE 1 END,
                          a.updated_at DESC, a.id DESC
                 LIMIT :limit
                 """, ownerLimit(ownerId, limit), this::mapItem);
@@ -112,17 +115,17 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
     }
 
     @Override
-    public Page<CreatorDashboardView.Item> works(
+    public PageResult<CreatorDashboardView.Item> works(
             long ownerId,
             ArticleType type,
             ArticleStatus status,
             WorkSort sort,
-            Pageable pageable
+            PageWindow pageable
     ) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
-                .addValue("limit", pageable.getPageSize())
-                .addValue("offset", pageable.getOffset());
+                .addValue("limit", pageable.size())
+                .addValue("offset", pageable.offset());
         StringBuilder predicate = new StringBuilder(" a.author_id = :ownerId AND a.deleted_at IS NULL ");
         if (type != null) {
             predicate.append(" AND a.article_type = :type ");
@@ -142,7 +145,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                 parameters, this::mapItem);
         Long total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM content.article a WHERE " + predicate, parameters, Long.class);
-        return new PageImpl<>(items, pageable, total == null ? 0L : total);
+        return PageResult.of(items, pageable, total == null ? 0L : total);
     }
 
     private CreatorDashboardView.Item mapItem(ResultSet rs, int rowNumber) throws SQLException {
@@ -152,7 +155,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("view_count"), rs.getLong("like_count"), rs.getLong("comment_count"),
-                rs.getLong("favorite_count"));
+                rs.getLong("favorite_count"), rs.getLong("version"), rs.getString("revision_status"));
     }
 
     private static MapSqlParameterSource ownerLimit(long ownerId, int limit) {

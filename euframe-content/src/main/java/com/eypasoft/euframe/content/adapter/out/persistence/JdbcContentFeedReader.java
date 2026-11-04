@@ -11,6 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,13 +54,12 @@ public class JdbcContentFeedReader implements ContentFeedReader {
             LEFT JOIN content.article_stat s ON s.article_id = a.id
             """;
 
-    /** 分级条件恒在（ADULT 上限时四个值全在集合里）：SQL 形态统一，测试矩阵才盖得住。 */
-    private static final String WHERE_PUBLIC = """
-            WHERE a.status = 'PUBLISHED'
-              AND a.visibility = 'PUBLIC'
-              AND a.deleted_at IS NULL
-              AND a.content_rating IN (:viewerRatings)
-            """;
+    /** 「换一换」的抽样池：热度前这么多篇（按页 20 条是 15 页）。 */
+    static final int SHUFFLE_POOL = 300;
+    /** 名次加权的平滑项：越大越接近均匀随机，越小越偏向榜首。 */
+    static final int SHUFFLE_SMOOTHING = 10;
+
+    private static final String WHERE_PUBLIC = "WHERE " + ContentVisibilitySql.VISIBLE_TO_VIEWER + "\n";
 
     // ---- 各类型的 join 片段。LATERAL 取该文章排序最前的一条子项作为预览来源。 ----
 
@@ -178,44 +178,72 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("limit", request.limit())
                 .addValue("viewerRatings", viewerRating.atMostNames());
-        StringBuilder sql = new StringBuilder(Projection.of(request.type()).toSql());
+        // Select a bounded candidate page before any per-card lateral joins.
+        StringBuilder filters = new StringBuilder();
         if (request.type() != null) {
-            sql.append(" AND a.article_type = :articleType ");
+            filters.append(" AND a.article_type = :articleType ");
             parameters.addValue("articleType", request.type().name());
         }
         if (!request.termIds().isEmpty()) {
-            sql.append(" AND EXISTS (SELECT 1 FROM content.article_taxonomy atx"
+            filters.append(" AND EXISTS (SELECT 1 FROM content.article_taxonomy atx"
                     + " WHERE atx.article_id = a.id AND atx.term_id IN (:termIds)) ");
             parameters.addValue("termIds", request.termIds());
         }
-        if (request.cursor() != null) {
+        // TRENDING 的排序键是算出来的列，keyset 条件只能加在外层（见 trendingCandidates）
+        if (request.cursor() != null && request.sort() == FeedSort.LATEST) {
+            filters.append("""
+                     AND (
+                         a.published_at < :cursorPublishedAt
+                         OR (a.published_at = :cursorPublishedAt AND a.id < :cursorId)
+                     )
+                    """);
+            parameters.addValue("cursorPublishedAt", OffsetDateTime.ofInstant(
+                    request.cursor().publishedAt(), java.time.ZoneOffset.UTC
+            ));
             parameters.addValue("cursorId", request.cursor().id());
-            if (request.sort() == FeedSort.POPULAR) {
-                sql.append("""
-                         AND (
-                             COALESCE(s.view_count, 0) < :cursorViews
-                             OR (COALESCE(s.view_count, 0) = :cursorViews AND a.id < :cursorId)
-                         )
-                        """);
-                parameters.addValue("cursorViews", request.cursor().viewCount());
-            } else {
-                sql.append("""
-                         AND (
-                             a.published_at < :cursorPublishedAt
-                             OR (a.published_at = :cursorPublishedAt AND a.id < :cursorId)
-                         )
-                        """);
-                parameters.addValue("cursorPublishedAt", OffsetDateTime.ofInstant(
-                        request.cursor().publishedAt(), java.time.ZoneOffset.UTC
-                ));
-            }
         }
-        sql.append(request.sort() == FeedSort.POPULAR
-                ? " ORDER BY COALESCE(s.view_count, 0) DESC, a.id DESC "
-                : " ORDER BY a.published_at DESC, a.id DESC ");
-        sql.append(" LIMIT :limit ");
+        String candidateSql;
+        if (!request.authorIds().isEmpty()) {
+            parameters.addValue("authorIds", request.authorIds());
+            candidateSql = authorTimelineCandidates(filters);
+        } else if (request.sort() == FeedSort.TRENDING) {
+            candidateSql = trendingCandidates(filters, request, parameters);
+        } else {
+            // 按发布时间取候选用不到统计表，不 join 它
+            candidateSql = "SELECT a.id, a.published_at FROM content.article a " + WHERE_PUBLIC + filters
+                    + " ORDER BY a.published_at DESC,a.id DESC LIMIT :limit";
+        }
+        boolean trending = request.sort() == FeedSort.TRENDING && request.authorIds().isEmpty();
+        String orderBy = trending ? "candidates.rank_key DESC, a.id DESC" : "candidates.published_at DESC, a.id DESC";
+        return fetchCards(candidateSql, parameters, request.type(), trending, orderBy);
+    }
 
-        List<MutableFeedRow> rows = jdbc.query(sql.toString(), parameters, this::mapRow);
+    /** 顺序由调用方决定（推荐、浏览历史），这里只负责可见性过滤与装配。 */
+    @Override
+    public List<FeedRow> readByIds(Collection<Long> articleIds, ContentRating viewerRating) {
+        if (articleIds.isEmpty()) return List.of();
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("viewerRatings", (viewerRating == null ? ContentRating.GENERAL : viewerRating).atMostNames())
+                .addValue("articleIds", articleIds);
+        String candidateSql = "SELECT a.id, a.published_at FROM content.article a " + WHERE_PUBLIC
+                + " AND a.id IN (:articleIds)";
+        return fetchCards(candidateSql, parameters, null, false, "a.id DESC");
+    }
+
+    /**
+     * 把一组候选（{@code candidates} 至少有 id、published_at 两列，热度排序另有 rank_key）装配成完整卡片：
+     * 先物化候选，再只对这些行做按类型的预览 join，最后批量补标签。
+     */
+    private List<FeedRow> fetchCards(String candidateSql, MapSqlParameterSource parameters, ArticleType type,
+                                     boolean trending, String orderBy) {
+        var projection = Projection.of(type);
+        String sql = "WITH candidates AS MATERIALIZED (" + candidateSql + ") "
+                + SELECT_HEAD + projection.cover() + " AS effective_cover_asset_id, " + projection.previewColumns() + ", "
+                + (trending ? "candidates.rank_key" : "CAST(0 AS double precision)") + " AS rank_key "
+                + FROM_BASE + " JOIN candidates ON candidates.id=a.id " + projection.joins()
+                + " ORDER BY " + orderBy;
+
+        List<MutableFeedRow> rows = jdbc.query(sql, parameters, this::mapRow);
         if (rows.isEmpty()) return List.of();
         List<Long> articleIds = rows.stream().map(MutableFeedRow::id).toList();
         Map<Long, List<String>> tags = new LinkedHashMap<>();
@@ -235,6 +263,59 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         return rows.stream().map(row -> row.toFeedRow(tags.getOrDefault(row.id(), List.of()))).toList();
     }
 
+    /**
+     * 热度候选页。排序键与时间无关（{@link ContentEngagementSql#TRENDING_KEY}），互动数不变就不变，
+     * 所以和别的排序一样能做 keyset 翻页、第一页能进缓存。
+     *
+     * <p>带种子时是「换一换」：先按热度取前 {@value #SHUFFLE_POOL} 篇，再按名次加权随机排一遍——
+     * Efraimidis–Spirakis 加权抽样，键 = ln(u) × (名次 + {@value #SHUFFLE_SMOOTHING})，名次越前越可能靠前；
+     * u 由 (文章 id, 种子) 哈希得到，同一种子每次算出同一个顺序，翻页时不会前后打架。</p>
+     *
+     * <p>代价：每页都要给全部可见作品算一遍键再排序（算出来的列用不上索引）。千级作品是毫秒级，
+     * 第一页还有缓存；作品量上到十万级时改成落库的热度列加索引。</p>
+     */
+    private static String trendingCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
+        parameters.addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND);
+        String scored = "SELECT a.id, a.published_at, "
+                + ContentEngagementSql.TRENDING_KEY + " AS rank_key " + FROM_BASE + WHERE_PUBLIC + filters;
+        String ranked = scored;
+        if (request.seed() != null) {
+            parameters.addValue("seed", request.seed());
+            parameters.addValue("shufflePool", SHUFFLE_POOL);
+            parameters.addValue("shuffleSmoothing", SHUFFLE_SMOOTHING);
+            ranked = "SELECT pool.id, pool.published_at,"
+                    + " ln(greatest((hashtextextended(pool.id::text, :seed) & 9223372036854775807)::float8"
+                    + " / 9223372036854775807::float8, 1e-12))"
+                    + " * (row_number() OVER (ORDER BY pool.rank_key DESC, pool.id DESC) + :shuffleSmoothing) AS rank_key"
+                    + " FROM (" + scored + " ORDER BY rank_key DESC, a.id DESC LIMIT :shufflePool) pool";
+        }
+        String keyset = "";
+        if (request.cursor() != null) {
+            parameters.addValue("cursorRankKey", request.cursor().rankKey());
+            parameters.addValue("cursorId", request.cursor().id());
+            keyset = " WHERE ranked.rank_key < :cursorRankKey"
+                    + " OR (ranked.rank_key = :cursorRankKey AND ranked.id < :cursorId)";
+        }
+        return "SELECT ranked.id, ranked.published_at, ranked.rank_key FROM (" + ranked + ") ranked"
+                + keyset + " ORDER BY ranked.rank_key DESC, ranked.id DESC LIMIT :limit";
+    }
+
+    /**
+     * 关注动态的候选页：对每位作者沿 idx_article_author_public_published 各取最新的 limit 篇，再归并取前 limit 篇。
+     *
+     * <p>不写成 {@code author_id IN (...) ORDER BY published_at LIMIT n}：那条查询要么顺着全站最新索引一路过滤，
+     * 关注的人很久没发文时几乎扫完全表；要么先把这些作者的全部文章捞出来再排序，成本随他们的历史总量增长。
+     * 逐作者取前 limit 篇的成本只和「关注人数 × 页大小」有关，与各人发过多少篇无关。</p>
+     */
+    private static String authorTimelineCandidates(CharSequence filters) {
+        return "SELECT picked.id, picked.published_at"
+                + " FROM unnest(CAST(ARRAY[:authorIds] AS bigint[])) AS followed(author_id)"
+                + " CROSS JOIN LATERAL (SELECT a.id, a.published_at FROM content.article a "
+                + WHERE_PUBLIC + " AND a.author_id = followed.author_id " + filters
+                + " ORDER BY a.published_at DESC, a.id DESC LIMIT :limit) picked"
+                + " ORDER BY picked.published_at DESC, picked.id DESC LIMIT :limit";
+    }
+
     private MutableFeedRow mapRow(ResultSet rs, int rowNumber) throws SQLException {
         ArticleType type = ArticleType.valueOf(rs.getString("article_type"));
         PreviewData preview = switch (type) {
@@ -251,7 +332,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 nullableLong(rs, "effective_cover_asset_id"),
                 rs.getObject("published_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("view_count"), rs.getLong("like_count"), rs.getLong("comment_count"),
-                rs.getLong("favorite_count"), preview
+                rs.getLong("favorite_count"), preview, rs.getDouble("rank_key")
         );
     }
 
@@ -263,11 +344,11 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     private record MutableFeedRow(
             long id, long authorId, ArticleType type, String title, String summary, Long coverAssetId,
             java.time.Instant publishedAt, long viewCount, long likeCount, long commentCount,
-            long favoriteCount, PreviewData preview
+            long favoriteCount, PreviewData preview, double rankKey
     ) {
         FeedRow toFeedRow(List<String> tags) {
             return new FeedRow(id, authorId, type, title, summary, coverAssetId, publishedAt,
-                    viewCount, likeCount, commentCount, favoriteCount, tags, preview);
+                    viewCount, likeCount, commentCount, favoriteCount, tags, preview, rankKey);
         }
     }
 }

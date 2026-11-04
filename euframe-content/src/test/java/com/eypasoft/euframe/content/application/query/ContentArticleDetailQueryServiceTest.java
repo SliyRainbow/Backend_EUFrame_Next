@@ -1,41 +1,68 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
+import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
-import com.eypasoft.euframe.content.domain.model.*;
+import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
+import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
+import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleStatistics;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentArticle;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.domain.model.GameContent;
+import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.LiteratureContent;
+import com.eypasoft.euframe.content.domain.model.MediaAsset;
+import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.domain.model.VideoContent;
 
 class ContentArticleDetailQueryServiceTest {
 
     private final ContentArticleReader articleReader = mock(ContentArticleReader.class);
     private final MediaAssetReader assetReader = mock(MediaAssetReader.class);
-    private final MediaDeliveryPort deliveryPort = (asset, disposition) ->
+    private final MediaDeliveryPort deliveryPort = PreviewMediaDelivery.of(asset ->
             new MediaDeliveryPort.AccessGrant(
-                    "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"));
+                    "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z")));
     private final ArticleTaxonomyReader taxonomyReader = mock(ArticleTaxonomyReader.class);
+    private final ArticleRevisionPort revisions = mock(ArticleRevisionPort.class);
+    private final TaxonomyCatalogPort taxonomyCatalog = mock(TaxonomyCatalogPort.class);
+    private final RichTextSanitizerPort sanitizer = mock(RichTextSanitizerPort.class);
     private final ContentArticleDetailQueryService service = new ContentArticleDetailQueryService(
-            articleReader, assetReader, deliveryPort, taxonomyReader, Optional.empty()
+            articleReader, new ArticleDetailViewAssembler(assetReader, deliveryPort, taxonomyReader, Optional.empty()),
+            revisions, new ArticleRevisionViewAssembler(assetReader, deliveryPort, taxonomyCatalog, sanitizer)
     );
 
     @Test
     void assemblesMultipleEpisodesWithTheirOwnSubtitlesUsingOneAssetBatch() {
         ContentArticle article = videoArticle(ArticleVisibility.PUBLIC);
-        when(articleReader.findById(1)).thenReturn(Optional.of(article));
+        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.of(article));
         when(assetReader.findAllById(any())).thenReturn(Map.of(
                 101L, asset(101, MediaKind.VIDEO, "one.mp4"),
                 102L, asset(102, MediaKind.SUBTITLE, "one.vtt"),
@@ -51,11 +78,17 @@ class ContentArticleDetailQueryServiceTest {
         verify(assetReader).findAllById(any());
     }
 
+    /**
+     * 别人能不能打开由读取端口按统一的可见规则决定（私密、未发布、作者被封禁都读不到，见 ContentAuthorStandingIntegrationTest），
+     * 公开详情不能退回到不看可见范围的 findById。
+     */
     @Test
-    void hidesPrivateArticlesFromThePublicUseCase() {
+    void readsThePublicDetailOnlyThroughThePubliclyReadableQuery() {
         when(articleReader.findById(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PRIVATE)));
+        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.empty());
 
         assertTrue(service.getPublicDetail(1).isEmpty());
+        verify(articleReader, never()).findById(1);
     }
 
     @Test
@@ -67,7 +100,7 @@ class ContentArticleDetailQueryServiceTest {
                 103L, asset(103, MediaKind.VIDEO, "two.mp4")
         ));
 
-        ContentArticleDetailView detail = service.getEditableDetail(1, 9).orElseThrow();
+        ContentArticleDetailView detail = service.getEditableDetail(1, 9).orElseThrow().article();
 
         assertEquals(0, detail.version());
         assertTrue(service.getEditableDetail(1, 10).isEmpty());
@@ -75,10 +108,121 @@ class ContentArticleDetailQueryServiceTest {
 
     @Test
     void refusesToServePublishedContentWithMissingRequiredMedia() {
-        when(articleReader.findById(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PUBLIC)));
+        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PUBLIC)));
         when(assetReader.findAllById(any())).thenReturn(Map.of());
 
         assertThrows(IllegalStateException.class, () -> service.getPublicDetail(1));
+    }
+
+    /**
+     * 媒体地址未必带原文件名（应用中转时是 /media-assets/{id}/content），游戏包要单独给出上传时的文件名；
+     * 未就绪的文件跳过而不是让整页失败；网盘地址与提取码不进公开详情，只在作者编辑时带回。
+     */
+    @Test
+    void listsGameFilesByTheirUploadNamesAndKeepsLinkSecretsForTheAuthor() {
+        ContentArticle article = gameArticle();
+        when(articleReader.findPubliclyReadable(2)).thenReturn(Optional.of(article));
+        when(articleReader.findById(2)).thenReturn(Optional.of(article));
+        when(assetReader.findAllById(any())).thenReturn(Map.of(
+                201L, archive(201, "objects/9f1c", "Game-Win64.zip", MediaAssetStatus.READY),
+                202L, archive(202, "objects/77aa", "Game-Linux.zip", MediaAssetStatus.PROCESSING)
+        ));
+
+        ContentArticleDetailView.GameReleaseView release = firstRelease(service.getPublicDetail(2).orElseThrow());
+
+        assertEquals(List.of("Game-Win64.zip"), release.packages().stream()
+                .map(ContentArticleDetailView.GamePackageView::fileName).toList());
+        assertEquals("https://cdn.example/objects/9f1c", release.packages().getFirst().source().url());
+        ContentArticleDetailView.GameDownloadLinkView link = release.links().getFirst();
+        assertEquals("pan.baidu.com", link.host());
+        assertNull(link.url());
+        assertNull(link.extractionCode());
+
+        ContentArticleDetailView.GameDownloadLinkView editable =
+                firstRelease(service.getEditableDetail(2, 9).orElseThrow().article()).links().getFirst();
+        assertEquals("https://pan.baidu.com/s/1abc", editable.url());
+        assertEquals("qwer", editable.extractionCode());
+    }
+
+    /**
+     * 有修订稿时编辑器拿到修订稿里的那一版：改过的章节带正文、字数按那一版算，
+     * 没改过的沿用线上的字数与发布时间，新加的章节还没有 id；状态、版本仍是作品本身的。
+     */
+    @Test
+    void theEditorLoadsThePendingRevisionInsteadOfTheOnlineVersion() {
+        Instant now = Instant.parse("2026-07-18T12:00:00Z");
+        ContentArticle live = new ContentArticle(
+                3, 9, ArticleType.LITERATURE, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null, "线上标题", "简介",
+                "<p>介绍</p>", null, ContentRating.GENERAL, now, now, now, 5, List.of(), new ArticleStatistics(0, 0, 0, 0),
+                new LiteratureContent(30, 1, List.of(
+                        new LiteratureContent.Chapter(301, 0, "第一章", 10, now),
+                        new LiteratureContent.Chapter(302, 1, "第二章", 20, now))),
+                null
+        );
+        when(articleReader.findById(3)).thenReturn(Optional.of(live));
+        when(assetReader.findAllById(any())).thenReturn(Map.of());
+        when(sanitizer.sanitizeBody("<p>改后的第二章</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>改后的第二章</p>", "改后的第二章", RichTextSanitizerPort.EmbeddedImages.NONE));
+        when(sanitizer.sanitizeBody("<p>第三章</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>第三章</p>", "第三章", RichTextSanitizerPort.EmbeddedImages.NONE));
+        when(revisions.find(3)).thenReturn(Optional.of(new ArticleRevisionPort.StoredRevision(
+                ArticleRevisionStatus.REJECTED,
+                new CreateContentArticleCommand(ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, null, "修订后的标题",
+                        "简介", "<p>介绍</p>", null, ContentRating.GENERAL, List.of(), List.of(),
+                        new CreateContentArticleCommand.LiteratureCommand(List.of(
+                                new CreateContentArticleCommand.LiteratureChapterCommand(301L, "第一章", null),
+                                new CreateContentArticleCommand.LiteratureChapterCommand(302L, "第二章", "<p>改后的第二章</p>"),
+                                new CreateContentArticleCommand.LiteratureChapterCommand(null, "第三章", "<p>第三章</p>")))),
+                "第二章改得不对", now, now.plusSeconds(60))));
+
+        EditableContentArticleView editable = service.getEditableDetail(3, 9).orElseThrow();
+
+        assertEquals("修订后的标题", editable.article().title());
+        assertEquals(ArticleStatus.PUBLISHED, editable.article().status());
+        assertEquals(5, editable.article().version());
+        assertEquals(ArticleRevisionStatus.REJECTED, editable.revision().status());
+        assertEquals("第二章改得不对", editable.revision().rejectionReason());
+        var literature = (ContentArticleDetailView.LiteratureContentView) editable.article().content();
+        var chapters = literature.chapters();
+        assertEquals("301", chapters.get(0).id());
+        assertNull(chapters.get(0).bodyHtml());
+        assertEquals(10, chapters.get(0).wordCount());
+        assertEquals(now, chapters.get(0).publishedAt());
+        assertEquals("<p>改后的第二章</p>", chapters.get(1).bodyHtml());
+        assertEquals(6, chapters.get(1).wordCount());
+        assertNull(chapters.get(2).id());
+        assertNull(chapters.get(2).publishedAt());
+        assertEquals(19, literature.wordCount());
+    }
+
+    private static ContentArticleDetailView.GameReleaseView firstRelease(ContentArticleDetailView detail) {
+        return ((ContentArticleDetailView.GameContentView) detail.content()).releases().getFirst();
+    }
+
+    private ContentArticle gameArticle() {
+        Instant now = Instant.parse("2026-07-18T12:00:00Z");
+        return new ContentArticle(
+                2, 9, ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "game", "Game", "Summary",
+                "<p>Body</p>", null, ContentRating.GENERAL, now, now, now, 0, List.of(),
+                new ArticleStatistics(0, 0, 0, 0),
+                new GameContent("Studio", "Godot", LocalDate.parse("2026-07-01"), List.of(
+                        new GameContent.GameRelease(31, "1.0", null, "", 0,
+                                List.of(
+                                        new GameContent.GamePackage(41, 201, "", GamePlatform.WINDOWS, GameArchitecture.X64, 0),
+                                        new GameContent.GamePackage(42, 202, "", GamePlatform.LINUX, GameArchitecture.ANY, 1)
+                                ),
+                                List.of(new GameContent.GameDownloadLink(51, "百度网盘", "https://pan.baidu.com/s/1abc", "qwer", GamePlatform.OTHER, 0)))
+                )),
+                null
+        );
+    }
+
+    private MediaAsset archive(long id, String key, String originalFilename, MediaAssetStatus status) {
+        Instant now = Instant.parse("2026-07-18T12:00:00Z");
+        return new MediaAsset(
+                id, 9, "S3", "content", key, null, originalFilename, MediaKind.ARCHIVE,
+                "application/zip", 100, "a".repeat(64), null, null, null, status, Map.of(), now, now, 0
+        );
     }
 
     private ContentArticle videoArticle(ArticleVisibility visibility) {
@@ -92,7 +236,8 @@ class ContentArticleDetailQueryServiceTest {
                                 new VideoContent.VideoSubtitle(21, 102, "zh-CN", "中文", SubtitleFormat.VTT, true, 0)
                         )),
                         new VideoContent.VideoEpisode(12, "Two", 1, 103, null, 2_000L, false, List.of())
-                ))
+                )),
+                null
         );
     }
 

@@ -182,7 +182,7 @@ class ForumModerationServiceTest {
     @Test
     void adminCannotDeleteAnAcceptedAnswerEither() {
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(
-                new ReplyRecord(11L, TOPIC_ID, AUTHOR_ID, null, null, 1, "<p>答</p>", 0, false, Instant.EPOCH)));
+                new ReplyRecord(11L, TOPIC_ID, AUTHOR_ID, null, null, 1, "<p>答</p>", 0, false, Instant.EPOCH, true)));
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED", 11L)));
 
         assertThrows(BusinessException.class, () -> service.deleteReply(11L, "违规", OPERATOR_ID));
@@ -272,7 +272,7 @@ class ForumModerationServiceTest {
     private static TopicRecord topic(String status, Long acceptedReplyId) {
         return new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, "DISCUSSION", acceptedReplyId,
                 "标题", "<p>正文</p>", "", status, "PUBLIC", false, "NONE", false,
-                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH);
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, java.util.List.of(), true);
     }
 
 }

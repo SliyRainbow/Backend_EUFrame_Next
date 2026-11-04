@@ -67,7 +67,7 @@ class ArticleCommentMentionTest {
         UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
         // sanitizer 用真实实现（纯函数）：断言的是业务规则，不是 mock 的复读
-        service = new ArticleInteractionService(persistence, access, authors, notifications,
+        service = new ArticleInteractionService(persistence, access, authors, notifications, userId -> { },
                 new JsoupCommentSanitizer(), sanctions, settings);
     }
 
@@ -100,7 +100,7 @@ class ArticleCommentMentionTest {
     private void stubCreate(List<Long> storedMentions) {
         when(persistence.createComment(anyLong(), anyLong(), any(), any(), any(), any(), any()))
                 .thenReturn(new CommentRecord(COMMENT_ID, ACTOR, null, "hi", "<p>hi</p>", Instant.now(),
-                        0L, false, storedMentions, List.of()));
+                        0L, false, storedMentions, List.of(), true, null, null));
     }
 
     @Test

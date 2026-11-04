@@ -9,10 +9,5 @@ app:
     media-upload:
       malware-scan:
         mode: disabled
-  # 旧的 /api/file/upload（头像、封面、回复贴图）走 app.storage.type，默认是 123pan。
-  # 本地没有云盘凭据，不覆盖的话每次上传都 400；这里对齐 system.storage_location 里
-  # 那条默认上传位置（local）。注意这个开关管不到媒体资产，那条链路读的是 storage_location 表。
-  storage:
-    type: local
   security:
     cookie-secure: false

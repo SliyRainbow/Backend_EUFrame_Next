@@ -38,6 +38,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     private final ForumNotificationPort notifications;
     private final ForumMentionNotifier mentions;
     private final UserSanctionQuery sanctions;
+    private final ForumDiscussionAccess access;
 
     public ForumReplyService(ForumTopicPersistencePort topics,
                              ForumReplyPersistencePort replies,
@@ -46,7 +47,7 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumGrowthPort growth,
                              ForumNotificationPort notifications,
                              ForumMentionNotifier mentions,
-                             UserSanctionQuery sanctions) {
+                             UserSanctionQuery sanctions, ForumDiscussionAccess access) {
         this.topics = topics;
         this.replies = replies;
         this.authors = authors;
@@ -55,6 +56,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         this.notifications = notifications;
         this.mentions = mentions;
         this.sanctions = sanctions;
+        this.access = access;
     }
 
     /** 帖子顶部"精彩回复"最多展示几条 */
@@ -66,6 +68,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     @Transactional(readOnly = true)
     public ReplyPage listReplies(long topicId, Long cursor, int size, ReplySort sort, boolean authorOnly, Long viewerId) {
         TopicRecord topic = requireTopic(topicId, false);
+        boolean moderator = access.requireReadable(topic, viewerId).moderator();
         int limit = PageSizePolicy.PUBLIC.resolve(size);
 
         Long authorFilter = authorOnly ? topic.authorId() : null;
@@ -83,13 +86,14 @@ public class ForumReplyService implements ForumReplyUseCase {
         Map<Long, Long> childCounts = replies.countChildren(page.stream().map(ReplyRecord::id).toList());
         List<ReplyView> items = page.stream()
                 .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
-                        authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L)))
+                        authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L), moderator))
                 .toList();
         String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
 
         // 精彩回复只在第一页给：它是整帖的切面，跟着翻页重复没有意义
         List<ReplyView> highlighted = cursor != null ? List.of() : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT).stream()
-                .map(reply -> toView(reply, List.of(), loadAuthors(List.of(reply), Map.of()), acceptedReplyId, likedIds))
+                .map(reply -> toView(reply, List.of(), loadAuthors(List.of(reply), Map.of()), acceptedReplyId, likedIds,
+                        0L, moderator))
                 .toList();
         return new ReplyPage(items, highlighted, nextCursor, hasMore);
     }
@@ -97,7 +101,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     @Override
     @Transactional(readOnly = true)
     public ChildPage listChildren(long topicId, long parentReplyId, Long cursor, int size, Long viewerId) {
-        requireTopic(topicId, false);
+        boolean moderator = access.requireReadable(requireTopic(topicId, false), viewerId).moderator();
         ReplyRecord parent = replies.findPublishedById(parentReplyId)
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
         if (parent.topicId() != topicId || parent.parentReplyId() != null) {
@@ -111,16 +115,18 @@ public class ForumReplyService implements ForumReplyUseCase {
         Map<Long, AuthorSummary> authorMap = loadAuthors(page, Map.of());
         Set<Long> likedIds = loadLikedIds(viewerId, page, Map.of());
         List<ReplyView> items = page.stream()
-                .map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L))
+                .map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L, moderator))
                 .toList();
         String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
         return new ChildPage(items, nextCursor, hasMore);
     }
 
     @Override
+    @Transactional
     public ReplyView createReply(long topicId, long authorId, CreateReply command) {
         SpeechGuard.requireCanSpeak(sanctions, authorId);
         TopicRecord topic = requireTopic(topicId, true);
+        access.requireReadable(topic, authorId);
         String contentHtml = sanitizer.sanitize(command.content());
         if (sanitizer.toExcerpt(contentHtml, 1).isEmpty()) {
             throw new BusinessException(400, "回复内容不能为空");
@@ -141,10 +147,11 @@ public class ForumReplyService implements ForumReplyUseCase {
         notifyReply(topic, parent, created, contentHtml);
 
         Map<Long, AuthorSummary> authorMap = loadAuthors(List.of(created), Map.of());
-        return toView(created, List.of(), authorMap, null, Set.of());
+        return toView(created, List.of(), authorMap, null, Set.of(), 0L, false);
     }
 
     @Override
+    @Transactional
     public void deleteOwnReply(long topicId, long replyId, long actorId) {
         ReplyRecord reply = replies.findPublishedById(replyId)
                 .filter(r -> r.topicId() == topicId)
@@ -165,7 +172,7 @@ public class ForumReplyService implements ForumReplyUseCase {
      * 正文里 @ 到的其他人再补一轮提及通知。自己回自己不通知；多个接收者去重。
      */
     private void notifyReply(TopicRecord topic, ReplyRecord parent, ReplyRecord created, String contentHtml) {
-        String excerpt = sanitizer.toExcerpt(contentHtml, NOTIFY_EXCERPT_LENGTH);
+        String excerpt = sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(contentHtml), NOTIFY_EXCERPT_LENGTH);
         Map<String, String> payload = Map.of("topicTitle", topic.title(), "excerpt", excerpt);
         Set<Long> notified = new LinkedHashSet<>();
         if (parent == null) {
@@ -200,11 +207,14 @@ public class ForumReplyService implements ForumReplyUseCase {
     }
 
     @Override
+    @Transactional
     public ReactionStatus toggleReplyReaction(long topicId, long replyId, long userId) {
+        access.requireReadable(requireTopic(topicId, true), userId);
         ReplyRecord reply = replies.findPublishedById(replyId)
                 .filter(r -> r.topicId() == topicId)
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
         boolean liked = replies.hasReplyReaction(reply.id(), userId);
+        if (!liked) BannedAuthorContent.requireInteractive(reply.authorInGoodStanding());
         var count = liked
                 ? replies.removeReplyReaction(reply.id(), userId)
                 : replies.addReplyReaction(reply.id(), userId);
@@ -277,14 +287,11 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (reply.replyToUserId() != null) ids.add(reply.replyToUserId());
     }
 
-    private ReplyView toView(ReplyRecord reply, List<ReplyRecord> children,
-                             Map<Long, AuthorSummary> authorMap, Long acceptedReplyId, Set<Long> likedIds) {
-        return toView(reply, children, authorMap, acceptedReplyId, likedIds, children.size());
-    }
-
+    /** moderator：查看者能治理本版块，封禁作者的楼层给他看原文 */
     private ReplyView toView(ReplyRecord reply, List<ReplyRecord> children,
                              Map<Long, AuthorSummary> authorMap, Long acceptedReplyId, Set<Long> likedIds,
-                             long childCount) {
+                             long childCount, boolean moderator) {
+        boolean masked = BannedAuthorContent.masked(reply.authorInGoodStanding(), moderator);
         String replyToUserId = null;
         String replyToUserName = null;
         if (reply.replyToUserId() != null) {
@@ -296,7 +303,7 @@ public class ForumReplyService implements ForumReplyUseCase {
                 String.valueOf(reply.id()),
                 reply.floorNo(),
                 ForumTopicService.toAuthor(reply.authorId(), authorMap.get(reply.authorId())),
-                reply.contentHtml(),
+                masked ? "" : reply.contentHtml(),
                 replyToUserId,
                 replyToUserName,
                 acceptedReplyId != null && acceptedReplyId == reply.id(),
@@ -305,7 +312,9 @@ public class ForumReplyService implements ForumReplyUseCase {
                 reply.highlighted(),
                 childCount,
                 reply.createdAt(),
-                children.stream().map(child -> toView(child, List.of(), authorMap, null, likedIds)).toList()
+                children.stream().map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L, moderator)).toList(),
+                !reply.authorInGoodStanding(),
+                masked
         );
     }
 }

@@ -1,0 +1,32 @@
+package com.eypasoft.euframe.message.chat;
+
+import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
+import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
+import com.eypasoft.euframe.message.notification.application.query.NotificationView;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import java.util.Map;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class MessageIdSerializationTest {
+    @Test
+    void idsStayExactAcrossHttpAndStompJsonWhileCountersRemainNumbers() throws Exception {
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var chat = new ChatMessageDTO(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 1, 1, null, null);
+        var json = mapper.readTree(mapper.writeValueAsString(chat));
+        assertThat(json.get("id").isTextual()).isTrue();
+        assertThat(json.get("id").asText()).isEqualTo("9223372036854775807");
+        assertThat(json.get("senderId").asText()).isEqualTo("9007199254740993");
+        assertThat(json.get("status").isInt()).isTrue();
+        assertThat(mapper.treeToValue(json, ChatMessageDTO.class)).isEqualTo(chat);
+        var conversation = new ConversationDTO();
+        conversation.setOtherUserId(Long.MAX_VALUE);
+        conversation.setUnreadCount(3);
+        var conversationJson = mapper.valueToTree(conversation);
+        assertThat(conversationJson.get("otherUserId").isTextual()).isTrue();
+        assertThat(conversationJson.get("unreadCount").isInt()).isTrue();
+        var notice = new NotificationView(Long.toString(Long.MAX_VALUE), "MENTION", Long.toString(Long.MAX_VALUE), "a", "", "TOPIC", "1",
+                Map.of(), false, null);
+        assertThat(mapper.valueToTree(notice).get("actorId").isTextual()).isTrue();
+    }
+}

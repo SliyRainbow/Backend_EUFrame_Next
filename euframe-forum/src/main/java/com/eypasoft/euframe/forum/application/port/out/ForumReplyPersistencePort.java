@@ -60,6 +60,8 @@ public interface ForumReplyPersistencePort {
             long reactionCount,
             /** 版主标记的精彩回复 */
             boolean highlighted,
-            Instant createdAt
+            Instant createdAt,
+            /** 作者没被封禁（AccountStandingSql 判定）；封禁作者的楼层照留，内容只有版主和管理员看得到 */
+            boolean authorInGoodStanding
     ) { }
 }

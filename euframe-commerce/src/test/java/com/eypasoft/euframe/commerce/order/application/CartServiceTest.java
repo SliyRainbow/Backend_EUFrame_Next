@@ -1,0 +1,186 @@
+package com.eypasoft.euframe.commerce.order.application;
+
+import com.eypasoft.euframe.commerce.domain.MerchantStatus;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
+import com.eypasoft.euframe.commerce.order.domain.CartItem;
+import com.eypasoft.euframe.commerce.product.application.InMemoryFlashSales;
+import com.eypasoft.euframe.commerce.product.application.InMemoryProducts;
+import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.domain.ProductListing;
+import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
+import com.eypasoft.euframe.commerce.product.domain.ProductSku;
+import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class CartServiceTest {
+
+    private static final long BUYER = 21L;
+    private static final long MERCHANT = 11L;
+    private static final long OWNER = 31L;
+    private static final Instant NOW = Instant.parse("2026-09-20T08:00:00Z");
+
+    private InMemoryCarts carts;
+    private InMemoryProducts products;
+    private MerchantStorageStub merchants;
+    private InMemoryFlashSales flashSales;
+    private CartService service;
+
+    @BeforeEach
+    void setUp() {
+        carts = new InMemoryCarts();
+        products = new InMemoryProducts();
+        merchants = new MerchantStorageStub(MERCHANT, OWNER);
+        flashSales = new InMemoryFlashSales();
+        service = serviceFor(merchants);
+    }
+
+    private CartService serviceFor(MerchantStorageStub shops) {
+        return new CartService(carts, products, shops.directory(), shops.salePolicy(),
+                flashSales.service(products, shops, Clock.fixed(NOW, ZoneOffset.UTC)));
+    }
+
+    /** 落一件在售商品，返回其唯一规格的 id。 */
+    private long listedSku(String title, Integer stockQuantity) {
+        Product product = Product.draft(MERCHANT,
+                new ProductListing(title, null, null, null, null), ProductMedia.empty());
+        product.addSku(ProductSku.create(null, "标准款",
+                new SkuPricing(new BigDecimal("39.90"), null, null), stockQuantity, 0, null));
+        product.submitForListing(false, NOW);
+        return products.seed(product).skus().getFirst().id();
+    }
+
+    // ------------------------------------------------------------------
+    // 加购
+    // ------------------------------------------------------------------
+
+    @Test
+    void eachLineCarriesTheShopsAvatarForTheGroupHeader() {
+        // 购物车按店分组，组头画店铺头像：名片随条目下发，前端不必再查一次店铺
+        merchants.save(merchants.merchant()
+                .withProfile(MerchantStorageStub.DISPLAY_NAME, null, "https://cdn.example.com/shop.png"));
+        long skuId = listedSku("亚克力立牌", 100);
+
+        CartService.CartItemView line = service.add(BUYER, skuId, 1);
+
+        assertThat(line.merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");
+        assertThat(service.list(BUYER).getFirst().merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");
+    }
+
+    @Test
+    void theCartShowsTheFlashSalePriceWhileTheSaleRuns() {
+        long skuId = listedSku("亚克力立牌", 100);
+        long productId = service.add(BUYER, skuId, 1).productId();
+        flashSales.save(new FlashSale(productId, new BigDecimal("0.80"), NOW.minusSeconds(60), NOW.plusSeconds(3600)));
+
+        // 购物车里显示的就是结算会收的：39.90 × 0.8
+        assertThat(service.list(BUYER).getFirst().priceAmount()).isEqualByComparingTo("31.92");
+    }
+
+    @Test
+    void addingTheSameSkuMergesIntoOneLine() {
+        long skuId = listedSku("亚克力立牌", 100);
+
+        service.add(BUYER, skuId, 1);
+        CartService.CartItemView merged = service.add(BUYER, skuId, 2);
+
+        // (user, sku) 只有一行：重复加购是数量合并，不是堆出两行
+        assertThat(carts.findByUser(BUYER)).hasSize(1);
+        assertThat(merged.quantity()).isEqualTo(3);
+        assertThat(merged.available()).isTrue();
+        assertThat(merged.merchantName()).isEqualTo(MerchantStorageStub.DISPLAY_NAME);
+    }
+
+    @Test
+    void aShopkeeperCannotPutTheirOwnGoodsInTheCart() {
+        long skuId = listedSku("亚克力立牌", 100);
+
+        // 结算时必然被拒的东西，放进购物车只是白占一格
+        assertThatThrownBy(() -> service.add(OWNER, skuId, 1))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThat(carts.findByUser(OWNER)).isEmpty();
+    }
+
+    @Test
+    void goodsOfASuspendedShopCannotBeAdded() {
+        MerchantStorageStub suspended = new MerchantStorageStub(MERCHANT, OWNER, MerchantStatus.SUSPENDED);
+        CartService closedShop = serviceFor(suspended);
+        long skuId = listedSku("亚克力立牌", 100);
+
+        assertThatThrownBy(() -> closedShop.add(BUYER, skuId, 1))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("暂停营业");
+        assertThat(carts.findByUser(BUYER)).isEmpty();
+    }
+
+    @Test
+    void addingAnUnknownSkuIsA404() {
+        assertThatThrownBy(() -> service.add(BUYER, 999L, 1))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("规格不存在");
+    }
+
+    // ------------------------------------------------------------------
+    // 列表的可用性：现算，不锁价不锁库存
+    // ------------------------------------------------------------------
+
+    @Test
+    void theListExplainsWhyAnItemCannotBeCheckedOut() {
+        long fine = listedSku("正常的", 100);
+        long outOfStock = listedSku("没货的", 1);
+        long delisted = listedSku("被下架的", 100);
+        service.add(BUYER, fine, 1);
+        service.add(BUYER, outOfStock, 5); // 要 5 件但只剩 1 件
+        service.add(BUYER, delisted, 1);
+        // 下架它
+        Product product = products.findBySkuId(delisted).orElseThrow();
+        product.delistByMerchant();
+        products.seed(product);
+
+        List<CartService.CartItemView> views = service.list(BUYER);
+
+        assertThat(views).hasSize(3);
+        assertThat(views.get(0).available()).isTrue();
+        assertThat(views.get(1).unavailableReason()).isEqualTo("库存不足");
+        assertThat(views.get(2).unavailableReason()).isEqualTo("商品已下架");
+    }
+
+    // ------------------------------------------------------------------
+    // 改数量与删除
+    // ------------------------------------------------------------------
+
+    @Test
+    void changingQuantityRequiresOwnership() {
+        long skuId = listedSku("亚克力立牌", 100);
+        CartItem item = carts.save(CartItem.create(99L, skuId, 1));
+
+        // 拿别人的条目 id 改数量：404，而不是动别人的购物车
+        assertThatThrownBy(() -> service.changeQuantity(BUYER, item.id(), 5))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("购物车条目不存在");
+    }
+
+    @Test
+    void removingOnlyTouchesMyOwnItems() {
+        long skuId = listedSku("亚克力立牌", 100);
+        CartItem mine = carts.save(CartItem.create(BUYER, skuId, 1));
+        CartItem notMine = carts.save(CartItem.create(99L, skuId, 1));
+
+        service.remove(BUYER, List.of(mine.id(), notMine.id()));
+
+        // 归属与 id 一起成立才删：别人的条目还在
+        assertThat(carts.findByUser(BUYER)).isEmpty();
+        assertThat(carts.findByUser(99L)).hasSize(1);
+    }
+}

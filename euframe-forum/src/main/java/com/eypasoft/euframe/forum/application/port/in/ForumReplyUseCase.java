@@ -41,7 +41,11 @@ public interface ForumReplyUseCase {
             /** 楼中楼总数（children 可能只带了前几条） */
             long childCount,
             Instant createdAt,
-            List<ReplyView> children
+            List<ReplyView> children,
+            /** 作者账号已被封禁：楼层照留，版主和管理员看到原文与提示 */
+            boolean authorBanned,
+            /** 这位查看者看到的是屏蔽提示：contentHtml 为空串 */
+            boolean contentMasked
     ) {
         public ReplyView { children = List.copyOf(children); }
     }

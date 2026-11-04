@@ -1,9 +1,17 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.content.domain.model.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.LyricsFormat;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
 public record CreateContentArticleCommand(
         ArticleType type,
@@ -24,7 +32,7 @@ public record CreateContentArticleCommand(
         taxonomyTermIds = taxonomyTermIds == null ? List.of() : List.copyOf(taxonomyTermIds);
     }
 
-    public sealed interface TypedContentCommand permits VideoCommand, MusicCommand {
+    public sealed interface TypedContentCommand permits VideoCommand, MusicCommand, GalleryCommand, GameCommand, LiteratureCommand {
         ArticleType type();
     }
 
@@ -61,13 +69,19 @@ public record CreateContentArticleCommand(
     }
 
     public record VideoSubtitleCommand(
+            Long subtitleId,
             long assetId,
             String languageTag,
             String label,
             SubtitleFormat format,
             boolean defaultSubtitle,
             int position
-    ) { }
+    ) {
+        public VideoSubtitleCommand(long assetId, String languageTag, String label, SubtitleFormat format,
+                                    boolean defaultSubtitle, int position) {
+            this(null, assetId, languageTag, label, format, defaultSubtitle, position);
+        }
+    }
 
     public record MusicCommand(
             String albumTitle,
@@ -109,11 +123,110 @@ public record CreateContentArticleCommand(
     }
 
     public record MusicLyricsCommand(
+            Long lyricsId,
             String languageTag,
             LyricsFormat format,
             String contentText,
             Long sourceAssetId,
             int offsetMs,
             boolean defaultLyrics
+    ) {
+        public MusicLyricsCommand(String languageTag, LyricsFormat format, String contentText, Long sourceAssetId,
+                                  int offsetMs, boolean defaultLyrics) {
+            this(null, languageTag, format, contentText, sourceAssetId, offsetMs, defaultLyrics);
+        }
+    }
+
+    /** @param layout 为空时按瀑布流 */
+    public record GalleryCommand(GalleryLayout layout, List<GalleryImageCommand> images) implements TypedContentCommand {
+        public GalleryCommand {
+            images = images == null ? List.of() : List.copyOf(images);
+        }
+
+        @Override
+        public ArticleType type() {
+            return ArticleType.GALLERY;
+        }
+    }
+
+    public record GalleryImageCommand(
+            Long imageId,
+            long imageAssetId,
+            int position,
+            String title,
+            String caption,
+            String altText
+    ) { }
+
+    /**
+     * 小说：作品正文是作品介绍，章节按目录顺序排列，随作品一起保存、提交、审核。
+     */
+    public record LiteratureCommand(List<LiteratureChapterCommand> chapters) implements TypedContentCommand {
+        public LiteratureCommand {
+            chapters = chapters == null ? List.of() : List.copyOf(chapters);
+        }
+
+        @Override
+        public ArticleType type() {
+            return ArticleType.LITERATURE;
+        }
+    }
+
+    /**
+     * @param chapterId 已有章节的 id，新章节为空
+     * @param bodyHtml  章节正文；为空表示沿用这一章现在的正文（只对已有章节有效）——
+     *                  编辑器按需加载正文，作者没打开过的章节不回传，长篇保存时不必整部重传
+     */
+    public record LiteratureChapterCommand(Long chapterId, String title, String bodyHtml) { }
+
+    /** @param releaseDate 游戏的首发日期；各版本另有自己的发行日期 */
+    public record GameCommand(
+            String developer,
+            String engine,
+            LocalDate releaseDate,
+            List<GameReleaseCommand> releases
+    ) implements TypedContentCommand {
+        public GameCommand {
+            releases = releases == null ? List.of() : List.copyOf(releases);
+        }
+
+        @Override
+        public ArticleType type() {
+            return ArticleType.GAME;
+        }
+    }
+
+    /** @param versionName 为空表示未标注版本 */
+    public record GameReleaseCommand(
+            Long releaseId,
+            String versionName,
+            LocalDate releaseDate,
+            String notes,
+            int position,
+            List<GamePackageCommand> packages,
+            List<GameDownloadLinkCommand> links
+    ) {
+        public GameReleaseCommand {
+            packages = packages == null ? List.of() : List.copyOf(packages);
+            links = links == null ? List.of() : List.copyOf(links);
+        }
+    }
+
+    public record GamePackageCommand(
+            Long packageId,
+            long assetId,
+            String label,
+            GamePlatform platform,
+            GameArchitecture architecture,
+            int position
+    ) { }
+
+    public record GameDownloadLinkCommand(
+            Long linkId,
+            String label,
+            String url,
+            String extractionCode,
+            GamePlatform platform,
+            int position
     ) { }
 }

@@ -18,6 +18,7 @@ public record IdentityAccountView(
     @Override public String getRole() { return role; }
     @Override public Integer getStatus() { return status; }
     @Override public Long getTokenVersion() { return tokenVersion; }
-    public boolean active() { return Integer.valueOf(1).equals(status); }
+    /** 能登录、能以自己的身份行动：只有正常账号（封禁与系统占位账号都不行，见 {@link AccountStatus}）。 */
+    public boolean active() { return AccountStatus.of(status).canSignIn(); }
     public long currentTokenVersion() { return tokenVersion == null ? 0L : tokenVersion; }
 }

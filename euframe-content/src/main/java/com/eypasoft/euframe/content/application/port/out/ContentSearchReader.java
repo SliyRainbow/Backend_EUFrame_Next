@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.content.application.port.out;
 
+import com.eypasoft.euframe.common.model.PageWindow;
+
+import com.eypasoft.euframe.common.model.PageResult;
+
 import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 
 import java.time.Instant;
 import java.util.List;
@@ -15,14 +17,15 @@ import java.util.List;
  */
 public interface ContentSearchReader {
     List<String> suggestions(String keyword, int size, ContentRating viewerRating);
+    java.util.Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating);
 
-    Page<SearchRow> search(String keyword, ArticleType type, Pageable pageable, boolean popularFirst, ContentRating viewerRating);
+    PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating);
 
-    Page<SearchRow> findByAuthor(long authorId, ArticleType type, Pageable pageable, ContentRating viewerRating);
+    PageResult<SearchRow> findByAuthor(long authorId, ArticleType type, PageWindow pageable, ContentRating viewerRating);
 
-    Page<SearchRow> findOwned(long ownerId, ArticleType type, Pageable pageable);
+    PageResult<SearchRow> findOwned(long ownerId, ArticleType type, PageWindow pageable);
 
-    Page<SearchRow> findFavorites(long ownerId, Long viewerId, Pageable pageable, ContentRating viewerRating);
+    PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, PageWindow pageable, ContentRating viewerRating);
 
     record SearchRow(
             long id,

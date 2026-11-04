@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class QqOAuthService {
@@ -58,7 +59,14 @@ public class QqOAuthService {
         this.passwords = passwords;
         this.jwt = jwt;
         this.refreshSessions = refreshSessions;
-        this.http = new OkHttpClient();
+        // QQ 互联是登录回调的关键路径：显式收紧超时（B40），外部服务挂起时
+        // 请求线程最多占用 12 秒，而不是 OkHttp 默认（无 callTimeout）的无限等待。
+        this.http = new OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(12, TimeUnit.SECONDS)
+                .build();
         this.json = new ObjectMapper();
     }
 
@@ -80,11 +88,35 @@ public class QqOAuthService {
         if (binding != null) {
             User user = users.findById(binding.getUserId()).orElseThrow(QqOAuthService::authError);
             if (!Integer.valueOf(1).equals(user.getStatus())) throw authError();
-            return new CallbackResult(returnTo, null, login(user));
+            String handoff = opaque();
+            long version = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
+            redis.opsForValue().set("oauth:qq:handoff:" + handoff,
+                    state + ":" + user.getId() + ":" + version, Duration.ofMinutes(2));
+            return new CallbackResult(returnTo, null, handoff);
         }
         String ticket = opaque();
         redis.opsForValue().set("oauth:qq:ticket:" + ticket, openId, Duration.ofMinutes(10));
         return new CallbackResult(returnTo, ticket, null);
+    }
+
+    /** Exchange under the browser's cookie-mutation lock; the redirect itself never writes session cookies. */
+    public LoginResult completeLogin(String ticket, String browserState) {
+        requireConfig();
+        if (ticket == null || !ticket.matches("[a-f0-9]{64}") || browserState == null) throw authError();
+        String saved = redis.opsForValue().get("oauth:qq:handoff:" + ticket);
+        if (saved == null) throw authError();
+        String[] parts = saved.split(":", -1);
+        if (parts.length != 3 || !java.security.MessageDigest.isEqual(parts[0].getBytes(StandardCharsets.UTF_8),
+                browserState.getBytes(StandardCharsets.UTF_8))) throw authError();
+        // Compare-and-delete keeps duplicate browser callbacks single-use.
+        Long consumed = redis.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", Long.class),
+                java.util.List.of("oauth:qq:handoff:" + ticket), saved);
+        if (!Long.valueOf(1).equals(consumed)) throw authError();
+        User user = users.findById(Long.parseLong(parts[1])).orElseThrow(QqOAuthService::authError);
+        long version = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
+        if (!Integer.valueOf(1).equals(user.getStatus()) || version != Long.parseLong(parts[2])) throw authError();
+        return login(user);
     }
 
     @Transactional
@@ -160,8 +192,8 @@ public class QqOAuthService {
         response.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
         long tokenVersion = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
         // QQ 登录/绑定与密码登录同样打开刷新会话（B6）。
-        return new LoginResult(jwt.generateToken(user.getId(), tokenVersion), response,
-                refreshSessions.openSession(user.getId(), tokenVersion));
+        var refresh = refreshSessions.openSession(user.getId(), tokenVersion);
+        return new LoginResult(jwt.generateToken(user.getId(), tokenVersion, refresh.sessionId()), response, refresh);
     }
 
     private String consume(String key) {
@@ -198,5 +230,5 @@ public class QqOAuthService {
         return new BusinessException("QQ 登录验证失败，请重试");
     }
 
-    public record CallbackResult(String returnTo, String ticket, LoginResult login) {}
+    public record CallbackResult(String returnTo, String ticket, String loginTicket) {}
 }

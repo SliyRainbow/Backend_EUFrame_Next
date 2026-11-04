@@ -3,8 +3,7 @@ package com.eypasoft.euframe.message.realtime.security;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
-import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.messaging.Message;
@@ -18,6 +17,7 @@ import org.springframework.stereotype.Component;
 import java.security.Principal;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -45,6 +45,11 @@ public class StompInboundSecurity implements ChannelInterceptor {
 
     /** 用户队列异常断线后的兜底回收时间（毫秒），与前端重连窗口匹配。 */
     static final String USER_QUEUE_EXPIRES_MS = "600000";
+    private static final Set<String> USER_DESTINATIONS = Set.of(
+            "/user/exchange/amq.direct/messages", "/user/exchange/amq.direct/read",
+            "/user/exchange/amq.direct/read-bulk", "/user/exchange/amq.direct/notifications");
+    private static final Set<String> ADMIN_DESTINATIONS = Set.of("/topic/admin.reports");
+    private static final Set<String> CHAT_DESTINATIONS = Set.of("/app/private-message", "/app/ack");
 
     private static final Pattern VIDEO_EPISODE_TOPIC =
             Pattern.compile("^/topic/video-episode\\.(stats\\.)?(\\d+)$");
@@ -52,18 +57,21 @@ public class StompInboundSecurity implements ChannelInterceptor {
             Pattern.compile("^/app/video-episode\\.send\\.(\\d+)$");
 
     private final JwtUtil jwtUtil;
-    private final IdentityAccountDirectory accounts;
+    private final AccessSessionVerifier sessions;
+    private final RealtimeSessionRegistry registry;
     private final RateLimiter rateLimiter;
     private final Optional<VideoEpisodeAccessGuard> videoEpisodeAccessGuard;
 
     public StompInboundSecurity(
             JwtUtil jwtUtil,
-            IdentityAccountDirectory accounts,
+            AccessSessionVerifier sessions,
+            RealtimeSessionRegistry registry,
             RateLimiter rateLimiter,
             Optional<VideoEpisodeAccessGuard> videoEpisodeAccessGuard
     ) {
         this.jwtUtil = jwtUtil;
-        this.accounts = accounts;
+        this.sessions = sessions;
+        this.registry = registry;
         this.rateLimiter = rateLimiter;
         this.videoEpisodeAccessGuard = videoEpisodeAccessGuard;
     }
@@ -96,24 +104,29 @@ public class StompInboundSecurity implements ChannelInterceptor {
      * 未登录允许连接——弹幕订阅/看剧统计对游客开放，敏感操作在 SUBSCRIBE/SEND 层拦截。
      */
     void handleConnect(StompHeaderAccessor accessor) {
+        // The HTTP handshake may carry a principal. Only an explicitly verified WS ticket
+        // may establish the identity used by the application protocol.
+        accessor.setUser(null);
         String authHeader = accessor.getFirstNativeHeader("Authorization");
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String jwt = authHeader.substring(7);
             try {
                 JwtUtil.VerifiedToken ticket = jwtUtil.verifyToken(jwt);
-                if (!JwtUtil.WEBSOCKET_SCOPE.equals(ticket.scope())) {
+                if (!JwtUtil.WEBSOCKET_SCOPE.equals(ticket.scope()) || ticket.sessionId() == null) {
                     log.warn("Reject STOMP CONNECT: token scope is not ws");
                 } else {
                     Long userId = ticket.userId();
-                    IdentityAccountView user = userId == null ? null : accounts.findById(userId).orElse(null);
-                    if (user != null && user.active() && user.currentTokenVersion() == ticket.tokenVersion()) {
-                        final String userIdStr = String.valueOf(user.id());
-                        final String role = user.role() != null ? user.role() : "USER";
+                    var user = userId == null ? null : sessions.authenticate(userId, ticket.sessionId(), ticket.tokenVersion()).orElse(null);
+                    if (user != null) {
+                        final String userIdStr = String.valueOf(user.getId());
+                        final String role = user.getRole() != null ? user.getRole() : "USER";
                         accessor.setUser(() -> userIdStr);
                         Map<String, Object> attrs = accessor.getSessionAttributes();
                         if (attrs != null) {
-                            attrs.put("user-id", user.id());
+                            attrs.put("user-id", user.getId());
                             attrs.put("user-role", role);
+                            attrs.put("auth-session-id", ticket.sessionId());
+                            attrs.put("token-version", ticket.tokenVersion());
                         }
                     }
                 }
@@ -131,23 +144,26 @@ public class StompInboundSecurity implements ChannelInterceptor {
                 attrs.put("device-id", deviceId);
             }
         }
+        Map<String, Object> attributes = accessor.getSessionAttributes();
+        boolean authenticated = accessor.getUser() != null && attributes != null;
+        registry.register(accessor.getSessionId(), authenticated ? (Long) attributes.get("user-id") : null,
+                authenticated ? (Long) attributes.get("auth-session-id") : null,
+                authenticated ? (Long) attributes.get("token-version") : null);
     }
 
     /**
-     * SUBSCRIBE 鉴权（默认开放，敏感前缀收口）：
-     * 1. /user/** 必须已登录——user-queue 背后是私信/回执流；
-     * 2. /topic/admin/** 必须 ADMIN 或 EDITOR；
-     * 3. /topic/video-episode.{episodeId} 走 VideoEpisodeAccessGuard（分级门禁）；
-     * 4. 其余 destination 沿用放行（公开看剧统计等）。
+     * 仅放行业务明确使用的目的地。禁止通配符和原始 broker 路径，防止
+     * 经 /exchange/amq.topic 等别名绕过剧集门禁与用户队列隔离。
      */
     boolean authorizeSubscribe(StompHeaderAccessor accessor) {
         String dest = accessor.getDestination();
-        if (dest == null || dest.isBlank()) return true;
+        if (dest == null || dest.isBlank()) return false;
 
         Principal principal = accessor.getUser();
         Map<String, Object> attrs = accessor.getSessionAttributes();
+        if (principal != null && !isCurrentSession(accessor)) return false;
 
-        if (dest.startsWith("/user/")) {
+        if (USER_DESTINATIONS.contains(dest)) {
             if (principal == null) {
                 log.warn("Reject SUBSCRIBE {}: missing principal (anon user)", dest);
                 return false;
@@ -155,9 +171,9 @@ public class StompInboundSecurity implements ChannelInterceptor {
             return true;
         }
 
-        if (dest.startsWith("/topic/admin")) {
+        if (ADMIN_DESTINATIONS.contains(dest)) {
             String role = attrs != null ? (String) attrs.get("user-role") : null;
-            if (!"ADMIN".equalsIgnoreCase(role) && !"EDITOR".equalsIgnoreCase(role)) {
+            if (principal == null || (!"ADMIN".equalsIgnoreCase(role) && !"EDITOR".equalsIgnoreCase(role))) {
                 log.warn("Reject SUBSCRIBE {}: not admin (role={})", dest, role);
                 return false;
             }
@@ -166,7 +182,8 @@ public class StompInboundSecurity implements ChannelInterceptor {
 
         Matcher episode = VIDEO_EPISODE_TOPIC.matcher(dest);
         if (episode.matches()) {
-            Long episodeId = Long.parseLong(episode.group(2));
+            Long episodeId = safeParseLong(episode.group(2));
+            if (episodeId == null) return false;
             Long uid = principal != null && principal.getName() != null
                     ? safeParseLong(principal.getName()) : null;
             if (videoEpisodeAccessGuard.isEmpty() || !videoEpisodeAccessGuard.get().canAccess(uid, episodeId)) {
@@ -176,7 +193,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
             return true;
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -201,25 +218,34 @@ public class StompInboundSecurity implements ChannelInterceptor {
      */
     boolean authorizeSend(StompHeaderAccessor accessor) {
         String dest = accessor.getDestination();
-        if (dest == null || dest.isBlank()) return true;
-
-        Matcher episodeMatcher = VIDEO_EPISODE_SEND.matcher(dest);
-        if (!episodeMatcher.matches()) {
-            if (dest.startsWith("/app/video-episode.send.")) {
-                log.warn("Reject SEND {}: malformed video destination", dest);
-                return false;
-            }
-            return true;
-        }
+        if (dest == null || dest.isBlank()) return false;
 
         Principal principal = accessor.getUser();
         Long userId = principal != null ? safeParseLong(principal.getName()) : null;
-        if (userId == null) {
-            log.warn("Reject SEND {}: login required", dest);
+        if (userId == null) return false;
+        if (!isCurrentSession(accessor)) return false;
+
+        if (CHAT_DESTINATIONS.contains(dest)) {
+            try {
+                // ACKs are more frequent than messages when a history page is opened.
+                boolean acknowledgement = "/app/ack".equals(dest);
+                return rateLimiter.tryAcquire("ws:chat:" + (acknowledgement ? "ack:" : "send:") + userId,
+                        acknowledgement ? 300 : 60, 60);
+            } catch (RuntimeException unavailable) {
+                log.error("Chat rate limiter unavailable exceptionType={}", unavailable.getClass().getSimpleName());
+                return false;
+            }
+        }
+
+        Matcher episodeMatcher = VIDEO_EPISODE_SEND.matcher(dest);
+        if (!episodeMatcher.matches()) {
+            // Broker relay accepts /topic, /queue and /exchange. Clients must never
+            // publish there directly; all writes pass through a business handler.
             return false;
         }
 
-        Long episodeId = Long.parseLong(episodeMatcher.group(1));
+        Long episodeId = safeParseLong(episodeMatcher.group(1));
+        if (episodeId == null) return false;
         if (videoEpisodeAccessGuard.isEmpty() || !videoEpisodeAccessGuard.get().canAccess(userId, episodeId)) {
             log.warn("Reject SEND {}: VideoEpisodeAccessGuard denied uid={} episode={}", dest, userId, episodeId);
             return false;
@@ -240,9 +266,28 @@ public class StompInboundSecurity implements ChannelInterceptor {
 
     private static Long safeParseLong(String value) {
         try {
-            return Long.parseLong(value);
+            long parsed = Long.parseLong(value);
+            return parsed > 0 ? parsed : null;
         } catch (NumberFormatException e) {
             return null;
+        }
+    }
+
+    /** Recheck long-lived connections on every protected inbound operation. */
+    private boolean isCurrentSession(StompHeaderAccessor accessor) {
+        Map<String, Object> attributes = accessor.getSessionAttributes();
+        if (attributes == null || !(attributes.get("auth-session-id") instanceof Long sessionId)
+                || !(attributes.get("token-version") instanceof Long version)) return false;
+        Long userId = safeParseLong(accessor.getUser().getName());
+        if (userId == null) return false;
+        try {
+            var account = sessions.authenticate(userId, sessionId, version).orElse(null);
+            if (account == null) return false;
+            attributes.put("user-role", account.getRole() == null ? "USER" : account.getRole());
+            return true;
+        } catch (RuntimeException unavailable) {
+            log.warn("WebSocket session check unavailable exceptionType={}", unavailable.getClass().getSimpleName());
+            return false;
         }
     }
 }

@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
-import com.eypasoft.euframe.system.service.StorageLocationService;
+import com.eypasoft.euframe.system.service.MailTestService;
+import com.eypasoft.euframe.system.service.StorageLocationAdminService;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
@@ -14,13 +15,18 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class AdminSystemControllerTest {
 
     private final SysConfigService configs = mock(SysConfigService.class);
     private final AdminSystemController controller = new AdminSystemController(
-            configs, mock(StorageLocationService.class));
+            configs, mock(StorageLocationAdminService.class), mock(MailTestService.class));
 
     @Test
     void editorOnlyReceivesAnnouncementConfiguration() {
@@ -69,15 +75,25 @@ class AdminSystemControllerTest {
     }
 
     @Test
-    void administratorAnnouncementPatchAlsoPreservesMaintenanceFields() {
-        when(configs.getConfig("announcement")).thenReturn(Map.of("maintenanceMode", true));
+    void announcementPatchIsMergedByTheTransactionalService() {
         SysConfigDTO.SaveRequest request = new SysConfigDTO.SaveRequest(
                 "announcement", "公告", Map.of("announcementText", "new notice"), null);
 
         controller.saveConfig(request, auth("ROLE_ADMIN"));
 
-        verify(configs).saveConfig("announcement", "公告", Map.of(
-                "maintenanceMode", true, "announcementText", "new notice"), null);
+        verify(configs).saveConfig("announcement", "公告", Map.of("announcementText", "new notice"), null);
+        verify(configs, never()).getConfig(any());
+    }
+
+    /** 上传设置页只能在服务端清单里勾选，清单、缺省与上限都由这里给出 */
+    @Test
+    void describesEveryUploadCategoryWithItsFormatsDefaultAndCeiling() {
+        List<AdminSystemController.UploadCategoryView> categories = controller.uploadCategories().getData();
+
+        assertEquals(List.of("image", "video", "audio", "subtitle", "lyrics", "archive", "document", "siteImage"),
+                categories.stream().map(AdminSystemController.UploadCategoryView::key).toList());
+        assertEquals(new AdminSystemController.UploadCategoryView("archive", List.of("zip", "7z", "rar", "apk"), 2048, 20480),
+                categories.get(5));
     }
 
     private static SysConfigDTO.View view(String key, Map<String, Object> value) {

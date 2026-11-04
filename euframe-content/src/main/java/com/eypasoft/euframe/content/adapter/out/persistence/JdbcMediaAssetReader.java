@@ -24,7 +24,7 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
 
     private static final TypeReference<Map<String, Object>> METADATA_TYPE = new TypeReference<>() { };
     private static final String SELECT_COLUMNS = """
-            SELECT id, owner_id, storage_provider, bucket_name, storage_key, provider_object_id, original_filename,
+            SELECT id, owner_id, storage_location_code, bucket_name, storage_key, provider_object_id, original_filename,
                    media_kind, mime_type, byte_size, sha256, width, height, duration_ms, status,
                    metadata, created_at, updated_at, version
             FROM content.media_asset
@@ -63,7 +63,7 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
         return new MediaAsset(
                 rs.getLong("id"),
                 rs.getLong("owner_id"),
-                rs.getString("storage_provider"),
+                rs.getString("storage_location_code"),
                 rs.getString("bucket_name"),
                 rs.getString("storage_key"),
                 rs.getString("provider_object_id"),

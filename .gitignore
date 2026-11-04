@@ -56,3 +56,8 @@ openapi.generated.json
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local extraction / audit scratch files
+.tools-*
+*.tmp
+*.bak

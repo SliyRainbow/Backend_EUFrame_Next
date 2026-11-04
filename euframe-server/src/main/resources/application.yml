@@ -25,10 +25,6 @@ spring:
   # 启动时覆盖：java -Dspring.profiles.active=prod -jar ...
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:}
-  servlet:
-    multipart:
-      max-file-size: 6MB         # 头像/横幅业务上限 5MB，容器层留少量 multipart 开销
-      max-request-size: 6MB      # 当前端点一次只接收一个图片文件
   codec:
     # 原始 PUT 分片由 Servlet InputStream 流式读取，不进入内存；此处仅作为 Web 层显式边界说明。
     max-in-memory-size: 1MB
@@ -170,16 +166,6 @@ app:
       max-active-sessions-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_ACTIVE_SESSIONS:3}
       max-daily-bytes-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_DAILY_BYTES:20GB}
       orphan-cleanup-cron: ${APP_CONTENT_MEDIA_UPLOAD_ORPHAN_CLEANUP_CRON:0 */5 * * * *}
-  storage:
-    type: ${APP_FILE_STORAGE_PROVIDER:123pan}
-  upload:
-    path: ./uploads/
-    url-prefix: /api/uploads/
-  pan123:
-    enabled: ${EUFRAME_PAN123_ENABLED:false}
-    client-id: ${EUFRAME_PAN123_CLIENT_ID}
-    client-secret: ${EUFRAME_PAN123_CLIENT_SECRET}
-    base-url: ${EUFRAME_PAN123_BASE_URL:https://open-api.123pan.com}
   # === 安全 / 鉴权 cookie 配置 ===
   # allowed-origins / cookie-secure 都按 profile 在 application-{profile}.yml 里覆写。
   # 无 profile 使用 fail-safe 默认值：不接受生产站点跨域请求，cookie 仍强制 Secure。

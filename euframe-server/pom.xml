@@ -25,10 +25,6 @@
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-storage</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.eypasoft</groupId>
             <artifactId>euframe-storage-adapter</artifactId>
         </dependency>
         <!-- 聚合业务模块 -->
@@ -58,7 +54,19 @@
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-commerce</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
             <artifactId>euframe-search</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-feed</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-recommendation</artifactId>
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
