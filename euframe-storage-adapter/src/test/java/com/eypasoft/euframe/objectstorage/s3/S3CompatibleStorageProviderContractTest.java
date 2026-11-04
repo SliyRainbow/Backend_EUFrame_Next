@@ -35,7 +35,8 @@ class S3CompatibleStorageProviderContractTest extends ObjectStorageProviderContr
     @BeforeAll
     void startMinio() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for MinIO integration tests");
-        minio = new MinIOContainer(DockerImageName.parse("minio/minio:RELEASE.2024-12-18T13-15-44Z"))
+        minio = new MinIOContainer(DockerImageName.parse("quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z")
+                .asCompatibleSubstituteFor("minio/minio"))
                 .withUserName(USER)
                 .withPassword(PASSWORD);
         minio.start();

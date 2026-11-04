@@ -10,7 +10,11 @@
 
 ## 最近验证口径
 
-本轮通知架构改造与文档收拢：149 后端套件/774 记录、0 失败/错误、1 个生成工具跳过；前端 982 单测、lint/vue-tsc、浏览器 24 和 Worker 10 项通过。本地 V50 实际启动健康/就绪 UP，最终生成目录已清理，完整证据见[路线图](ARCHITECTURE_ROADMAP.md)。
+2026-11-04 后端 CI 镜像修复：下载的 Surefire 报告及 Actions 日志显示，两个 S3 集成测试类在启动 MinIO 时失败，Docker Hub 对 `minio/minio:RELEASE.2024-12-18T13-15-44Z` 返回 404 / pull access denied，尚未执行业务断言。测试镜像改为 `quay.io/minio/minio` 的同一版本，并声明 Testcontainers 镜像兼容性。
+
+本次本地验证：全模块 Checkstyle 通过；存储适配器及其依赖实际执行 112 项测试，0 失败/错误。两个 MinIO 测试类因当前会话无法访问 Docker 而未执行，不能计为通过；完整 `clean verify` 同样因 Docker 命名管道拒绝访问，停在 security 模块的 Redis 集成测试。当前会话也无法访问 Quay 校验镜像，验证记录保存在工作区 `.tools/ci-storage-20261104/`。关闭条件：在可访问 Docker 和镜像仓库的环境完整执行 `clean verify`，确认两个 MinIO 套件实际执行，再确认 GitHub `quality` 工作流通过。
+
+此前通知架构改造与文档收拢：149 后端套件/774 记录、0 失败/错误、1 个生成工具跳过；前端 982 单测、lint/vue-tsc、浏览器 24 和 Worker 10 项通过。本地 V50 实际启动健康/就绪 UP，最终生成目录已清理，完整证据见[路线图](ARCHITECTURE_ROADMAP.md)。
 
 上一轮完整基线（21:36–21:45）：后端 148 套件/767 记录、0 失败/错误、1 个生成工具跳过；前端 148 文件/982 单测、lint/vue-tsc 通过；浏览器 24 项全部通过；OSV 189 组件/0 告警、npm audit 0。当前通知改造及文档收拢的结果在 [路线图](ARCHITECTURE_ROADMAP.md) 更新，不混用历史数字。
 
@@ -112,7 +116,7 @@
 | B64 | 已修 | 定时任务大批处理 | V46 为论坛热度建立持久游标与 SKIP LOCKED 分批（每批 2,000），浏览去重清理每批 5,000；单帖热度不再每次全表扫描。热度是最终一致预计算值，大表全周期耗时需监控。 |
 | E1 | 已修 | 后端版本管理 | 后端 main 已建立 Git 历史与远端跟踪。 |
 | E2 | 已修 | 前端版本管理 | 历史工作已提交，当前状态由 git status/log 确认。 |
-| E3 | 已修 | CI | 前后端质量工作流存在；存在配置不等于远端已执行通过。 |
+| E3 | 部分完成 | CI | 前后端质量工作流存在；2026-11-04 后端 MinIO 镜像拉取失败已调整镜像来源，实际容器测试及远端完整工作流待验收，见最近验证口径。 |
 | E4 | 已修 | OWASP suppression 文件 | 缺失文件已补；漏洞门禁由 E7 的 SBOM + OSV 承担。 |
 | E5 | 已修 | 环境启动约定 | ApplicationProfileConfigurationTest 锁定「无 profile 时按安全默认启动」：接口文档关闭、Cookie secure、恶意文件扫描为 clamav，缺失 profile 不会降级为 dev；dev 只能显式开启，并提供 `scripts/start-dev.ps1`。部署侧启动配置仍由运维按运行手册落实。 |
 | E6 | 部分完成 | 凭据与恢复 | 已实现存储凭据轮换入口，并用真实 `pg_dump`/`pg_restore` 验证恢复后配置密文可用原密钥解密、错误密钥被拒。生产备份排程、Redis ACL 轮换与 RPO/RTO 演练需实际部署环境，本地不伪造结论。 |
