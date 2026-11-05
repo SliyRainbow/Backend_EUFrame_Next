@@ -78,7 +78,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 
 ### 1. 依赖服务
 
-PostgreSQL 17、Redis 7、RabbitMQ 4（含 STOMP 插件）、ClamAV。编排文件与凭据在
+PostgreSQL 17、Redis 7、RabbitMQ 4（含 STOMP 插件），以及启用病毒扫描时使用的 ClamAV。编排文件与凭据在
 **工作区根目录**（本仓库的上一级）维护，不随后端仓库分发：
 
 ```bash
@@ -141,6 +141,23 @@ GitHub `quality` 工作流执行构建、测试、生产依赖 SBOM 生成与 OS
 首次运行需下载 NVD 数据库，耗时较长，因此未接入默认 CI 流水线。
 
 ---
+
+## R2 轻量确认
+
+默认 `full` 模式会回读完整对象，计算摘要并执行配置的扫描器。部署希望保留浏览器直传、避免大文件在应用服务器二次落盘时，可显式配置：
+
+```dotenv
+APP_CONTENT_MEDIA_INSPECTION_MODE=metadata
+APP_CONTENT_MALWARE_SCAN_MODE=disabled
+APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL=PT24H
+EUFRAME_READINESS_CONTRIBUTORS=readinessState,db,redis,rabbit
+```
+
+S3/R2 二进制作品先核对 HEAD 大小，再携带 `If-Match` 读取最多 4 KiB 的文件头；站内小图最多读取 4 MiB，用于保留尺寸限制。适配器严格检查 206、Content-Range、长度和 ETag，服务器忽略 Range 时会中止响应，避免意外回读完整文件。分片签名的 Content-Length 绑定、真实 ListParts 校验、配额、所有权与媒体读取鉴权仍然执行。
+
+没有读完整对象时，`sha256` 为 `null`；存储 ETag 单独记录，不能当作 SHA-256。缓存验证器会使用资产身份、版本和更新时间。元数据明确记录 `NOT_SCANNED`，文件头检查不提供病毒检测或压缩包内部检查能力。文本文件仍执行全文格式检查；未实现有界读取的存储适配器保留完整检查。需要恢复完整病毒扫描时，应切回 `full` 并恢复相应健康检查依赖。
+
+5 GiB 上传在普通网络下可能超过原来的 30 分钟会话期限；较长的会话期限用于断点恢复，不延长单个分片许可的短期有效期。模式切换应先验证数据库迁移与上传链路，再停止不再需要的扫描服务。
 
 ## 数据库
 

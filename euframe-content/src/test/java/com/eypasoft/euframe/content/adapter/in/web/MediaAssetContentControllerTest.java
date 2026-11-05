@@ -439,6 +439,31 @@ class MediaAssetContentControllerTest {
         verifyNoInteractions(providers, delivery);
     }
 
+    @Test
+    void missingDigestUsesAssetIdentityAndVersionForConditionalReads() {
+        Instant updatedAt = Instant.parse("2026-07-19T00:00:00Z");
+        readable(missingDigestAsset(55, 1, updatedAt));
+        readable(missingDigestAsset(56, 1, updatedAt));
+        String first = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
+        String second = controller.content(56, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
+        assertNotEquals(first, second);
+        MockHttpServletRequest conditional = embedded();
+        conditional.addHeader("If-None-Match", first);
+        var unchanged = controller.content(55, "inline", null, first, conditional, new MockHttpServletResponse());
+        assertEquals(HttpStatus.NOT_MODIFIED, unchanged.getStatusCode());
+
+        readable(missingDigestAsset(55, 2, updatedAt));
+        var changed = controller.content(55, "inline", null, first, conditional, new MockHttpServletResponse());
+        assertNotEquals(HttpStatus.NOT_MODIFIED, changed.getStatusCode());
+        assertNotEquals(first, changed.getHeaders().getETag());
+    }
+
+    private MediaAsset missingDigestAsset(long id, long version, Instant updatedAt) {
+        return new MediaAsset(id, 9, "legacy-remote", "", "https://legacy.example.test/" + id, null,
+                "video.mp4", MediaKind.VIDEO, "video/mp4", 5L * 1024 * 1024 * 1024, null, null, null, null,
+                MediaAssetStatus.READY, Map.of(), updatedAt, updatedAt, version);
+    }
+
     private void readable(MediaAsset asset) {
         when(assets.findById(asset.id())).thenReturn(Optional.of(asset));
         when(access.isReadableAt(eq(asset.id()), any(ContentRating.class))).thenReturn(true);

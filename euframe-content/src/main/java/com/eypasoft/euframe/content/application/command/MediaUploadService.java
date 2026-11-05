@@ -218,7 +218,7 @@ public class MediaUploadService implements MediaUploadUseCase {
         var claim = work.beginCompletion(sessionId, actorId);
         if (claim.isEmpty()) {
             var current = sessions.get(sessionId, actorId);
-            return new CompletionResult(sessionId, current.status(), Long.toString(current.assetId()), null,
+            return new CompletionResult(sessionId, current.status(), current.assetId() == null ? null : Long.toString(current.assetId()), null,
                     current.expectedMimeType(), current.expectedSize());
         }
         return worker.complete(claim.get());

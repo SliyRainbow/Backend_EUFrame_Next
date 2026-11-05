@@ -92,6 +92,9 @@ class S3CompatibleStorageProviderTest {
         CompletedObject completed = provider.completeUpload(upload);
         assertEquals(first.length + second.length, completed.byteSize());
         assertEquals(completed.byteSize(), provider.headObject(completed.object()).orElseThrow().byteSize());
+        var metadata = provider.headObject(completed.object()).orElseThrow();
+        assertArrayEquals(java.util.Arrays.copyOf(first, 16),
+                provider.readObjectPrefix(completed.object(), metadata, 16).orElseThrow());
         try (var input = provider.openObjectForInspection(completed.object())) {
             byte[] expected = new byte[first.length + second.length];
             System.arraycopy(first, 0, expected, 0, first.length);

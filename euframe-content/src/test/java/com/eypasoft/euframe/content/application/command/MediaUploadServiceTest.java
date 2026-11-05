@@ -249,6 +249,29 @@ class MediaUploadServiceTest {
                 id, 9, 1, "image/png", MP4.length, new ByteArrayInputStream(MP4)));
     }
 
+    @Test
+    void concurrentCompletionWithoutAnAssetReturnsProgressWithoutRepeatingStorageWork() {
+        UUID id = UUID.randomUUID();
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        var waiting = new MediaUploadSessionPort.SessionView(id, 9, "s3", "bucket", "content/9/file.mp4", "file.mp4",
+                MediaKind.VIDEO, "video/mp4", MP4.length, NOW.plusSeconds(60), UploadStrategy.DIRECT_MULTIPART,
+                (long) MP4.length, 1, "upload-id", null, NOW, MediaUploadStatus.COMPLETING, null, null, null, null);
+        when(sessions.get(id, 9)).thenReturn(waiting);
+        var work = mock(com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort.class);
+        when(work.beginCompletion(id, 9)).thenReturn(Optional.empty());
+        var worker = mock(MediaUploadWorker.class);
+        var providers = mock(ObjectStorageProviderRegistry.class);
+        var service = new MediaUploadService(sessions, providers, work, worker, mock(MediaUploadLeaseGuard.class),
+                mock(RuntimeSettingsProvider.class), Duration.ofHours(24), Clock.fixed(NOW, ZoneOffset.UTC),
+                3, 20L * 1024 * 1024 * 1024);
+
+        var result = service.complete(id, 9);
+
+        assertEquals(MediaUploadStatus.COMPLETING, result.status());
+        org.junit.jupiter.api.Assertions.assertNull(result.assetId());
+        org.mockito.Mockito.verifyNoInteractions(worker, providers);
+    }
+
     private MediaUploadService service(
             MediaUploadSessionPort sessions,
             ObjectStorageProviderRegistry storageProviders

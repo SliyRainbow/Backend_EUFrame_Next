@@ -25,9 +25,28 @@ import java.util.HexFormat;
  */
 public final class MediaContentInspector {
 
-    private static final int SAMPLE_LIMIT = 4096;
+    public static final int SAMPLE_LIMIT = 4096;
 
     private MediaContentInspector() {
+    }
+
+    public static boolean requiresCompleteContent(String mimeType) {
+        return isTextType(mimeType);
+    }
+
+    public static Inspection inspectPrefix(byte[] bytes, long expectedSize, String expectedMimeType) {
+        if (bytes.length > expectedSize || (isTextType(expectedMimeType) && bytes.length != expectedSize)) {
+            throw new IllegalArgumentException("The supplied prefix cannot validate the complete text content");
+        }
+        String mimeType = detectMimeType(bytes, expectedMimeType);
+        if (bytes.length != expectedSize) return new Inspection(mimeType, expectedSize, null, null);
+        try {
+            return new Inspection(mimeType, expectedSize,
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
+                    HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("Required digest algorithm is unavailable", exception);
+        }
     }
 
     /**

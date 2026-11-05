@@ -50,7 +50,7 @@ public record MediaAsset(
         kind = Objects.requireNonNull(kind, "kind");
         mimeType = requireText(mimeType, "MIME type");
         if (byteSize < 0) throw new IllegalArgumentException("asset size must not be negative");
-        if (sha256 == null || !SHA_256.matcher(sha256).matches()) throw new IllegalArgumentException("SHA-256 must be lowercase hexadecimal");
+        if (sha256 != null && !SHA_256.matcher(sha256).matches()) throw new IllegalArgumentException("SHA-256 must be lowercase hexadecimal");
         if ((width != null && width <= 0) || (height != null && height <= 0)) throw new IllegalArgumentException("asset dimensions must be positive");
         if (durationMs != null && durationMs < 0) throw new IllegalArgumentException("asset duration must not be negative");
         status = Objects.requireNonNull(status, "status");

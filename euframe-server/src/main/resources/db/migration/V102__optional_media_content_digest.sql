@@ -1,0 +1,1 @@
+ALTER TABLE content.media_asset ALTER COLUMN sha256 DROP NOT NULL;

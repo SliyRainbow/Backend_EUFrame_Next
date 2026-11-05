@@ -154,6 +154,7 @@ app:
     # Canonical content media delivery base URL. Example: https://cdn.example.com/content/
     media-base-url: ${APP_CONTENT_MEDIA_BASE_URL:/api/uploads/}
     media-upload:
+      inspection-mode: ${APP_CONTENT_MEDIA_INSPECTION_MODE:full}
       malware-scan:
         mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
         clamav:

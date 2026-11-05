@@ -97,6 +97,10 @@ public interface ObjectStorageProvider {
     /** 查询对象元信息；对象不存在时返回 empty，而不是抛异常。 */
     Optional<ObjectStat> headObject(StorageObjectRef object);
 
+    default Optional<byte[]> readObjectPrefix(StorageObjectRef object, ObjectStat expected, int maxBytes) {
+        return Optional.empty();
+    }
+
     /**
      * 以受控流方式打开对象内容，供服务端做 SHA-256、真实 MIME、
      * 病毒扫描等检查。调用方负责关闭流。

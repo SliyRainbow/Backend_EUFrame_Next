@@ -18,7 +18,7 @@ management:
     health:
       group:
         readiness:
-          include: readinessState,db,redis,rabbit,clamAv
+          include: ${EUFRAME_READINESS_CONTRIBUTORS:readinessState,db,redis,rabbit,clamAv}
 
 app:
   content:

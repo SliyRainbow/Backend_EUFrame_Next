@@ -364,9 +364,14 @@ public class MediaAssetContentController {
      * 这种理论碰撞。</p>
      */
     private static String entityTag(MediaAsset asset, MediaDeliveryPort.Disposition disposition) {
-        String identity = PLACEHOLDER_SHA256.equals(asset.sha256())
-                ? "v" + asset.id() + "-" + asset.updatedAt().toEpochMilli()
-                : "s" + asset.sha256();
+        String identity;
+        if (asset.sha256() == null) {
+            identity = "m" + asset.id() + "-" + asset.version() + "-" + asset.updatedAt().toEpochMilli();
+        } else if (PLACEHOLDER_SHA256.equals(asset.sha256())) {
+            identity = "v" + asset.id() + "-" + asset.updatedAt().toEpochMilli();
+        } else {
+            identity = "s" + asset.sha256();
+        }
         return "\"" + identity
                 + (disposition == MediaDeliveryPort.Disposition.ATTACHMENT ? "-a" : "-i") + "\"";
     }

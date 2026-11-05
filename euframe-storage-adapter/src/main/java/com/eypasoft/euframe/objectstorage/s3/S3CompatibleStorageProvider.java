@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -34,6 +35,7 @@ import software.amazon.awssdk.services.s3.model.CompletedPart;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListPartsRequest;
@@ -48,6 +50,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequ
 import software.amazon.awssdk.services.s3.presigner.model.PresignedUploadPartRequest;
 import software.amazon.awssdk.services.s3.presigner.model.UploadPartPresignRequest;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +61,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -399,6 +403,49 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
             throw translate("headObject", e);
         } catch (SdkException e) {
             throw translate("headObject", e);
+        }
+    }
+
+    @Override
+    public Optional<byte[]> readObjectPrefix(StorageObjectRef object, ObjectStat expected, int maxBytes) {
+        if (maxBytes < 1 || maxBytes > 4 * 1024 * 1024) {
+            throw new IllegalArgumentException("Object inspection prefix must be between 1 byte and 4 MiB");
+        }
+        if (expected.byteSize() == 0) return Optional.of(new byte[0]);
+        if (expected.etag() == null || expected.etag().isBlank()) {
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "object version is unavailable for bounded inspection");
+        }
+        int length = Math.toIntExact(Math.min(expected.byteSize(), maxBytes));
+        String range = "bytes=0-" + (length - 1);
+        String contentRange = "bytes 0-" + (length - 1) + "/" + expected.byteSize();
+        try (ResponseInputStream<GetObjectResponse> input = client.getObject(GetObjectRequest.builder()
+                .bucket(properties.bucket()).key(object.storageKey()).range(range)
+                .ifMatch(expected.etag()).build())) {
+            try {
+                GetObjectResponse response = input.response();
+                if (response.sdkHttpResponse().statusCode() != 206
+                        || !Objects.equals(response.contentLength(), (long) length)
+                        || !contentRange.equals(response.contentRange())
+                        || !Objects.equals(expected.etag(), response.eTag())) {
+                    throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                            "object storage did not return the requested immutable prefix");
+                }
+                byte[] prefix = input.readNBytes(length);
+                if (prefix.length != length) throw new IOException("Object inspection prefix is truncated");
+                return Optional.of(prefix);
+            } catch (RuntimeException | IOException exception) {
+                input.abort();
+                throw exception;
+            }
+        } catch (NoSuchKeyException exception) {
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.OBJECT_NOT_FOUND,
+                    "object not found: bounded inspection", exception);
+        } catch (SdkException exception) {
+            throw translate("readObjectPrefix", exception);
+        } catch (IOException exception) {
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "object prefix could not be read", exception);
         }
     }
 

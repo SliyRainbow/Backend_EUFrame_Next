@@ -2705,7 +2705,7 @@ CREATE TABLE content.media_asset (
     media_kind character varying(24) NOT NULL,
     mime_type character varying(127) NOT NULL,
     byte_size bigint NOT NULL,
-    sha256 character(64) NOT NULL,
+    sha256 character(64),
     width integer,
     height integer,
     duration_ms bigint,

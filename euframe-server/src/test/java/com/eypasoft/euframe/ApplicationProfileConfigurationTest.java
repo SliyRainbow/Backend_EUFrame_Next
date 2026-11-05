@@ -73,6 +73,25 @@ class ApplicationProfileConfigurationTest {
     }
 
     @Test
+    void previewSupportsExplicitMetadataInspectionWithoutAScannerHealthDependency() {
+        contextRunner.withPropertyValues("SPRING_PROFILES_ACTIVE=preview",
+                        "APP_CONTENT_MEDIA_INSPECTION_MODE=metadata", "APP_CONTENT_MALWARE_SCAN_MODE=disabled",
+                        "APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL=PT24H",
+                        "EUFRAME_READINESS_CONTRIBUTORS=readinessState,db,redis,rabbit")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.inspection-mode"))
+                            .isEqualTo("metadata");
+                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.malware-scan.mode"))
+                            .isEqualTo("disabled");
+                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.session-ttl"))
+                            .isEqualTo("PT24H");
+                    assertThat(context.getEnvironment().getProperty("management.endpoint.health.group.readiness.include"))
+                            .isEqualTo("readinessState,db,redis,rabbit");
+                });
+    }
+
+    @Test
     void productionProfileKeepsApiDocumentationDisabled() {
         contextRunner
                 .withPropertyValues("SPRING_PROFILES_ACTIVE=prod")
