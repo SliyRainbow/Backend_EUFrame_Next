@@ -105,7 +105,7 @@ public class SystemSettingsService {
         return m;
     }
 
-    /** 各类允许的扩展名与单个文件上限：上传框据此设置可选文件、提前提示；真正的拦截在上传接口 */
+    /** 下发两种模式求值后实际允许的格式，旧客户端也不会把黑名单误当白名单；最终拦截在上传接口。 */
     private Map<String, Object> buildUpload() {
         UploadPolicy policy = runtimeSettings.uploadPolicy();
         Map<String, Object> m = new LinkedHashMap<>();

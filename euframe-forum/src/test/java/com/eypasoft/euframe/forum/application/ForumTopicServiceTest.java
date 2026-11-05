@@ -100,11 +100,13 @@ class ForumTopicServiceTest {
         // 未被禁言：SpeechGuard 拿到 empty 即放行
         UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
-        return new ForumTopicService(boards, topics, tags, replies, polls, authors,
+        var authority = new ForumModeratorAuthority(moderators);
+        var views = new ForumTopicViews(authors, tags, replies, polls, new JsoupForumContentSanitizer(), authority);
+        return new ForumTopicService(boards, topics, tags, replies, polls, views,
                 new JsoupForumContentSanitizer(), growth, notifications,
                 new ForumMentionNotifier(authors, notifications), sanctions,
-                new ForumModeratorAuthority(moderators), mock(ForumTopicScorePersistencePort.class),
-                businessClock(), runImmediatelyTaskLock(), reviewBeforePublish);
+                authority, mock(ForumTopicScorePersistencePort.class),
+                businessClock(), reviewBeforePublish);
     }
 
     private static ScheduledTaskRunner runImmediatelyTaskLock() {
@@ -584,7 +586,7 @@ class ForumTopicServiceTest {
      */
     @Test
     void purgingViewMarksKeepsOnlyRecentDays() {
-        service(false).purgeStaleViewMarks();
+        new ForumTopicMaintenance(topics, businessClock(), runImmediatelyTaskLock()).purgeStaleViewMarks();
 
         verify(topics).purgeViewMarksBefore(BUSINESS_TODAY.minusDays(1));
     }

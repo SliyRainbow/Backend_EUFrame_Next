@@ -52,6 +52,21 @@ class SystemSettingsServiceTest {
                 "extensions", List.of("jpg", "jpeg", "png", "gif", "webp"), "maxBytes", 25L * 1024 * 1024));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishesTheEffectiveGlobalBlocklistAndOneImageLimitToExistingClients() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "extensionMode", "BLOCKLIST", "extensions", List.of("apk", "gif"), "imageMaxSizeMb", 1024));
+        var runtime = new RuntimeSettingsProviderImpl(configs, mock(SystemConfigurationSecrets.class));
+        Map<String, Object> upload = (Map<String, Object>) new SystemSettingsService(configs, runtime).getPublicSettings().get("upload");
+
+        assertThat(upload.get("archive")).isEqualTo(Map.of(
+                "extensions", List.of("zip", "7z", "rar"), "maxBytes", 2L * 1024 * 1024 * 1024));
+        assertThat(upload.get("image")).isEqualTo(Map.of(
+                "extensions", List.of("jpg", "jpeg", "png", "webp"), "maxBytes", 1024L * 1024 * 1024));
+        assertThat(upload.get("siteImage")).isEqualTo(upload.get("image"));
+    }
+
     /** 找回密码、换邮箱的入口据此说明能不能用；不为每次页面渲染去解密 SMTP 密码 */
     @Test
     @SuppressWarnings("unchecked")

@@ -5,9 +5,5 @@ springdoc:
     enabled: true
 
 app:
-  content:
-    media-upload:
-      malware-scan:
-        mode: disabled
   security:
     cookie-secure: false

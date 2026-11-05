@@ -5,7 +5,6 @@ import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.common.model.UploadPolicy;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
-import com.eypasoft.euframe.content.application.port.out.MediaMalwareScanner;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
@@ -13,6 +12,7 @@ import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.CompletedObject;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ObjectStat;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
 import com.eypasoft.euframe.objectstorage.StorageCapability;
@@ -20,11 +20,9 @@ import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 import java.io.ByteArrayInputStream;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -78,9 +76,6 @@ class MediaUploadServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-07-19T00:00:00Z");
     private static final byte[] MP4 = new byte[]{0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
-
-    @TempDir
-    Path tempDir;
 
     @Test
     void createsServerOwnedMultipartSessionWithIdempotencyKey() {
@@ -158,6 +153,35 @@ class MediaUploadServiceTest {
     }
 
     @Test
+    void replayedSessionsCannotUseAnAllowedRequestToBypassTheirOriginalCategoryRules() {
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        when(sessions.create(any(), any())).thenReturn(new MediaUploadSessionPort.CreatedSession(
+                uploading(UUID.randomUUID(), UploadStrategy.DIRECT_MULTIPART), true));
+        MediaUploadService service = service(sessions, registry(mockStorage(UploadStrategy.DIRECT_MULTIPART)),
+                new UploadPolicy(Map.of(UploadCategory.VIDEO, new UploadPolicy.Rule(List.of(), 1024))));
+
+        assertEquals("站点暂未开放这类文件的上传", rejected(service, MediaKind.IMAGE, "cover.png", 10));
+    }
+
+    @Test
+    void defaultVideoPolicyAcceptsExactlyFiveGibButNotOneByteMore() {
+        long fiveGib = 5L * 1024 * 1024 * 1024;
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        when(sessions.create(any(), any())).thenAnswer(invocation -> {
+            MediaUploadSessionPort.NewSession created = invocation.getArgument(0);
+            return new MediaUploadSessionPort.CreatedSession(sessionView(
+                    created.sessionId(), created, MediaUploadStatus.CREATED, null, null, null, null), true);
+        });
+        MediaUploadService service = service(sessions, registry(mockStorage(UploadStrategy.DIRECT_MULTIPART)));
+
+        var result = service.createSession(9, UUID.randomUUID(), new MediaUploadUseCase.CreateUploadSession(
+                MediaKind.VIDEO, "video.mp4", "video/mp4", fiveGib));
+
+        assertEquals(fiveGib, result.expectedSize());
+        assertEquals("文件超过 5 GB 的上限", rejected(service, MediaKind.VIDEO, "video.mp4", fiveGib + 1));
+    }
+
+    @Test
     void refusesClosedCategoriesAndKindsWithoutAnUploadEntry() {
         MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
         MediaUploadService service = service(sessions, registry(mockStorage(UploadStrategy.PROXY_MULTIPART)), new UploadPolicy(Map.of(
@@ -169,34 +193,48 @@ class MediaUploadServiceTest {
     }
 
     @Test
-    void siteImagesFollowTheSmallImageRulesAndCarryTheirPurpose() {
+    void siteImagesShareTheImageLimitAndCarryTheirPurpose() {
         MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
         when(sessions.create(any(), any())).thenAnswer(invocation -> {
             MediaUploadSessionPort.NewSession created = invocation.getArgument(0);
             return new MediaUploadSessionPort.CreatedSession(sessionView(
                     created.sessionId(), created, MediaUploadStatus.CREATED, null, null, null, null), true);
         });
+        long oneGib = 1024L * 1024 * 1024;
         MediaUploadService service = service(sessions, registry(mockStorage(UploadStrategy.PROXY_MULTIPART)), new UploadPolicy(Map.of(
-                UploadCategory.SITE_IMAGE, new UploadPolicy.Rule(List.of("png"), 1024 * 1024),
-                UploadCategory.IMAGE, new UploadPolicy.Rule(List.of("png"), 25 * 1024 * 1024))));
+                UploadCategory.IMAGE, new UploadPolicy.Rule(List.of("png"), oneGib))));
 
-        // 头像、配图按「站内小图」的规则收，只收图片
-        assertEquals("文件超过 1 MB 的上限",
-                rejected(service, MediaKind.IMAGE, "avatar.png", 2 * 1024 * 1024, UploadPurpose.PUBLIC_IMAGE));
+        assertEquals("文件超过 1 GB 的上限",
+                rejected(service, MediaKind.IMAGE, "avatar.png", oneGib + 1, UploadPurpose.PUBLIC_IMAGE));
+        assertEquals("文件超过 1 GB 的上限",
+                rejected(service, MediaKind.IMAGE, "cover.png", oneGib + 1));
         assertEquals("这里只能上传图片",
                 rejected(service, MediaKind.VIDEO, "avatar.mp4", 10, UploadPurpose.PRIVATE_IMAGE));
         verify(sessions, org.mockito.Mockito.never()).create(any(), any());
 
         service.createSession(9, UUID.randomUUID(), new MediaUploadUseCase.CreateUploadSession(
-                MediaKind.IMAGE, "avatar.png", "image/png", 2048, UploadPurpose.PUBLIC_IMAGE));
-        // 同样大小的作品图仍按作品素材的规则
+                MediaKind.IMAGE, "avatar.png", "image/png", oneGib, UploadPurpose.PUBLIC_IMAGE));
         service.createSession(9, UUID.randomUUID(), new MediaUploadUseCase.CreateUploadSession(
-                MediaKind.IMAGE, "cover.png", "image/png", 2 * 1024 * 1024));
+                MediaKind.IMAGE, "cover.png", "image/png", oneGib));
 
         ArgumentCaptor<MediaUploadSessionPort.NewSession> created = ArgumentCaptor.forClass(MediaUploadSessionPort.NewSession.class);
         verify(sessions, org.mockito.Mockito.times(2)).create(created.capture(), any());
         assertEquals(UploadPurpose.PUBLIC_IMAGE, created.getAllValues().get(0).purpose());
         assertEquals(UploadPurpose.WORK, created.getAllValues().get(1).purpose());
+    }
+
+    @Test
+    void blockedApkSuffixesCannotBypassTheRuleWithCaseOrABrowserImageMimeType() {
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
+        MediaUploadService service = service(sessions, providers, new UploadPolicy(Map.of(
+                UploadCategory.ARCHIVE, new UploadPolicy.Rule(List.of("zip", "7z", "rar"), 1024 * 1024))));
+
+        for (String name : List.of("game.apk", "game.APK", "picture.png.apk")) {
+            assertThrows(BusinessException.class, () -> service.createSession(9, UUID.randomUUID(),
+                    new MediaUploadUseCase.CreateUploadSession(MediaKind.ARCHIVE, name, "image/png", 128)));
+        }
+        org.mockito.Mockito.verifyNoInteractions(sessions, providers);
     }
 
     private static String rejected(MediaUploadService service, MediaKind kind, String filename, long byteSize) {
@@ -262,7 +300,7 @@ class MediaUploadServiceTest {
         var worker = mock(MediaUploadWorker.class);
         var providers = mock(ObjectStorageProviderRegistry.class);
         var service = new MediaUploadService(sessions, providers, work, worker, mock(MediaUploadLeaseGuard.class),
-                mock(RuntimeSettingsProvider.class), Duration.ofHours(24), Clock.fixed(NOW, ZoneOffset.UTC),
+                mock(MediaUploadPolicyValidator.class), Duration.ofHours(24), Clock.fixed(NOW, ZoneOffset.UTC),
                 3, 20L * 1024 * 1024 * 1024);
 
         var result = service.complete(id, 9);
@@ -286,6 +324,7 @@ class MediaUploadServiceTest {
     ) {
         RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
         when(settings.uploadPolicy()).thenReturn(policy);
+        var uploadPolicy = new MediaUploadPolicyValidator(settings);
         var work = mock(com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort.class);
         when(work.beginCompletion(any(), org.mockito.ArgumentMatchers.anyLong())).thenAnswer(call -> Optional.of(
                 new com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort.Work(call.getArgument(0), call.getArgument(1),
@@ -297,12 +336,12 @@ class MediaUploadServiceTest {
         });
         var leases = new MediaUploadLeaseGuard(work);
         var worker = new MediaUploadWorker(sessions, work, storageProviders, leases,
-                new UploadedMediaInspector(MediaMalwareScanner.disabled(), tempDir.toString()));
+                new UploadedMediaInspector(), uploadPolicy);
         return new MediaUploadService(
                 sessions,
                 storageProviders,
                 work, worker, leases,
-                settings,
+                uploadPolicy,
                 Duration.ofMinutes(30),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 3,
@@ -312,6 +351,7 @@ class MediaUploadServiceTest {
 
     private ObjectStorageProvider mockStorage(UploadStrategy strategy) {
         ObjectStorageProvider storage = mock(ObjectStorageProvider.class);
+        when(storage.headObject(any())).thenReturn(Optional.of(new ObjectStat(MP4.length, "video/mp4", "etag", NOW)));
         Set<StorageCapability> capabilities = strategy == UploadStrategy.DIRECT_MULTIPART
                 ? Set.of(StorageCapability.BROWSER_DIRECT_UPLOAD, StorageCapability.LIST_PARTS)
                 : Set.of(StorageCapability.LIST_PARTS);
@@ -357,7 +397,7 @@ class MediaUploadServiceTest {
                 id, session.ownerId(), session.storageLocationCode(), session.bucketName(), session.storageKey(),
                 session.originalFilename(), session.mediaKind(), session.expectedMimeType(), session.expectedSize(),
                 session.expiresAt(), strategy, partSize, totalParts, providerUploadId,
-                session.idempotencyKey(), NOW, status, null, null, null, null
+                session.idempotencyKey(), NOW, status, null, null, null, null, session.purpose()
         );
     }
 }

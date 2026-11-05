@@ -18,13 +18,9 @@ management:
     health:
       group:
         readiness:
-          include: ${EUFRAME_READINESS_CONTRIBUTORS:readinessState,db,redis,rabbit,clamAv}
+          include: ${EUFRAME_READINESS_CONTRIBUTORS:readinessState,db,redis,rabbit}
 
 app:
-  content:
-    media-upload:
-      malware-scan:
-        mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
   security:
     allowed-origins: ${EUFRAME_ALLOWED_ORIGINS:https://eqmemory.cn,https://www.eqmemory.cn}
     cookie-secure: true

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
@@ -42,7 +44,7 @@ class RetainedDatabaseUpgradeIT {
             Files.deleteIfExists(errors);
         }
         assertThat(dump.length).isGreaterThan(0);
-        try (var copy = new PostgreSQLContainer<>("postgres:17")
+        try (var copy = new PostgreSQLContainer<>(PostgresTestImage.NAME)
                 .withDatabaseName("euframe_upgrade_rehearsal")
                 .withUsername("upgrade_rehearsal")
                 .withPassword(UUID.randomUUID().toString())

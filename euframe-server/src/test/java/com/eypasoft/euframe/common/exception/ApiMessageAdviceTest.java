@@ -36,4 +36,5 @@ class ApiMessageAdviceTest {
         assertThat(body.getMessage()).contains("data has changed");
         assertThat(serverResponse.getHeaders().getVary()).contains("Accept-Language");
     }
+
 }

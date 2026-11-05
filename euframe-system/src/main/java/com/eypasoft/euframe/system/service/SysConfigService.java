@@ -120,17 +120,22 @@ public class SysConfigService {
     @Transactional(readOnly = true)
     public List<SysConfigDTO.View> listMaskedConfigs() {
         return sysConfigRepository.findAll().stream()
-                .map(this::maskSensitive)
-                .map(SysConfigDTO.View::from)
+                .map(this::configurationView)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public SysConfigDTO.View getMaskedConfig(String key) {
         return sysConfigRepository.findById(key)
-                .map(this::maskSensitive)
-                .map(SysConfigDTO.View::from)
+                .map(this::configurationView)
                 .orElse(null);
+    }
+
+    private SysConfigDTO.View configurationView(SysConfig config) {
+        SysConfigDTO.View view = SysConfigDTO.View.from(maskSensitive(config));
+        if (!UploadPolicySettings.CONFIG_KEY.equals(view.configKey())) return view;
+        return new SysConfigDTO.View(view.configKey(), view.configName(),
+                UploadPolicySettings.forEditing(view.configValue() == null ? Map.of() : view.configValue()), view.description());
     }
 
     /**
@@ -161,7 +166,9 @@ public class SysConfigService {
         SysConfig config = sysConfigRepository.findByIdForUpdate(key).orElse(new SysConfig());
         // All callers submit patches. Merge under the row lock, including the two
         // announcement views and fields omitted by older clients.
-        Map<String, Object> merged = new LinkedHashMap<>(config.getConfigValue() == null ? Map.of() : config.getConfigValue());
+        Map<String, Object> current = config.getConfigValue() == null ? Map.of() : config.getConfigValue();
+        Map<String, Object> merged = UploadPolicySettings.CONFIG_KEY.equals(key)
+                ? UploadPolicySettings.forEditing(current) : new LinkedHashMap<>(current);
         merged.putAll(value);
         // 已下线的字段（如早先只做展示的 maxUploadSizeMb）随下一次保存清掉，库里不留看似生效的旧值
         merged.keySet().retainAll(ALLOWED_FIELDS.get(key));
@@ -224,8 +231,10 @@ public class SysConfigService {
     private static Map<String, Object> uploadRules(Map<String, Object> value) {
         try {
             return UploadPolicySettings.normalize(value);
+        } catch (UploadPolicySettings.InvalidPolicy invalid) {
+            throw invalid.asBusinessException();
         } catch (IllegalArgumentException invalid) {
-            throw new BusinessException(invalid.getMessage());
+            throw new BusinessException(400, "upload.policy_invalid", invalid.getMessage());
         }
     }
 

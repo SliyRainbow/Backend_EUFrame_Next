@@ -4,12 +4,10 @@ import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.content.application.support.MediaContentInspector;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -23,7 +21,7 @@ class MediaUploadCategoriesTest {
      * 往清单里加格式却没补内容核验，这里会失败——那样的格式放行出去就等于不查内容。
      */
     @Test
-    void everyFormatInTheCatalogPassesTheUploadInspectionWithARealHeader(@TempDir Path directory) throws IOException {
+    void everyFormatInTheCatalogPassesTheUploadInspectionWithARealHeader() throws IOException {
         Map<String, byte[]> samples = Map.ofEntries(
                 entry("image/jpeg", bytes(0xFF, 0xD8, 0xFF, 0xE0)),
                 entry("image/png", bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)),
@@ -56,9 +54,7 @@ class MediaUploadCategoriesTest {
                 String mimeType = format.canonicalMimeType();
                 byte[] sample = samples.get(mimeType);
                 assertThat(sample).as("缺少 %s 的样本", mimeType).isNotNull();
-                Path temporary = directory.resolve(format.extension() + "-" + kind);
-                var inspection = MediaContentInspector.inspectToFile(
-                        new ByteArrayInputStream(sample), temporary, sample.length, mimeType);
+                var inspection = MediaContentInspector.inspect(new ByteArrayInputStream(sample), sample.length, mimeType);
                 assertThat(inspection.mimeType()).isEqualTo(mimeType);
                 assertThat(MediaUploadCategories.supportsMimeType(kind, mimeType)).isTrue();
             }

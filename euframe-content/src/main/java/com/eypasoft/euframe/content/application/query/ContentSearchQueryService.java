@@ -139,15 +139,17 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             Map<Long, AuthorSummary> authorDirectory
     ) {
         MediaAsset cover = row.coverAssetId() == null ? null : covers.get(row.coverAssetId());
-        String coverUrl = cover != null && cover.status() == MediaAssetStatus.READY && cover.kind() == MediaKind.IMAGE
-                ? delivery.publicUrl(cover) : null;
+        ContentFeedView.CoverView coverView = cover != null && cover.status() == MediaAssetStatus.READY && cover.kind() == MediaKind.IMAGE
+                ? new ContentFeedView.CoverView(Long.toString(cover.id()), delivery.publicUrl(cover), cover.width(), cover.height()) : null;
         AuthorSummary author = authorDirectory.get(row.authorId());
         return new ContentSearchView.Item(
                 row.id(), row.authorId(),
                 author == null ? null : author.displayName(),
                 author == null ? null : author.avatarUrl(),
-                row.title(), row.summary(), coverUrl, row.type(), row.status(), row.rating(),
-                row.tags(), row.viewCount(), row.likeCount(), row.createdAt(), row.updatedAt()
+                row.title(), row.summary(), coverView == null ? null : coverView.url(), row.type(), row.status(), row.rating(),
+                row.tags(), row.viewCount(), row.likeCount(), row.createdAt(), row.updatedAt(),
+                coverView == null ? null : coverView.width(), coverView == null ? null : coverView.height(),
+                ContentCardPreview.from(row.preview(), coverView), row.commentCount(), row.favoriteCount(), row.publishedAt()
         );
     }
 }

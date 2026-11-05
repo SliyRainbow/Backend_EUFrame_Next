@@ -1,14 +1,12 @@
 # 私有 R2 媒体网关（file.eqmemory.cn）
 
-媒体域名 → Cloudflare Worker → 只读绑定的私有 R2 桶。目标只有一个：页面上用到的媒体地址，离开本页就用不了——
-复制给别人、换个浏览器、直接在地址栏打开、贴到别的网站、交给下载工具，都拿不到文件。
+媒体域名 → Cloudflare Worker → 私有 R2 对象。授权绑定浏览器媒体会话、有效期与用途，
+同时检查请求来源；单独复制地址不会获得对应浏览器的会话 Cookie。
 
-2026-10-12 起已在线上：Worker `euframenextfileauthentication`（即 EUFrameNextFileAuthentication；Cloudflare 的
-Worker 名只能用小写字母、数字和连字符，所以写成全小写；10-13 由 `euframe-r2-media-gateway` 改名，旧脚本已删），
-2026-10-18 起，`file.eqmemory.cn` 直接绑定 R2 桶 `eypabucket`，由覆盖整个主机的 fail-closed Worker Route
-`file.eqmemory.cn/*` 先做鉴权，替代此前直接挂到 Worker 的 Custom Domain。只交付
-`uploads/` 下的旧站对象及 `content/` 下的新直传对象。旧站自己的 `cdn.eqmemory.cn` Worker
-（`euframefileauthentication`）没有动。
+仓库 `wrangler.toml` 声明 Worker `euframenextfileauthentication`、桶 `eypabucket` 与
+覆盖整个主机的 Route `file.eqmemory.cn/*`。该模式要求域名绑定 R2 原点，并由 fail-closed Route
+先做鉴权，只交付 `uploads/` 与 `content/` 下的对象；`cdn.eqmemory.cn/v2/o/*` 仅兼容旧授权。
+实际线上版本、绑定、WAF 与路由须从目标环境核验，本说明不作为历史部署完成记录。
 
 ## 一次访问怎么走
 
@@ -17,14 +15,14 @@ Worker 名只能用小写字母、数字和连字符，所以写成全小写；1
    （作品状态、分级与内容通行证，见 `MediaAssetAccessReader`；公开素材见 V95 的 `publicly_readable`）。
 3. 能看就 307 到网关链接。链接绑定这个浏览器的媒体会话 cookie `euframe_media`（HttpOnly、SameSite=Lax，
    Domain 由后台推出：站点设置里的站点地址与网关地址共有的上级域，站点 `eqmemory.cn`、网关 `file.eqmemory.cn`
-   就是 `eqmemory.cn`，网关子域名能收到；网关走站内路径 `/media` 时不设 Domain）。没有会话的浏览器在这里领一个；服务端渲染第一页时
+   就是 `eqmemory.cn`，网关子域名能收到）。没有会话的浏览器在这里领一个；服务端渲染第一页时
    前端插件 `media-session.server.ts` 会先替它领好，免得首屏几十张图各领各的。
-4. Cloudflare WAF 先过一道（zone `eqmemory.cn` 的自定义规则，在 Worker 之前执行、不计 Worker 请求数）：
+4. 部署环境若配置 Cloudflare WAF，规则应与 Worker 保持一致（WAF 在 Worker 之前执行）：
    只放行 `GET`/`HEAD`/`OPTIONS`、路径以 `/v2/o/` 开头、`Sec-Fetch-Site` 是 `same-origin`/`same-site`（不带 Fetch
    Metadata 的旧浏览器要有本站 Referer）的请求，其余直接 403。可信的同 zone Worker 原生缓存子请求通过
    `cf.worker.upstream_zone` 区分，不依赖客户端可填写的 `CF-Worker` Header；外部原始对象请求仍被拒绝。
 5. Worker 依次核对：签名与有效期、对象键前缀、会话绑定、Fetch Metadata，全过才交付字节（支持 HEAD、Range、
-   If-Range、If-None-Match）。生产通过 `file.eqmemory.cn` 自身的 R2 原生域名读取规范对象路径，使用原生 CDN
+   If-Range、If-None-Match）。当前配置通过 `file.eqmemory.cn` 自身的 R2 原生域名读取规范对象路径，使用原生 CDN
    缓存；同 zone 子请求绕过 Route 抵达 R2 原点。子请求不携带 Cookie、签名、用户信息或浏览器的 Cache-Control，
    不按用户拆散文件缓存。整个主机必须始终由 fail-closed Route 保护，R2 的 managed public domain 保持关闭。
    新站的数据入口及缓存原点均不依赖 WordPress 的 `cdn.eqmemory.cn`。
@@ -73,7 +71,7 @@ Worker 名只能用小写字母、数字和连字符，所以写成全小写；1
 | curl、下载器等不带浏览器元数据的工具 | 既没有 Fetch Metadata，也没有本站的 Origin/Referer（403） |
 | 改链接里的对象键、过期时间、文件名、绑定 | 签名不符（403 `token`） |
 | 过期链接、签发超长有效期 | 403 `expired` / `token` |
-| `uploads/` 以外的对象 | 403 `scope` |
+| `uploads/` 和 `content/` 以外的对象 | 403 `scope` |
 | 内嵌链接当下载用、下载链接当内嵌用 | Fetch Metadata 的目的地不符（403 `embedding`） |
 
 做不到的事：这不是 DRM。能看到的东西，本人总能截图、用开发者工具把字节导出来；把自己的 cookie 连同链接一起
@@ -93,7 +91,7 @@ Worker 名只能用小写字母、数字和连字符，所以写成全小写；1
 | `MEDIA_GATEWAY_ALTERNATE_AUDIENCES` | `cdn.eqmemory.cn` | 仅兼容临时切换期间已签发的旧链接；实际主机名仍独立参与签名 |
 | `MEDIA_GATEWAY_TOKEN_KID` | `k1` | 当前密钥编号，与后端 `workerGatewayKeyId` 一致 |
 | `MEDIA_KEY_PREFIXES` | `uploads/,content/` | 只交付旧站文件与新直传文件，不论后端签了什么 |
-| `MEDIA_ALLOWED_ORIGINS` | `https://eqmemory.cn,https://next.eqmemory.cn` | 允许带 cookie 读取文件的站点（字幕、歌词），也是旧浏览器的来源核对 |
+| `MEDIA_ALLOWED_ORIGINS` | `https://eqmemory.cn,https://next.eqmemory.cn,https://nextdev.eqmemory.cn` | 允许带 cookie 读取文件的站点（字幕、歌词），也是旧浏览器的来源核对 |
 | `MEDIA_SESSION_COOKIE` | `euframe_media` | 会话 cookie 名 |
 | `MEDIA_INLINE_MAX_TTL_SECONDS` / `MEDIA_DOWNLOAD_MAX_TTL_SECONDS` | 28800 / 3600 | 有效期上限 |
 | `MEDIA_CACHE_MAX_BYTES` | 16777216 | 边缘缓存的对象大小上限 |
@@ -116,14 +114,14 @@ Worker 名只能用小写字母、数字和连字符，所以写成全小写；1
 
 ## 后端与前端要配的
 
-R2 与其他 S3 兼容存储共用一个 `s3` 适配器；导入文件与新上传使用相同的存储连接、凭据与交付规则。
-本部署已将原 `r2-legacy` 的资产引用合并到 `r2-primary`（`DIRECT_MULTIPART`，桶 `eypabucket`），
-旧文件和新文件都从该位置读取，浏览器向 R2 S3 API 直传分片。生产与开发的交付地址均为 `https://file.eqmemory.cn`；
+R2 与其他 S3 兼容存储共用一个 `s3` 适配器；导入文件与新上传使用对应存储位置的连接、凭据与交付规则。
+采用 `DIRECT_MULTIPART` 时浏览器向 R2 S3 API 直传分片。使用本目录配置的环境，交付地址为 `https://file.eqmemory.cn`；
 `local` 仍是可独立配置的通用本地存储。凭据只加密存放在各环境数据库，前端只得到短期的分片 PUT 授权。
 R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn` 的 PUT，并暴露 ETag；页面 CSP 来源随位置自动更新。
 
-数据库迁移 V100 将 `provider_upload_id` 扩为 text：R2 的实际 UploadId 超过 255 字符，不能截断。上传后仍按现有配置读取
-R2 文件做完整性、格式及扫描检查；浏览器上传本体不经过应用服务器，检查阶段仍产生服务器下载流量。
+数据库迁移 V100 将 `provider_upload_id` 扩为 text：R2 的实际 UploadId 可能超过 255 字符，不能截断。
+确认二进制作品时，后端核对对象大小并携带 `If-Match` 有界读取文件头；站内图片另检查尺寸。
+字幕、歌词等文本仍执行有界全文 UTF-8/格式检查。不提供病毒扫描配置。具体上限和失败语义见[后端上传说明](../../../README.md#上传策略与轻量确认)。
 
 - R2 存储位置使用 `s3` 适配器，交付方式 `worker-gateway`，交付地址及 Audience 生产均为 `file.eqmemory.cn`。
   `file.eqmemory.cn` 必须先绑定 R2，再由 `file.eqmemory.cn/*` 的 fail-closed Route 全域保护；不能重新部署成 Worker Custom Domain。

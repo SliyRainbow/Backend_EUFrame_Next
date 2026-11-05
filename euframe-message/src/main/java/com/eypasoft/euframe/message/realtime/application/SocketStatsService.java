@@ -1,124 +1,113 @@
 package com.eypasoft.euframe.message.realtime.application;
 
-import org.springframework.data.redis.core.StringRedisTemplate;
+import com.eypasoft.euframe.message.realtime.application.port.out.SocketPresencePort;
+import com.eypasoft.euframe.message.realtime.application.port.out.SocketPresencePort.Subscription;
+import com.eypasoft.euframe.message.realtime.application.port.out.SocketConnectionPort;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /**
- * 视频房间实时在线人数统计。
- *
- * 架构（v2 - 重写）：
- *
- * 之前用 Hash<uid, count> + Hash.size 算人数，在生产中暴露多个问题：
- *   - 每个 SUBSCRIBE +1，依赖 UNSUBSCRIBE / DISCONNECT 精确 -1。但浏览器关 tab、
- *     网络掉线、watch(authToken) 重连等场景下事件丢失或顺序乱，counter 越积越高
- *   - DISCONNECT 只 -1（注释自己说"严谨处理需要知道该 sid 贡献了多少个 sub"）
- *   - 用户用 watch(authToken) 重连时新旧 sid 并存，hash 字段累计
- *
- * 新方案：每个房间一个 Redis Set，元素是 "sid|uid"。
- *   - SUBSCRIBE → SADD（幂等：同 sid 重复订阅不会 +N）
- *   - UNSUBSCRIBE → SREM 这一项
- *   - DISCONNECT → 通过 session 反向索引找到该 sid 的所有项，全部 SREM
- *   - 计数 = 提取所有元素的 uid 部分去重，size 即在线人数
- *
- * 优点：
- *   - SADD 重复无副作用：counter 永远不会"飘"
- *   - DISCONNECT 一次性清干净 sid 的所有订阅，不依赖前端配合
- *   - 同 uid 多 sid（多 tab）只算 1 人——产品需求决定
- *
- * 数据：
- *   ROOM_PREFIX + rid                 → Set<"sid|uid">                    当前订阅
- *   SESSION_LOC_PREFIX + sid          → Set<"subId|sid|uid|rid">          session 反向索引
+ * Counts distinct viewers across subscriptions and nodes. Each node renews only its own
+ * live subscriptions; lost disconnect events or node failure stop contributing after the lease.
+ * Redis failures propagate to reads. Renewals retry on the next tick.
  */
 @Service
 public class SocketStatsService {
+    private static final Logger LOG = LoggerFactory.getLogger(SocketStatsService.class);
+    private static final int RENEW_BATCH_SIZE = 256;
+    private final SocketPresencePort presence;
+    private final SocketConnectionPort connections;
+    private final Map<String, Map<String, Subscription>> local = new HashMap<>();
 
-    private final StringRedisTemplate redisTemplate;
-
-    private static final String ROOM_PREFIX = "video:room:";
-    private static final String SESSION_LOC_PREFIX = "session:loc:";
-
-    public SocketStatsService(StringRedisTemplate redisTemplate) {
-        this.redisTemplate = redisTemplate;
+    public SocketStatsService(SocketPresencePort presence, SocketConnectionPort connections) {
+        this.presence = presence;
+        this.connections = connections;
     }
 
-    /** 进入房间。重复调用幂等（Set.add 自动去重） */
-    public void handleJoin(String rid, String sid, String subId, String uid) {
-        String entry = sid + "|" + uid;
-        redisTemplate.opsForSet().add(ROOM_PREFIX + rid, entry);
-        redisTemplate.expire(ROOM_PREFIX + rid, 48, TimeUnit.HOURS);
-
-        // 反向索引：让 DISCONNECT 能精确找到该 sid 的所有订阅
-        redisTemplate.opsForSet().add(SESSION_LOC_PREFIX + sid, subId + "|" + entry + "|" + rid);
-        redisTemplate.expire(SESSION_LOC_PREFIX + sid, 24, TimeUnit.HOURS);
+    /** Duplicate events replace the same membership, never another subscription. */
+    public synchronized void handleJoin(String rid, String sid, String subId, String uid) {
+        if (!connections.isOpen(sid)) return;
+        Subscription subscription = new Subscription(rid, sid, subId, uid);
+        local.computeIfAbsent(sid, ignored -> new HashMap<>()).put(subId, subscription);
+        // Retain the live transport on an infrastructure failure so renewal can restore lost cache data.
+        if (!presence.join(subscription)) forget(subscription);
     }
 
-    /** 正常退订：仅清这一个 sub 对应的 entry */
-    public String handleLeave(String sid, String subId) {
-        Set<String> sessionEntries = redisTemplate.opsForSet().members(SESSION_LOC_PREFIX + sid);
-        if (sessionEntries == null || sessionEntries.isEmpty()) return null;
+    public synchronized String handleLeave(String sid, String subId) {
+        Map<String, Subscription> subscriptions = local.get(sid);
+        Subscription known = null;
+        if (subscriptions != null) {
+            known = subscriptions.remove(subId);
+            if (subscriptions.isEmpty()) local.remove(sid);
+        }
+        return presence.leave(sid, subId, known);
+    }
 
-        String matched = null;
-        for (String item : sessionEntries) {
-            // item 形如 subId|sid|uid|rid
-            if (item.startsWith(subId + "|")) {
-                matched = item;
+    public synchronized Set<String> handleDisconnect(String sid) {
+        Map<String, Subscription> known = local.remove(sid);
+        return presence.disconnect(sid, known == null ? List.of() : known.values());
+    }
+
+    /** Each Redis command renews at most 256 subscriptions, drawn only from active local sockets. */
+    public synchronized Set<String> renewLeases() {
+        Set<String> rooms = new HashSet<>();
+        for (String sid : new HashSet<>(local.keySet())) {
+            if (!connections.isOpen(sid)) rooms.addAll(handleDisconnect(sid));
+        }
+        var batch = new ArrayList<Subscription>(RENEW_BATCH_SIZE);
+        var rejected = new ArrayList<Subscription>();
+        for (Map<String, Subscription> subscriptions : local.values()) {
+            for (Subscription subscription : subscriptions.values()) {
+                rooms.add(subscription.room());
+                batch.add(subscription);
+                if (batch.size() == RENEW_BATCH_SIZE) {
+                    rejected.addAll(presence.renew(batch));
+                    batch.clear();
+                }
+            }
+        }
+        if (!batch.isEmpty()) rejected.addAll(presence.renew(batch));
+        rejected.forEach(this::forget);
+        return rooms;
+    }
+
+    private void forget(Subscription subscription) {
+        Map<String, Subscription> subscriptions = local.get(subscription.sessionId());
+        if (subscriptions == null) return;
+        subscriptions.remove(subscription.subscriptionId(), subscription);
+        if (subscriptions.isEmpty()) local.remove(subscription.sessionId());
+    }
+
+    /** Multiple tabs authenticated as the same viewer count as one. */
+    public int getOnlineCount(String rid) {
+        return presence.count(rid);
+    }
+
+    public synchronized void forcePurgeRoom(String rid) {
+        local.values().forEach(subscriptions -> subscriptions.values().removeIf(subscription -> subscription.room().equals(rid)));
+        local.values().removeIf(Map::isEmpty);
+        presence.purge(rid);
+    }
+
+    @PreDestroy
+    public synchronized void close() {
+        for (String sid : new HashSet<>(local.keySet())) {
+            try {
+                handleDisconnect(sid);
+            } catch (RuntimeException failure) {
+                LOG.warn("Presence shutdown cleanup failed; remaining memberships will expire", failure);
                 break;
             }
         }
-        if (matched == null) return null;
-
-        String[] parts = matched.split("\\|");
-        if (parts.length < 4) return null;
-        String entrySid = parts[1];
-        String entryUid = parts[2];
-        String rid = parts[3];
-
-        redisTemplate.opsForSet().remove(ROOM_PREFIX + rid, entrySid + "|" + entryUid);
-        redisTemplate.opsForSet().remove(SESSION_LOC_PREFIX + sid, matched);
-        return rid;
+        local.clear();
     }
-
-    /** 异常断连保底：清这个 sid 的所有订阅，返回所有受影响的房间 id */
-    public Set<String> handleDisconnect(String sid) {
-        Set<String> sessionEntries = redisTemplate.opsForSet().members(SESSION_LOC_PREFIX + sid);
-        if (sessionEntries == null || sessionEntries.isEmpty()) return Set.of();
-
-        Set<String> affectedRooms = new HashSet<>();
-        for (String item : sessionEntries) {
-            String[] parts = item.split("\\|");
-            if (parts.length < 4) continue;
-            String entrySid = parts[1];
-            String entryUid = parts[2];
-            String rid = parts[3];
-            redisTemplate.opsForSet().remove(ROOM_PREFIX + rid, entrySid + "|" + entryUid);
-            affectedRooms.add(rid);
-        }
-        redisTemplate.delete(SESSION_LOC_PREFIX + sid);
-        return affectedRooms;
-    }
-
-    /**
-     * 房间在线人数 = 不同 uid 的数量。
-     * 同一 uid 多 sid（多 tab、watch(authToken) 重连过渡）只算 1 人。
-     */
-    public int getOnlineCount(String rid) {
-        Set<String> entries = redisTemplate.opsForSet().members(ROOM_PREFIX + rid);
-        if (entries == null || entries.isEmpty()) return 0;
-        Set<String> uids = new HashSet<>();
-        for (String e : entries) {
-            String[] parts = e.split("\\|", 2);
-            if (parts.length == 2) uids.add(parts[1]);
-        }
-        return uids.size();
-    }
-
-    /** 强制清空指定房间。运维 / 调试用。 */
-    public void forcePurgeRoom(String rid) {
-        redisTemplate.delete(ROOM_PREFIX + rid);
-    }
-
 }

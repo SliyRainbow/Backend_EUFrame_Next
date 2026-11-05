@@ -20,9 +20,9 @@ import java.util.Map;
 public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
     private static final String SELECT_SUMMARY = """
             SELECT id, original_filename, media_kind, mime_type, byte_size,
-                   width, height, duration_ms, status, created_at
-            FROM content.media_asset
-            """;
+                   width, height, duration_ms, status, created_at, %s AS in_use
+            FROM content.media_asset asset
+            """.formatted(MediaAssetUsageSql.IN_USE);
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -79,7 +79,7 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
                 nullableInteger(rs, "height"),
                 nullableLong(rs, "duration_ms"),
                 MediaAssetStatus.valueOf(rs.getString("status")),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getBoolean("in_use"));
     }
 
     private static Integer nullableInteger(ResultSet rs, String column) throws SQLException {

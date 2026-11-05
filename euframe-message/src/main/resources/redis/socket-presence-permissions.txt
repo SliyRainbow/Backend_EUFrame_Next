@@ -1,0 +1,3 @@
+# Append these grants to the existing application user's Redis ACL.
+# This is an ACL fragment, not a replacement users.acl file.
+~{video-presence-v3}:* +time

@@ -46,7 +46,9 @@ class SystemConfigurationSecretsTest {
         var rotating = new ConfigurationSecretCipher(next, new MockEnvironment()
                 .withProperty("app.security.configuration-previous-master-key", previous), new ObjectMapper());
         String oldValue = cipher.encrypt("configuration:oauth_config", Map.of("qqAppKey", "rotation-probe"));
-        String newValue = rotating.encrypt("configuration:oauth_config", rotating.decrypt("configuration:oauth_config", oldValue));
+        String newValue = rotating.reencryptIfRequired("configuration:oauth_config", oldValue);
+        assertThat(rotating.reencryptIfRequired("configuration:oauth_config", newValue)).isEqualTo(newValue);
+        assertThatThrownBy(() -> rotating.reencryptIfRequired("different-purpose", oldValue)).isInstanceOf(IllegalStateException.class);
         var restored = new ConfigurationSecretCipher(next, new MockEnvironment(), new ObjectMapper());
         assertThat(restored.decrypt("configuration:oauth_config", newValue)).containsEntry("qqAppKey", "rotation-probe");
         assertThatThrownBy(() -> cipher.decrypt("configuration:oauth_config", newValue)).isInstanceOf(IllegalStateException.class);

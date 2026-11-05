@@ -4,10 +4,7 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
-import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -17,7 +14,6 @@ import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort.PollRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
-import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort.LabelRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.FavoriteRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.NewTopic;
@@ -30,7 +26,6 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistenc
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,10 +37,8 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Service
 public class ForumTopicService implements ForumTopicUseCase {
@@ -63,7 +56,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final ForumTagPersistencePort tags;
     private final ForumReplyPersistencePort replies;
     private final ForumPollPersistencePort polls;
-    private final ForumAuthorDirectoryPort authors;
+    private final ForumTopicViews views;
     private final ForumContentSanitizerPort sanitizer;
     private final ForumGrowthPort growth;
     private final ForumNotificationPort notifications;
@@ -73,7 +66,6 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final ForumTopicScorePersistencePort scores;
     /** 「今天」取业务时区（缺省 Asia/Shanghai），不跟随 JVM 默认时区。 */
     private final BusinessClock clock;
-    private final ScheduledTaskRunner taskLock;
     private final boolean reviewBeforePublish;
 
     public ForumTopicService(ForumBoardPersistencePort boards,
@@ -81,7 +73,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumTagPersistencePort tags,
                              ForumReplyPersistencePort replies,
                              ForumPollPersistencePort polls,
-                             ForumAuthorDirectoryPort authors,
+                             ForumTopicViews views,
                              ForumContentSanitizerPort sanitizer,
                              ForumGrowthPort growth,
                              ForumNotificationPort notifications,
@@ -90,14 +82,13 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumModeratorAuthority authority,
                              ForumTopicScorePersistencePort scores,
                              BusinessClock clock,
-                             ScheduledTaskRunner taskLock,
                              @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish) {
         this.boards = boards;
         this.topics = topics;
         this.tags = tags;
         this.replies = replies;
         this.polls = polls;
-        this.authors = authors;
+        this.views = views;
         this.sanitizer = sanitizer;
         this.growth = growth;
         this.notifications = notifications;
@@ -106,7 +97,6 @@ public class ForumTopicService implements ForumTopicUseCase {
         this.authority = authority;
         this.scores = scores;
         this.clock = clock;
-        this.taskLock = taskLock;
         this.reviewBeforePublish = reviewBeforePublish;
     }
 
@@ -131,16 +121,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         List<TopicRecord> page = hasMore ? stream.subList(0, limit) : stream;
         String nextCursor = hasMore ? encodeCursor(page.getLast(), streamSort) : null;
 
-        List<TopicRecord> all = Stream.concat(pinned.stream(), page.stream()).toList();
-        Map<Long, AuthorSummary> authorMap = loadAuthorMap(all);
-        Map<Long, List<LabelRecord>> labelMap = tags.listByTopicIds(all.stream().map(TopicRecord::id).toList());
-
-        return new TopicPage(
-                mapSummaries(pinned, authorMap, labelMap),
-                mapSummaries(page, authorMap, labelMap),
-                nextCursor,
-                hasMore
-        );
+        return views.page(pinned, page, nextCursor, hasMore);
     }
 
     @Override
@@ -154,24 +135,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         boolean favorited = safeViewer.present() && topics.hasFavorite(topicId, safeViewer.id());
         int myScore = safeViewer.present() ? scores.findUserScore(topicId, safeViewer.id()) : 0;
-        return toDetail(topic, safeViewer, favorited, myScore);
-    }
-
-    /** 浏览去重标记只保留近两天，凌晨清理。 */
-    @Scheduled(fixedDelayString = "${app.forum.view-dedup-cleanup-delay-ms:60000}")
-    public void purgeStaleViewMarks() {
-        taskLock.tryRun("forum:view-dedup-cleanup", java.time.Duration.ofMinutes(10),
-                () -> topics.purgeViewMarksBefore(clock.today().minusDays(1)));
-    }
-
-    /**
-     * 热度排序值重算。含随时间衰减的新帖加成，所以必须周期性刷新，
-     * 否则"新帖加成"只会停在上一次写入的那一刻。10 分钟对齐老站的缓存周期。
-     * 发帖/回帖/评分那几条路径会顺手刷单个帖子，这里兜住浏览量、收藏这类不方便逐次刷的。
-     */
-    @Scheduled(fixedDelayString = "${app.forum.hot-score-refresh-ms:30000}", initialDelay = 60_000)
-    public void refreshHotScores() {
-        taskLock.tryRun("forum:hot-score-refresh", java.time.Duration.ofMinutes(15), topics::syncAllHotScores);
+        return views.detail(topic, safeViewer, favorited, myScore);
     }
 
     @Override
@@ -183,15 +147,13 @@ public class ForumTopicService implements ForumTopicUseCase {
 
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         boolean boardAllowed = (safeViewer.present() && safeViewer.id() == topic.authorId())
-                || canModerate(topic, safeViewer) || "PUBLIC".equals(topic.boardViewAccess())
+                || views.canModerate(topic, safeViewer) || "PUBLIC".equals(topic.boardViewAccess())
                 || ("SIGNIN".equals(topic.boardViewAccess()) && safeViewer.present())
                 || ("VIP".equals(topic.boardViewAccess()) && safeViewer.vip());
         if (!boardAllowed) throw new BusinessException(404, "帖子不存在");
         int limit = size <= 0 ? 5 : Math.min(size, 10);
         List<TopicRecord> related = topics.listRelated(topic.boardId(), topicId, limit);
-        Map<Long, AuthorSummary> authorMap = loadAuthorMap(related);
-        Map<Long, List<LabelRecord>> labelMap = tags.listByTopicIds(related.stream().map(TopicRecord::id).toList());
-        return mapSummaries(related, authorMap, labelMap);
+        return views.summaries(related);
     }
 
     @Override
@@ -227,7 +189,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         TopicRecord created = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子创建失败"));
-        return toDetail(created, new Viewer(authorId, false, false), false, 0);
+        return views.detail(created, new Viewer(authorId, false, false), false, 0);
     }
 
     @Override
@@ -290,7 +252,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
         TopicRecord updated = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子更新失败"));
-        return toDetail(updated, new Viewer(authorId, false, false),
+        return views.detail(updated, new Viewer(authorId, false, false),
                 topics.hasFavorite(topicId, authorId), scores.findUserScore(topicId, authorId));
     }
 
@@ -309,7 +271,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         TopicRecord published = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子发布失败"));
-        return toDetail(published, new Viewer(authorId, false, false), false, 0);
+        return views.detail(published, new Viewer(authorId, false, false), false, 0);
     }
 
     @Override
@@ -382,9 +344,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private List<TopicSummary> toSummaries(List<TopicRecord> records) {
-        Map<Long, AuthorSummary> authorMap = loadAuthorMap(records);
-        Map<Long, List<LabelRecord>> labelMap = tags.listByTopicIds(records.stream().map(TopicRecord::id).toList());
-        return mapSummaries(records, authorMap, labelMap);
+        return views.summaries(records);
     }
 
     private static com.eypasoft.euframe.forum.application.query.ForumSearchViewer searchViewer(Viewer viewer) {
@@ -471,7 +431,7 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "该投票只能选择一项");
         }
         polls.vote(poll.id(), userId, chosen);
-        return toPollView(polls.findByTopicId(topicId).orElse(poll), new HashSet<>(chosen));
+        return ForumTopicViews.toPollView(polls.findByTopicId(topicId).orElse(poll), new HashSet<>(chosen));
     }
 
     // ---------- 可见性与组装 ----------
@@ -483,9 +443,9 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean visible = switch (topic.status()) {
             case "PUBLISHED" -> true;
             // 待审/被驳回：作者查看自己的投稿状态；本版版主与管理员要能进来审核
-            case "PENDING", "REJECTED" -> isAuthor || canModerate(topic, viewer);
+            case "PENDING", "REJECTED" -> isAuthor || views.canModerate(topic, viewer);
             // 已隐藏：只有治理方能看（恢复入口在这上面），作者看到的仍是 404
-            case "HIDDEN" -> canModerate(topic, viewer);
+            case "HIDDEN" -> views.canModerate(topic, viewer);
             // 草稿只有作者自己看得见——还没发布的东西不该进治理视野
             case "DRAFT" -> isAuthor;
             // DELETED 只在管理端回收站
@@ -495,38 +455,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         return topic;
     }
 
-    /** 该访客是否对这个帖子所属版块有治理权（全站管理员或本版版主）。 */
-    private boolean canModerate(TopicRecord topic, Viewer viewer) {
-        if (viewer.moderator()) return true;
-        return viewer.present() && authority.canModerateBoard(topic.boardId(), viewer.id(), false);
-    }
-
-    /**
-     * 可编辑判定：作者本人，或该版块的版主/管理员（老站的 posts_edit_other）。
-     * 版主编辑他人帖子是治理动作的一种——改个错标题、去掉一段违规内容，
-     * 比直接删帖温和得多，老站一直有这个权限。
-     */
-    /**
-     * 版块发帖门槛（老站 plate 的 add_limit）。ALL/SIGNIN 走到这里都已经满足——
-     * 能进发帖流程本来就得先登录；真正会拦人的是 VIP 与 MODERATOR（公告版）。
-     */
-    /**
-     * 帖子级门槛与版块级门槛取更严的那个。
-     * 排序：PUBLIC &lt; SIGNIN &lt; REPLY &lt; VIP（版块只会取前三种里的 PUBLIC/SIGNIN/VIP）。
-     */
-    private static String stricterAccess(String topicAccess, String boardAccess) {
-        return accessRank(boardAccess) > accessRank(topicAccess) ? boardAccess : topicAccess;
-    }
-
-    private static int accessRank(String access) {
-        return switch (access == null ? "PUBLIC" : access) {
-            case "SIGNIN" -> 1;
-            case "REPLY" -> 2;
-            case "VIP" -> 3;
-            default -> 0;
-        };
-    }
-
+    /** Enforces the board posting gate for an already authenticated author. */
     private void requireCanPost(ForumBoardPersistencePort.BoardRecord board, long authorId,
                                 boolean vip, boolean siteWide) {
         switch (board.postAccess() == null ? "SIGNIN" : board.postAccess()) {
@@ -576,102 +505,6 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "无效的状态筛选");
         }
         return Set.of(normalized);
-    }
-
-    /** 帖子级门槛 + 内联隐藏块的双层裁剪；封禁作者的帖子对非治理方整篇换成屏蔽提示。 */
-    private TopicDetail toDetail(TopicRecord topic, Viewer viewer, boolean favorited, int myScore) {
-        boolean isAuthor = viewer.present() && viewer.id() == topic.authorId();
-        boolean moderator = canModerate(topic, viewer);
-        // 版主要审的帖子可能带阅读门槛，看不到正文就没法审——治理身份等同于作者的阅读权限
-        boolean privileged = isAuthor || moderator;
-        boolean masked = BannedAuthorContent.masked(topic.authorInGoodStanding(), moderator);
-        boolean hasReplied = viewer.present()
-                && ("REPLY".equals(topic.viewAccess()) || hasHiddenBlockNeed(topic.contentHtml()))
-                && replies.hasUserReplied(topic.id(), viewer.id());
-
-        // 版块级门槛与帖子级门槛取更严的那个：受限版块里的公开帖，仍然受版块的限制
-        String effectiveAccess = stricterAccess(topic.viewAccess(), topic.boardViewAccess());
-        boolean accessible = privileged || switch (effectiveAccess) {
-            case "SIGNIN" -> viewer.present();
-            case "REPLY" -> hasReplied;
-            case "VIP" -> viewer.vip();
-            default -> true;
-        };
-
-        String contentHtml = "";
-        if (accessible && !masked) {
-            Set<String> granted = new HashSet<>();
-            if (privileged) {
-                granted.addAll(Set.of("signin", "reply", "vip", "pay"));
-            } else {
-                if (viewer.present()) granted.add("signin");
-                if (hasReplied) granted.add("reply");
-                if (viewer.vip()) granted.add("vip");
-            }
-            contentHtml = sanitizer.gateHiddenBlocks(topic.contentHtml(), granted);
-        }
-
-        AuthorSummary author = authors.findByIds(Set.of(topic.authorId())).get(topic.authorId());
-        List<LabelRecord> labels = masked ? List.of() : tags.listByTopicIds(List.of(topic.id()))
-                .getOrDefault(topic.id(), List.of());
-        PollView poll = accessible && !masked ? loadPoll(topic.id(), viewer) : null;
-
-        return new TopicDetail(
-                String.valueOf(topic.id()),
-                topic.boardSlug(),
-                topic.boardName(),
-                topic.type(),
-                topic.acceptedReplyId() != null,
-                topic.acceptedReplyId() == null ? null : String.valueOf(topic.acceptedReplyId()),
-                topic.status(),
-                masked ? "" : topic.title(),
-                contentHtml,
-                masked ? "" : topic.coverImage(),
-                effectiveAccess,
-                accessible,
-                toAuthor(topic.authorId(), author),
-                mapLabels(labels),
-                poll,
-                topic.pinnedScope(),
-                topic.featured(),
-                topic.locked(),
-                topic.viewCount(),
-                topic.replyCount(),
-                topic.favoriteCount(),
-                favorited,
-                topic.scoreTotal(),
-                myScore,
-                topic.createdAt(),
-                !topic.authorInGoodStanding(),
-                masked
-        );
-    }
-
-    private boolean hasHiddenBlockNeed(String html) {
-        return html != null && html.contains("data-hide");
-    }
-
-    private PollView loadPoll(long topicId, Viewer viewer) {
-        Optional<PollRecord> poll = polls.findByTopicId(topicId);
-        if (poll.isEmpty()) return null;
-        Set<Long> voted = viewer.present()
-                ? polls.findVotedOptionIds(poll.get().id(), viewer.id())
-                : Set.of();
-        return toPollView(poll.get(), voted);
-    }
-
-    private static PollView toPollView(PollRecord poll, Set<Long> votedOptionIds) {
-        return new PollView(
-                String.valueOf(poll.id()),
-                poll.kind(),
-                poll.endAt(),
-                poll.endAt() != null && poll.endAt().isBefore(Instant.now()),
-                poll.voterCount(),
-                poll.options().stream()
-                        .map(option -> new PollOptionView(String.valueOf(option.id()), option.label(), option.voteCount()))
-                        .toList(),
-                votedOptionIds.stream().map(String::valueOf).toList()
-        );
     }
 
     // ---------- 输入规整 ----------
@@ -778,53 +611,6 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "封面图片地址无效");
         }
         return url;
-    }
-
-    private Map<Long, AuthorSummary> loadAuthorMap(List<TopicRecord> records) {
-        return authors.findByIds(records.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));
-    }
-
-    private List<TopicSummary> mapSummaries(List<TopicRecord> records,
-                                            Map<Long, AuthorSummary> authorMap,
-                                            Map<Long, List<LabelRecord>> labelMap) {
-        return records.stream()
-                .map(topic -> new TopicSummary(
-                        String.valueOf(topic.id()),
-                        topic.boardSlug(),
-                        topic.boardName(),
-                        topic.type(),
-                        topic.status(),
-                        topic.acceptedReplyId() != null,
-                        topic.title(),
-                        ForumTopicListing.excerpt(topic, sanitizer),
-                        topic.coverImage(),
-                        toAuthor(topic.authorId(), authorMap.get(topic.authorId())),
-                        mapLabels(labelMap.get(topic.id())),
-                        topic.pinnedScope(),
-                        topic.featured(),
-                        topic.locked(),
-                        topic.viewCount(),
-                        topic.replyCount(),
-                        topic.favoriteCount(),
-                        topic.scoreTotal(),
-                        topic.lastReplyAt(),
-                        topic.createdAt()
-                ))
-                .toList();
-    }
-
-    private static List<LabelView> mapLabels(List<LabelRecord> labels) {
-        if (labels == null || labels.isEmpty()) return List.of();
-        return labels.stream()
-                .map(label -> new LabelView(String.valueOf(label.id()), label.kind(), label.name()))
-                .toList();
-    }
-
-    static AuthorView toAuthor(long authorId, AuthorSummary summary) {
-        if (summary == null) {
-            return new AuthorView(String.valueOf(authorId), "用户" + authorId, "");
-        }
-        return new AuthorView(String.valueOf(summary.id()), summary.displayName(), summary.avatarUrl());
     }
 
     private static int clampSize(int size) {

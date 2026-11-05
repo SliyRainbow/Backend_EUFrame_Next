@@ -91,6 +91,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/content/creator/**").authenticated()
                         // The catalog root and lookup endpoint expose an owner's private media inventory.
                         .requestMatchers(HttpMethod.GET, "/api/content/media-assets", "/api/content/media-assets/lookup").authenticated()
+                        .requestMatchers(HttpMethod.PATCH, "/api/content/media-assets/*").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/content/media-assets/*").authenticated()
                         // 上传会话状态/分片列表是所有者私有资源，必须先于公开 GET /api/content/** 匹配。
                         .requestMatchers("/api/content/media-upload-sessions/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/content/articles/**").permitAll()

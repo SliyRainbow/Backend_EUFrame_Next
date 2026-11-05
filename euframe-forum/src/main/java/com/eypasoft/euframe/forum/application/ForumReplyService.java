@@ -296,13 +296,13 @@ public class ForumReplyService implements ForumReplyUseCase {
         String replyToUserName = null;
         if (reply.replyToUserId() != null) {
             replyToUserId = String.valueOf(reply.replyToUserId());
-            replyToUserName = ForumTopicService.toAuthor(reply.replyToUserId(), authorMap.get(reply.replyToUserId()))
+            replyToUserName = ForumViewMapper.toAuthor(reply.replyToUserId(), authorMap.get(reply.replyToUserId()))
                     .displayName();
         }
         return new ReplyView(
                 String.valueOf(reply.id()),
                 reply.floorNo(),
-                ForumTopicService.toAuthor(reply.authorId(), authorMap.get(reply.authorId())),
+                ForumViewMapper.toAuthor(reply.authorId(), authorMap.get(reply.authorId())),
                 masked ? "" : reply.contentHtml(),
                 replyToUserId,
                 replyToUserName,

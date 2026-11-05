@@ -24,7 +24,7 @@ final class MediaUploadCategories {
         };
     }
 
-    /** 上传检查核出的真实类型属于这类媒体（看清单，不看管理员当前放行了哪些：会话创建时已按当时的规则放行过） */
+    /** 支持清单的 MIME 校验；管理员当前限制由 MediaUploadPolicyValidator 独立核对。 */
     static boolean supportsMimeType(MediaKind kind, String mimeType) {
         return of(kind).map(category -> category.supportsMimeType(mimeType)).orElse(false);
     }

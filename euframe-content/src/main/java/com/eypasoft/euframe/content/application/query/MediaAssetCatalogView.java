@@ -27,7 +27,8 @@ public final class MediaAssetCatalogView {
             Long durationMs,
             MediaAssetStatus status,
             Instant createdAt,
-            boolean previewable
+            boolean previewable,
+            boolean inUse
     ) {
     }
 }

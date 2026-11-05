@@ -24,9 +24,35 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class SearchServiceTest {
+
+    @Test
+    void searchesAllArticlesAsOnePageWithoutCategoryCapsOrUnrelatedQueries() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var items = List.of(
+                new ContentSearchView.Item(21, 7, "作者", null, "Video", null, null, ArticleType.VIDEO,
+                        ArticleStatus.PUBLISHED, ContentRating.GENERAL, List.of(), 0, 0, Instant.EPOCH, Instant.EPOCH),
+                new ContentSearchView.Item(20, 7, "作者", null, "Music", null, null, ArticleType.MUSIC,
+                        ArticleStatus.PUBLISHED, ContentRating.TEEN, List.of(), 0, 0, Instant.EPOCH, Instant.EPOCH));
+        when(content.search("mixed", null, 2, 20, false, ContentRating.TEEN))
+                .thenReturn(PageResult.of(items, new com.eypasoft.euframe.common.model.PageWindow(1, 20), 42));
+
+        var page = new SearchService(content, forum, accounts)
+                .searchByType("mixed", "all", 2, 20, ContentRating.TEEN, ForumSearchViewer.anonymous());
+
+        assertThat(page.totalElements()).isEqualTo(42);
+        assertThat(page.totalPages()).isEqualTo(3);
+        assertThat(page.number()).isEqualTo(1);
+        assertThat(page.content()).extracting(item -> ((SearchResponse.ContentItemView) item).type())
+                .containsExactly(ArticleType.VIDEO, ArticleType.MUSIC);
+        verify(content).search("mixed", null, 2, 20, false, ContentRating.TEEN);
+        verifyNoInteractions(forum, accounts);
+    }
 
     @Test
     void normalizesUserPagingAndMapsStableIdentityViews() {
@@ -79,5 +105,27 @@ class SearchServiceTest {
         assertThatThrownBy(() -> service.searchByType("term", "unknown", 1, 20, ContentRating.GENERAL,
                 com.eypasoft.euframe.forum.application.query.ForumSearchViewer.anonymous()))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void includesSuggestedGamesAndTheirCardMetadataInTheOverview() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var game = new ContentSearchView.Item(9L, 7L, "作者", null, "Open Pony", "简介", "/cover.png",
+                ArticleType.GAME, ArticleStatus.PUBLISHED, ContentRating.GENERAL, List.of(), 10, 2,
+                Instant.EPOCH, Instant.EPOCH, 1280, 720,
+                new com.eypasoft.euframe.content.application.query.ContentFeedView.GamePreview("GAME", "Unity"), 3, 4, Instant.EPOCH);
+        when(content.overview("Open Pony", 8, ContentRating.GENERAL)).thenReturn(Map.of(
+                ArticleType.GAME, new PageResult<>(List.of(game), 1, 1, 0, 8, true, true, false, 1)));
+        when(forum.search(eq("Open Pony"), eq(1), eq(8), any())).thenReturn(PageResult.empty(0, 8));
+        when(accounts.searchPublic("Open Pony", 0, 8)).thenReturn(PageResult.empty(0, 8));
+        var result = new SearchService(content, forum, accounts).searchOverview("Open Pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+        assertThat(result.getGameCount()).isEqualTo(1);
+        assertThat(result.getGames()).singleElement().satisfies(item -> {
+            assertThat(item.coverWidth()).isEqualTo(1280);
+            assertThat(item.preview()).isEqualTo(game.preview());
+            assertThat(item.favoriteCount()).isEqualTo(4);
+        });
     }
 }

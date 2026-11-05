@@ -1,11 +1,13 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.common.model.UploadPolicy;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcMediaUploadSessionAdapter;
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcMediaUploadWorkAdapter;
 import com.eypasoft.euframe.content.application.command.MediaUploadLeaseGuard;
+import com.eypasoft.euframe.content.application.command.MediaUploadPolicyValidator;
 import com.eypasoft.euframe.content.application.command.MediaUploadWorker;
 import com.eypasoft.euframe.content.application.command.UploadedMediaInspector;
-import com.eypasoft.euframe.content.application.port.out.MediaMalwareScanner;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
@@ -59,8 +61,10 @@ class MediaUploadRecoveryIntegrationTest {
         jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
                 + "VALUES(?,'recovery-probe','x','USER',1,now(),now(),0,0)", owner);
         try (var leases = new MediaUploadLeaseGuard(work)) {
-            var inspector = new UploadedMediaInspector(MediaMalwareScanner.disabled(), directory.resolve("inspection").toString());
-            var worker = new MediaUploadWorker(sessions, work, registry, leases, inspector);
+            var inspector = new UploadedMediaInspector();
+            var settings = mock(RuntimeSettingsProvider.class);
+            when(settings.uploadPolicy()).thenReturn(UploadPolicy.defaults());
+            var worker = new MediaUploadWorker(sessions, work, registry, leases, inspector, new MediaUploadPolicyValidator(settings));
             UUID id = create(sessions, provider, owner);
             var session = sessions.get(id, owner);
             var claim = work.beginCompletion(id, owner).orElseThrow();

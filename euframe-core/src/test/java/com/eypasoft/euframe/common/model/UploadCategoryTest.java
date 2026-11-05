@@ -27,7 +27,9 @@ class UploadCategoryTest {
     void boundsTheSizeLimitBetweenOneMegabyteAndTheCeiling() {
         assertThat(UploadCategory.ARCHIVE.maxBytesFromMegabytes(20480)).isEqualTo(20L * 1024 * 1024 * 1024);
         assertThatThrownBy(() -> UploadCategory.ARCHIVE.maxBytesFromMegabytes(0)).hasMessage("1 到 20480 MB");
-        assertThatThrownBy(() -> UploadCategory.SITE_IMAGE.maxBytesFromMegabytes(21)).hasMessage("1 到 20 MB");
+        assertThat(UploadCategory.IMAGE.maxBytesFromMegabytes(1024)).isEqualTo(1024L * 1024 * 1024);
+        assertThatThrownBy(() -> UploadCategory.IMAGE.maxBytesFromMegabytes(1025)).hasMessage("1 到 1024 MB");
+        assertThat(UploadCategory.SITE_IMAGE.defaultMaxBytes()).isEqualTo(UploadCategory.IMAGE.defaultMaxBytes());
     }
 
     @Test
@@ -71,5 +73,16 @@ class UploadCategoryTest {
         assertThat(policy.rule(UploadCategory.VIDEO).allows("webm")).isFalse();
         assertThat(policy.rule(UploadCategory.IMAGE)).isEqualTo(UploadPolicy.Rule.defaults(UploadCategory.IMAGE));
         assertThat(new UploadPolicy.Rule(List.of(), 1).closed()).isTrue();
+    }
+
+    @Test
+    void siteImagesShareTheImageRuleEvenIfACallerSuppliesARetiredSeparateRule() {
+        UploadPolicy policy = new UploadPolicy(Map.of(
+                UploadCategory.IMAGE, new UploadPolicy.Rule(List.of("png"), 1024L * 1024 * 1024),
+                UploadCategory.SITE_IMAGE, new UploadPolicy.Rule(List.of("jpg"), 1024)));
+        assertThat(policy.rule(UploadCategory.SITE_IMAGE)).isEqualTo(policy.rule(UploadCategory.IMAGE));
+        assertThat(UploadCategory.normalizeSupportedExtensions(List.of(".APK", "PNG", "apk", "txt")))
+                .containsExactly("png", "txt", "apk");
+        assertThat(UploadCategory.supportedExtensions()).doesNotHaveDuplicates();
     }
 }

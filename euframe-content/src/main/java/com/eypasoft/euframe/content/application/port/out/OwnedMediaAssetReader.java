@@ -35,7 +35,8 @@ public interface OwnedMediaAssetReader {
             Integer height,
             Long durationMs,
             MediaAssetStatus status,
-            Instant createdAt
+            Instant createdAt,
+            boolean inUse
     ) {
     }
 }

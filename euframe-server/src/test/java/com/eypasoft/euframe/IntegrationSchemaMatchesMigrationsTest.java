@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -36,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class IntegrationSchemaMatchesMigrationsTest {
 
-    private static final DockerImageName IMAGE = DockerImageName.parse("postgres:16-alpine");
+    private static final DockerImageName IMAGE = DockerImageName.parse(PostgresTestImage.NAME);
 
     @Test
     void theCommittedSnapshotIsStructurallyIdenticalToAFreshMigration() throws Exception {

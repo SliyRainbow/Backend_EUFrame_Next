@@ -234,12 +234,13 @@ class PayoutPersistenceIntegrationTest {
         payouts.saveAccount(merchantId, sealed(merchantId, PayoutMethod.ALIPAY, "13800006789", null));
         MerchantWithdrawal withdrawal = payouts.save(request(merchantId, "100.00"));
         String before = payouts.findAccount(merchantId).orElseThrow().accountCipher();
+        var jdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource());
 
         // 没在轮换：什么都不动
-        new PayoutCipherRotation(accountRepository, withdrawalRepository, cipher, transactions).afterPropertiesSet();
+        new PayoutCipherRotation(jdbc, cipher, transactions).afterPropertiesSet();
         assertThat(payouts.findAccount(merchantId).orElseThrow().accountCipher()).isEqualTo(before);
 
-        new PayoutCipherRotation(accountRepository, withdrawalRepository, cipher.rotateTo("k2"), transactions)
+        new PayoutCipherRotation(jdbc, cipher.rotateTo("k2"), transactions)
                 .afterPropertiesSet();
 
         SealedPayoutAccount account = payouts.findAccount(merchantId).orElseThrow();
@@ -256,6 +257,53 @@ class PayoutPersistenceIntegrationTest {
                 Map.of("holderName", "张三丰", "accountNo", accountNo));
         return new SealedPayoutAccount(method, cipherText, "**** " + accountNo.substring(accountNo.length() - 4),
                 bankName);
+    }
+
+    @Test
+    void rotatesLargeHistoryWithoutRewritingCurrentRowsOnRestart() {
+        seedRotationHistory(10_000);
+        var jdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource());
+        var rotation = new PayoutCipherRotation(jdbc, cipher.rotateTo("k2"), transactions);
+        rotation.afterPropertiesSet();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.merchant_withdrawal WHERE merchant_id = :id AND payout_account_cipher LIKE 'k2:%'",
+                Map.of("id", merchantId), Long.class)).isEqualTo(10_000);
+        long versions = queryLong("SELECT sum(version) FROM commerce.merchant_withdrawal WHERE merchant_id = " + merchantId);
+        rotation.afterPropertiesSet();
+        assertThat(queryLong("SELECT sum(version) FROM commerce.merchant_withdrawal WHERE merchant_id = " + merchantId)).isEqualTo(versions);
+    }
+
+    @Test
+    void failureInALaterBatchRollsBackAccountsAndEveryEarlierWithdrawalBatch() {
+        seedRotationHistory(800);
+        payouts.saveAccount(merchantId, sealed(merchantId, PayoutMethod.ALIPAY, "13800006789", null));
+        String before = payouts.findAccount(merchantId).orElseThrow().accountCipher();
+        var rotating = org.mockito.Mockito.spy(cipher.rotateTo("k2"));
+        var seen = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(call -> {
+            if (seen.incrementAndGet() == 600) throw new IllegalStateException("corrupt rotation fixture");
+            return call.callRealMethod();
+        }).when(rotating).reencryptIfRequired(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        var jdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource());
+        assertThatThrownBy(() -> new PayoutCipherRotation(jdbc, rotating, transactions).afterPropertiesSet())
+                .hasMessage("corrupt rotation fixture");
+        assertThat(payouts.findAccount(merchantId).orElseThrow().accountCipher()).isEqualTo(before);
+        assertThat(queryLong("SELECT sum(version) FROM commerce.merchant_withdrawal WHERE merchant_id = " + merchantId)).isZero();
+        new PayoutCipherRotation(jdbc, cipher, transactions).afterPropertiesSet();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.merchant_withdrawal WHERE merchant_id = :id AND payout_account_cipher LIKE 'k2:%'",
+                Map.of("id", merchantId), Long.class)).isEqualTo(800);
+    }
+
+    private void seedRotationHistory(int count) {
+        var jdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource());
+        jdbc.update("""
+                INSERT INTO commerce.merchant_withdrawal
+                    (withdrawal_no, merchant_id, amount, status, payout_method, payout_account_cipher,
+                     payout_account_mask, requested_by, requested_at, closed_at)
+                SELECT 'ROT_' || :merchant || '_' || n, :merchant, 100, 'CANCELLED', 'ALIPAY', :sealed,
+                       '**** 6789', :owner, now(), now()
+                FROM generate_series(1, :count) n
+                """, Map.of("merchant", merchantId, "owner", OWNER_ID, "count", count,
+                "sealed", sealed(merchantId, PayoutMethod.ALIPAY, "13800006789", null).accountCipher()));
     }
 
     private MerchantWithdrawal request(long shop, String amount) {

@@ -81,11 +81,12 @@ public class AdminSystemController {
         return Result.success(null);
     }
 
-    /** 上传设置页用：每类可选的格式、缺省值与上限（清单由服务端决定，管理员只能在里面勾选） */
+    /** 全局格式名单的分类清单，以及各媒体大小的缺省与上限；站内图片共用 IMAGE，不另设大小。 */
     @GetMapping("/upload-policy/catalog")
     @PreAuthorize("hasRole('ADMIN')")
     public Result<List<UploadCategoryView>> uploadCategories() {
-        return Result.success(Arrays.stream(UploadCategory.values()).map(UploadCategoryView::of).toList());
+        return Result.success(Arrays.stream(UploadCategory.values()).filter(category -> category != UploadCategory.SITE_IMAGE)
+                .map(UploadCategoryView::of).toList());
     }
 
     /** @param formats 可选的扩展名，缺省全部放行 */

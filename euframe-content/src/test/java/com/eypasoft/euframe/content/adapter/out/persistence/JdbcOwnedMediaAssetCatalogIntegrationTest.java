@@ -120,7 +120,7 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
                 "{\"id\":\"9730001\",\"originalFilename\":\"first.jpg\",\"kind\":\"IMAGE\","
                         + "\"mimeType\":\"image/jpeg\",\"byteSize\":101,\"width\":640,\"height\":480,"
                         + "\"durationMs\":null,\"status\":\"READY\",\"createdAt\":\"2026-08-06T10:00:00Z\","
-                        + "\"previewable\":true}",
+                        + "\"previewable\":true,\"inUse\":false}",
                 json);
     }
 

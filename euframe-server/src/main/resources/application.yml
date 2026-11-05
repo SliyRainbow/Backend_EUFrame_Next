@@ -151,17 +151,12 @@ app:
       cleanup-cron: ${APP_MESSAGING_OUTBOX_CLEANUP_CRON:0 15 3 * * *}
       cleanup-max-batches: ${APP_MESSAGING_OUTBOX_CLEANUP_MAX_BATCHES:100}
   content:
+    literature-export:
+      # Install Calibre on the server; TXT and EPUB do not need the converter.
+      converter: ${EUFRAME_EBOOK_CONVERTER:ebook-convert}
     # Canonical content media delivery base URL. Example: https://cdn.example.com/content/
     media-base-url: ${APP_CONTENT_MEDIA_BASE_URL:/api/uploads/}
     media-upload:
-      inspection-mode: ${APP_CONTENT_MEDIA_INSPECTION_MODE:full}
-      malware-scan:
-        mode: ${APP_CONTENT_MALWARE_SCAN_MODE:clamav}
-        clamav:
-          host: ${APP_CONTENT_CLAMAV_HOST:localhost}
-          port: ${APP_CONTENT_CLAMAV_PORT:3310}
-          connect-timeout-ms: ${APP_CONTENT_CLAMAV_CONNECT_TIMEOUT_MS:2000}
-          read-timeout-ms: ${APP_CONTENT_CLAMAV_READ_TIMEOUT_MS:120000}
       session-ttl: ${APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL:PT30M}
       max-active-sessions-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_ACTIVE_SESSIONS:3}
       max-daily-bytes-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_DAILY_BYTES:20GB}

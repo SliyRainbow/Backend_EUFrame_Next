@@ -56,7 +56,13 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         var command = new ArrayList<>(windows
                 ? List.of("cmd.exe", "/d", "/c", "npm.cmd", "run", "test:e2e", "--", "--workers=1")
                 : List.of("npm", "run", "test:e2e", "--", "--workers=1"));
-        if (r2Smoke) command.addAll(List.of("tests/e2e/r2-publication.spec.ts", "--retries=0"));
+        command.add("--retries=0");
+        if (r2Smoke) command.add("tests/e2e/r2-publication.spec.ts");
+        else if (System.getProperty("euframe.browser-spec") != null) {
+            String spec = System.getProperty("euframe.browser-spec");
+            assertThat(spec).matches("[a-z0-9-]+\\.spec\\.ts");
+            command.add("tests/e2e/" + spec);
+        }
         var builder = new ProcessBuilder(command).directory(frontend.toFile()).redirectErrorStream(true)
                 .redirectOutput(frontend.resolve("target/live-browser.log").toFile());
         builder.environment().remove("EUFRAME_E2E_BASE_URL");
@@ -148,7 +154,10 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         Path media = Files.createDirectories(mediaRoot.resolve("browser"));
         Files.write(media.resolve("cover.png"), java.util.Base64.getDecoder()
                 .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII="));
-        Files.write(media.resolve("probe.mp4"), new byte[]{0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
+        // A real, tiny 30-second video exercises media state, not only an empty player shell.
+        try (var video = new org.springframework.core.io.ClassPathResource("media/playback-fixture.mp4").getInputStream()) {
+            Files.copy(video, media.resolve("probe.mp4"));
+        }
         // PCM silence is generated in the test instead of relying on any external music server.
         var wav = java.nio.ByteBuffer.allocate(44 + 16000).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         wav.put("RIFF".getBytes(java.nio.charset.StandardCharsets.US_ASCII)).putInt(36 + 16000)
@@ -165,12 +174,19 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         jdbc.update("UPDATE identity.user_account SET password=? WHERE id=975001",
                 new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("FixturePassword1234"));
         jdbc.update("""
+                INSERT INTO ledger.wallet_entry
+                    (user_id,asset_type,amount,balance_before,balance_after,business_type,business_key,created_at)
+                SELECT 975001,'BALANCE',1,n-1,n,'TEST','browser-focus-'||n,now()-make_interval(secs=>n)
+                FROM generate_series(1,25) n
+                """);
+        jdbc.update("""
                 INSERT INTO content.media_asset(id,owner_id,storage_location_code,bucket_name,storage_key,original_filename,
                                                 media_kind,mime_type,byte_size,sha256,status)
                 VALUES(975101,975001,'local','','browser/cover.png','cover.png','IMAGE','image/png',68,repeat('1',64),'READY'),
                       (975102,975001,'local','','browser/probe.mp4','probe.mp4','VIDEO','video/mp4',12,repeat('2',64),'READY'),
                       (975103,975001,'local','','browser/probe.wav','probe.wav','AUDIO','audio/wav',16044,repeat('3',64),'READY')
                 """);
+        jdbc.update("UPDATE content.media_asset SET byte_size=? WHERE id=975102", Files.size(media.resolve("probe.mp4")));
         jdbc.update("""
                 INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,search_text,
                                             cover_asset_id,content_rating,published_at)
@@ -214,6 +230,53 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         jdbc.update("""
                 INSERT INTO content.lyrics_credit(lyrics_id,credited_name,role)
                 VALUES(975401,'Fixture translator','TRANSLATOR')
+                """);
+        seedSearch();
+        seedMediaLibraryAndBooks(media);
+    }
+
+    private void seedMediaLibraryAndBooks(Path media) throws Exception {
+        jdbc.update("""
+                INSERT INTO forum.topic(id,board_id,author_id,title,content_html,type,featured,published_at)
+                SELECT 977501,id,975001,'关于创作中心媒体管理与小说阅读器格式的常见问题','<p>论坛标题标签排版检查。</p>',
+                    'QUESTION',true,now() FROM forum.board ORDER BY id LIMIT 1
+                """);
+        for (int index = 1; index <= 2; index++) {
+            String filename = "library-unused-" + index + ".png";
+            Files.copy(media.resolve("cover.png"), media.resolve(filename));
+            jdbc.update("""
+                    INSERT INTO content.media_asset(id,owner_id,storage_location_code,bucket_name,storage_key,
+                        original_filename,media_kind,mime_type,byte_size,status)
+                    VALUES(?,975001,'local','',?,?,'IMAGE','image/png',68,'READY')
+                    """, 975110 + index, "browser/" + filename, filename);
+        }
+        jdbc.update("""
+                INSERT INTO content.literature_chapter(id,article_id,position,title,body_html,word_count,published_at)
+                VALUES(977301,977003,1,'第一章 晨光','<p>小马在晨光里醒来。</p><p>友谊的故事开始了。</p>',20,now()),
+                      (977302,977003,2,'第二章 星空','<p>星光落在远方，新的旅程正在继续。</p>',18,now())
+                """);
+    }
+
+    private void seedSearch() {
+        jdbc.update("UPDATE content.media_asset SET width=480,height=640 WHERE id=975101");
+        jdbc.update("""
+                INSERT INTO content.article(id,author_id,article_type,status,visibility,title,summary,body_html,
+                                            cover_asset_id,content_rating,published_at)
+                VALUES(977001,975001,'GAME','PUBLISHED','PUBLIC',?,'搜索回归游戏简介','<p>搜索回归</p>',975101,'GENERAL',now()),
+                      (977002,975001,'GALLERY','PUBLISHED','PUBLIC','搜索回归图集','搜索回归图集简介','',975101,'GENERAL',now()),
+                      (977003,975001,'LITERATURE','PUBLISHED','PUBLIC','搜索回归文学','搜索回归文学简介','<p>正文</p>',975101,'GENERAL',now()),
+                      (977004,975001,'MUSIC','PUBLISHED','PUBLIC','搜索回归音乐','搜索回归音乐简介','',975101,'GENERAL',now())
+                """, "【推荐/Win/冒险】搜索回归 冬日归途 Open Pony（Second Life 外链）100%_ " + "长标题".repeat(30));
+        jdbc.update("INSERT INTO content.article_stat(article_id,view_count,like_count) "
+                + "SELECT id,42,7 FROM content.article WHERE id BETWEEN 977001 AND 977004");
+        jdbc.update("INSERT INTO content.game_article(article_id,engine) VALUES(977001,'Unity')");
+        jdbc.update("INSERT INTO content.gallery_article(article_id,layout_style) VALUES(977002,'GRID')");
+        jdbc.update("INSERT INTO content.gallery_image(article_id,image_asset_id,position) VALUES(977002,975101,0)");
+        jdbc.update("INSERT INTO content.literature_article(article_id,word_count,reading_minutes) VALUES(977003,4200,21)");
+        jdbc.update("INSERT INTO content.music_article(article_id,album_title,album_artist) VALUES(977004,'回归专辑','回归歌手')");
+        jdbc.update("""
+                INSERT INTO content.music_track(article_id,audio_asset_id,cover_asset_id,title,artist,position,track_number,duration_ms)
+                VALUES(977004,975103,975101,'回归曲目','回归歌手',0,1,185000)
                 """);
     }
 }

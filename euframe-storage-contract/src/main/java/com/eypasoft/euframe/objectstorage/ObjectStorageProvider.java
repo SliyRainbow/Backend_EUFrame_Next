@@ -102,8 +102,8 @@ public interface ObjectStorageProvider {
     }
 
     /**
-     * 以受控流方式打开对象内容，供服务端做 SHA-256、真实 MIME、
-     * 病毒扫描等检查。调用方负责关闭流。
+     * 以受控流方式打开对象内容，供服务端校验文本格式或在不支持范围读取时校验内容与摘要。
+     * 调用方负责关闭流。
      */
     InputStream openObjectForInspection(StorageObjectRef object);
 

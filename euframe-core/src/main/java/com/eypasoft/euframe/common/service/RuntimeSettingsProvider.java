@@ -139,8 +139,8 @@ public interface RuntimeSettingsProvider {
 
     /**
      * 上传规则（每类允许的格式与单个文件上限），管理员在 {@code upload_policy} 配置组维护。
-     * 配置缺失或读到坏值时回退到 {@link com.eypasoft.euframe.common.model.UploadCategory} 的缺省——
-     * 缺省只放行清单里服务端能核验的格式，不会因为坏配置变成「什么都能传」。
+     * 缺失字段使用 {@link com.eypasoft.euframe.common.model.UploadCategory} 的初始规则；
+     * 已配置字段非法时关闭对应类别，配置读取失败时暂停上传，不回退到更宽松的规则。
      */
     com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy();
 

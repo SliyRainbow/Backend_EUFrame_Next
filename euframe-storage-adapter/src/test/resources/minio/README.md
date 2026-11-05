@@ -7,8 +7,8 @@ The upstream source is pinned to commit
 preserved. This container is only a test fixture, not a deployment image.
 
 MinIO's [upstream README](https://github.com/minio/minio/blob/7aac2a2c5b7c882e68c1ce017d8256be2feea27f/README.md#source-only-distribution)
-describes source-only distribution. Docker Hub returned 404 / pull access denied
-for the old image, and Quay returned 401 in GitHub Actions on 2026-11-04.
+describes source-only distribution. Building the pinned source avoids depending
+on the continued availability and registry permissions of an old image tag.
 
 The first test run needs Docker with Linux containers, access to Docker Hub's
 official Go and Debian base images, GitHub, and the Go module proxy/checksum

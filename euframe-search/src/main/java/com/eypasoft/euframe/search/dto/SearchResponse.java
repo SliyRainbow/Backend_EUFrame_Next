@@ -17,6 +17,7 @@ public class SearchResponse {
     private List<ContentItemView> videos;
     private List<ContentItemView> galleries;
     private List<ContentItemView> literatures;
+    private List<ContentItemView> games;
     private List<ForumSearchView.Item> topics;
     private List<SearchUserView> users;
 
@@ -24,6 +25,7 @@ public class SearchResponse {
     private long videoCount;
     private long galleryCount;
     private long literatureCount;
+    private long gameCount;
     private long topicCount;
     private long userCount;
 
@@ -54,7 +56,13 @@ public class SearchResponse {
             long viewCount,
             long likeCount,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            Integer coverWidth,
+            Integer coverHeight,
+            com.eypasoft.euframe.content.application.query.ContentFeedView.PreviewView preview,
+            long commentCount,
+            long favoriteCount,
+            Instant publishedAt
     ) {
         public ContentItemView { tags = List.copyOf(tags); }
     }

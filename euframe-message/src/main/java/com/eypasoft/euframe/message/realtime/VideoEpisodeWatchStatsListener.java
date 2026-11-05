@@ -6,6 +6,7 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
@@ -72,6 +73,12 @@ public class VideoEpisodeWatchStatsListener {
         Map<String, Object> attributes = accessor.getSessionAttributes();
         Object deviceId = attributes == null ? null : attributes.get("device-id");
         return deviceId instanceof String value && !value.isBlank() ? "device:" + value : null;
+    }
+
+    /** Refresh live leases and broadcast expiry corrections to rooms with local subscribers. */
+    @Scheduled(fixedDelayString = "${app.websocket.presence-renew-ms:15000}")
+    public void refreshPresence() {
+        stats.renewLeases().forEach(this::publish);
     }
 
     private void publish(String room) {

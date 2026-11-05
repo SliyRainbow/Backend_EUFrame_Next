@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -27,7 +29,7 @@ class LiteratureChapterMigrationTest {
 
     @Test
     void turnsEachLegacyBodyIntoTheFirstChapterKeepingTotalsImagesAndSearch() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")) {
+        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("79").load().migrate();
@@ -134,7 +136,7 @@ class LiteratureChapterMigrationTest {
      */
     @Test
     void refusesToFoldUnpublishedChaptersIntoAPublishedWork() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")) {
+        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("80").load().migrate();

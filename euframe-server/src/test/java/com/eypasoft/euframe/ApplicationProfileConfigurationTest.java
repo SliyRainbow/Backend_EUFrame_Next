@@ -23,8 +23,6 @@ class ApplicationProfileConfigurationTest {
             assertThat(context.getEnvironment().getProperty("springdoc.api-docs.enabled", Boolean.class)).isFalse();
             assertThat(context.getEnvironment().getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isFalse();
             assertThat(context.getEnvironment().getProperty("app.security.cookie-secure", Boolean.class)).isTrue();
-            assertThat(context.getEnvironment().getProperty("app.content.media-upload.malware-scan.mode"))
-                    .isEqualTo("clamav");
             assertThat(context.getEnvironment().getProperty("spring.task.scheduling.pool.size", Integer.class))
                     .isEqualTo(4);
         });
@@ -43,8 +41,6 @@ class ApplicationProfileConfigurationTest {
                             .isTrue();
                     assertThat(context.getEnvironment().getProperty("app.security.cookie-secure", Boolean.class))
                             .isFalse();
-                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.malware-scan.mode"))
-                            .isEqualTo("disabled");
                 });
     }
 
@@ -73,17 +69,11 @@ class ApplicationProfileConfigurationTest {
     }
 
     @Test
-    void previewSupportsExplicitMetadataInspectionWithoutAScannerHealthDependency() {
+    void previewSupportsLongUploadSessionsWithCoreReadinessDependencies() {
         contextRunner.withPropertyValues("SPRING_PROFILES_ACTIVE=preview",
-                        "APP_CONTENT_MEDIA_INSPECTION_MODE=metadata", "APP_CONTENT_MALWARE_SCAN_MODE=disabled",
-                        "APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL=PT24H",
-                        "EUFRAME_READINESS_CONTRIBUTORS=readinessState,db,redis,rabbit")
+                        "APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL=PT24H")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
-                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.inspection-mode"))
-                            .isEqualTo("metadata");
-                    assertThat(context.getEnvironment().getProperty("app.content.media-upload.malware-scan.mode"))
-                            .isEqualTo("disabled");
                     assertThat(context.getEnvironment().getProperty("app.content.media-upload.session-ttl"))
                             .isEqualTo("PT24H");
                     assertThat(context.getEnvironment().getProperty("management.endpoint.health.group.readiness.include"))
@@ -105,6 +95,8 @@ class ApplicationProfileConfigurationTest {
                             .isFalse();
                     assertThat(context.getEnvironment().getProperty("app.security.cookie-secure", Boolean.class))
                             .isTrue();
+                    assertThat(context.getEnvironment().getProperty("management.endpoint.health.group.readiness.include"))
+                            .isEqualTo("readinessState,db,redis,rabbit");
                 });
     }
 }

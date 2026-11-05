@@ -27,19 +27,23 @@ public class MediaUploadWorker {
     private final ObjectStorageProviderRegistry providers;
     private final MediaUploadLeaseGuard leases;
     private final UploadedMediaInspector inspector;
+    private final MediaUploadPolicyValidator uploadPolicy;
 
     public MediaUploadWorker(MediaUploadSessionPort sessions, MediaUploadWorkPort work,
-                             ObjectStorageProviderRegistry providers, MediaUploadLeaseGuard leases, UploadedMediaInspector inspector) {
+                             ObjectStorageProviderRegistry providers, MediaUploadLeaseGuard leases,
+                             UploadedMediaInspector inspector, MediaUploadPolicyValidator uploadPolicy) {
         this.sessions = sessions;
         this.work = work;
         this.providers = providers;
         this.leases = leases;
         this.inspector = inspector;
+        this.uploadPolicy = uploadPolicy;
     }
 
     public CompletionResult complete(MediaUploadWorkPort.Work claim) {
         try (var lease = leases.watch(claim)) {
             var session = sessions.get(claim.sessionId(), claim.ownerId());
+            uploadPolicy.validate(session);
             var provider = providers.require(session.storageLocationCode());
             lease.check();
             var object = claim.providerObjectId() == null ? provider.completeUpload(session.uploadContext()).object()
@@ -48,6 +52,7 @@ public class MediaUploadWorker {
             work.rememberObject(claim, object.providerObjectId());
             var inspected = inspector.inspect(provider, session, object);
             lease.check();
+            uploadPolicy.validate(session);
             long assetId = work.registerAsset(claim, inspected);
             return new CompletionResult(session.sessionId(), MediaUploadStatus.COMPLETED, Long.toString(assetId),
                     inspected.sha256(), inspected.mimeType(), inspected.byteSize());

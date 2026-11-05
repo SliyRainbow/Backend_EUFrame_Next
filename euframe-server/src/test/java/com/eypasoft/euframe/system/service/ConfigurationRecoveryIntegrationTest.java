@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import com.eypasoft.euframe.system.entity.SysConfig;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,7 +30,7 @@ class ConfigurationRecoveryIntegrationTest {
 
     @Test
     void migratesPlaintextThenRestoresCiphertextAndRequiresTheOriginalKey() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>("postgres:16-alpine")) {
+        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();

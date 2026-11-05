@@ -154,6 +154,16 @@ class ContentTrendingFeedIntegrationTest {
                 .isNotEqualTo(ContentFeedQueryService.cacheKey(null, "latest", 20, ContentRating.GENERAL, null));
     }
 
+    @Test
+    void visibilityRevocationAndNewEngagementAffectFreshRankedReads() {
+        jdbc.update("UPDATE content.article_stat SET view_count = 1000000 WHERE article_id = ?", BRAND_NEW);
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).startsWith(BRAND_NEW);
+        jdbc.update("UPDATE content.article SET visibility = 'UNLISTED' WHERE id = ?", BRAND_NEW);
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).doesNotContain(BRAND_NEW);
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", AUTHOR);
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).isEmpty();
+    }
+
     private List<Long> walk(Long seed, ContentRating rating) {
         List<Long> visited = new ArrayList<>();
         ContentFeedView.Page current = page("trending", null, 1, rating, seed);

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 
 import com.eypasoft.euframe.common.model.UploadCategory;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -148,9 +150,93 @@ class RuntimeSettingsProviderImplTest {
         assertThat(policy.rule(UploadCategory.VIDEO)).isEqualTo(UploadPolicy.Rule.defaults(UploadCategory.VIDEO));
     }
 
-    /** 坏值只让那一类退回缺省，不牵连别的类别，也不会变成「什么都能传」 */
     @Test
-    void fallsBackPerCategoryOnBadValuesAndToDefaultsWhenReadingFails() {
+    void globalBlocklistAppliesAcrossMediaKindsWhileSizesRemainIndependent() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "extensionMode", "BLOCKLIST", "extensions", List.of(".APK", "txt", "ttml"),
+                "imageMaxSizeMb", 1024, "videoMaxSizeMb", 5120,
+                "audioMaxSizeMb", 2048, "archiveMaxSizeMb", 10240));
+
+        UploadPolicy policy = provider.uploadPolicy();
+
+        assertThat(policy.rule(UploadCategory.ARCHIVE).extensions()).containsExactly("zip", "7z", "rar");
+        assertThat(policy.rule(UploadCategory.DOCUMENT).extensions()).containsExactly("pdf");
+        assertThat(policy.rule(UploadCategory.LYRICS).extensions()).containsExactly("lrc");
+        assertThat(policy.rule(UploadCategory.SUBTITLE).extensions()).containsExactly("vtt", "srt");
+        assertThat(policy.rule(UploadCategory.IMAGE).maxBytes()).isEqualTo(1024L * 1024 * 1024);
+        assertThat(policy.rule(UploadCategory.SITE_IMAGE)).isEqualTo(policy.rule(UploadCategory.IMAGE));
+        assertThat(policy.rule(UploadCategory.VIDEO).maxBytes()).isEqualTo(5L * 1024 * 1024 * 1024);
+        assertThat(policy.rule(UploadCategory.AUDIO).maxBytes()).isEqualTo(2L * 1024 * 1024 * 1024);
+        assertThat(policy.rule(UploadCategory.ARCHIVE).maxBytes()).isEqualTo(10L * 1024 * 1024 * 1024);
+        assertThat(policy.rules().values()).allSatisfy(rule -> assertThat(rule.allows("exe")).isFalse());
+    }
+
+    @Test
+    void globalAllowlistStillRequiresTheFormatToBelongToTheRequestedMediaKind() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "extensionMode", "ALLOWLIST", "extensions", List.of("PNG", "mp4")));
+        UploadPolicy policy = provider.uploadPolicy();
+
+        assertThat(policy.rule(UploadCategory.IMAGE).extensions()).containsExactly("png");
+        assertThat(policy.rule(UploadCategory.SITE_IMAGE).extensions()).containsExactly("png");
+        assertThat(policy.rule(UploadCategory.VIDEO).extensions()).containsExactly("mp4");
+        assertThat(policy.rule(UploadCategory.ARCHIVE).closed()).isTrue();
+        assertThat(policy.rule(UploadCategory.IMAGE).allows("mp4")).isFalse();
+    }
+
+    @Test
+    void anEmptyAllowlistClosesUploadsAndAnEmptyBlocklistKeepsSupportedFormats() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of("extensionMode", "ALLOWLIST", "extensions", List.of()));
+        assertThat(provider.uploadPolicy().rules().values()).allSatisfy(rule -> assertThat(rule.closed()).isTrue());
+
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of("extensionMode", "BLOCKLIST", "extensions", List.of()));
+        assertThat(provider.uploadPolicy()).isEqualTo(UploadPolicy.defaults());
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of("extensionMode", "BLOCKLIST"));
+        assertThat(provider.uploadPolicy()).isEqualTo(UploadPolicy.defaults());
+
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "extensionMode", "BLOCKLIST", "extensions", UploadCategory.supportedExtensions()));
+        assertThat(provider.uploadPolicy().rules().values()).allSatisfy(rule -> assertThat(rule.closed()).isTrue());
+    }
+
+    @Test
+    void malformedGlobalListsDoNotReopenAnyCategory() {
+        for (Map<String, Object> invalid : List.<Map<String, Object>>of(
+                Map.of("extensionMode", "unknown"), Collections.singletonMap("extensionMode", null),
+                Collections.singletonMap("extensions", null), Map.of("extensions", List.of("png", "html")),
+                Map.of("extensionMode", "BLOCKLIST", "extensions", "apk"))) {
+            when(configs.getConfig("upload_policy")).thenReturn(invalid);
+            assertThat(provider.uploadPolicy().rules().values()).allSatisfy(rule -> assertThat(rule.closed()).isTrue());
+        }
+    }
+
+    @Test
+    void legacyListsMergeConservativelyIncludingSharedSuffixesAndSiteImages() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "subtitleExtensions", List.of("vtt"), "lyricsExtensions", List.of("ttml", "txt"),
+                "imageExtensions", List.of("png", "jpg"), "siteImageExtensions", List.of("png"),
+                "imageMaxSizeMb", 25, "siteImageMaxSizeMb", 5));
+        UploadPolicy policy = provider.uploadPolicy();
+
+        assertThat(policy.rule(UploadCategory.LYRICS).extensions()).containsExactly("txt");
+        assertThat(policy.rule(UploadCategory.IMAGE).extensions()).containsExactly("png");
+        assertThat(policy.rule(UploadCategory.IMAGE).maxBytes()).isEqualTo(5L * 1024 * 1024);
+        assertThat(policy.rule(UploadCategory.SITE_IMAGE)).isEqualTo(policy.rule(UploadCategory.IMAGE));
+    }
+
+    @Test
+    void globalRulesSupersedeRetiredPerCategoryListsAndTheSeparateSiteImageLimit() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of(
+                "extensionMode", "BLOCKLIST", "extensions", List.of("apk"),
+                "imageMaxSizeMb", 1024, "siteImageMaxSizeMb", 1, "imageExtensions", List.of()));
+        UploadPolicy policy = provider.uploadPolicy();
+
+        assertThat(policy.rule(UploadCategory.SITE_IMAGE).maxBytes()).isEqualTo(1024L * 1024 * 1024);
+        assertThat(policy.rule(UploadCategory.IMAGE).extensions()).containsExactlyElementsOf(UploadCategory.IMAGE.defaultExtensions());
+    }
+
+    @Test
+    void closesCategoriesWithInvalidConfigurationWithoutAffectingOtherRules() {
         when(configs.getConfig("upload_policy")).thenReturn(Map.of(
                 "imageExtensions", List.of("png", "svg"),
                 "imageMaxSizeMb", 999_999,
@@ -158,10 +244,41 @@ class RuntimeSettingsProviderImplTest {
 
         UploadPolicy policy = provider.uploadPolicy();
 
-        assertThat(policy.rule(UploadCategory.IMAGE)).isEqualTo(UploadPolicy.Rule.defaults(UploadCategory.IMAGE));
+        assertThat(policy.rule(UploadCategory.IMAGE).closed()).isTrue();
         assertThat(policy.rule(UploadCategory.AUDIO).extensions()).containsExactly("mp3");
+        assertThat(policy.rule(UploadCategory.VIDEO)).isEqualTo(UploadPolicy.Rule.defaults(UploadCategory.VIDEO));
+    }
 
+    @Test
+    void unavailableUploadSettingsDoNotReopenUploadsAndRemainRetryable() {
         when(configs.getConfig("upload_policy")).thenThrow(new IllegalStateException("database unavailable"));
+
+        assertThatThrownBy(provider::uploadPolicy).isInstanceOfSatisfying(BusinessException.class,
+                failure -> assertThat(failure.getCode()).isEqualTo(503));
+    }
+
+    @Test
+    void missingUploadSettingsRetainTheDocumentedInitialRules() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of());
         assertThat(provider.uploadPolicy()).isEqualTo(UploadPolicy.defaults());
+    }
+
+    @Test
+    void invalidSizeOrExplicitNullDisablesTheAffectedCategory() {
+        when(configs.getConfig("upload_policy")).thenReturn(Map.of("imageExtensions", List.of("png"), "imageMaxSizeMb", -1));
+        assertThat(provider.uploadPolicy().rule(UploadCategory.IMAGE).closed()).isTrue();
+
+        when(configs.getConfig("upload_policy")).thenReturn(Collections.singletonMap("imageExtensions", null));
+        assertThat(provider.uploadPolicy().rule(UploadCategory.IMAGE).closed()).isTrue();
+
+        when(configs.getConfig("upload_policy")).thenReturn(Collections.singletonMap("imageMaxSizeMb", null));
+        assertThat(provider.uploadPolicy().rule(UploadCategory.IMAGE).closed()).isTrue();
+    }
+
+    @Test
+    void nullConfigurationResponseDoesNotActLikeAnUnconfiguredSite() {
+        when(configs.getConfig("upload_policy")).thenReturn(null);
+        assertThatThrownBy(provider::uploadPolicy).isInstanceOfSatisfying(BusinessException.class,
+                failure -> assertThat(failure.getCode()).isEqualTo(503));
     }
 }

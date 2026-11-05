@@ -24,8 +24,17 @@ public final class ContentSearchView {
             @JsonSerialize(using = ToStringSerializer.class) long authorId,
             String authorNickname, String authorAvatar, String title, String summary, String coverUrl,
             ArticleType type, ArticleStatus status, ContentRating rating, List<String> tags, long viewCount,
-            long likeCount, Instant createdAt, Instant updatedAt
+            long likeCount, Instant createdAt, Instant updatedAt,
+            Integer coverWidth, Integer coverHeight, ContentFeedView.PreviewView preview,
+            long commentCount, long favoriteCount, Instant publishedAt
     ) {
         public Item { tags = List.copyOf(tags); }
+
+        public Item(long id, long authorId, String authorNickname, String authorAvatar, String title, String summary, String coverUrl,
+                    ArticleType type, ArticleStatus status, ContentRating rating, List<String> tags, long viewCount,
+                    long likeCount, Instant createdAt, Instant updatedAt) {
+            this(id, authorId, authorNickname, authorAvatar, title, summary, coverUrl, type, status, rating, tags,
+                    viewCount, likeCount, createdAt, updatedAt, null, null, null, 0, 0, null);
+        }
     }
 }

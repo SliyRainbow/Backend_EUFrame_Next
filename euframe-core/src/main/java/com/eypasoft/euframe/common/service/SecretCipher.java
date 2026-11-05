@@ -21,4 +21,7 @@ public interface SecretCipher {
 
     /** 正在轮换主密钥：存了密文的各处应当在启动时重新加密。 */
     boolean rotationConfigured();
+
+    /** Authenticate with the current key, returning unchanged ciphertext when already current. */
+    String reencryptIfRequired(String purpose, String encrypted);
 }

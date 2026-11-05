@@ -63,6 +63,12 @@ public final class FakeSecretCipher implements SecretCipher {
         return rotating;
     }
 
+    @Override
+    public String reencryptIfRequired(String purpose, String encrypted) {
+        Map<String, String> plaintext = decrypt(purpose, encrypted);
+        return encrypted.isEmpty() || keyIdOf(encrypted).equals(keyId) ? encrypted : encrypt(purpose, plaintext);
+    }
+
     private static String encode(String value) {
         return ENCODER.encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }

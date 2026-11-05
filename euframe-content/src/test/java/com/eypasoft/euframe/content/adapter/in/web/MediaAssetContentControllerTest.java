@@ -17,8 +17,11 @@ import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -375,6 +378,67 @@ class MediaAssetContentControllerTest {
         verifyNoInteractions(delivery, providers);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"text/plain", "text/plain; charset=UTF-8", "text/vtt", "application/x-subrip"})
+    void servesAuthorizedTextTracksInline(String mimeType) throws Exception {
+        MediaAsset asset = textAsset(mimeType);
+        String content = "[Script Info]\nTitle: subtitle\n";
+        readable(asset);
+        ObjectStorageProvider provider = streamingProvider(asset, content);
+        when(providers.require("PAN123")).thenReturn(provider);
+        when(delivery.preview(asset)).thenReturn(new MediaDeliveryPort.AccessGrant(
+                "/api/content/media-assets/55/content", Instant.now().plusSeconds(300)));
+
+        assertEquals(HttpStatus.OK, controller.accessUrl(55).getStatusCode());
+        var response = controller.content(55, "inline", null, null,
+                request("same-origin", "empty", "cors"), new MockHttpServletResponse());
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(MediaType.parseMediaType(mimeType), response.getHeaders().getContentType());
+        assertTrue(response.getHeaders().getContentDisposition().isInline());
+        assertEquals("nosniff", response.getHeaders().getFirst("X-Content-Type-Options"));
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        response.getBody().writeTo(output);
+        assertEquals(content, output.toString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void sendsLegacyPlainTextSubtitlesThroughTheAuthorizedGateway() {
+        MediaAsset asset = textAsset("text/plain");
+        readable(asset);
+        when(delivery.deliversThroughGateway(asset)).thenReturn(true);
+        when(delivery.gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), any()))
+                .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.example.test/subtitle", Instant.now().plusSeconds(300)));
+
+        var response = controller.content(55, "inline", null, null,
+                request("same-origin", "empty", "cors"), new MockHttpServletResponse());
+
+        assertEquals(HttpStatus.TEMPORARY_REDIRECT, response.getStatusCode());
+        assertEquals(URI.create("https://file.example.test/subtitle"), response.getHeaders().getLocation());
+        verifyNoInteractions(providers);
+    }
+
+    @Test
+    void textTrackSupportDoesNotBypassAssetVisibility() {
+        when(assets.findById(55)).thenReturn(Optional.of(textAsset("text/plain")));
+        when(access.isReadableAt(eq(55L), any(ContentRating.class))).thenReturn(false);
+
+        assertEquals(HttpStatus.NOT_FOUND, controller.accessUrl(55).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, controller.content(55, "inline", null, null,
+                request("same-origin", "empty", "cors"), new MockHttpServletResponse()).getStatusCode());
+        verifyNoInteractions(delivery, providers);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/html", "text/html; charset=UTF-8", "image/svg+xml; charset=UTF-8",
+            "application/javascript", "application/octet-stream", "invalid"})
+    void refusesActiveDocumentsAndUnknownTypesAsInlineText(String mimeType) {
+        readable(textAsset(mimeType));
+        assertEquals(HttpStatus.FORBIDDEN, controller.accessUrl(55).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, controller.content(55, "inline", null, null,
+                request("same-origin", "empty", "cors"), new MockHttpServletResponse()).getStatusCode());
+        verifyNoInteractions(delivery, providers);
+    }
+
     @Test
     void skipsConditionalHandlingForRangeRequests() throws Exception {
         MediaAsset asset = asset();
@@ -520,6 +584,13 @@ class MediaAssetContentControllerTest {
                 MediaKind.IMAGE, "image/jpeg", 0, "0".repeat(64), null, null, null,
                 MediaAssetStatus.READY, Map.of(), now, now, 0
         );
+    }
+
+    private MediaAsset textAsset(String mimeType) {
+        Instant now = Instant.parse("2026-07-19T00:00:00Z");
+        return new MediaAsset(55, 9, "PAN123", "0", "content/9/subtitle.ass", null, "subtitle.ass",
+                MediaKind.SUBTITLE, mimeType, 0, "0".repeat(64), null, null, null,
+                MediaAssetStatus.READY, Map.of(), now, now, 0);
     }
 
     private MediaAsset legacyAsset(String url) {

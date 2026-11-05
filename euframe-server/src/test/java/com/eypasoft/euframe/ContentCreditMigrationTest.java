@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcUpdateContentArticleAdapter;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
@@ -36,7 +38,7 @@ import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
 /** Release regressions: actual PostgreSQL 17, seeded V48 upgrades, real aggregate writes. */
 class ContentCreditMigrationTest {
-    private static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:17");
+    private static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>(PostgresTestImage.NAME);
     private static final AtomicInteger DATABASE_NUMBER = new AtomicInteger();
     private DriverManagerDataSource source;
     private JdbcTemplate jdbc;

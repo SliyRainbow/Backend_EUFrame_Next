@@ -9,12 +9,12 @@ import javax.sql.DataSource;
 /**
  * Shared disposable PostgreSQL used by JDBC integration tests.
  *
- * <p>Each Maven test JVM starts one isolated PostgreSQL 16 container and initializes it from a
- * schema-only snapshot of the current formal EUFrame database. Tests never read or mutate a
+ * <p>Each Maven test JVM starts one isolated PostgreSQL 17 container and initializes it from a
+ * schema-and-seed snapshot generated from formal Flyway migrations. Tests never read or mutate a
  * developer database and require no environment-variable opt-in.</p>
  */
 public final class PostgresIntegrationDatabase {
-    private static final DockerImageName IMAGE = DockerImageName.parse("postgres:16-alpine");
+    private static final DockerImageName IMAGE = DockerImageName.parse(PostgresTestImage.NAME);
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(IMAGE)
             .withDatabaseName("euframe_integration")
             .withUsername("euframe_test")

@@ -452,10 +452,13 @@ public class MediaAssetContentController {
 
     private static boolean inlineSafeMimeType(String value, MediaDeliveryPort.Disposition disposition) {
         if (disposition == MediaDeliveryPort.Disposition.ATTACHMENT || value == null) return false;
-        String mimeType = value.toLowerCase(Locale.ROOT);
+        MediaType parsed = safeMediaType(value);
+        String mimeType = (parsed.getType() + "/" + parsed.getSubtype()).toLowerCase(Locale.ROOT);
         return (mimeType.startsWith("image/") && !"image/svg+xml".equals(mimeType))
                 || mimeType.startsWith("video/")
                 || mimeType.startsWith("audio/")
+                // ASS/SSA subtitles and lyrics are stored as UTF-8 plain text by the upload pipeline.
+                || "text/plain".equals(mimeType)
                 || "text/vtt".equals(mimeType)
                 || "application/x-subrip".equals(mimeType)
                 || "application/ttml+xml".equals(mimeType);

@@ -66,6 +66,18 @@ final class ConfigurationSecretCipher implements SecretCipher {
     @Override
     public boolean rotationConfigured() { return previousKey != null; }
 
+    @Override
+    public String reencryptIfRequired(String purpose, String encrypted) {
+        if (encrypted == null || encrypted.isBlank()) return encrypted;
+        try {
+            decryptWith(key, purpose, encrypted);
+            return encrypted;
+        } catch (IllegalStateException failure) {
+            if (previousKey == null) throw failure;
+            return encrypt(purpose, decryptWith(previousKey, purpose, encrypted));
+        }
+    }
+
     private Map<String, String> decryptWith(byte[] decryptionKey, String locationCode, String value) {
         try {
             if (!value.startsWith("v1.")) throw new IllegalStateException("未知凭据密文版本");

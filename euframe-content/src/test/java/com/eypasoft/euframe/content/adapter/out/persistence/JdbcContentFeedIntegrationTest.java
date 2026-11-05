@@ -40,6 +40,7 @@ class JdbcContentFeedIntegrationTest {
 
     private JdbcTemplate jdbc;
     private ContentFeedQueryService service;
+    private com.eypasoft.euframe.content.application.query.ContentSearchQueryService search;
 
     @BeforeEach
     void setUp() {
@@ -59,6 +60,12 @@ class JdbcContentFeedIntegrationTest {
         seedUser();
         seedAssets();
         seedArticles();
+        search = new com.eypasoft.euframe.content.application.query.ContentSearchQueryService(
+                new JdbcContentSearchReader(named), new JdbcMediaAssetReader(named, new ObjectMapper()),
+                com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
+                        new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                                "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z"))),
+                Optional.empty());
     }
 
     @AfterEach
@@ -142,6 +149,69 @@ class JdbcContentFeedIntegrationTest {
         assertEquals("Track artist", music.artist());
         assertEquals("Album", music.album());
         assertEquals(185_000L, music.durationMs());
+    }
+
+    @Test
+    void suggestionsRoundTripThroughAllFiveOverviewGroupsAndReuseCategoryPreviews() {
+        jdbc.update("UPDATE content.article SET title = 'Search fixture ' || title WHERE author_id = ?", TEST_USER_ID);
+        var overview = search.overview("Search fixture", 8, ContentRating.GENERAL);
+        assertEquals(5, overview.size());
+        var suggestions = search.suggestions("Search fixture", 20, ContentRating.GENERAL);
+        assertEquals(5, suggestions.size());
+        for (String title : suggestions) {
+            assertTrue(search.overview(title, 8, ContentRating.GENERAL).values().stream().anyMatch(page -> !page.content().isEmpty()));
+        }
+        for (var type : com.eypasoft.euframe.content.domain.model.ArticleType.values()) {
+            var category = onlyItem(type.name().toLowerCase(java.util.Locale.ROOT));
+            var result = search.search(category.title(), type, 1, 20, false, ContentRating.GENERAL).content().getFirst();
+            assertEquals(category.preview(), result.preview());
+            assertEquals(category.cover() == null ? null : category.cover().url(), result.coverUrl());
+            assertEquals(category.cover() == null ? null : category.cover().width(), result.coverWidth());
+            assertEquals(category.cover() == null ? null : category.cover().height(), result.coverHeight());
+            assertEquals(category.publishedAt(), result.publishedAt());
+        }
+    }
+
+    @Test
+    void literalSuggestedGameTitlesAndRatingRevocationUseTheSameSearchBoundary() {
+        String title = "【23.10.2/SL/模型生成器】Open Pony & 100%_搜索 " + "长标题".repeat(40);
+        jdbc.update("UPDATE content.article SET title = ? WHERE id = ?", title, GAME_ARTICLE_ID);
+        assertTrue(search.suggestions("模型生成器", 8, ContentRating.GENERAL).contains(title));
+        assertEquals(GAME_ARTICLE_ID, search.overview(title, 8, ContentRating.GENERAL)
+                .get(com.eypasoft.euframe.content.domain.model.ArticleType.GAME).content().getFirst().id());
+        jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", GAME_ARTICLE_ID);
+        assertTrue(search.suggestions("模型生成器", 8, ContentRating.GENERAL).isEmpty());
+        assertTrue(search.overview(title, 8, ContentRating.GENERAL)
+                .get(com.eypasoft.euframe.content.domain.model.ArticleType.GAME).content().isEmpty());
+    }
+
+    @Test
+    void mixedSearchPagesAllArticleTypesInOneStableOrderAndRetainsVisibilityRules() {
+        jdbc.update("UPDATE content.article SET title = 'Mixed search ' || title WHERE author_id = ?", TEST_USER_ID);
+        // Tied dates must still have a stable id order across page boundaries.
+        jdbc.update("UPDATE content.article SET published_at = '2026-07-18T00:00:00Z' WHERE id = ?", MUSIC_ARTICLE_ID);
+        var expected = java.util.List.of(MUSIC_ARTICLE_ID, VIDEO_ARTICLE_ID, GAME_ARTICLE_ID, GALLERY_ARTICLE_ID, LITERATURE_ARTICLE_ID);
+        var visited = new java.util.ArrayList<Long>();
+        for (int pageNumber = 1; pageNumber <= 3; pageNumber++) {
+            var page = search.search("Mixed search", null, pageNumber, 2, false, ContentRating.GENERAL);
+            assertEquals(5, page.totalElements());
+            assertEquals(3, page.totalPages());
+            page.content().forEach(item -> {
+                visited.add(item.id());
+                assertNotNull(item.preview());
+                assertEquals(onlyItem(item.type().name().toLowerCase(java.util.Locale.ROOT)).preview(), item.preview());
+            });
+        }
+        assertEquals(expected, visited);
+        jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", MUSIC_ARTICLE_ID);
+        jdbc.update("UPDATE content.article SET status = 'DRAFT' WHERE id = ?", GAME_ARTICLE_ID);
+        var guest = search.search("Mixed search", null, 1, 20, false, ContentRating.GENERAL);
+        assertEquals(java.util.List.of(VIDEO_ARTICLE_ID, GALLERY_ARTICLE_ID, LITERATURE_ARTICLE_ID),
+                guest.content().stream().map(item -> item.id()).toList());
+        assertEquals(3, guest.totalElements());
+        var adult = search.search("Mixed search", null, 1, 20, false, ContentRating.ADULT);
+        assertEquals(4, adult.totalElements());
+        assertEquals(MUSIC_ARTICLE_ID, adult.content().getFirst().id());
     }
 
     private void assertTypedFeed(String type, long expectedArticleId, Class<?> expectedPreview) {

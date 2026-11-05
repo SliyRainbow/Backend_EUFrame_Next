@@ -89,7 +89,7 @@ public class OwnedMediaAssetQueryService implements GetOwnedMediaAssetsUseCase {
     private MediaAssetCatalogView.Summary summary(OwnedMediaAssetReader.SummaryRow row) {
         return new MediaAssetCatalogView.Summary(
                 Long.toString(row.id()), row.originalFilename(), row.kind(), row.mimeType(), row.byteSize(),
-                row.width(), row.height(), row.durationMs(), row.status(), row.createdAt(), previewable(row));
+                row.width(), row.height(), row.durationMs(), row.status(), row.createdAt(), previewable(row), row.inUse());
     }
 
     private static boolean previewable(OwnedMediaAssetReader.SummaryRow row) {

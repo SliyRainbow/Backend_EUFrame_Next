@@ -1,19 +1,31 @@
 package com.eypasoft.euframe.message.realtime.application;
 
 import com.eypasoft.euframe.testsupport.RedisIntegrationServer;
+import com.eypasoft.euframe.message.realtime.adapter.out.redis.RedisSocketPresenceStore;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SocketStatsRedisIntegrationTest {
     private static final LettuceConnectionFactory CONNECTION_FACTORY = connectionFactory();
     private static final StringRedisTemplate REDIS = new StringRedisTemplate(CONNECTION_FACTORY);
-    private final SocketStatsService stats = new SocketStatsService(REDIS);
+    private static final LettuceConnectionFactory APPLICATION_CONNECTION_FACTORY = applicationConnectionFactory();
+    private static final StringRedisTemplate APPLICATION_REDIS = new StringRedisTemplate(APPLICATION_CONNECTION_FACTORY);
+    private final SocketStatsService stats = new SocketStatsService(
+            new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofSeconds(90)), sid -> true);
 
     @BeforeEach
     void clearRedis() {
@@ -22,7 +34,23 @@ class SocketStatsRedisIntegrationTest {
 
     @AfterAll
     static void closeConnectionFactory() {
+        APPLICATION_CONNECTION_FACTORY.destroy();
         CONNECTION_FACTORY.destroy();
+    }
+
+    @Test
+    void emptyRoomCanBeReadWithApplicationPermissions() {
+        assertThat(stats.getOnlineCount("episode:756")).isZero();
+    }
+
+    @Test
+    void presenceGrantsDoNotAllowUnrelatedKeysOrRedisAdministration() {
+        assertThatThrownBy(() -> APPLICATION_REDIS.opsForValue().get("unrelated:private-key"))
+                .rootCause().hasMessageContaining("NOPERM");
+        try (var connection = APPLICATION_CONNECTION_FACTORY.getConnection()) {
+            assertThatThrownBy(() -> connection.serverCommands().getConfig("aclfile"))
+                    .rootCause().hasMessageContaining("NOPERM");
+        }
     }
 
     @Test
@@ -49,9 +77,109 @@ class SocketStatsRedisIntegrationTest {
         assertThat(stats.getOnlineCount("episode-9")).isOne();
     }
 
+    @Test
+    void twoSubscriptionsInOneRoomSurviveLeavingEitherOneAndRepeatedEvents() {
+        stats.handleJoin("episode-7", "session-a", "sub-1", "user-1");
+        stats.handleJoin("episode-7", "session-a", "sub-2", "user-1");
+        assertThat(stats.handleLeave("session-a", "sub-1")).isEqualTo("episode-7");
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+        assertThat(stats.handleLeave("session-a", "sub-1")).isNull();
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+        stats.handleLeave("session-a", "sub-2");
+        assertThat(stats.getOnlineCount("episode-7")).isZero();
+    }
+
+    @Test
+    void disconnectUsesLocalMembershipsWhenReverseIndexWasLost() {
+        stats.handleJoin("episode-7", "session-a", "sub-1", "user-1");
+        REDIS.delete(REDIS.keys("{video-presence-v3}:session:*"));
+        assertThat(stats.handleDisconnect("session-a")).containsExactly("episode-7");
+        assertThat(stats.getOnlineCount("episode-7")).isZero();
+        assertThat(REDIS.keys("{video-presence-v3}:user:*")).isEmpty();
+    }
+
+    @Test
+    void nodeFailureExpiresOnlyItsMembersEvenWhenOthersKeepTheRoomAlive() throws Exception {
+        var failedNode = new SocketStatsService(new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofMillis(200)), sid -> true);
+        failedNode.handleJoin("episode-7", "failed-node", "sub", "old-user");
+        stats.handleJoin("episode-7", "live-node", "sub", "live-user");
+        assertThat(stats.getOnlineCount("episode-7")).isEqualTo(2);
+        Thread.sleep(250);
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+        Thread.sleep(200);
+        assertThat(REDIS.keys("{video-presence-v3}:user:*")).hasSize(1);
+    }
+
+    @Test
+    void lostDisconnectEventIsRepairedFromTransportLivenessAndShutdownIsIdempotent() {
+        var open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var node = new SocketStatsService(new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofSeconds(90)), sid -> open.get());
+        node.handleJoin("episode-7", "closed-socket", "sub", "user");
+        open.set(false);
+        assertThat(node.renewLeases()).containsExactly("episode-7");
+        assertThat(stats.getOnlineCount("episode-7")).isZero();
+        node.close();
+        node.close();
+        assertThat(stats.handleDisconnect("closed-socket")).isEmpty();
+    }
+
+    @Test
+    void abruptNodeLossCannotBeRevivedByALateSubscribeAfterDisconnect() {
+        stats.handleJoin("room|1", "session|1", "sub|1", "user|1");
+        stats.handleDisconnect("session|1");
+        stats.handleJoin("room|1", "session|1", "sub|1", "user|1");
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("room|1")).isZero();
+    }
+
+    @Test
+    void liveTransportsRebuildLostRedisDataButDoNotRevivePurgedMemberships() {
+        stats.handleJoin("episode-7", "live", "sub", "user");
+        REDIS.delete(REDIS.keys("{video-presence-v3}:*"));
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+        new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofSeconds(90)).purge("episode-7");
+        stats.renewLeases();
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("episode-7")).isZero();
+    }
+
+    /** Use the deployed allowlist plus the release's incremental grants, never the test administrator. */
+    private static LettuceConnectionFactory applicationConnectionFactory() {
+        var rules = new ArrayList<>(List.of("SETUSER", "presence-fixture", "reset", "on", ">presence-fixture-password"));
+        rules.addAll(List.of("""
+                resetchannels ~euframe:cache:v1:* ~rate-limit:* ~jwt:blacklist:* ~jwt:user-cutoff:*
+                ~video:room:* ~session:loc:* ~oauth:qq:state:* ~oauth:qq:ticket:*
+                +@read +@write +@keyspace +@string +@set +@hash +@list +@sortedset
+                +@scripting +@transaction +@connection -@dangerous +info
+                """.strip().split("\\s+")));
+        try {
+            new ClassPathResource("redis/socket-presence-permissions.txt").getContentAsString(StandardCharsets.UTF_8)
+                    .lines().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                    .forEach(line -> rules.addAll(List.of(line.split("\\s+"))));
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        try (var connection = CONNECTION_FACTORY.getConnection()) {
+            connection.execute("ACL", rules.stream().map(rule -> rule.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new));
+        }
+        RedisStandaloneConfiguration configuration = configuration();
+        configuration.setUsername("presence-fixture");
+        configuration.setPassword("presence-fixture-password");
+        return connectionFactory(configuration);
+    }
+
+    private static RedisStandaloneConfiguration configuration() {
+        return new RedisStandaloneConfiguration(RedisIntegrationServer.host(), RedisIntegrationServer.port());
+    }
+
     private static LettuceConnectionFactory connectionFactory() {
-        RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(
-                RedisIntegrationServer.host(), RedisIntegrationServer.port());
+        return connectionFactory(configuration());
+    }
+
+    private static LettuceConnectionFactory connectionFactory(RedisStandaloneConfiguration configuration) {
         LettuceConnectionFactory factory = new LettuceConnectionFactory(configuration);
         factory.afterPropertiesSet();
         return factory;

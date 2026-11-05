@@ -94,30 +94,99 @@ class SysConfigServiceTest {
     @Test
     void storesUploadRulesNormalizedToTheCatalog() {
         service.saveConfig("upload_policy", null, Map.of(
-                "imageExtensions", List.of("PNG", ".jpg", "png"),
-                "imageMaxSizeMb", 30,
-                "archiveExtensions", List.of()), null);
+                "extensionMode", " allowlist ", "extensions", List.of("PNG", ".jpg", "png"),
+                "imageMaxSizeMb", 30), null);
 
         verify(repository).save(org.mockito.ArgumentMatchers.argThat(config ->
                 "upload_policy".equals(config.getConfigKey())
-                        && List.of("jpg", "png").equals(config.getConfigValue().get("imageExtensions"))
+                        && "ALLOWLIST".equals(config.getConfigValue().get("extensionMode"))
+                        && List.of("jpg", "png").equals(config.getConfigValue().get("extensions"))
                         && Long.valueOf(30).equals(config.getConfigValue().get("imageMaxSizeMb"))
-                        && List.of().equals(config.getConfigValue().get("archiveExtensions"))));
+                        && !config.getConfigValue().containsKey("imageExtensions")));
     }
 
     @Test
     void rejectsUploadRulesOutsideTheCatalogOrLimits() {
         BusinessException format = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
-                Map.of("imageExtensions", List.of("png", "svg", "html")), null));
+                Map.of("extensions", List.of("png", "svg", "html")), null));
         BusinessException size = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
                 Map.of("archiveMaxSizeMb", 20481), null));
         BusinessException shape = assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null,
-                Map.of("videoExtensions", "mp4,webm"), null));
+                Map.of("extensions", "mp4,webm"), null));
 
-        assertEquals("图片不支持这些格式：svg、html", format.getMessage());
+        assertEquals("全局格式名单无效：svg、html", format.getMessage());
         assertEquals("游戏资源的大小上限应在 1 到 20480 MB 之间", size.getMessage());
-        assertEquals("视频的格式必须是扩展名列表", shape.getMessage());
+        assertEquals("全局格式名单无效：格式必须是扩展名列表", shape.getMessage());
         verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void rejectsExplicitNullUploadRulesRatherThanSavingAnInvalidPolicy() {
+        for (String field : List.of("extensionMode", "extensions", "imageMaxSizeMb")) {
+            Map<String, Object> value = new HashMap<>();
+            value.put(field, null);
+            assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null, value, null));
+        }
+        verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void storesAGlobalBlocklistWithoutMistakingBlockedFormatsForAllowedOnes() {
+        service.saveConfig("upload_policy", null, Map.of(
+                "extensionMode", "blocklist", "extensions", List.of(".APK", "apk"),
+                "imageMaxSizeMb", 1024, "videoMaxSizeMb", 5120, "audioMaxSizeMb", 2048, "archiveMaxSizeMb", 10240), null);
+        verify(repository).save(org.mockito.ArgumentMatchers.argThat(config ->
+                "BLOCKLIST".equals(config.getConfigValue().get("extensionMode"))
+                        && List.of("apk").equals(config.getConfigValue().get("extensions"))
+                        && Long.valueOf(1024).equals(config.getConfigValue().get("imageMaxSizeMb"))));
+    }
+
+    @Test
+    void refusesInvalidModesAndRetiredIndependentSettings() {
+        for (Map<String, Object> invalid : List.<Map<String, Object>>of(
+                Map.of("extensionMode", "anything"), Map.of("extensionMode", true),
+                Map.of("imageExtensions", List.of("png")), Map.of("siteImageMaxSizeMb", 5))) {
+            assertThrows(BusinessException.class, () -> service.saveConfig("upload_policy", null, invalid, null));
+        }
+        verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void presentsLegacySettingsAsOneGlobalPolicyWithoutMutatingTheStoredEntity() {
+        SysConfig existing = new SysConfig();
+        existing.setConfigKey("upload_policy");
+        Map<String, Object> legacy = Map.of("imageExtensions", List.of("png"),
+                "archiveExtensions", List.of("zip"), "imageMaxSizeMb", 25, "siteImageMaxSizeMb", 5);
+        existing.setConfigValue(legacy);
+        when(repository.findById("upload_policy")).thenReturn(Optional.of(existing));
+
+        Map<String, Object> shown = service.getMaskedConfig("upload_policy").configValue();
+
+        assertEquals("ALLOWLIST", shown.get("extensionMode"));
+        assertTrue(((List<?>) shown.get("extensions")).contains("png"));
+        assertTrue(!((List<?>) shown.get("extensions")).contains("jpg"));
+        assertTrue(!((List<?>) shown.get("extensions")).contains("apk"));
+        assertEquals(5L, shown.get("imageMaxSizeMb"));
+        assertEquals(legacy, existing.getConfigValue());
+        verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void patchesLegacyConfigurationUnderTheRowLockAndRetiresItsSeparateFields() {
+        SysConfig existing = new SysConfig();
+        existing.setConfigKey("upload_policy");
+        existing.setConfigValue(Map.of("imageExtensions", List.of("png"),
+                "imageMaxSizeMb", 25, "siteImageMaxSizeMb", 5));
+        when(repository.findByIdForUpdate("upload_policy")).thenReturn(Optional.of(existing));
+
+        service.saveConfig("upload_policy", null, Map.of("videoMaxSizeMb", 5120), null);
+
+        assertEquals("ALLOWLIST", existing.getConfigValue().get("extensionMode"));
+        assertEquals(5L, existing.getConfigValue().get("imageMaxSizeMb"));
+        assertEquals(5120L, existing.getConfigValue().get("videoMaxSizeMb"));
+        assertTrue(!existing.getConfigValue().containsKey("imageExtensions"));
+        assertTrue(!existing.getConfigValue().containsKey("siteImageMaxSizeMb"));
+        verify(repository).save(existing);
     }
 
     @Test

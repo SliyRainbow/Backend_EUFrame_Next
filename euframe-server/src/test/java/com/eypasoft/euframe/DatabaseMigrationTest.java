@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
@@ -15,11 +17,11 @@ import java.sql.Statement;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class DatabaseMigrationTest {
-    private static final DockerImageName POSTGRES_16 = DockerImageName.parse("postgres:16-alpine");
+    private static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse(PostgresTestImage.NAME);
 
     @Test
     void migrationsSupportEmptyAndPreFlywayDatabases() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(POSTGRES_16)
+        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(POSTGRES_IMAGE)
                 .withDatabaseName("empty_installation")
                 .withUsername("euframe_test")
                 .withPassword("euframe_test")) {

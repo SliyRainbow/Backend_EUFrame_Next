@@ -2,11 +2,9 @@ package com.eypasoft.euframe.content.application.support;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,9 +16,6 @@ class MediaContentInspectorArchiveTest {
     private static final byte[] SEVEN_ZIP = {0x37, 0x7A, (byte) 0xBC, (byte) 0xAF, 0x27, 0x1C, 0x00, 0x04};
     private static final byte[] RAR4 = {0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, 0x00};
     private static final byte[] RAR5 = {0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00};
-
-    @TempDir
-    Path temporary;
 
     @Test
     void acceptsSevenZipRarAndApkWhenTheSignatureMatches() throws IOException {
@@ -39,8 +34,8 @@ class MediaContentInspectorArchiveTest {
     }
 
     private String inspect(byte[] content, String mimeType) throws IOException {
-        return MediaContentInspector.inspectToFile(
-                new ByteArrayInputStream(content), temporary.resolve("upload.bin"), content.length, mimeType
+        return MediaContentInspector.inspect(
+                new ByteArrayInputStream(content), content.length, mimeType
         ).mimeType();
     }
 }

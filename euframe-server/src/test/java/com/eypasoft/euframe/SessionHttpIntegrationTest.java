@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,14 +25,14 @@ import org.springframework.test.annotation.DirtiesContext;
 /** Full application, fresh migrations and actual HTTP cookies; no authentication mocks. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.import=", "spring.profiles.active=dev",
-        "app.security.cookie-secure=false", "app.content.media-upload.malware-scan.mode=disabled",
+        "app.security.cookie-secure=false",
         "jwt.secret=0123456789abcdef0123456789abcdef", "jwt.issuer=euframe", "jwt.audience=euframe-web",
         "app.security.configuration-master-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "spring.data.redis.username=", "spring.data.redis.password="
 })
 @DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class SessionHttpIntegrationTest {
-    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
     private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management-alpine")
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
@@ -40,11 +42,14 @@ class SessionHttpIntegrationTest {
         POSTGRES.start();
         REDIS.start();
         RABBIT.start();
+        configureApplicationRedisAcl();
         properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         properties.add("spring.datasource.username", POSTGRES::getUsername);
         properties.add("spring.datasource.password", POSTGRES::getPassword);
         properties.add("spring.data.redis.host", REDIS::getHost);
         properties.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        properties.add("spring.data.redis.username", () -> "euframe_app");
+        properties.add("spring.data.redis.password", () -> "integration-redis-password");
         properties.add("spring.rabbitmq.host", RABBIT::getHost);
         properties.add("spring.rabbitmq.port", RABBIT::getAmqpPort);
         properties.add("spring.rabbitmq.username", RABBIT::getAdminUsername);
@@ -55,7 +60,62 @@ class SessionHttpIntegrationTest {
         properties.add("stomp.relay.passcode", RABBIT::getAdminPassword);
     }
 
+    private static void configureApplicationRedisAcl() {
+        var command = new java.util.ArrayList<>(java.util.List.of(
+                "redis-cli", "ACL", "SETUSER", "euframe_app", "reset", "on", ">integration-redis-password"));
+        command.addAll(java.util.List.of("""
+                resetchannels ~euframe:cache:v1:* ~rate-limit:* ~jwt:blacklist:* ~jwt:user-cutoff:*
+                ~video:room:* ~session:loc:* ~oauth:qq:state:* ~oauth:qq:ticket:*
+                +@read +@write +@keyspace +@string +@set +@hash +@list +@sortedset
+                +@scripting +@transaction +@connection -@dangerous +info
+                """.strip().split("\\s+")));
+        try {
+            new org.springframework.core.io.ClassPathResource("redis/socket-presence-permissions.txt")
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
+                    .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                    .forEach(line -> command.addAll(java.util.List.of(line.split("\\s+"))));
+            var result = REDIS.execInContainer(command.toArray(String[]::new));
+            assertThat(result.getExitCode()).isZero();
+            assertThat(result.getStdout().trim()).isEqualTo("OK");
+        } catch (Exception failure) {
+            throw new IllegalStateException("Could not configure the disposable application's Redis allowlist", failure);
+        }
+    }
+
     @LocalServerPort int port;
+
+    @Test
+    void walletHttpKeepsLargeDecimalValuesExact(@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
+        var mapper = new ObjectMapper();
+        var client = HttpClient.newHttpClient();
+        post(client, "/api/auth/register", "",
+                "{\"username\":\"walletprecision\",\"email\":\"walletprecision@example.test\",\"password\":\"Password1234\"}");
+        var login = post(client, "/api/auth/login", "", "{\"account\":\"walletprecision\",\"password\":\"Password1234\"}");
+        assertThat(login.statusCode()).isEqualTo(200);
+        long id = mapper.readTree(login.body()).path("data").path("id").asLong();
+        String exact = "99999999999999999.99";
+        jdbc.update("""
+                INSERT INTO ledger.user_wallet(user_id, balance, points, version, updated_at)
+                VALUES (?, CAST(? AS numeric), 123, 0, now())
+                ON CONFLICT(user_id) DO UPDATE SET balance=EXCLUDED.balance, points=EXCLUDED.points
+                """, id, exact);
+        jdbc.update("""
+                INSERT INTO ledger.wallet_entry
+                    (user_id, asset_type, amount, balance_before, balance_after, business_type, business_key, created_at)
+                VALUES (?, 'BALANCE', CAST(? AS numeric), 0, CAST(? AS numeric), 'TEST', 'wallet-precision', now())
+                """, id, exact, exact);
+        String token = cookies(login).get("euframe_token");
+        var profile = mapper.readTree(get(client, token).body()).path("data");
+        assertThat(profile.path("balance").isTextual()).isTrue();
+        assertThat(profile.path("balance").asText()).isEqualTo(exact);
+        assertThat(profile.path("points").asText()).isEqualTo("123");
+        var history = request(client, "/api/users/me/wallet/history?type=BALANCE&page=1&size=20", "euframe_token=" + token);
+        assertThat(history.statusCode()).as(history.body()).isEqualTo(200);
+        var entry = mapper.readTree(history.body()).path("data").path("content").get(0);
+        assertThat(entry.path("amount").isTextual()).isTrue();
+        assertThat(entry.path("amount").asText()).isEqualTo(exact);
+        assertThat(entry.path("balanceAfter").asText()).isEqualTo(exact);
+    }
 
     @Test
     void mvcRoutesDoNotRenderViews(@Autowired org.springframework.context.ApplicationContext context) {
@@ -204,7 +264,7 @@ class SessionHttpIntegrationTest {
         var args = new java.util.ArrayList<String>();
         args.add("--server.port=0");
         for (String property : java.util.List.of("spring.config.import", "spring.profiles.active",
-                "app.security.cookie-secure", "app.content.media-upload.malware-scan.mode", "jwt.secret", "jwt.issuer", "jwt.audience",
+                "app.security.cookie-secure", "jwt.secret", "jwt.issuer", "jwt.audience",
                 "app.security.configuration-master-key", "spring.datasource.url", "spring.datasource.username", "spring.datasource.password",
                 "spring.data.redis.host", "spring.data.redis.port", "spring.data.redis.username", "spring.data.redis.password",
                 "spring.rabbitmq.host", "spring.rabbitmq.port", "spring.rabbitmq.username", "spring.rabbitmq.password",

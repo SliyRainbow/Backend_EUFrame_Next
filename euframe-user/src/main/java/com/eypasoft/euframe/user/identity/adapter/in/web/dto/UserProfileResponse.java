@@ -42,7 +42,9 @@ public class UserProfileResponse {
     private String email;
     private String phone;
     private String qqId;
+    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
     private BigDecimal balance;
+    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
     private Long points;
 
     // 资料卡字段
@@ -56,7 +58,7 @@ public class UserProfileResponse {
     private boolean qqBound;
     private boolean wxBound;
 
-    // === 关键修复：改名为 followed，避开 Jackson 序列化 Bug ===
+    /** Whether the requesting viewer follows this account. */
     private boolean followed;
 
     private long followerCount;
@@ -78,7 +80,7 @@ public class UserProfileResponse {
     private long favoriteProductCount;
 
     // 内容细分：分别是 video/music/gallery/game/literature 五类已发布内容的数量。
-    // contentCount 是上述类型的总和，不包含未来 Forum 模块中的帖子。
+    // contentCount 是上述类型的总和，论坛帖子由 postCount 单独统计。
     private long videoCount;
     private long musicCount;
     private long galleryCount;

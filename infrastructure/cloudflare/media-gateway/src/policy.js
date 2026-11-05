@@ -3,8 +3,8 @@
  * used the way the site uses it: embedded by a page of the site, or, for downloads, navigated to
  * from it. Typing or pasting the link, other sites, and tools without browser metadata are refused.
  *
- * Only Sec-Fetch-Site and Sec-Fetch-Dest are read: a proxy built on Node's fetch (the site's local /media proxy)
- * rewrites Sec-Fetch-Mode to cors. "document" is sent only for top-level navigations.
+ * Sec-Fetch-Site and Sec-Fetch-Dest distinguish embedded media from attachment navigation.
+ * Sec-Fetch-Mode is not used as an identity check. "document" denotes top-level navigation.
  */
 const SAME_SITE = new Set(['same-origin', 'same-site']);
 const EMBED_DESTINATIONS = new Set(['image', 'video', 'audio', 'track', 'empty']);

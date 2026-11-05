@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -37,14 +39,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Actual HTTP, authentication, JDK gateway client, transactions and PostgreSQL; no payment-service mocks. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.config.import=", "spring.profiles.active=dev",
-        "app.security.cookie-secure=false", "app.content.media-upload.malware-scan.mode=disabled",
+        "app.security.cookie-secure=false",
         "jwt.secret=0123456789abcdef0123456789abcdef", "jwt.issuer=euframe", "jwt.audience=euframe-web",
         "app.security.configuration-master-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "spring.data.redis.username=", "spring.data.redis.password="
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentHttpIntegrationTest {
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
     private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management-alpine")
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);

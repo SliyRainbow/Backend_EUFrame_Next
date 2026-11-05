@@ -37,7 +37,7 @@ class ContentQueryCapacityTest {
         long base = 9799001000L;
         var report = new LinkedHashMap<String, Object>();
         report.put("rows", rows);
-        report.put("database", "PostgreSQL 16 disposable container; synthetic uniform distribution");
+        report.put("database", jdbc.queryForObject("SHOW server_version", String.class));
         report.put("scope", "Local SQL baseline, not production capacity acceptance");
         jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
                 + "VALUES(?,'capacity-probe','x','USER',1,now(),now(),0,0)", owner);
@@ -45,7 +45,7 @@ class ContentQueryCapacityTest {
             jdbc.update("""
                     INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,
                                                 search_text,content_rating,published_at)
-                    SELECT ? + n, ?, (ARRAY['VIDEO','MUSIC','GALLERY','LITERATURE'])[1+n%4],
+                    SELECT ? + n, ?, (ARRAY['VIDEO','MUSIC','GALLERY','LITERATURE','GAME'])[1+n%5],
                         CASE WHEN n%11=0 THEN 'DRAFT' ELSE 'PUBLISHED' END, 'PUBLIC','capacity-'||n,
                         'content '||n, 'summary', '<p>财务安全验证关键字；数据一致性</p>',
                         'content '||n||' 财务安全验证关键字 数据一致性',

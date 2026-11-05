@@ -40,8 +40,19 @@ public interface ContentSearchReader {
             long viewCount,
             long likeCount,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            ContentFeedReader.PreviewData preview,
+            long commentCount,
+            long favoriteCount,
+            Instant publishedAt
     ) {
         public SearchRow { tags = List.copyOf(tags); }
+
+        public SearchRow(long id, long authorId, String title, String summary, Long coverAssetId,
+                         ArticleType type, ArticleStatus status, ContentRating rating, List<String> tags,
+                         long viewCount, long likeCount, Instant createdAt, Instant updatedAt) {
+            this(id, authorId, title, summary, coverAssetId, type, status, rating, tags,
+                    viewCount, likeCount, createdAt, updatedAt, null, 0, 0, null);
+        }
     }
 }

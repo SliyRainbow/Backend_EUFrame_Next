@@ -3,15 +3,15 @@ package com.eypasoft.euframe.content.application.support;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -20,8 +20,8 @@ import java.util.HexFormat;
  * 投稿媒体的供应商无关内容检查器。
  *
  * <p>对象到达存储 provider 后，上传编排器从 provider 打开受控输入流，
- * 本类负责：严格字节数核对、SHA-256/MD5、magic bytes/文本格式检查。
- * 病毒扫描由 {@code MediaMalwareScanner} 在同一临时文件上继续执行。</p>
+ * 本类负责：严格字节数核对、SHA-256、magic bytes/文本格式检查；
+ * 有界前缀检查不计算未读取对象的摘要，全文检查以固定大小的缓冲区流式执行。</p>
  */
 public final class MediaContentInspector {
 
@@ -39,81 +39,112 @@ public final class MediaContentInspector {
             throw new IllegalArgumentException("The supplied prefix cannot validate the complete text content");
         }
         String mimeType = detectMimeType(bytes, expectedMimeType);
-        if (bytes.length != expectedSize) return new Inspection(mimeType, expectedSize, null, null);
+        if (bytes.length != expectedSize) return new Inspection(mimeType, expectedSize, null);
         try {
             return new Inspection(mimeType, expectedSize,
-                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),
-                    HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes)));
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("Required digest algorithm is unavailable", exception);
         }
     }
 
-    /**
-     * 把 provider 对象流检查并写入临时文件。返回的临时文件供 ClamAV 再次读取；
-     * 调用方必须在 finally 中删除。
-     */
-    public static Inspection inspectToFile(
+    public static Inspection inspect(
             InputStream input,
-            Path temporary,
             long expectedSize,
             String expectedMimeType
     ) throws IOException {
         try {
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-            MessageDigest md5 = MessageDigest.getInstance("MD5");
-            ByteArrayOutputStream sample = new ByteArrayOutputStream(SAMPLE_LIMIT);
-            long total = writeBounded(input, temporary, expectedSize, sha256, md5, sample);
-            byte[] inspectionBytes = isTextType(expectedMimeType)
-                    ? Files.readAllBytes(temporary) : sample.toByteArray();
-            String actualMimeType = detectMimeType(inspectionBytes, expectedMimeType);
-            return new Inspection(
-                    actualMimeType,
-                    total,
-                    HexFormat.of().formatHex(sha256.digest()),
-                    HexFormat.of().formatHex(md5.digest())
-            );
+            InspectionInputStream content = new InspectionInputStream(input, expectedSize, sha256);
+            String mimeType;
+            if (isTextType(expectedMimeType)) {
+                validateText(content, expectedMimeType);
+                mimeType = expectedMimeType;
+            } else {
+                byte[] buffer = new byte[64 * 1024];
+                while (content.read(buffer, 0, buffer.length) != -1) { }
+                mimeType = detectMimeType(content.sample.toByteArray(), expectedMimeType);
+            }
+            if (content.byteSize != expectedSize) {
+                throw new BusinessException("Uploaded content size does not match the declared session size");
+            }
+            return new Inspection(mimeType, content.byteSize, HexFormat.of().formatHex(sha256.digest()));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("Required digest algorithm is unavailable", exception);
         }
     }
 
-    public static void deleteQuietly(Path path) {
+    private static void validateText(InputStream input, String mimeType) throws IOException {
+        InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT));
+        char[] buffer = new char[8192];
+        StringBuilder header = new StringBuilder(6);
+        String tail = "";
+        boolean ttmlRoot = false;
         try {
-            Files.deleteIfExists(path);
-        } catch (IOException ignored) {
+            int read;
+            while ((read = reader.read(buffer)) != -1) {
+                if (mimeType.equals("text/vtt")) {
+                    for (int index = 0; index < read && header.length() < 6; index++) {
+                        if (!header.isEmpty() || !Character.isWhitespace(buffer[index])) header.append(buffer[index]);
+                    }
+                } else if (mimeType.equals("application/ttml+xml")) {
+                    if (!ttmlRoot) {
+                        String chunk = tail + new String(buffer, 0, read);
+                        ttmlRoot = chunk.contains("<tt");
+                        tail = chunk.substring(Math.max(0, chunk.length() - 2));
+                    }
+                } else {
+                    for (int index = 0; index < read; index++) {
+                        if (buffer[index] == 0) throw invalidSignature();
+                    }
+                }
+            }
+        } catch (CharacterCodingException invalid) {
+            throw invalidSignature();
         }
+        boolean valid = switch (mimeType) {
+            case "text/vtt" -> "WEBVTT".contentEquals(header);
+            case "application/ttml+xml" -> ttmlRoot;
+            case "application/x-subrip", "text/plain" -> true;
+            default -> false;
+        };
+        if (!valid) throw invalidSignature();
     }
 
-    private static long writeBounded(
-            InputStream input,
-            Path temporary,
-            long expectedSize,
-            MessageDigest sha256,
-            MessageDigest md5,
-            ByteArrayOutputStream sample
-    ) throws IOException {
-        long total = 0;
-        byte[] buffer = new byte[64 * 1024];
-        try (OutputStream output = Files.newOutputStream(temporary)) {
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("upload inspection cancelled");
-                total += read;
-                if (total > expectedSize) {
+    private static final class InspectionInputStream extends FilterInputStream {
+        private final long expectedSize;
+        private final MessageDigest sha256;
+        private final ByteArrayOutputStream sample = new ByteArrayOutputStream(SAMPLE_LIMIT);
+        private long byteSize;
+
+        private InspectionInputStream(InputStream input, long expectedSize, MessageDigest sha256) {
+            super(input);
+            this.expectedSize = expectedSize;
+            this.sha256 = sha256;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] single = new byte[1];
+            return read(single, 0, 1) == -1 ? -1 : unsigned(single[0]);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("upload inspection cancelled");
+            int read = super.read(buffer, offset, length);
+            if (read > 0) {
+                if (read > expectedSize - byteSize) {
                     throw new BusinessException("Uploaded content exceeds the declared session size");
                 }
-                output.write(buffer, 0, read);
-                sha256.update(buffer, 0, read);
-                md5.update(buffer, 0, read);
+                byteSize += read;
+                sha256.update(buffer, offset, read);
                 int sampleBytes = Math.min(read, SAMPLE_LIMIT - sample.size());
-                if (sampleBytes > 0) sample.write(buffer, 0, sampleBytes);
+                if (sampleBytes > 0) sample.write(buffer, offset, sampleBytes);
             }
+            return read;
         }
-        if (total != expectedSize) {
-            throw new BusinessException("Uploaded content size does not match the declared session size");
-        }
-        return total;
     }
 
     private static String detectMimeType(byte[] bytes, String expected) {
@@ -144,8 +175,12 @@ public final class MediaContentInspector {
             case "application/vnd.rar", "application/x-rar-compressed" -> starts(bytes, 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07);
             default -> false;
         };
-        if (!valid) throw new BusinessException("File signature does not match the declared MIME type");
+        if (!valid) throw invalidSignature();
         return expected;
+    }
+
+    private static BusinessException invalidSignature() {
+        return new BusinessException("File signature does not match the declared MIME type");
     }
 
     private static boolean starts(byte[] bytes, int... signature) {
@@ -191,6 +226,6 @@ public final class MediaContentInspector {
         return value & 0xFF;
     }
 
-    public record Inspection(String mimeType, long byteSize, String sha256, String md5) {
+    public record Inspection(String mimeType, long byteSize, String sha256) {
     }
 }

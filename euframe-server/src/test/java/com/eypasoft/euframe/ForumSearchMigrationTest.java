@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import db.migration.V42__forum_public_search_text;
 import org.junit.jupiter.api.Test;
 import org.flywaydb.core.api.migration.Context;
@@ -12,7 +14,7 @@ import static org.mockito.Mockito.when;
 class ForumSearchMigrationTest {
     @Test
     void backfillExcludesNestedHiddenHtmlAndDecodesEntities() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>("postgres:16-alpine")) {
+        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
             postgres.start();
             try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
                  var sql = connection.createStatement()) {

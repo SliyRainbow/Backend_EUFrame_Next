@@ -16,8 +16,8 @@
 --
 
 
--- Dumped from database version 16.15
--- Dumped by pg_dump version 16.15
+-- Dumped from database version 17.11 (Debian 17.11-1.pgdg13+2)
+-- Dumped by pg_dump version 17.11 (Debian 17.11-1.pgdg13+2)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -284,6 +284,85 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: guard_live_media_reference(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.guard_live_media_reference() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE asset_status text;
+BEGIN
+    SELECT status INTO asset_status FROM content.media_asset WHERE id = NEW.asset_id FOR SHARE;
+    IF asset_status = 'DELETED' THEN
+        RAISE EXCEPTION 'A deleted file cannot be referenced' USING ERRCODE = '23514', CONSTRAINT = 'ck_media_asset_not_deleted';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_media_asset_deletion(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.guard_media_asset_deletion() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'DELETED' AND OLD.status <> 'DELETED' AND (
+        EXISTS (SELECT 1 FROM content.article_media WHERE asset_id = OLD.id)
+        OR EXISTS (SELECT 1 FROM content.article_revision_media WHERE asset_id = OLD.id)
+        OR EXISTS (SELECT 1 FROM content.site_media_reference WHERE asset_id = OLD.id)
+    ) THEN
+        RAISE EXCEPTION 'Referenced files cannot be deleted' USING ERRCODE = '23514', CONSTRAINT = 'ck_media_asset_not_in_use';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: revision_media_asset_ids(jsonb); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.revision_media_asset_ids(document jsonb) RETURNS TABLE(asset_id bigint)
+    LANGUAGE sql IMMUTABLE
+    AS $_$
+    WITH RECURSIVE fields(name, value) AS (
+        SELECT NULL::text, document
+        UNION ALL
+        SELECT child.key, child.value FROM fields
+        CROSS JOIN LATERAL (
+            SELECT key, value FROM jsonb_each(CASE WHEN jsonb_typeof(fields.value) = 'object' THEN fields.value ELSE '{}'::jsonb END)
+            UNION ALL
+            SELECT NULL::text, value FROM jsonb_array_elements(CASE WHEN jsonb_typeof(fields.value) = 'array' THEN fields.value ELSE '[]'::jsonb END)
+        ) child
+    ), tokens(token) AS (
+        SELECT value #>> '{}' FROM fields WHERE name ~ '[Aa]ssetId$'
+        UNION
+        SELECT match[1] FROM fields,
+            LATERAL regexp_matches(value #>> '{}', '/api/content/media-assets/([1-9][0-9]{0,18})/', 'g') match
+        WHERE name = 'bodyHtml'
+    )
+    SELECT DISTINCT token::bigint FROM tokens
+    WHERE token ~ '^[1-9][0-9]{0,18}$' AND token::numeric <= 9223372036854775807;
+$_$;
+
+
+--
+-- Name: site_media_asset_ids(text); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.site_media_asset_ids(document text) RETURNS TABLE(asset_id bigint)
+    LANGUAGE sql IMMUTABLE
+    AS $$
+    SELECT DISTINCT matched[1]::bigint
+    FROM regexp_matches(document, '/api/content/media-assets/([1-9][0-9]{0,18})/content', 'g') matched
+    WHERE matched[1]::numeric <= 9223372036854775807;
 $$;
 
 
@@ -591,6 +670,54 @@ BEGIN
             owning_article, NEW.asset_id, 'SUBTITLE', 'VIDEO_SUBTITLE', NEW.id,
             NEW.position, NEW.label
         );
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_revision_media(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_revision_media() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM content.article_revision_media WHERE article_id = NEW.article_id;
+    INSERT INTO content.article_revision_media(article_id, asset_id)
+        SELECT NEW.article_id, asset_id FROM content.revision_media_asset_ids(NEW.content) ORDER BY asset_id;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_site_media_reference(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_site_media_reference() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    source_type text := TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME;
+    document jsonb;
+    selected jsonb := '{}'::jsonb;
+    field_index integer;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        DELETE FROM content.site_media_reference
+        WHERE source_kind = source_type AND source_id = to_jsonb(OLD) ->> TG_ARGV[0];
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        document := to_jsonb(NEW);
+        FOR field_index IN 1..TG_NARGS - 1 LOOP
+            selected := selected || jsonb_build_object(TG_ARGV[field_index], document -> TG_ARGV[field_index]);
+        END LOOP;
+        INSERT INTO content.site_media_reference(source_kind, source_id, asset_id)
+        SELECT source_type, document ->> TG_ARGV[0], ids.asset_id
+        FROM content.site_media_asset_ids(selected::text) ids
+        JOIN content.media_asset asset ON asset.id = ids.asset_id ORDER BY ids.asset_id;
     END IF;
     RETURN NULL;
 END;
@@ -2302,6 +2429,16 @@ CREATE TABLE content.article_revision (
 
 
 --
+-- Name: article_revision_media; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.article_revision_media (
+    article_id bigint NOT NULL,
+    asset_id bigint NOT NULL
+);
+
+
+--
 -- Name: article_stat; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -2742,6 +2879,20 @@ COMMENT ON COLUMN content.media_asset.publicly_readable IS '公开素材（头�
 
 
 --
+-- Name: media_asset_deletion; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.media_asset_deletion (
+    asset_id bigint NOT NULL,
+    requested_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    completed_at timestamp with time zone,
+    CONSTRAINT media_asset_deletion_attempts_check CHECK ((attempts >= 0))
+);
+
+
+--
 -- Name: media_asset_id_seq; Type: SEQUENCE; Schema: content; Owner: -
 --
 
@@ -2844,6 +2995,13 @@ CREATE TABLE content.media_upload_session (
 --
 
 COMMENT ON COLUMN content.media_upload_session.storage_location_code IS '上传写入的存储位置（system.storage_location.location_code）';
+
+
+--
+-- Name: COLUMN media_upload_session.provider_upload_id; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.media_upload_session.provider_upload_id IS 'Opaque multipart upload identifier returned by the storage provider; must not be truncated';
 
 
 --
@@ -2977,6 +3135,17 @@ ALTER TABLE content.music_track ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDEN
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: site_media_reference; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.site_media_reference (
+    source_kind character varying(128) NOT NULL,
+    source_id character varying(255) NOT NULL,
+    asset_id bigint NOT NULL
 );
 
 
@@ -5642,6 +5811,14 @@ ALTER TABLE ONLY content.article_review_event
 
 
 --
+-- Name: article_revision_media article_revision_media_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_revision_media
+    ADD CONSTRAINT article_revision_media_pkey PRIMARY KEY (article_id, asset_id);
+
+
+--
 -- Name: article_revision article_revision_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -5754,6 +5931,14 @@ ALTER TABLE ONLY content.lyrics_credit
 
 
 --
+-- Name: media_asset_deletion media_asset_deletion_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_asset_deletion
+    ADD CONSTRAINT media_asset_deletion_pkey PRIMARY KEY (asset_id);
+
+
+--
 -- Name: media_asset media_asset_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -5847,6 +6032,14 @@ ALTER TABLE ONLY content.media_upload_part
 
 ALTER TABLE ONLY content.tag_alias
     ADD CONSTRAINT pk_tag_alias PRIMARY KEY (tag_id);
+
+
+--
+-- Name: site_media_reference site_media_reference_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.site_media_reference
+    ADD CONSTRAINT site_media_reference_pkey PRIMARY KEY (source_kind, source_id, asset_id);
 
 
 --
@@ -7311,6 +7504,13 @@ CREATE INDEX idx_article_review_queue ON content.article USING btree (status, cr
 
 
 --
+-- Name: idx_article_revision_media_asset; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_revision_media_asset ON content.article_revision_media USING btree (asset_id);
+
+
+--
 -- Name: idx_article_revision_review_queue; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -7472,6 +7672,13 @@ CREATE INDEX idx_lyrics_credit_lyrics ON content.lyrics_credit USING btree (lyri
 
 
 --
+-- Name: idx_media_asset_deletion_pending; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_asset_deletion_pending ON content.media_asset_deletion USING btree (next_attempt_at, asset_id) WHERE (completed_at IS NULL);
+
+
+--
 -- Name: idx_media_asset_owner_created; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -7567,6 +7774,13 @@ CREATE INDEX idx_music_track_audio_asset ON content.music_track USING btree (aud
 --
 
 CREATE INDEX idx_music_track_cover_asset ON content.music_track USING btree (cover_asset_id) WHERE (cover_asset_id IS NOT NULL);
+
+
+--
+-- Name: idx_site_media_reference_asset; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_site_media_reference_asset ON content.site_media_reference USING btree (asset_id);
 
 
 --
@@ -8375,6 +8589,48 @@ CREATE UNIQUE INDEX uk_storage_location_default_upload ON system.storage_locatio
 
 
 --
+-- Name: merchant trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF logo_url ON commerce.merchant FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'logo_url');
+
+
+--
+-- Name: merchant_application trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF extra_fields ON commerce.merchant_application FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'extra_fields');
+
+
+--
+-- Name: product trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF cover_url, description ON commerce.product FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'cover_url', 'description');
+
+
+--
+-- Name: product_evaluation_image trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF image_url ON commerce.product_evaluation_image FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'image_url');
+
+
+--
+-- Name: product_image trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF image_url ON commerce.product_image FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'image_url');
+
+
+--
+-- Name: product_sku trg_site_media_reference; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF image_url ON commerce.product_sku FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'image_url');
+
+
+--
 -- Name: article article_cache_revision; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -8564,6 +8820,13 @@ CREATE TRIGGER music_track_credit_source AFTER INSERT OR UPDATE OF artist ON con
 
 
 --
+-- Name: article_media trg_article_media_live_asset; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_media_live_asset BEFORE INSERT OR UPDATE OF asset_id ON content.article_media FOR EACH ROW EXECUTE FUNCTION content.guard_live_media_reference();
+
+
+--
 -- Name: article_taxonomy trg_article_taxonomy_selection_mode; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -8592,10 +8855,31 @@ CREATE TRIGGER trg_literature_article_type BEFORE INSERT OR UPDATE OF article_id
 
 
 --
+-- Name: media_asset trg_media_asset_safe_deletion; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_media_asset_safe_deletion BEFORE UPDATE OF status ON content.media_asset FOR EACH ROW EXECUTE FUNCTION content.guard_media_asset_deletion();
+
+
+--
 -- Name: music_article trg_music_article_type; Type: TRIGGER; Schema: content; Owner: -
 --
 
 CREATE TRIGGER trg_music_article_type BEFORE INSERT OR UPDATE OF article_id ON content.music_article FOR EACH ROW EXECUTE FUNCTION content.enforce_article_extension_type('MUSIC');
+
+
+--
+-- Name: article_revision_media trg_revision_media_live_asset; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_revision_media_live_asset BEFORE INSERT OR UPDATE OF asset_id ON content.article_revision_media FOR EACH ROW EXECUTE FUNCTION content.guard_live_media_reference();
+
+
+--
+-- Name: site_media_reference trg_site_media_live_asset; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_live_asset BEFORE INSERT OR UPDATE OF asset_id ON content.site_media_reference FOR EACH ROW EXECUTE FUNCTION content.guard_live_media_reference();
 
 
 --
@@ -8662,6 +8946,13 @@ CREATE TRIGGER trg_sync_media_video_subtitle AFTER INSERT OR DELETE OR UPDATE ON
 
 
 --
+-- Name: article_revision trg_sync_revision_media; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision_media AFTER INSERT OR UPDATE OF content ON content.article_revision FOR EACH ROW EXECUTE FUNCTION content.sync_revision_media();
+
+
+--
 -- Name: taxonomy_dimension trg_taxonomy_dimension_mode_change; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -8697,6 +8988,34 @@ CREATE TRIGGER trg_video_article_type BEFORE INSERT OR UPDATE OF article_id ON c
 
 
 --
+-- Name: catalog_item trg_site_media_reference; Type: TRIGGER; Schema: decoration; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF image_url ON decoration.catalog_item FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'image_url');
+
+
+--
+-- Name: board trg_site_media_reference; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF icon ON forum.board FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'icon');
+
+
+--
+-- Name: reply trg_site_media_reference; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF content_html ON forum.reply FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'content_html');
+
+
+--
+-- Name: topic trg_site_media_reference; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF content_html, cover_image, preview_images ON forum.topic FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'content_html', 'cover_image', 'preview_images');
+
+
+--
 -- Name: user_account author_cache_revision; Type: TRIGGER; Schema: identity; Owner: -
 --
 
@@ -8704,10 +9023,24 @@ CREATE TRIGGER author_cache_revision AFTER DELETE OR UPDATE OF username, nicknam
 
 
 --
+-- Name: user_account trg_site_media_reference; Type: TRIGGER; Schema: identity; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF avatar, banner ON identity.user_account FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'avatar', 'banner');
+
+
+--
 -- Name: comment trg_comment_two_level_thread; Type: TRIGGER; Schema: interaction; Owner: -
 --
 
 CREATE TRIGGER trg_comment_two_level_thread BEFORE INSERT OR UPDATE OF parent_id, article_id ON interaction.comment FOR EACH ROW EXECUTE FUNCTION interaction.enforce_two_level_comment_thread();
+
+
+--
+-- Name: comment trg_site_media_reference; Type: TRIGGER; Schema: interaction; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF content_html ON interaction.comment FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'content_html');
 
 
 --
@@ -8722,6 +9055,20 @@ CREATE TRIGGER configuration_cache_revision AFTER INSERT OR DELETE OR UPDATE ON 
 --
 
 CREATE TRIGGER storage_cache_revision AFTER INSERT OR DELETE OR UPDATE ON system.storage_location FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: configuration trg_site_media_reference; Type: TRIGGER; Schema: system; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF config_value ON system.configuration FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('config_key', 'config_value');
+
+
+--
+-- Name: user_theme trg_site_media_reference; Type: TRIGGER; Schema: theme; Owner: -
+--
+
+CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF settings ON theme.user_theme FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('user_id', 'settings');
 
 
 --
@@ -9138,6 +9485,22 @@ ALTER TABLE ONLY content.article_credit
 
 ALTER TABLE ONLY content.article_revision
     ADD CONSTRAINT article_revision_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
+
+
+--
+-- Name: article_revision_media article_revision_media_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_revision_media
+    ADD CONSTRAINT article_revision_media_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.article_revision(article_id) ON DELETE CASCADE;
+
+
+--
+-- Name: article_revision_media article_revision_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_revision_media
+    ADD CONSTRAINT article_revision_media_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
 
 
 --
@@ -9565,6 +9928,14 @@ ALTER TABLE ONLY content.lyrics_credit
 
 
 --
+-- Name: media_asset_deletion media_asset_deletion_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.media_asset_deletion
+    ADD CONSTRAINT media_asset_deletion_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE CASCADE;
+
+
+--
 -- Name: media_upload_part_lease media_upload_part_lease_session_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -9578,6 +9949,14 @@ ALTER TABLE ONLY content.media_upload_part_lease
 
 ALTER TABLE ONLY content.media_upload_work
     ADD CONSTRAINT media_upload_work_session_id_fkey FOREIGN KEY (session_id) REFERENCES content.media_upload_session(session_id) ON DELETE CASCADE;
+
+
+--
+-- Name: site_media_reference site_media_reference_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.site_media_reference
+    ADD CONSTRAINT site_media_reference_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
 
 
 --
@@ -10203,8 +10582,8 @@ ALTER TABLE ONLY theme.user_theme
 --
 
 
--- Dumped from database version 16.15
--- Dumped by pg_dump version 16.15
+-- Dumped from database version 17.11 (Debian 17.11-1.pgdg13+2)
+-- Dumped by pg_dump version 17.11 (Debian 17.11-1.pgdg13+2)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -10221,91 +10600,91 @@ SET row_security = off;
 -- Data for Name: merchant_tier; Type: TABLE DATA; Schema: commerce; Owner: -
 --
 
-INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-10-12 20:54:55.727107+00', '2026-10-12 20:54:55.727107+00', 0);
+INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-11-05 18:46:19.239571+00', '2026-11-05 18:46:19.239571+00', 0);
 
 
 --
 -- Data for Name: product_category; Type: TABLE DATA; Schema: commerce; Owner: -
 --
 
-INSERT INTO commerce.product_category (id, parent_id, slug, display_name, description, "position", is_active, created_at, updated_at, version) VALUES (1, NULL, 'physical', '实物商品', '需要物流发货的实体商品。', 0, true, '2026-10-12 20:54:55.775785+00', '2026-10-12 20:54:55.775785+00', 0);
+INSERT INTO commerce.product_category (id, parent_id, slug, display_name, description, "position", is_active, created_at, updated_at, version) VALUES (1, NULL, 'physical', '实物商品', '需要物流发货的实体商品。', 0, true, '2026-11-05 18:46:19.274036+00', '2026-11-05 18:46:19.274036+00', 0);
 
 
 --
 -- Data for Name: taxonomy_dimension; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
 
 
 --
 -- Data for Name: taxonomy_term; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-10-12 20:54:55.406075+00', '2026-10-12 20:54:55.406075+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-11-05 18:46:18.981818+00', '2026-11-05 18:46:18.981818+00');
 
 
 --
 -- Data for Name: board_category; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-10-12 20:54:55.217064+00', '2026-10-12 20:54:55.217064+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-11-05 18:46:18.814516+00', '2026-11-05 18:46:18.814516+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-11-05 18:46:18.814516+00', '2026-11-05 18:46:18.814516+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-11-05 18:46:18.814516+00', '2026-11-05 18:46:18.814516+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-11-05 18:46:18.814516+00', '2026-11-05 18:46:18.814516+00');
 
 
 --
 -- Data for Name: board; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-10-12 20:54:54.906326+00', '2026-10-12 20:54:54.906326+00', 0, 4, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-05 18:46:18.544988+00', '2026-11-05 18:46:18.544988+00', 0, 4, 'PUBLIC', 'SIGNIN');
 
 
 --
 -- Data for Name: hot_score_refresh; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-10-12 20:54:55.591033+00', '2026-10-12 20:54:55.591033+00');
+INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-11-05 18:46:19.138739+00', '2026-11-05 18:46:19.138739+00');
 
 
 --
@@ -10347,15 +10726,15 @@ INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_activ
 --
 
 INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 0);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 24);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 24);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 27);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 27);
 
 
 --
 -- Data for Name: storage_location; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at) VALUES (1, 'local', 'local', '2026-10-12 20:54:54.854822+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-10-12 20:54:54.854822+00');
+INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at) VALUES (1, 'local', 'local', '2026-11-05 18:46:18.497271+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-11-05 18:46:18.497271+00');
 
 
 --

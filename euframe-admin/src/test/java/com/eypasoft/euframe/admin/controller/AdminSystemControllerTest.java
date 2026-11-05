@@ -90,8 +90,9 @@ class AdminSystemControllerTest {
     void describesEveryUploadCategoryWithItsFormatsDefaultAndCeiling() {
         List<AdminSystemController.UploadCategoryView> categories = controller.uploadCategories().getData();
 
-        assertEquals(List.of("image", "video", "audio", "subtitle", "lyrics", "archive", "document", "siteImage"),
+        assertEquals(List.of("image", "video", "audio", "subtitle", "lyrics", "archive", "document"),
                 categories.stream().map(AdminSystemController.UploadCategoryView::key).toList());
+        assertEquals(1024, categories.getFirst().ceilingMb());
         assertEquals(new AdminSystemController.UploadCategoryView("archive", List.of("zip", "7z", "rar", "apk"), 2048, 20480),
                 categories.get(5));
     }

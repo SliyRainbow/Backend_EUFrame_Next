@@ -1,21 +1,20 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.out.MediaMalwareScanner;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ObjectStat;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
-import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,9 +24,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class UploadedMediaInspectorTest {
-
-    @TempDir
-    Path inspectionRoot;
 
     @Test
     void siteImagesRecordTheirSizeAndRefuseOversizedPictures() {
@@ -53,8 +49,9 @@ class UploadedMediaInspectorTest {
     private MediaUploadSessionPort.StoredMediaObject inspect(byte[] content, UploadPurpose purpose) {
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
         StorageObjectRef object = StorageObjectRef.ofKey("content/9/2026/10/13/a.png");
+        when(provider.headObject(object)).thenReturn(Optional.of(new ObjectStat(content.length, "image/png", "etag", Instant.EPOCH)));
         when(provider.openObjectForInspection(any())).thenAnswer(invocation -> new ByteArrayInputStream(content));
-        UploadedMediaInspector inspector = new UploadedMediaInspector(MediaMalwareScanner.disabled(), inspectionRoot.toString());
+        UploadedMediaInspector inspector = new UploadedMediaInspector();
         return inspector.inspect(provider, session(content.length, purpose), object);
     }
 

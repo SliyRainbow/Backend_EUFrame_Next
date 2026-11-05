@@ -33,17 +33,17 @@ public class SearchController {
 
     @GetMapping("/suggest")
     public Result<List<String>> suggest(
-            @RequestParam @Size(max = 100) String keyword,
+            @RequestParam @Size(max = 200) String keyword,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         if (keyword == null || keyword.trim().isEmpty()) return Result.success(List.of());
         return Result.success(searchService.getSuggestions(keyword, viewerRatings.viewerRating(viewer)));
     }
 
-    // 综合概览 (All Tab)
+    // 按品类概览；综合文章流使用 /result?type=ALL 的统一分页。
     @GetMapping("/overview")
     public Result<SearchResponse> overview(
-            @RequestParam @Size(max = 100) String keyword,
+            @RequestParam @Size(max = 200) String keyword,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         if (keyword == null || keyword.trim().isEmpty()) return Result.success(new SearchResponse());
@@ -52,7 +52,7 @@ public class SearchController {
 
     @GetMapping("/result")
     public Result<?> searchResult(
-            @RequestParam @Size(max = 100) String keyword,
+            @RequestParam @Size(max = 200) String keyword,
             @RequestParam @Size(max = 32) String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PostgresTestImage;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -35,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li><b>dev 库可能偏离迁移。</b> 从开发者本机导出的结构，不保证等于迁移产物。</li>
  * </ol>
  *
- * <p>本工具消除这两点：空库 → Flyway → 导出结构与种子数据，容器用的是集成测试同款 PostgreSQL 16。</p>
+ * <p>流程为：空库 → Flyway → 导出结构与种子数据，容器版本统一由 PostgresTestImage 选择，默认 PostgreSQL 17。</p>
  *
  * <p>导出后必须过滤掉两类 {@code pg_dump} 产物，因为 Testcontainers 用<b>纯 JDBC</b> 执行
  * 初始化脚本，不是 psql：{@code &#92;restrict} / {@code &#92;unrestrict} 是 psql 元命令
@@ -55,7 +57,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         disabledReason = "改写工作区文件的工具，只在新增迁移后手动运行")
 class IntegrationSchemaSnapshotTest {
 
-    private static final DockerImageName IMAGE = DockerImageName.parse("postgres:16-alpine");
+    private static final DockerImageName IMAGE = DockerImageName.parse(PostgresTestImage.NAME);
     private static final Path TARGET =
             Path.of("..", "euframe-testkit", "src", "main", "resources", "euframe-integration-schema.sql");
 

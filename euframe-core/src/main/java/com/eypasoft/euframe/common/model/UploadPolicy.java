@@ -7,7 +7,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 管理员配置后的上传规则：每类允许的格式与单个文件上限。没配的类别用 {@link UploadCategory} 的缺省。
+ * 管理员配置求值后的上传规则：每类实际允许的格式与单个文件上限。
+ * 白名单与黑名单在配置边界统一为允许清单，业务调用方不重复解释模式。没配的类别用 {@link UploadCategory} 的缺省。
  *
  * @param rules 每个类别恰有一条（构造时补齐）
  */
@@ -19,6 +20,8 @@ public record UploadPolicy(Map<UploadCategory, Rule> rules) {
             Rule rule = rules == null ? null : rules.get(category);
             complete.put(category, rule == null ? Rule.defaults(category) : rule);
         }
+        // 保留站内图片的公开键与用途协议，大小和格式始终来自同一条图片规则。
+        complete.put(UploadCategory.SITE_IMAGE, complete.get(UploadCategory.IMAGE));
         rules = Collections.unmodifiableMap(complete);
     }
 

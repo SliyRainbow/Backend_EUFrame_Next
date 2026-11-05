@@ -271,8 +271,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
      * Efraimidis–Spirakis 加权抽样，键 = ln(u) × (名次 + {@value #SHUFFLE_SMOOTHING})，名次越前越可能靠前；
      * u 由 (文章 id, 种子) 哈希得到，同一种子每次算出同一个顺序，翻页时不会前后打架。</p>
      *
-     * <p>代价：每页都要给全部可见作品算一遍键再排序（算出来的列用不上索引）。千级作品是毫秒级，
-     * 第一页还有缓存；作品量上到十万级时改成落库的热度列加索引。</p>
+     * <p>冷路径须为符合筛选的作品计算热度并排序；LIMIT 只限制返回的候选与后续卡片装配。
+     * 第一页缓存减少重复执行，但不保证扫描成本有界。容量复核由
+     * ContentTrendingCapacityIntegrationTest 记录实际 SQL 的执行计划，不能以候选数推断数据库成本。</p>
      */
     private static String trendingCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
         parameters.addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND);
@@ -305,7 +306,8 @@ public class JdbcContentFeedReader implements ContentFeedReader {
      *
      * <p>不写成 {@code author_id IN (...) ORDER BY published_at LIMIT n}：那条查询要么顺着全站最新索引一路过滤，
      * 关注的人很久没发文时几乎扫完全表；要么先把这些作者的全部文章捞出来再排序，成本随他们的历史总量增长。
-     * 逐作者取前 limit 篇的成本只和「关注人数 × 页大小」有关，与各人发过多少篇无关。</p>
+     * 每位作者只返回前 limit 篇，之后归并的数据量不超过关注人数乘页大小；
+     * 实际索引扫描仍取决于可见性过滤和匹配分布。</p>
      */
     private static String authorTimelineCandidates(CharSequence filters) {
         return "SELECT picked.id, picked.published_at"

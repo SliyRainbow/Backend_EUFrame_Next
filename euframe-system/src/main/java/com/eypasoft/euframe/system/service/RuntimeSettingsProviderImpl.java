@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.springframework.stereotype.Service;
 
@@ -101,12 +102,12 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         }
     }
 
-    /** 读失败一律用缺省规则：缺省只放行清单里能核验的格式 */
+    /** 配置不可用时暂停上传，不能用初始规则覆盖管理员已经设置的禁传限制。 */
     public com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy() {
         try {
             return UploadPolicySettings.read(configs.getConfig(UploadPolicySettings.CONFIG_KEY));
-        } catch (RuntimeException e) {
-            return com.eypasoft.euframe.common.model.UploadPolicy.defaults();
+        } catch (RuntimeException failure) {
+            throw new BusinessException(503, "upload.policy_unavailable", "上传规则暂不可用，请稍后重试");
         }
     }
 

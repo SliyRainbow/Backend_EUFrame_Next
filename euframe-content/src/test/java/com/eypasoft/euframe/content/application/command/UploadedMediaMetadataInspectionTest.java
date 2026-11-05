@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.out.MediaMalwareScanner;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
@@ -11,13 +10,12 @@ import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -36,8 +34,6 @@ import static org.mockito.Mockito.when;
 class UploadedMediaMetadataInspectionTest {
     private static final long FIVE_GIB = 5L * 1024 * 1024 * 1024;
     private static final StorageObjectRef OBJECT = StorageObjectRef.ofKey("content/9/video.mp4");
-    @TempDir
-    Path temporary;
     private final ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
 
     @Test
@@ -51,12 +47,8 @@ class UploadedMediaMetadataInspectionTest {
         assertThat(result.byteSize()).isEqualTo(FIVE_GIB);
         assertThat(result.sha256()).isNull();
         assertThat(result.metadata()).containsEntry("inspection", "provider-metadata-prefix-v1")
-                .containsEntry("inspectedBytes", 4096).containsEntry("sha256Verification", "NOT_COMPUTED")
-                .containsEntry("malwareScanStatus", "NOT_SCANNED");
+                .containsEntry("inspectedBytes", 4096).containsEntry("sha256Verification", "NOT_COMPUTED");
         verify(provider, never()).openObjectForInspection(any());
-        try (var paths = Files.list(temporary)) {
-            assertThat(paths).isEmpty();
-        }
     }
 
     @Test
@@ -68,6 +60,39 @@ class UploadedMediaMetadataInspectionTest {
 
         verify(provider, never()).readObjectPrefix(any(), any(), anyInt());
         verify(provider, never()).openObjectForInspection(any());
+    }
+
+    @Test
+    void missingObjectsDoNotFallBackToAnUnverifiedStream() {
+        when(provider.headObject(OBJECT)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> inspector().inspect(provider, session(FIVE_GIB, "video/mp4", MediaKind.VIDEO), OBJECT))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("missing");
+        verify(provider, never()).openObjectForInspection(any());
+    }
+
+    @Test
+    void siteImagesKeepDimensionLimitsWithABoundedPrefix() {
+        int limit = 4 * 1024 * 1024;
+        long byteSize = 5L * 1024 * 1024;
+        byte[] prefix = ByteBuffer.allocate(limit)
+                .put(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A})
+                .putInt(13).put(new byte[]{'I', 'H', 'D', 'R'}).putInt(1200).putInt(800).array();
+        ObjectStat stat = new ObjectStat(byteSize, "image/png", "image-etag", Instant.EPOCH);
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
+        when(provider.readObjectPrefix(OBJECT, stat, limit)).thenReturn(Optional.of(prefix));
+
+        var result = inspector().inspect(provider, session(byteSize, "image/png", MediaKind.IMAGE, UploadPurpose.PUBLIC_IMAGE), OBJECT);
+
+        assertThat(result.width()).isEqualTo(1200);
+        assertThat(result.height()).isEqualTo(800);
+        assertThat(result.sha256()).isNull();
+        assertThat(result.metadata()).containsEntry("inspectedBytes", limit);
+        verify(provider, never()).openObjectForInspection(any());
+
+        ByteBuffer.wrap(prefix).putInt(16, 12_001);
+        assertThatThrownBy(() -> inspector().inspect(provider,
+                session(byteSize, "image/png", MediaKind.IMAGE, UploadPurpose.PRIVATE_IMAGE), OBJECT))
+                .isInstanceOf(BusinessException.class).hasMessage("图片尺寸过大");
     }
 
     @Test
@@ -84,6 +109,20 @@ class UploadedMediaMetadataInspectionTest {
         verify(provider, never()).openObjectForInspection(any());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png", "image/jpeg", "image/webp", "image/gif"})
+    void zipBasedApksRenamedAsImagesFailEvenWhenObjectMetadataClaimsAnImage(String mimeType) {
+        long size = 12L * 1024 * 1024;
+        byte[] prefix = ByteBuffer.allocate(4096).put(new byte[]{0x50, 0x4B, 0x03, 0x04}).array();
+        ObjectStat stat = new ObjectStat(size, mimeType, "version", Instant.EPOCH);
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
+        when(provider.readObjectPrefix(OBJECT, stat, 4096)).thenReturn(Optional.of(prefix));
+
+        assertThatThrownBy(() -> inspector().inspect(provider, session(size, mimeType, MediaKind.IMAGE), OBJECT))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("signature");
+        verify(provider, never()).openObjectForInspection(any());
+    }
+
     @Test
     void aFullyReadSmallObjectRetainsItsRealDigest() throws Exception {
         byte[] content = mp4(32);
@@ -95,15 +134,6 @@ class UploadedMediaMetadataInspectionTest {
 
         assertThat(result.sha256()).isEqualTo(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));
         assertThat(result.metadata()).containsEntry("sha256Verification", "FULL_OBJECT");
-    }
-
-    @Test
-    void metadataModeCannotPretendToRunAFullContentScanner() {
-        MediaMalwareScanner scanner = mock(MediaMalwareScanner.class);
-        when(scanner.requiresFullContent()).thenReturn(true);
-
-        assertThatThrownBy(() -> new UploadedMediaInspector(scanner, temporary.toString(), "metadata"))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("disabled");
     }
 
     @Test
@@ -133,7 +163,7 @@ class UploadedMediaMetadataInspectionTest {
     }
 
     private UploadedMediaInspector inspector() {
-        return new UploadedMediaInspector(MediaMalwareScanner.disabled(), temporary.toString(), "metadata");
+        return new UploadedMediaInspector();
     }
 
     private static byte[] mp4(int size) {
@@ -141,10 +171,14 @@ class UploadedMediaMetadataInspectionTest {
     }
 
     private static MediaUploadSessionPort.SessionView session(long size, String mimeType, MediaKind kind) {
+        return session(size, mimeType, kind, UploadPurpose.WORK);
+    }
+
+    private static MediaUploadSessionPort.SessionView session(long size, String mimeType, MediaKind kind, UploadPurpose purpose) {
         Instant now = Instant.parse("2026-11-05T00:00:00Z");
         return new MediaUploadSessionPort.SessionView(UUID.randomUUID(), 9, "s3-test", "bucket", OBJECT.storageKey(),
                 "file", kind, mimeType, size, now.plusSeconds(86400), UploadStrategy.DIRECT_MULTIPART,
                 10L * 1024 * 1024, Math.toIntExact((size + 10 * 1024 * 1024 - 1) / (10 * 1024 * 1024)),
-                "upload-id", null, now, MediaUploadStatus.COMPLETING, null, null, null, null, UploadPurpose.WORK);
+                "upload-id", null, now, MediaUploadStatus.COMPLETING, null, null, null, null, purpose);
     }
 }

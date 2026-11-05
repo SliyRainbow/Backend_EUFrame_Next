@@ -44,6 +44,7 @@ public class CorsConfig {
 
         config.setExposedHeaders(Arrays.asList(
                 "X-Request-ID",
+                "Content-Disposition",
                 "Authorization"
         ));
 

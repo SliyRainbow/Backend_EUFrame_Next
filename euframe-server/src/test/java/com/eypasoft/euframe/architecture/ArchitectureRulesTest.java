@@ -24,6 +24,12 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 @AnalyzeClasses(packages = "com.eypasoft.euframe")
 class ArchitectureRulesTest {
     @ArchTest
+    static final ArchRule presenceUseCaseUsesPortsForRedisAndWebSockets = noClasses()
+            .that().resideInAPackage("com.eypasoft.euframe.message.realtime.application..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..adapter..", "org.springframework.data.redis..", "org.springframework.web.socket..");
+
+    @ArchTest
     static final ArchRule legacyImageStorageMustNotAcquireNewBusinessConsumers = noClasses()
             .that().resideOutsideOfPackages("com.eypasoft.euframe.common.service..", "com.eypasoft.euframe.common.controller")
             .should().dependOnClassesThat().haveFullyQualifiedName("com.eypasoft.euframe.common.service.StorageService")

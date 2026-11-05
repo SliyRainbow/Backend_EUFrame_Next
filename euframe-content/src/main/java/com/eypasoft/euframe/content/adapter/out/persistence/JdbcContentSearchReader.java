@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.model.PageResult;
 
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -46,16 +47,22 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     /** 综合搜索分组展示的品类；小说按作品与章节正文一起命中 */
     private static final List<ArticleType> OVERVIEW_TYPES =
-            List.of(ArticleType.VIDEO, ArticleType.MUSIC, ArticleType.GALLERY, ArticleType.LITERATURE);
+            List.of(ArticleType.values());
 
     /** 建议列表也走这条谓词：标题本身就可能是分级内容的泄露面。 */
     private static final String PUBLIC_PREDICATE = ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + TEXT_MATCH;
 
     private static final String SEARCH_SELECT = """
                 SELECT a.id, a.author_id, a.title, a.summary, a.article_type, a.status, a.content_rating,
-                       a.created_at, a.updated_at,
+                       a.created_at, a.updated_at, a.published_at,
                        COALESCE(s.view_count, 0) AS view_count,
                        COALESCE(s.like_count, 0) AS like_count,
+                       COALESCE(s.comment_count, 0) AS comment_count,
+                       COALESCE(s.favorite_count, 0) AS favorite_count,
+                       video.duration_ms AS video_duration_ms,
+                       COALESCE(music.artist, album.album_artist) AS music_artist,
+                       album.album_title, music.duration_ms AS music_duration_ms,
+                       literature.word_count, literature.reading_minutes, gallery_article.layout_style, game.engine,
                        COALESCE(a.cover_asset_id,
                            CASE a.article_type
                                WHEN 'VIDEO' THEN video.poster_asset_id
@@ -68,17 +75,21 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 FROM content.article a
                 LEFT JOIN content.article_stat s ON s.article_id = a.id
                 LEFT JOIN LATERAL (
-                    SELECT poster_asset_id FROM content.video_episode
+                    SELECT poster_asset_id, duration_ms FROM content.video_episode
                     WHERE article_id = a.id ORDER BY position, id LIMIT 1
                 ) video ON TRUE
                 LEFT JOIN LATERAL (
-                    SELECT cover_asset_id FROM content.music_track
+                    SELECT cover_asset_id, artist, duration_ms FROM content.music_track
                     WHERE article_id = a.id ORDER BY position, id LIMIT 1
                 ) music ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT thumbnail_asset_id, image_asset_id FROM content.gallery_image
                     WHERE article_id = a.id ORDER BY position, id LIMIT 1
                 ) gallery ON TRUE
+                LEFT JOIN content.music_article album ON album.article_id = a.id
+                LEFT JOIN content.literature_article literature ON literature.article_id = a.id
+                LEFT JOIN content.gallery_article gallery_article ON gallery_article.article_id = a.id
+                LEFT JOIN content.game_article game ON game.article_id = a.id
                 LEFT JOIN LATERAL (
                     SELECT array_agg(t.name ORDER BY at.position, t.id) AS names
                     FROM content.article_tag at JOIN content.tag t ON t.id = at.tag_id
@@ -237,32 +248,29 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     private static String cardSelect() {
-        return """
-                SELECT a.id, a.author_id, a.title, a.summary, a.article_type, a.status, a.content_rating,
-                       a.created_at, a.updated_at,
-                       COALESCE(s.view_count, 0) AS view_count,
-                       COALESCE(s.like_count, 0) AS like_count,
-                       a.cover_asset_id AS effective_cover_asset_id,
-                       COALESCE(tags.names, ARRAY[]::VARCHAR[]) AS tags
-                FROM content.article a
-                LEFT JOIN content.article_stat s ON s.article_id = a.id
-                LEFT JOIN LATERAL (
-                    SELECT array_agg(t.name ORDER BY at.position, t.id) AS names
-                    FROM content.article_tag at JOIN content.tag t ON t.id = at.tag_id
-                    WHERE at.article_id = a.id
-                ) tags ON TRUE
-                """;
+        return SEARCH_SELECT;
     }
 
     private SearchRow mapRow(ResultSet rs, int rowNumber) throws SQLException {
+        ArticleType type = ArticleType.valueOf(rs.getString("article_type"));
+        ContentFeedReader.PreviewData preview = switch (type) {
+            case VIDEO -> new ContentFeedReader.VideoData(nullableLong(rs, "video_duration_ms"));
+            case MUSIC -> new ContentFeedReader.MusicData(rs.getString("music_artist"), rs.getString("album_title"),
+                    nullableLong(rs, "music_duration_ms"));
+            case LITERATURE -> new ContentFeedReader.LiteratureData(rs.getInt("word_count"), rs.getInt("reading_minutes"));
+            case GALLERY -> new ContentFeedReader.GalleryData(rs.getString("layout_style"));
+            case GAME -> new ContentFeedReader.GameData(rs.getString("engine"));
+        };
+        OffsetDateTime published = rs.getObject("published_at", OffsetDateTime.class);
         return new SearchRow(
                 rs.getLong("id"), rs.getLong("author_id"), rs.getString("title"), rs.getString("summary"),
-                nullableLong(rs, "effective_cover_asset_id"), ArticleType.valueOf(rs.getString("article_type")),
+                nullableLong(rs, "effective_cover_asset_id"), type,
                 ArticleStatus.valueOf(rs.getString("status")),
                 ContentRating.valueOf(rs.getString("content_rating")), tags(rs.getArray("tags")),
                 rs.getLong("view_count"), rs.getLong("like_count"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getObject("updated_at", OffsetDateTime.class).toInstant()
+                rs.getObject("updated_at", OffsetDateTime.class).toInstant(), preview,
+                rs.getLong("comment_count"), rs.getLong("favorite_count"), published == null ? null : published.toInstant()
         );
     }
 

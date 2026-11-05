@@ -40,6 +40,7 @@ public class SearchService {
         var musics = grouped.getOrDefault(ArticleType.MUSIC, PageResult.empty(0, OVERVIEW_SIZE));
         var galleries = grouped.getOrDefault(ArticleType.GALLERY, PageResult.empty(0, OVERVIEW_SIZE));
         var literatures = grouped.getOrDefault(ArticleType.LITERATURE, PageResult.empty(0, OVERVIEW_SIZE));
+        var games = grouped.getOrDefault(ArticleType.GAME, PageResult.empty(0, OVERVIEW_SIZE));
         // 作者信息由 content 的查询服务批量补齐，这里不再重查一遍
         response.setVideos(toContentViews(videos).content());
         response.setVideoCount(videos.totalElements());
@@ -49,6 +50,8 @@ public class SearchService {
         response.setGalleryCount(galleries.totalElements());
         response.setLiteratures(toContentViews(literatures).content());
         response.setLiteratureCount(literatures.totalElements());
+        response.setGames(toContentViews(games).content());
+        response.setGameCount(games.totalElements());
 
         var topics = forum.search(keyword, 1, OVERVIEW_SIZE, viewer);
         response.setTopics(topics.content());
@@ -74,7 +77,9 @@ public class SearchService {
 
     private ArticleType parseType(String value) {
         try {
-            return ArticleType.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            String normalized = value.trim().toUpperCase(Locale.ROOT);
+            // The content query already supports an unfiltered, globally ordered article page.
+            return "ALL".equals(normalized) ? null : ArticleType.valueOf(normalized);
         } catch (RuntimeException exception) {
             throw new BusinessException("不支持的搜索内容类型");
         }
@@ -96,7 +101,8 @@ public class SearchService {
         return page.map(item -> new SearchResponse.ContentItemView(
                 item.id(), item.authorId(), item.authorNickname(), item.authorAvatar(),
                 item.title(), item.summary(), item.coverUrl(), item.type(), item.rating(), item.tags(),
-                item.viewCount(), item.likeCount(), item.createdAt(), item.updatedAt()
+                item.viewCount(), item.likeCount(), item.createdAt(), item.updatedAt(),
+                item.coverWidth(), item.coverHeight(), item.preview(), item.commentCount(), item.favoriteCount(), item.publishedAt()
         ));
     }
 }

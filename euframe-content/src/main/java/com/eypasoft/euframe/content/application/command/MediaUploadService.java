@@ -2,11 +2,8 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.UploadCategory;
-import com.eypasoft.euframe.common.model.UploadPolicy;
-import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
@@ -57,7 +54,7 @@ public class MediaUploadService implements MediaUploadUseCase {
     private final com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work;
     private final MediaUploadWorker worker;
     private final MediaUploadLeaseGuard leases;
-    private final RuntimeSettingsProvider settings;
+    private final MediaUploadPolicyValidator uploadPolicy;
 
     @Autowired
     public MediaUploadService(
@@ -65,12 +62,12 @@ public class MediaUploadService implements MediaUploadUseCase {
             ObjectStorageProviderRegistry storageProviders,
             com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work,
             MediaUploadWorker worker, MediaUploadLeaseGuard leases,
-            RuntimeSettingsProvider settings,
+            MediaUploadPolicyValidator uploadPolicy,
             @Value("${app.content.media-upload.session-ttl:PT30M}") Duration sessionTtl,
             @Value("${app.content.media-upload.max-active-sessions-per-user:3}") int maxActiveSessions,
             @Value("${app.content.media-upload.max-daily-bytes-per-user:20GB}") DataSize maxDailyBytes
     ) {
-        this(sessions, storageProviders, work, worker, leases, settings, sessionTtl, Clock.systemUTC(), maxActiveSessions,
+        this(sessions, storageProviders, work, worker, leases, uploadPolicy, sessionTtl, Clock.systemUTC(), maxActiveSessions,
                 maxDailyBytes.toBytes());
     }
 
@@ -79,7 +76,7 @@ public class MediaUploadService implements MediaUploadUseCase {
             ObjectStorageProviderRegistry storageProviders,
             com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work,
             MediaUploadWorker worker, MediaUploadLeaseGuard leases,
-            RuntimeSettingsProvider settings,
+            MediaUploadPolicyValidator uploadPolicy,
             Duration sessionTtl,
             Clock clock,
             int maxActiveSessions,
@@ -100,7 +97,7 @@ public class MediaUploadService implements MediaUploadUseCase {
         this.work = work;
         this.worker = worker;
         this.leases = leases;
-        this.settings = settings;
+        this.uploadPolicy = uploadPolicy;
         this.storageProviders = storageProviders;
         this.sessionTtl = sessionTtl;
         this.clock = clock;
@@ -111,8 +108,9 @@ public class MediaUploadService implements MediaUploadUseCase {
     public UploadSession createSession(long actorId, UUID idempotencyKey, CreateUploadSession command) {
         requireActor(actorId);
         if (idempotencyKey == null) throw new BusinessException("缺少 Idempotency-Key");
-        String filename = safeFilename(command == null ? null : command.originalFilename());
-        UploadCategory.Format format = acceptedFormat(command, filename);
+        if (command == null) throw new BusinessException("缺少媒体类型");
+        String filename = safeFilename(command.originalFilename());
+        UploadCategory.Format format = uploadPolicy.validate(command.mediaKind(), command.purpose(), filename, command.byteSize());
         // 类型按扩展名定，不信浏览器报的（.7z、.lrc 常报空串或 octet-stream）；真实内容完成时再按文件头核一遍
         String mimeType = format.canonicalMimeType();
         ObjectStorageProvider storage = storageProviders.active();
@@ -126,7 +124,10 @@ public class MediaUploadService implements MediaUploadUseCase {
                 command.purpose()
         ), uploadLimits);
         MediaUploadSessionPort.SessionView session = created.session();
-        if (created.replayed()) return view(session, true);
+        if (created.replayed()) {
+            if (session.status() != MediaUploadStatus.COMPLETED) uploadPolicy.validate(session);
+            return view(session, true);
+        }
 
         try {
             InitiatedUpload initiated = storage.initiateUpload(new InitiateUploadCommand(
@@ -245,6 +246,7 @@ public class MediaUploadService implements MediaUploadUseCase {
             sessions.expireTimedOut(actorId);
             throw new BusinessException(410, "上传会话已过期");
         }
+        uploadPolicy.validate(session);
         return session;
     }
 
@@ -266,34 +268,6 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     private static void requireActor(long actorId) {
         if (actorId <= 0) throw new BusinessException(401, "请先登录");
-    }
-
-    /**
-     * 按管理员的上传设置放行：这一类开着、扩展名在允许之列、大小不超上限。站内小图（头像、配图等）
-     * 只收图片，按「站内小图」那一类的规则，比作品素材严。
-     */
-    private UploadCategory.Format acceptedFormat(CreateUploadSession command, String filename) {
-        if (command == null || command.mediaKind() == null) throw new BusinessException("缺少媒体类型");
-        UploadCategory category;
-        if (command.purpose().siteImage()) {
-            if (command.mediaKind() != MediaKind.IMAGE) throw new BusinessException("这里只能上传图片");
-            category = UploadCategory.SITE_IMAGE;
-        } else {
-            category = MediaUploadCategories.of(command.mediaKind())
-                    .orElseThrow(() -> new BusinessException("当前上传接口暂不支持该媒体类型"));
-        }
-        UploadPolicy.Rule rule = settings.uploadPolicy().rule(category);
-        if (rule.closed()) throw new BusinessException("站点暂未开放这类文件的上传");
-        String extension = UploadCategory.extensionOf(filename);
-        if (!rule.allows(extension)) {
-            throw new BusinessException((extension.isEmpty() ? "文件缺少扩展名" : "不支持上传 ." + extension + " 文件")
-                    + "，这里可以上传：" + String.join("、", rule.extensions()));
-        }
-        if (command.byteSize() <= 0) throw new BusinessException("文件大小无效");
-        if (command.byteSize() > rule.maxBytes()) {
-            throw new BusinessException("文件超过 " + UploadCategory.sizeLabel(rule.maxBytes()) + " 的上限");
-        }
-        return category.format(extension).orElseThrow();
     }
 
     /** 代理分片请求的 Content-Type */

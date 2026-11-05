@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.common.model;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,15 +12,15 @@ import java.util.Set;
 /**
  * 可上传文件的类别，以及每类服务端支持的格式清单。
  *
- * <p>清单里的每种格式，服务端都能按文件头或文本编码核验内容。后台只能在清单里勾选，不能随手填后缀——
+ * <p>清单里的每种格式，服务端都能按文件头或文本编码核验内容。后台全局格式名单只能在这些格式里勾选——
  * 放行一个服务端核验不了的格式（比如 html、svg 能夹带脚本），等于给存储型 XSS 开门。
  * 要支持新格式，先在上传检查里补上它的内容核验，再加进这里。</p>
  *
  * <p>缺省值是开箱时的规则；上限防止误填出不合理的值——分片上传的会话、每日配额都要按它估算。</p>
  */
 public enum UploadCategory {
-    /** 作品封面、图集图片、正文插图、分集海报、曲目封面 */
-    IMAGE("image", megabytes(25), megabytes(200), List.of(
+    /** 所有图片共用的大小规则，包括作品图片、头像与 Banner。 */
+    IMAGE("image", megabytes(25), gigabytes(1), List.of(
             format("jpg", "image/jpeg"), format("jpeg", "image/jpeg"), format("png", "image/png"),
             format("gif", "image/gif"), format("webp", "image/webp"))),
     VIDEO("video", gigabytes(5), gigabytes(20), List.of(
@@ -44,13 +45,13 @@ public enum UploadCategory {
             format("pdf", "application/pdf"), format("txt", "text/plain"))),
     /**
      * 站内小图：头像、横幅、帖子与评论配图、商品评价图、店铺头像、装扮图、主题背景。与作品素材走同一条
-     * 分片上传管线（用途 PUBLIC_IMAGE / PRIVATE_IMAGE），格式与上限更严，完成时还要读得出宽高、不超尺寸上限。
+     * 分片上传管线（用途 PUBLIC_IMAGE / PRIVATE_IMAGE），复用 IMAGE 的格式与大小规则，完成时另行核对像素尺寸。
      */
-    SITE_IMAGE("siteImage", megabytes(5), megabytes(20), List.of(
-            format("jpg", "image/jpeg"), format("jpeg", "image/jpeg"), format("png", "image/png"),
-            format("gif", "image/gif"), format("webp", "image/webp")));
+    SITE_IMAGE("siteImage", IMAGE.defaultMaxBytes(), IMAGE.ceilingBytes(), IMAGE.formats());
 
     private static final long MEGABYTE = 1024L * 1024;
+    private static final List<String> SUPPORTED_EXTENSIONS = Arrays.stream(values())
+            .flatMap(category -> category.defaultExtensions().stream()).distinct().toList();
 
     private final String key;
     private final long defaultMaxBytes;
@@ -64,7 +65,7 @@ public enum UploadCategory {
         this.formats = List.copyOf(formats);
     }
 
-    /** 配置与公开设置里的键：image、siteImage…；配置字段为 {@code <key>Extensions}、{@code <key>MaxSizeMb} */
+    /** 公开设置里的类别键；大小配置为 {@code <key>MaxSizeMb}，SITE_IMAGE 共用 IMAGE 的配置。 */
     public String key() {
         return key;
     }
@@ -107,16 +108,29 @@ public enum UploadCategory {
      * @throws IllegalArgumentException 含清单外的格式
      */
     public List<String> normalizeExtensions(Collection<String> requested) {
+        return normalizeExtensions(requested, defaultExtensions());
+    }
+
+    /** 全局名单的可选格式，多个类别共用的后缀只出现一次。 */
+    public static List<String> supportedExtensions() {
+        return SUPPORTED_EXTENSIONS;
+    }
+
+    public static List<String> normalizeSupportedExtensions(Collection<String> requested) {
+        return normalizeExtensions(requested, SUPPORTED_EXTENSIONS);
+    }
+
+    private static List<String> normalizeExtensions(Collection<String> requested, List<String> supported) {
         Set<String> wanted = new LinkedHashSet<>();
         List<String> unknown = new ArrayList<>();
         for (String extension : requested) {
             String normalized = extension == null ? "" : extension.trim().toLowerCase(Locale.ROOT);
             if (normalized.startsWith(".")) normalized = normalized.substring(1);
-            if (format(normalized).isPresent()) wanted.add(normalized);
+            if (supported.contains(normalized)) wanted.add(normalized);
             else unknown.add(extension);
         }
         if (!unknown.isEmpty()) throw new IllegalArgumentException(String.join("、", unknown));
-        return defaultExtensions().stream().filter(wanted::contains).toList();
+        return supported.stream().filter(wanted::contains).toList();
     }
 
     /**
