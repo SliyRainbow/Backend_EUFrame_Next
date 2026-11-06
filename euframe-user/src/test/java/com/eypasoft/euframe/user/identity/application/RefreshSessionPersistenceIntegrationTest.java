@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSession;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
+import com.eypasoft.euframe.user.identity.adapter.out.persistence.JdbcAccessSessionVerifier;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -169,7 +170,7 @@ class RefreshSessionPersistenceIntegrationTest {
     void logoutInvalidatesAccessSessionsForEveryRotatedMember() {
         var first = service.openSession(PROBE_USER_ID, 2L);
         var next = service.rotate(first.cookieValue()).next();
-        var verifier = new AccessSessionVerificationService(repository,
+        var verifier = new JdbcAccessSessionVerifier(repository,
                 new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
         assertThat(verifier.isActive(PROBE_USER_ID, first.sessionId())).isTrue();
         assertThat(verifier.isActive(PROBE_USER_ID, next.sessionId())).isTrue();
@@ -181,7 +182,7 @@ class RefreshSessionPersistenceIntegrationTest {
     @Test
     void authenticationProjectionObservesRoleVersionAndAccountRevocationWithoutGrowthReads() {
         var session = service.openSession(PROBE_USER_ID, 2L);
-        var verifier = new AccessSessionVerificationService(repository,
+        var verifier = new JdbcAccessSessionVerifier(repository,
                 new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
         // No growth or wallet rows exist for this account. Authentication needs neither.
         assertThat(verifier.authenticate(PROBE_USER_ID, session.sessionId(), 2L)).isPresent();
@@ -198,7 +199,7 @@ class RefreshSessionPersistenceIntegrationTest {
     void selectorAloneCannotLogOutAnotherSession() {
         var first = service.openSession(PROBE_USER_ID, 2L);
         service.revokeByRefreshToken(first.selector() + ".wrong-verifier");
-        assertThat(new AccessSessionVerificationService(repository,
+        assertThat(new JdbcAccessSessionVerifier(repository,
                 new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()))
                 .isActive(PROBE_USER_ID, first.sessionId())).isTrue();
     }

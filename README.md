@@ -30,7 +30,7 @@
 这是一个**模块化单体**：27 个 Maven 子模块包含业务实现、公开契约、基础设施、组合入口和测试支持，
 数据库按业务域分 14 个 schema。模块边界是编译期约束，不是部署边界。
 
-内容、论坛、互动、收藏、审核这几个核心模块采用**端口-适配器（六边形）**风格：
+内容、论坛、互动、收藏、审核、商城、动态与推荐的应用核心采用**端口-适配器（六边形）**风格：
 
 ```
 adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter/out/{persistence,...}
@@ -44,10 +44,11 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 `ArchitectureRulesTest`（ArchUnit）在构建期强制：构造器注入、Controller 不碰仓储、
 公开契约不泄漏 JPA 类型、应用层不依赖适配器、存储 SPI 不依赖业务模块与厂商 SDK。
 
-> **如实说明**：上述六边形结构目前覆盖 content / forum / interaction / collection / moderation
-> 五个模块。`euframe-user` 与 `euframe-message` 仍有应用层直接依赖适配器的迁移区，
+> **边界说明**：应用核心的适配器依赖规则覆盖 content / forum / interaction / collection / moderation /
+> commerce / feed / recommendation。`euframe-user` 与 `euframe-message` 仍有应用层直接依赖适配器的迁移区，
 > ledger 与 notification 已完成出站端口化；admin/search 采用薄组合，system 等按具体职责组织，不要求统一层数。
-> 已合规模块保持依赖方向规则；user/message 迁移区按已审查的类清单与具体依赖边冻结，只能减少，不能悄悄扩大。ledger 已使用出站端口。当前基线见 `ArchitectureRulesTest` 和 `legacy-adapter-dependencies.txt`，不另维护容易漂移的文档计数。模块依赖规则由架构测试验证，数据库变更通过 Flyway 迁移并在真实数据库上测试。
+> 会话读取由 `JdbcAccessSessionVerifier` 直接实现稳定契约，一条 SQL 校验会话、账号状态与令牌版本，避免仅为目录形式增加转发服务。
+> 已合规模块保持依赖方向规则；user/message 迁移区按已审查的类清单与具体依赖边冻结，只能减少，不能悄悄扩大。当前基线见 `ArchitectureRulesTest` 和 `legacy-adapter-dependencies.txt`，不另维护容易漂移的文档计数。模块依赖规则由架构测试验证，数据库变更通过 Flyway 迁移并在真实数据库上测试。
 
 ### 模块一览
 
@@ -145,6 +146,15 @@ GitHub `quality` 工作流执行构建、测试、生产依赖 SBOM 生成与 OS
 
 `mvn -B dependency-check:check` 可执行 OWASP 依赖漏洞扫描（CVSS ≥ 7.0 阻断构建）；
 首次运行需下载 NVD 数据库，耗时较长，因此未接入默认 CI 流水线。
+
+浏览器写接口（包括登录、绑定和刷新）须发送 `X-EUFrame-CSRF: 1`。仅易支付的确切通知接口
+`POST /api/commerce/payments/epay/notify` 豁免该浏览器请求头，支付服务仍校验商户、签名和金额并执行幂等落账。
+GET 与表单 POST 回调均有完整 HTTP 集成测试；例外不覆盖充值、补单或其他支付路径。
+
+QQ OAuth 的回调、登录交接与绑定均要求发起浏览器的 HttpOnly state Cookie，票据原子消费一次。
+启用受限 Redis ACL 时，将 [QQ OAuth 键权限](euframe-user/src/main/resources/redis/qq-oauth-permissions.txt)
+追加到现有应用账号；保留原有密码及命令限制。需要 GET、SET（TTL）、GETDEL 及 Lua 比较删除权限，
+缺少 `oauth:qq:handoff:*` 会导致已绑定账号登录失败。升级前生成的无浏览器绑定票据须重新发起 QQ 登录。
 
 ---
 
@@ -244,5 +254,7 @@ docs/                团队本地资料（不跟踪、不上传）
 `LiveBrowserSmokeIT` 可在一次性 PostgreSQL、Redis 和 RabbitMQ 容器中联动前端执行真实浏览器测试。通过 `-Dtest=LiveBrowserSmokeIT -Dsurefire.failIfNoSpecifiedTests=false -Deuframe.frontend=<前端绝对路径>` 显式选择它；默认使用本地临时媒体。需要真实 R2 时，仅向后端测试进程注入 `EUFRAME_R2_SMOKE=true`、`EUFRAME_R2_ENDPOINT`、`EUFRAME_R2_BUCKET`、`EUFRAME_R2_ACCESS_KEY_ID`、`EUFRAME_R2_SECRET_ACCESS_KEY`。此模式只运行隔离的 R2 投稿用例，使用 `http://127.0.0.1:3000`（须已在桶 CORS 中允许），不修改桶配置；凭据不传给前端进程，测试结束只清理该临时数据库生成的确切对象。不得指向生产数据库或真实站点运行。
 
 只验证媒体库与小说下载时，增加 `-Deuframe.browser-spec=creator-media-export.spec.ts` 并配置 `EUFRAME_EBOOK_CONVERTER`。
+只验证 QQ 浏览器绑定与深层正文 SSR 时，使用 `-Deuframe.browser-spec=security-boundaries.spec.ts`。
+该用例使用合成 QQ 交接票据，真实执行后续 Redis、数据库、HTTP、Cookie 和浏览器流程；不代表已验证 QQ 外部令牌交换。
 数据库升级及已有媒体引用回填由 `MediaLibraryMigrationTest` 验证；快照与正式迁移由 `IntegrationSchemaMatchesMigrationsTest` 比较。
 测试报告、浏览器截图、日志和各模块 `target/` 是生成物，可在验证结束且相关进程停止后清理；保留测试源码、协议夹具、正式迁移与集成测试快照。

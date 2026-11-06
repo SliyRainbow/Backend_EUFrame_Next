@@ -43,13 +43,17 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
     }
 
     @Test
-    void frontendUsesActualBackendForListDetailAndMusicFlows() throws Exception {
+    void frontendUsesActualBackendForListDetailAndMusicFlows(
+            @Autowired com.eypasoft.euframe.user.identity.application.AuthService auth,
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService settings,
+            @Autowired org.springframework.data.redis.core.StringRedisTemplate redis) throws Exception {
         String frontendProperty = System.getProperty("euframe.frontend");
         assertThat(frontendProperty).as("Explicit frontend checkout required for browser suite").isNotBlank();
         Path frontend = Path.of(frontendProperty).toAbsolutePath().normalize();
         assertThat(Files.isRegularFile(frontend.resolve("package.json"))).isTrue();
         Files.createDirectories(frontend.resolve("target"));
         seed();
+        seedSecurityFlows(auth, settings, redis);
         boolean r2Smoke = "true".equals(System.getenv("EUFRAME_R2_SMOKE"));
         String browserPort = r2Smoke ? "3000" : "3198";
         boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
@@ -278,5 +282,25 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
                 INSERT INTO content.music_track(article_id,audio_asset_id,cover_asset_id,title,artist,position,track_number,duration_ms)
                 VALUES(977004,975103,975101,'回归曲目','回归歌手',0,1,185000)
                 """);
+    }
+
+    /** External QQ token exchange is excluded; browser handoff, binding and session cookies use the real application. */
+    private void seedSecurityFlows(com.eypasoft.euframe.user.identity.application.AuthService auth,
+                                   com.eypasoft.euframe.system.service.SysConfigService settings,
+                                   org.springframework.data.redis.core.StringRedisTemplate redis) {
+        settings.saveConfig("oauth_config", "Browser QQ fixture", Map.of("qqEnabled", true, "qqAppId", "fixture-app",
+                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://127.0.0.1:3198/api/auth/qq/callback"), null);
+        for (String device : List.of("desktop", "mobile")) {
+            var registration = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+            registration.setUsername("browser_qq_" + device);
+            registration.setEmail("browser-qq-" + device + "@example.test");
+            registration.setPassword("FixturePassword1234");
+            auth.register(registration);
+            String ticket = (device.equals("desktop") ? "a" : "b").repeat(64);
+            String state = (device.equals("desktop") ? "c" : "d").repeat(64);
+            redis.opsForValue().set("oauth:qq:ticket:" + ticket, state + ":browser-qq-" + device, java.time.Duration.ofMinutes(10));
+        }
+        jdbc.update("UPDATE content.article SET body_html=? WHERE id=976060",
+                "<span>".repeat(12_000) + "Nested browser text" + "</span>".repeat(12_000));
     }
 }

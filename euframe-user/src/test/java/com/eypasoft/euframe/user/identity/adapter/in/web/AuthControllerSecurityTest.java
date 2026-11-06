@@ -58,7 +58,10 @@ class AuthControllerSecurityTest {
         verify(oauth, never()).callback(anyString(), anyString());
         request.setCookies(new Cookie("euframe_qq_state", "browser-state"));
         when(oauth.callback("code", "browser-state")).thenReturn(new QqOAuthService.CallbackResult("/", "binding-ticket", null));
-        assertEquals(302, controller.qqCallback("code", "browser-state", request, new MockHttpServletResponse()).getStatusCode().value());
+        var handoff = new MockHttpServletResponse();
+        assertEquals(302, controller.qqCallback("code", "browser-state", request, handoff).getStatusCode().value());
+        assertTrue(handoff.getHeaders(HttpHeaders.SET_COOKIE).stream().anyMatch(cookie ->
+                cookie.contains("euframe_qq_state=browser-state") && cookie.contains("Max-Age=600") && cookie.contains("HttpOnly")));
     }
 
     private static RefreshSessionService.IssuedSession refresh(long sessionId) {

@@ -1,8 +1,7 @@
-package com.eypasoft.euframe.user.identity.application;
+package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,13 +17,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /**
- * B63：每请求/每帧的鉴权只允许一次数据库往返，且必须在同一条语句里拒绝
+ * 每请求/每帧的鉴权只允许一次数据库往返，且必须在同一条语句里拒绝
  * 已撤销、已过期、令牌版本不匹配和已停用的会话。
  *
  * <p>统计 {@code prepareStatement} 次数，实现一旦退回「先查会话再查账号」就会失败。
  * {@code isActive} 走 Spring Data 仓储，由会话 HTTP 集成测试覆盖，这里不重复搭 JPA。</p>
  */
-class AccessSessionVerificationServiceIntegrationTest {
+class JdbcAccessSessionVerifierIntegrationTest {
 
     private static final long USER_ID = 9903001L;
     private static final long SESSION_ID = 9903101L;
@@ -32,7 +31,7 @@ class AccessSessionVerificationServiceIntegrationTest {
 
     private final AtomicInteger statements = new AtomicInteger();
     private JdbcTemplate jdbc;
-    private AccessSessionVerificationService service;
+    private JdbcAccessSessionVerifier service;
 
     @BeforeEach
     void setUp() {
@@ -45,7 +44,7 @@ class AccessSessionVerificationServiceIntegrationTest {
                                                   created_at, updated_at, version, token_version)
                 VALUES (?, 'session-probe', 'Session probe', 'x', 'USER', 1, now(), now(), 0, ?)
                 """, USER_ID, TOKEN_VERSION);
-        service = new AccessSessionVerificationService(
+        service = new JdbcAccessSessionVerifier(
                 mock(AuthSessionRepository.class),
                 new NamedParameterJdbcTemplate(new JdbcTemplate(countingStatements(dataSource))));
     }

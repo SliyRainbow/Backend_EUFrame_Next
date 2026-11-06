@@ -11,7 +11,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import org.springframework.beans.BeanUtils; // 引入 BeanUtils
+import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -58,10 +58,8 @@ public class AuthService {
         emailVerification.send(EmailVerificationPurpose.REGISTER, email, null, null);
     }
 
-    /**
-     * 用户注册
-     */
-    @Transactional // 加上事务，确保用户保存和任务触发的一致性
+    /** 注册账号、钱包、成长记录及注册奖励，任一写入失败均回滚。 */
+    @Transactional
     public RegisteredAccount register(RegisterRequest req) {
         if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
         // 基础格式校验：用户名 / 邮箱
@@ -116,10 +114,8 @@ public class AuthService {
         );
     }
 
-    /**
-     * 用户登录
-     */
-    @Transactional // 建议加上事务，因为每日登录任务会写数据库
+    /** 校验凭据，在同一事务中处理登录奖励并创建刷新会话，返回仅供控制器写 Cookie 的凭据。 */
+    @Transactional
     public LoginResult login(LoginRequest req) {
         // 1. 查找用户
         User user = userRepository.findByEmail(req.getAccount()).orElse(null);
@@ -152,14 +148,13 @@ public class AuthService {
             userRepository.saveAndFlush(user);
         }
 
-        // 3. 【核心】触发每日登录任务
-        // 每天第一次登录会加分，后续登录 service 内部会拦截，不会重复加分
+        // 成长模块按用户、任务和业务日期保证每日登录奖励幂等。
         userGrowthService.executeTask(user.getId(), "DAILY_LOGIN");
 
-        // 4. 【关键】重新获取最新用户数据 (包含刚加的积分)
+        // 使用当前事务内的账号状态签发会话。
         User updatedUser = userRepository.findById(user.getId()).orElse(user);
 
-        // 5. 生成 Token + 打开会话（B6：登录即签发刷新令牌，与登录同事务）
+        // 访问令牌绑定本次刷新会话的 ID，撤销会话后访问令牌也随之失效。
         var refresh = refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser));
         String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser), refresh.sessionId());
 
@@ -172,8 +167,7 @@ public class AuthService {
         return new LoginResult(token, resp, refresh);
     }
 
-    // ==================== 输入校验 ====================
-    // 用户名与邮箱的格式；密码强度见 PasswordPolicy（找回密码、修改密码也用它）。
+    // 用户名与邮箱的格式；密码强度由注册、改密和找回密码共用的 PasswordPolicy 校验。
 
     private static final java.util.regex.Pattern USERNAME_RE = java.util.regex.Pattern.compile("^[A-Za-z0-9_]{3,32}$");
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");

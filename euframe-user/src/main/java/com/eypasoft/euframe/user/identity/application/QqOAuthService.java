@@ -95,35 +95,25 @@ public class QqOAuthService {
             return new CallbackResult(returnTo, null, handoff);
         }
         String ticket = opaque();
-        redis.opsForValue().set("oauth:qq:ticket:" + ticket, openId, Duration.ofMinutes(10));
+        redis.opsForValue().set("oauth:qq:ticket:" + ticket, state + ":" + openId, Duration.ofMinutes(10));
         return new CallbackResult(returnTo, ticket, null);
     }
 
     /** Exchange under the browser's cookie-mutation lock; the redirect itself never writes session cookies. */
     public LoginResult completeLogin(String ticket, String browserState) {
         requireConfig();
-        if (ticket == null || !ticket.matches("[a-f0-9]{64}") || browserState == null) throw authError();
-        String saved = redis.opsForValue().get("oauth:qq:handoff:" + ticket);
-        if (saved == null) throw authError();
-        String[] parts = saved.split(":", -1);
-        if (parts.length != 3 || !java.security.MessageDigest.isEqual(parts[0].getBytes(StandardCharsets.UTF_8),
-                browserState.getBytes(StandardCharsets.UTF_8))) throw authError();
-        // Compare-and-delete keeps duplicate browser callbacks single-use.
-        Long consumed = redis.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(
-                "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", Long.class),
-                java.util.List.of("oauth:qq:handoff:" + ticket), saved);
-        if (!Long.valueOf(1).equals(consumed)) throw authError();
-        User user = users.findById(Long.parseLong(parts[1])).orElseThrow(QqOAuthService::authError);
+        String[] parts = consumeBoundTicket("oauth:qq:handoff:", ticket, browserState).split(":", -1);
+        if (parts.length != 2) throw authError();
+        User user = users.findById(Long.parseLong(parts[0])).orElseThrow(QqOAuthService::authError);
         long version = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
-        if (!Integer.valueOf(1).equals(user.getStatus()) || version != Long.parseLong(parts[2])) throw authError();
+        if (!Integer.valueOf(1).equals(user.getStatus()) || version != Long.parseLong(parts[1])) throw authError();
         return login(user);
     }
 
     @Transactional
-    public LoginResult bind(String ticket, String account, String password) {
+    public LoginResult bind(String ticket, String browserState, String account, String password) {
         requireConfig();
-        String openId = consume("oauth:qq:ticket:" + ticket);
-        if (openId == null) throw authError();
+        String openId = consumeBoundTicket("oauth:qq:ticket:", ticket, browserState);
         User user = users.findByEmail(account).orElseGet(() -> users.findByUsername(account).orElse(null));
         boolean validPassword = user != null && passwords.matches(password, user.getPassword());
         if (user == null) {
@@ -198,6 +188,24 @@ public class QqOAuthService {
 
     private String consume(String key) {
         return redis.opsForValue().getAndDelete(key);
+    }
+
+    /** Only the initiating browser may consume a ticket; concurrent exchanges have a single winner. */
+    private String consumeBoundTicket(String prefix, String ticket, String browserState) {
+        if (ticket == null || !ticket.matches("[a-f0-9]{64}") || browserState == null || browserState.isBlank()) throw authError();
+        String key = prefix + ticket;
+        String saved = redis.opsForValue().get(key);
+        if (saved == null) throw authError();
+        int separator = saved.indexOf(':');
+        if (separator <= 0 || separator == saved.length() - 1 || !java.security.MessageDigest.isEqual(
+                saved.substring(0, separator).getBytes(StandardCharsets.UTF_8), browserState.getBytes(StandardCharsets.UTF_8))) {
+            throw authError();
+        }
+        Long consumed = redis.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", Long.class),
+                java.util.List.of(key), saved);
+        if (!Long.valueOf(1).equals(consumed)) throw authError();
+        return saved.substring(separator + 1);
     }
 
     private static String safeReturn(String path) {

@@ -65,15 +65,17 @@ class SessionHttpIntegrationTest {
                 "redis-cli", "ACL", "SETUSER", "euframe_app", "reset", "on", ">integration-redis-password"));
         command.addAll(java.util.List.of("""
                 resetchannels ~euframe:cache:v1:* ~rate-limit:* ~jwt:blacklist:* ~jwt:user-cutoff:*
-                ~video:room:* ~session:loc:* ~oauth:qq:state:* ~oauth:qq:ticket:*
+                ~video:room:* ~session:loc:*
                 +@read +@write +@keyspace +@string +@set +@hash +@list +@sortedset
                 +@scripting +@transaction +@connection -@dangerous +info
                 """.strip().split("\\s+")));
         try {
-            new org.springframework.core.io.ClassPathResource("redis/socket-presence-permissions.txt")
-                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
-                    .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
-                    .forEach(line -> command.addAll(java.util.List.of(line.split("\\s+"))));
+            for (String permissions : java.util.List.of("redis/socket-presence-permissions.txt", "redis/qq-oauth-permissions.txt")) {
+                new org.springframework.core.io.ClassPathResource(permissions)
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
+                        .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                        .forEach(line -> command.addAll(java.util.List.of(line.split("\\s+"))));
+            }
             var result = REDIS.execInContainer(command.toArray(String[]::new));
             assertThat(result.getExitCode()).isZero();
             assertThat(result.getStdout().trim()).isEqualTo("OK");
@@ -155,6 +157,84 @@ class SessionHttpIntegrationTest {
         var rejected = post(client, "/api/auth/refresh", "euframe_refresh=" + next.get("euframe_refresh"), "{}");
         assertThat(rejected.statusCode()).isEqualTo(401);
         assertThat(mapper.readTree(rejected.body()).get("code").asInt()).isEqualTo(40102);
+    }
+
+    @Test
+    void qqBindingTicketRequiresItsOriginatingBrowserAndIsSingleUse(
+            @Autowired org.springframework.data.redis.core.StringRedisTemplate redis,
+            @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
+        configureQq(settings);
+        var mapper = new ObjectMapper();
+        var client = HttpClient.newHttpClient();
+        var registration = post(client, "/api/auth/register", "",
+                "{\"username\":\"qqbindingprobe\",\"email\":\"qqbinding@example.test\",\"password\":\"Password1234\"}");
+        assertThat(registration.statusCode()).isEqualTo(200);
+        long userId = mapper.readTree(registration.body()).path("data").path("id").asLong();
+        String ticket = "b".repeat(64);
+        String browserState = "c".repeat(64);
+        String key = "oauth:qq:ticket:" + ticket;
+        redis.opsForValue().set(key, browserState + ":qq-binding-fixture", Duration.ofMinutes(10));
+        String body = mapper.writeValueAsString(Map.of("ticket", ticket, "account", "qqbindingprobe", "password", "Password1234"));
+
+        for (String cookie : java.util.List.of("", "euframe_qq_state=" + "d".repeat(64))) {
+            var rejected = post(client, "/api/auth/qq/bind", cookie, body);
+            assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
+            assertThat(cookies(rejected)).doesNotContainKey("euframe_token");
+            assertThat(redis.hasKey(key)).isTrue();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.external_account WHERE user_id = ?", Integer.class, userId)).isZero();
+        }
+
+        var bound = post(client, "/api/auth/qq/bind", "euframe_qq_state=" + browserState, body);
+        assertThat(bound.statusCode()).as(bound.body()).isEqualTo(200);
+        assertThat(cookies(bound)).containsKeys("euframe_token", "euframe_refresh");
+        assertThat(bound.headers().allValues("Set-Cookie")).anySatisfy(cookie ->
+                assertThat(cookie).contains("euframe_qq_state=", "Max-Age=0", "HttpOnly"));
+        assertThat(redis.hasKey(key)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT provider_user_id FROM identity.external_account WHERE user_id = ?",
+                String.class, userId)).isEqualTo("qq-binding-fixture");
+        assertThat(post(client, "/api/auth/qq/bind", "euframe_qq_state=" + browserState, body).statusCode()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.auth_session WHERE user_id = ?", Integer.class, userId)).isEqualTo(1);
+    }
+
+    @Test
+    void qqLoginHandoffWorksWithRestrictedRedisAndRejectsAnotherBrowser(
+            @Autowired org.springframework.data.redis.core.StringRedisTemplate redis,
+            @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
+        configureQq(settings);
+        var mapper = new ObjectMapper();
+        var client = HttpClient.newHttpClient();
+        var registration = post(client, "/api/auth/register", "",
+                "{\"username\":\"qqhandoffprobe\",\"email\":\"qqhandoff@example.test\",\"password\":\"Password1234\"}");
+        assertThat(registration.statusCode()).isEqualTo(200);
+        long userId = mapper.readTree(registration.body()).path("data").path("id").asLong();
+        String ticket = "e".repeat(64);
+        String state = "f".repeat(64);
+        String key = "oauth:qq:handoff:" + ticket;
+        redis.opsForValue().set(key, state + ":" + userId + ":0", Duration.ofMinutes(2));
+        String body = mapper.writeValueAsString(Map.of("ticket", ticket));
+
+        var rejected = post(client, "/api/auth/qq/complete", "euframe_qq_state=" + "a".repeat(64), body);
+        assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
+        assertThat(redis.hasKey(key)).isTrue();
+        var exchange = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/qq/complete"))
+                .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json").header("X-EUFrame-CSRF", "1")
+                .header("Cookie", "euframe_qq_state=" + state).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var first = client.sendAsync(exchange, HttpResponse.BodyHandlers.ofString());
+        var second = client.sendAsync(exchange, HttpResponse.BodyHandlers.ofString());
+        var results = java.util.List.of(first.get(20, java.util.concurrent.TimeUnit.SECONDS), second.get(20, java.util.concurrent.TimeUnit.SECONDS));
+        assertThat(results).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 400);
+        var completed = results.stream().filter(response -> response.statusCode() == 200).findFirst().orElseThrow();
+        assertThat(get(client, cookies(completed).get("euframe_token")).statusCode()).isEqualTo(200);
+        assertThat(redis.hasKey(key)).isFalse();
+        assertThat(post(client, "/api/auth/qq/complete", "euframe_qq_state=" + state, body).statusCode()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.auth_session WHERE user_id = ?", Integer.class, userId)).isEqualTo(1);
+    }
+
+    private void configureQq(com.eypasoft.euframe.system.service.SysConfigService settings) {
+        settings.saveConfig("oauth_config", "QQ integration fixture", Map.of("qqEnabled", true, "qqAppId", "fixture-app",
+                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://localhost:" + port + "/api/auth/qq/callback"), null);
     }
 
     @Test

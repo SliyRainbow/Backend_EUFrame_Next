@@ -14,12 +14,13 @@ import java.io.IOException;
 import java.util.Set;
 
 /**
- * Cookie-authenticated API writes must carry a non-simple header.
+ * Browser API writes, including login, must carry a non-simple header.
  *
  * A cross-site HTML form cannot add this header, and cross-origin scripts must
  * pass the configured CORS allow-list before the browser sends the request.
  * Bearer-token clients are exempt because browsers do not attach that
- * credential automatically.
+ * credential automatically. The exact payment notification endpoint instead
+ * authenticates the gateway's signed payload and never uses the browser session.
  */
 @Component
 public class CookieCsrfFilter extends OncePerRequestFilter {
@@ -30,7 +31,10 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (SAFE_METHODS.contains(request.getMethod())) return true;
-        if (!request.getRequestURI().startsWith("/api/")) return true;
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (!path.startsWith("/api/")) return true;
+        if ("POST".equals(request.getMethod())
+                && "/api/commerce/payments/epay/notify".equals(path)) return true;
 
         if (hasAuthenticationCookie(request)) return false;
 

@@ -1,0 +1,4 @@
+# Append these key patterns to the application's existing Redis ACL.
+# OAuth uses GET, SET with TTL, GETDEL, and compare-and-delete Lua (EVAL/EVALSHA/GET/DEL).
+# This fragment does not replace authentication, command restrictions or other domain permissions.
+~oauth:qq:state:* ~oauth:qq:ticket:* ~oauth:qq:handoff:*

@@ -1,13 +1,12 @@
-package com.eypasoft.euframe.user.identity.application;
+package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.stereotype.Service;
+import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -16,10 +15,11 @@ import java.util.Optional;
 
 /**
  * 每个 HTTP 请求和每帧实时消息都要重新确认「服务端会话仍然有效」，撤销才能立即生效。
- * 因此会话状态与账号投影必须一次查询取回，避免按连接放大查询数（B63）。
+ * 此只读适配器实现账号模块公开的鉴权契约，在单条语句中查询会话与账号状态。
+ * 不加载完整账号实体，也不读取与鉴权无关的钱包和成长信息。
  */
-@Service
-public class AccessSessionVerificationService implements AccessSessionVerifier {
+@Repository
+public class JdbcAccessSessionVerifier implements AccessSessionVerifier {
 
     /** 只取鉴权所需字段；头像、简介等展示字段由各自用例按需读取。 */
     private static final String AUTHENTICATE_SQL = """
@@ -38,7 +38,7 @@ public class AccessSessionVerificationService implements AccessSessionVerifier {
     private final AuthSessionRepository sessions;
     private final NamedParameterJdbcTemplate jdbc;
 
-    public AccessSessionVerificationService(AuthSessionRepository sessions, NamedParameterJdbcTemplate jdbc) {
+    public JdbcAccessSessionVerifier(AuthSessionRepository sessions, NamedParameterJdbcTemplate jdbc) {
         this.sessions = sessions;
         this.jdbc = jdbc;
     }

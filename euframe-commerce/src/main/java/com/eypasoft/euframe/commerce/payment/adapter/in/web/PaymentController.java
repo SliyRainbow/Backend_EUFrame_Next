@@ -33,7 +33,7 @@ import java.util.Map;
  *
  * <p>notify（{@code /epay/notify}）permitAll（SecurityConfig 里单独开口）：
  * 渠道服务端调用不带任何登录态，安全性由报文签名保证，不由会话保证。
- * CookieCsrfFilter 只拦带认证 cookie 的请求，通知天然不带，不会被 CSRF 拦。
+ * 此通知路径单独豁免浏览器 CSRF 请求头，由 PaymentService 校验商户、签名和金额后落账。
  * GET 与 POST 都收：协议两种都允许。应答是纯文本 {@code success}/{@code fail}——
  * 渠道只认这两个字，回别的它会一直重发。</p>
  *

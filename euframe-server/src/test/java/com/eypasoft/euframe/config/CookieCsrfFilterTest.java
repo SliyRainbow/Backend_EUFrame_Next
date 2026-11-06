@@ -2,6 +2,8 @@ package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -47,6 +49,55 @@ class CookieCsrfFilterTest {
         filter.doFilter(get, new MockHttpServletResponse(), chain);
 
         assertThat(chain.getRequest()).isSameAs(get);
+    }
+
+    @Test
+    void signedPaymentNotificationReachesSignatureVerificationWithoutBrowserProof() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/commerce/payments/epay/notify");
+        request.setContentType("application/x-www-form-urlencoded");
+        var chain = new MockFilterChain();
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(chain.getRequest()).isSameAs(request);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/commerce/payments/epay/notify/extra", "/api/commerce/payments/wallet-recharge",
+            "/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout"})
+    void paymentExceptionDoesNotExemptOtherBrowserWrites(String path) throws Exception {
+        var request = new MockHttpServletRequest("POST", path);
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    void servletContextPathCannotBypassBrowserWriteProtection() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/community/api/auth/login");
+        request.setContextPath("/community");
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    void paymentNotificationExceptionWorksInsideServletContext() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/community/api/commerce/payments/epay/notify");
+        request.setContextPath("/community");
+        var chain = new MockFilterChain();
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(chain.getRequest()).isSameAs(request);
     }
 
     @Test

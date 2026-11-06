@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -192,6 +194,34 @@ class PaymentHttpIntegrationTest {
                 Integer.class, payNo)).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "POST"})
+    void gatewayNotificationRequiresValidSignatureAndCreditsOnlyOnce(String method) throws Exception {
+        Session buyer = login("callback" + method.toLowerCase(java.util.Locale.ROOT));
+        configureGateway();
+        String payNo = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"))
+                .path("payNo").asText();
+        Map<String, String> params = paidNotification(payNo, "0.10");
+        String signature = params.put("sign", "0".repeat(32));
+
+        var rejected = notify(params, method);
+        assertThat(rejected.statusCode()).isEqualTo(200);
+        assertThat(rejected.body()).isEqualTo("fail");
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id = ?",
+                java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0.00");
+
+        params.put("sign", signature);
+        for (int delivery = 0; delivery < 2; delivery++) {
+            var accepted = notify(params, method);
+            assertThat(accepted.statusCode()).isEqualTo(200);
+            assertThat(accepted.body()).isEqualTo("success");
+        }
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id = ?",
+                java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0.10");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key = ?",
+                Integer.class, payNo)).isEqualTo(1);
+    }
+
     private void configureGateway() {
         settings.saveConfig("mall_payment", "Payment test", Map.of("epayEnabled", true,
                 "epayGateway", "http://127.0.0.1:" + gateway.getAddress().getPort(), "epayPid", "1000", "epayKey", KEY), null);
@@ -210,6 +240,10 @@ class PaymentHttpIntegrationTest {
     }
 
     private HttpResponse<String> notifyPaid(String payNo, String amount) throws Exception {
+        return notify(paidNotification(payNo, amount), "GET");
+    }
+
+    private static Map<String, String> paidNotification(String payNo, String amount) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("pid", "1000");
         params.put("out_trade_no", payNo);
@@ -218,10 +252,22 @@ class PaymentHttpIntegrationTest {
         params.put("trade_status", "TRADE_SUCCESS");
         params.put("sign", EpaySigner.sign(params, KEY));
         params.put("sign_type", "MD5");
+        return params;
+    }
+
+    /** Gateway callbacks carry neither login cookies nor the browser-only CSRF header. */
+    private HttpResponse<String> notify(Map<String, String> params, String method) throws Exception {
         String query = params.entrySet().stream().map(entry -> entry.getKey() + "="
                 + URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8)).collect(Collectors.joining("&"));
-        return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port
-                + "/api/commerce/payments/epay/notify?" + query)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        String endpoint = "http://127.0.0.1:" + port + "/api/commerce/payments/epay/notify";
+        var request = HttpRequest.newBuilder().timeout(Duration.ofSeconds(20));
+        if ("POST".equals(method)) {
+            request.uri(URI.create(endpoint)).header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(query));
+        } else {
+            request.uri(URI.create(endpoint + "?" + query)).GET();
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> post(String path, String cookie, String body) throws Exception {

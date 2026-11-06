@@ -59,7 +59,7 @@ public class AuthController {
     public static final String SESSION_HINT_COOKIE_NAME = "euframe_session_hint";
     private static final String QQ_STATE_COOKIE_NAME = "euframe_qq_state";
 
-    /** Cookie 有效期：与 JwtUtil 里 token 过期时间对齐，单位秒 */
+    /** Cookie 有效期与默认访问令牌寿命一致；后端仍独立校验令牌过期时间，单位秒。 */
     private static final long AUTH_COOKIE_MAX_AGE = 7L * 24 * 60 * 60; // 7 天
 
     private final AuthService authService;
@@ -70,10 +70,7 @@ public class AuthController {
     private final ClientIpResolver clientIpResolver;
     private final RefreshSessionService refreshSessions;
 
-    /**
-     * 生产建议设置为 true（仅 https 下传输）；本地 docker / dev 关闭以便 http 调试。
-     * 在 application.yml 里 `app.security.cookie-secure: true` 打开。
-     */
+    /** preview/prod 使用 Secure Cookie；dev 可显式关闭以支持本机 HTTP。 */
     private final boolean cookieSecure;
 
     public AuthController(
@@ -305,7 +302,8 @@ public class AuthController {
                     + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
             return ResponseEntity.status(302).location(URI.create(target)).build();
         }
-        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
+        // Binding requires the same browser proof throughout the ten-minute handoff.
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 600).toString());
         String target = "/auth/qq/bind?ticket=" + URLEncoder.encode(result.ticket(), StandardCharsets.UTF_8)
                 + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
         return ResponseEntity.status(302).location(URI.create(target)).build();
@@ -330,7 +328,9 @@ public class AuthController {
                 || !rateLimiter.tryAcquire("auth:qq:bind:acc:" + request.getAccount().toLowerCase(), 5, 300)) {
             throw new BusinessException(429, "操作过于频繁，请稍后再试");
         }
-        LoginResult login = qqOAuthService.bind(request.getTicket(), request.getAccount(), request.getPassword());
+        LoginResult login = qqOAuthService.bind(request.getTicket(), readCookie(httpRequest, QQ_STATE_COOKIE_NAME),
+                request.getAccount(), request.getPassword());
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
         writeSessionCookies(response, login);
         return Result.success(login.response(), "绑定并登录成功");
     }
@@ -387,19 +387,8 @@ public class AuthController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .sameSite("Lax")
-                // path=/：浏览器对站点根路径下所有请求都自动携带 cookie。
-                //
-                // 历史教训：早先收紧到 path=/api 想"前端静态资源不带 cookie 缩小作用域"，
-                // 但 Nuxt SSR 期 nitro 替浏览器 SSR 渲染 /account /user/{id} 等页面时，
-                // 这些页面级请求路径不在 /api 下 → 浏览器不发 cookie → SSR 收不到登录态 →
-                // SSR 返回的 HTML 是匿名状态 → 用户**刷新页面就掉登录**。
-                //
-                // path=/api 带来的"减少 cookie 传输"收益是字节级别的（cookie 才几十字节），
-                // 但代价是 SSR 登录态错位的 P0 体验 bug。HttpOnly + Secure + SameSite=Lax
-                // 才是真正的安全屏障——path 收紧不增加安全性。回归业界默认 path=/，
-                // 跟 GitHub / Twitter / 几乎所有现代站点一致。
-                //
-                // 注意：logout 清 cookie 时也用同一个 path，否则浏览器认为是另一条 cookie。
+                // 页面请求也需要 access Cookie，Nuxt SSR 才能转发本次用户凭据。
+                // 登出必须使用相同 path 才能删除它；HttpOnly、Secure 与 CSRF 分别保护不同边界。
                 .path("/")
                 .maxAge(maxAgeSeconds)
                 .build();

@@ -205,15 +205,15 @@ class ArchitectureRulesTest {
      * 也拦不住继续增加。这里把当前数量冻结成上限——可以变少，不允许变多。</p>
      *
      * <p>新增用例必须走端口；只有把已有类改成依赖 port/out 才能下调 {@link #MIGRATION_DEBT_BASELINE}。
-     * 下调后请同步改这个常量，让闸门跟着收紧。ledger、notification 已完成出站端口迁移（15 → 13），内容通行证迁出 identity、改走端口（13 → 12）。</p>
+     * 下调后同步收紧类清单和依赖边基线。纯查询适配器可直接实现已有读取契约，
+     * 不为目录形式增加仅转发调用的应用服务。</p>
      */
-    static final int MIGRATION_DEBT_BASELINE = 12;
+    static final int MIGRATION_DEBT_BASELINE = 11;
     private static final java.util.Set<String> KNOWN_ADAPTER_DEPENDENTS = java.util.Set.of(
             "com.eypasoft.euframe.message.chat.application.MessageService",
             "com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService",
             "com.eypasoft.euframe.user.growth.application.UserGrowthService",
             "com.eypasoft.euframe.user.growth.application.GrowthAdministrationService",
-            "com.eypasoft.euframe.user.identity.application.AccessSessionVerificationService",
             "com.eypasoft.euframe.user.identity.application.UserService",
             "com.eypasoft.euframe.user.identity.application.IdentityAdministrationService",
             "com.eypasoft.euframe.user.identity.application.IdentityAccountDirectoryService",

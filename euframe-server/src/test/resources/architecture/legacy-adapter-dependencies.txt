@@ -46,7 +46,6 @@ com.eypasoft.euframe.user.growth.application.UserGrowthService -> com.eypasoft.e
 com.eypasoft.euframe.user.growth.application.UserGrowthService -> com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecord
 com.eypasoft.euframe.user.growth.application.UserGrowthService -> com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecordRepository
 com.eypasoft.euframe.user.growth.application.UserGrowthService -> com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRepository
-com.eypasoft.euframe.user.identity.application.AccessSessionVerificationService -> com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository
 com.eypasoft.euframe.user.identity.application.AuthService -> com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest
 com.eypasoft.euframe.user.identity.application.AuthService -> com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse
 com.eypasoft.euframe.user.identity.application.AuthService -> com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest
