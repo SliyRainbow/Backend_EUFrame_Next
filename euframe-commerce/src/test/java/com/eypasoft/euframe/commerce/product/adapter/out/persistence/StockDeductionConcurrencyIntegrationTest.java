@@ -1,6 +1,30 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.FlashSaleService;
+import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.domain.ProductListing;
+import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
+import com.eypasoft.euframe.commerce.product.domain.ProductSku;
+import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
+import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantSalePolicy;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantShippingService;
+import com.eypasoft.euframe.commerce.merchant.application.SpendDiscountService;
+import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
+import com.eypasoft.euframe.commerce.order.application.CheckoutService;
+import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
+import com.eypasoft.euframe.commerce.order.application.OrderLifecycleService;
+import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CashPaymentPort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.domain.OrderLine;
+import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
+import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +39,7 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -22,20 +47,30 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.Clock;
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
 
 /**
  * 库存原子扣减在真实 PostgreSQL 上的并发语义。
  *
- * <p>要证的事只有一件：两个买家同时抢最后一件，只有一个能抢到——
- * 不超卖由那条原子 UPDATE（{@code stock >= :qty 才扣}）保证，而不是应用层的先查后写。
- * 内存库/串行测试证不了这件事，必须真库 + 真并发。</p>
+ * <p>单行 UPDATE 防止最后一件超卖；多行事务还需统一锁顺序，才能让相反顺序的购物车、
+ * 结算与取消同时完成。库存和事务使用生产 JPA 适配器，报价目录及订单投影使用测试替身。</p>
  */
 class StockDeductionConcurrencyIntegrationTest {
 
@@ -43,6 +78,7 @@ class StockDeductionConcurrencyIntegrationTest {
 
     private EntityManagerFactory entityManagerFactory;
     private StockPort stock;
+    private PlatformTransactionManager transactions;
     private long merchantId;
 
     @BeforeEach
@@ -55,7 +91,7 @@ class StockDeductionConcurrencyIntegrationTest {
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
-        PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
+        transactions = new JpaTransactionManager(entityManagerFactory);
         var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
         JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
         stock = new JpaStockAdapter(
@@ -125,6 +161,134 @@ class StockDeductionConcurrencyIntegrationTest {
         stock.restore(skuId, 3, Instant.now());
 
         assertThat(readStock(skuId)).isEqualTo(5);
+    }
+
+    @Test
+    void reversedCartsCanCheckoutConcurrentlyWithoutDeadlock() throws Exception {
+        long first = insertSkuWithStock(10);
+        long second = insertSkuWithStock(10);
+        StockPort coordinated = coordinateFirstLocks(stock);
+        runTogether(() -> checkout(coordinated, first, second), () -> checkout(coordinated, second, first));
+        assertThat(readStock(first)).isEqualTo(8);
+        assertThat(readStock(second)).isEqualTo(8);
+    }
+
+    @Test
+    void checkoutAndCancellationOfAReverseOrderedLegacyOrderDoNotDeadlock() throws Exception {
+        long first = insertSkuWithStock(10);
+        long second = insertSkuWithStock(10);
+        StockPort coordinated = coordinateFirstLocks(stock);
+        runTogether(() -> checkout(coordinated, first, second), () -> cancel(coordinated, second, first));
+        assertThat(readStock(first)).isEqualTo(10);
+        assertThat(readStock(second)).isEqualTo(10);
+    }
+
+    @Test
+    void staleSkuEditCannotOverwriteACommittedPurchase() {
+        assertStaleEditRejected(false);
+    }
+
+    @Test
+    void staleSkuEditCannotOverwriteACommittedRestock() {
+        assertStaleEditRejected(true);
+    }
+
+    private void assertStaleEditRejected(boolean restock) {
+        long skuId = insertSkuWithStock(5);
+        var entityManager = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Throwable failure = catchThrowable(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                var editing = entityManager.find(ProductSkuEntity.class, skuId);
+                try {
+                    executor.submit(() -> {
+                        if (restock) stock.restore(skuId, 2, Instant.now());
+                        else assertThat(stock.deduct(skuId, 2, Instant.now())).isTrue();
+                    }).get(10, TimeUnit.SECONDS);
+                } catch (Exception concurrentFailure) {
+                    throw new IllegalStateException("Concurrent inventory update failed", concurrentFailure);
+                }
+                editing.setDisplayName("Edited after inventory changed");
+            }));
+            assertThat(readStock(skuId)).isEqualTo(restock ? 7 : 3);
+            assertThat(failure).isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+        }
+    }
+
+    private void checkout(StockPort inventory, long first, long second) {
+        var products = mock(ProductStoragePort.class);
+        for (long skuId : List.of(first, second)) {
+            var sku = ProductSku.rehydrate(skuId, null, "Standard", new SkuPricing(BigDecimal.ONE, null, null), 10, 0, true, null);
+            var product = Product.rehydrate(skuId, merchantId, new ProductListing("Stock probe", null, null, null, null),
+                    ProductMedia.empty(), ProductStatus.LISTED, null, null, null, Instant.now(), List.of(sku));
+            when(products.findBySkuId(skuId)).thenReturn(Optional.of(product));
+        }
+        var addresses = mock(ShippingAddressStoragePort.class);
+        when(addresses.findDefaultOf(21L)).thenReturn(Optional.of(ShippingAddress.create(21L, OrderTestFixtures.consignee(), true)));
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.mallEnabled()).thenReturn(true);
+        var shipping = mock(MerchantShippingService.class);
+        when(shipping.policiesOf(any())).thenReturn(Map.of(merchantId, new ShippingPolicy(BigDecimal.ZERO, 0L, null, null)));
+        var service = new CheckoutService(mock(CartStoragePort.class), new InMemoryOrders(Clock.systemUTC()), products,
+                inventory, mock(MerchantDirectory.class), mock(MerchantSalePolicy.class), shipping,
+                mock(SpendDiscountService.class), mock(FlashSaleService.class), addresses, settings);
+        var created = service.checkout(21L, List.of(new CheckoutService.Item(first, 1), new CheckoutService.Item(second, 1)),
+                null, null, "stock-order-probe", null);
+        // Lock ordering must not reorder the buyer's line snapshots.
+        assertThat(created.getFirst().lines()).extracting(line -> line.skuId()).containsExactly(first, second);
+    }
+
+    private void cancel(StockPort inventory, long first, long second) {
+        var orders = new InMemoryOrders(Clock.systemUTC());
+        var lines = List.of(first, second).stream()
+                .map(id -> OrderLine.of(id, id, "Stock probe", "Standard", BigDecimal.ONE, null, 1)).toList();
+        var order = orders.save(OrderTestFixtures.pendingOrder("stock-cancel-probe", 21L, merchantId, lines, null, Instant.now()));
+        var cash = mock(CashPaymentPort.class);
+        when(cash.confirmUnpaid(order.id())).thenReturn(true);
+        var service = new OrderLifecycleService(orders, inventory, cash, mock(MerchantDirectory.class),
+                mock(OrderNotifier.class), transactions);
+        service.cancelByBuyer(21L, order.id());
+    }
+
+    private void runTogether(Runnable first, Runnable second) throws Exception {
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var attempts = List.of(first, second).stream().map(action -> executor.submit(() ->
+                    new TransactionTemplate(transactions).executeWithoutResult(status -> action.run()))).toList();
+            for (var attempt : attempts) attempt.get(15, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Align competing transactions after their first distinct lock; identical first locks serialize naturally. */
+    private static StockPort coordinateFirstLocks(StockPort delegate) {
+        var firstKeys = new ConcurrentHashMap<Thread, Long>();
+        var entered = new CyclicBarrier(2);
+        var acquired = new CyclicBarrier(2);
+        return new StockPort() {
+            private void change(long id, Runnable write) {
+                boolean first = firstKeys.putIfAbsent(Thread.currentThread(), id) == null;
+                if (first) await(entered);
+                write.run();
+                if (first && firstKeys.values().stream().distinct().count() == 2) await(acquired);
+            }
+
+            @Override
+            public boolean deduct(long id, int quantity, Instant now) {
+                change(id, () -> assertThat(delegate.deduct(id, quantity, now)).isTrue());
+                return true;
+            }
+
+            @Override
+            public void restore(long id, int quantity, Instant now) {
+                change(id, () -> delegate.restore(id, quantity, now));
+            }
+        };
+    }
+
+    private static void await(CyclicBarrier barrier) {
+        try {
+            barrier.await(10, TimeUnit.SECONDS);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Stock race synchronization failed", failure);
+        }
     }
 
     private long insertMerchant() {

@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.util.Comparator;
 
 /**
  * 订单生命周期编排：取消与超时回收。
@@ -112,11 +113,10 @@ public class OrderLifecycleService {
     private OrderView cancel(ShopOrder order, String reason, OrderActor actor, Long actorId) {
         OrderStatus from = order.status();
         order.cancel(reason, clock.instant());
-        // 回补库存：扣了的都回补；规格已被删除（skuId 置空）的行无处可补，跳过
-        for (OrderLine line : order.lines()) {
-            if (line.skuId() != null) {
-                stock.restore(line.skuId(), line.quantity(), clock.instant());
-            }
+        // 与结算和退款统一 SKU 锁顺序；旧订单的展示顺序可能不同，已删除规格无需回补。
+        for (OrderLine line : order.lines().stream().filter(item -> item.skuId() != null)
+                .sorted(Comparator.comparingLong(OrderLine::skuId)).toList()) {
+            stock.restore(line.skuId(), line.quantity(), clock.instant());
         }
         ShopOrder saved = orders.save(order);
         orders.appendEvent(saved.id(), from, OrderStatus.CANCELLED, actor, actorId, reason);

@@ -354,8 +354,10 @@ class RefundExecutor {
 
     /** 没发过货就退了款：货还在店里，库存加回去。规格已被删除（skuId 置空）的行无处可补，跳过。 */
     private void restock(ShopOrder order, Instant now) {
-        for (OrderLine line : order.lines()) {
-            if (line.skuId() != null) stock.restore(line.skuId(), line.quantity(), now);
+        // Match checkout/cancellation lock order, including orders created before that ordering was enforced.
+        for (OrderLine line : order.lines().stream().filter(item -> item.skuId() != null)
+                .sorted(java.util.Comparator.comparingLong(OrderLine::skuId)).toList()) {
+            stock.restore(line.skuId(), line.quantity(), now);
         }
     }
 

@@ -13,6 +13,9 @@ import java.time.Instant;
  * 两个买家同时抢最后一件会互相覆盖（丢失更新）。扣减必须是一条
  * 数据库原子 UPDATE——{@code stock - :qty} 且只在库存够时才生效，
  * 返回 false 就是没抢到。不超卖这件事由数据库而不是应用层保证。</p>
+ *
+ * <p>同一事务操作多条规格时，调用方必须按 SKU ID 升序扣减或回补。
+ * 结算、取消和退款共用这一锁顺序，不能依赖购物车或历史订单的展示顺序。</p>
  */
 public interface StockPort {
 
@@ -23,6 +26,6 @@ public interface StockPort {
      */
     boolean deduct(long skuId, int quantity, Instant now);
 
-    /** 取消订单时回补。不限量的规格（NULL）不需要回补，只前进 updated_at。 */
+    /** 取消/退款回补。不限量的规格保留 NULL，更新时间与并发控制版本照常前进。 */
     void restore(long skuId, int quantity, Instant now);
 }

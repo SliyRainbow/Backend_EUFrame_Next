@@ -40,7 +40,8 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
      * <p>刻意不走聚合 save：聚合是「读出来改完再写回」，两个买家同时抢最后一件会互相覆盖
      * （丢失更新）。不超卖必须由这条数据库原子操作保证，而不是应用层的先查后写。</p>
      *
-     * <p>不限量的规格（stock_quantity IS NULL）永远够，只前进 updated_at。</p>
+     * <p>批量更新须显式递增 version，避免并发商品编辑将已扣库存覆盖为旧值。
+     * 不限量的规格（stock_quantity IS NULL）保留 NULL，更新时间与版本照常前进。</p>
      */
     @Modifying
     @Transactional
@@ -48,7 +49,7 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
             UPDATE ProductSkuEntity s
                SET s.stockQuantity = CASE WHEN s.stockQuantity IS NULL THEN NULL
                                           ELSE s.stockQuantity - :quantity END,
-                   s.updatedAt = :now
+                   s.updatedAt = :now, s.version = s.version + 1
              WHERE s.id = :skuId
                AND (s.stockQuantity IS NULL OR s.stockQuantity >= :quantity)""")
     int deductStock(@Param("skuId") Long skuId,
@@ -56,7 +57,7 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
                     @Param("now") Instant now);
 
     /**
-     * 取消订单时回补库存。不限量的规格（NULL）无需回补，只前进 updated_at。
+     * 取消/退款回补同时递增乐观锁版本。不限量的规格保留 NULL。
      */
     @Modifying
     @Transactional
@@ -64,7 +65,7 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
             UPDATE ProductSkuEntity s
                SET s.stockQuantity = CASE WHEN s.stockQuantity IS NULL THEN NULL
                                           ELSE s.stockQuantity + :quantity END,
-                   s.updatedAt = :now
+                   s.updatedAt = :now, s.version = s.version + 1
              WHERE s.id = :skuId""")
     int restoreStock(@Param("skuId") Long skuId,
                      @Param("quantity") int quantity,

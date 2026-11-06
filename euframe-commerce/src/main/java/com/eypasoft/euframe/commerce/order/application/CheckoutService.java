@@ -39,6 +39,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -157,8 +158,8 @@ public class CheckoutService {
         List<PricedOrder> priced = price(resolved, now);
         requireConfirmed(priced, confirmedTotals);
 
-        // 5) 原子扣库存：任何一行没抢到，整组回滚
-        for (ResolvedItem item : resolved) {
+        // 5) 与取消/退款回补按相同 SKU 顺序加锁，避免反向购物车互相等待；报价及订单行顺序不变。
+        for (ResolvedItem item : resolved.stream().sorted(Comparator.comparingLong(line -> line.sku().id())).toList()) {
             if (!stock.deduct(item.sku().id(), item.quantity(), now)) {
                 throw new BusinessException(409, "commerce.order.stock_insufficient",
                         "「" + item.product().listing().title() + "」库存不足");
