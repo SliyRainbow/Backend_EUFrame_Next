@@ -105,12 +105,13 @@ public class MessageService {
     }
 
     @Transactional(readOnly = true)
-    public Page<ChatMessageDTO> historyWithUser(Long currentUserId, Long otherUserId, int page, int size) {
+    public Page<ChatMessageDTO> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId) {
         int safePage = Math.max(0, page);
         int safeSize = size <= 0 ? DEFAULT_HISTORY_PAGE_SIZE : Math.min(size, MAX_HISTORY_PAGE_SIZE);
         return chatMessageRepository.findHistoryPage(
                 currentUserId,
                 otherUserId,
+                beforeId,
                 PageRequest.of(safePage, safeSize)
         ).map(ChatMessageDTO::from);
     }

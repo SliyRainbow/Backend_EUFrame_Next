@@ -74,6 +74,7 @@ adapter/in/web  →  application/{port/in, port/out, 用例服务}  →  adapter
 | `euframe-testkit` | Testcontainers 共享测试基座 |
 
 搜索的综合作品接口使用统一排序和分页返回五类作品，并提供对应卡片需要的类型字段；前端复用分区卡片。
+搜索先按可见性、类型和排序选出当前页，再加载媒体预览与标签，避免深分页为全部命中作品加载卡片明细。
 字幕、歌词等文本媒体沿用媒体会话授权与存储交付；上传管线保存的 UTF-8 `text/plain` 纳入允许预览的类型，避免 ASS/SSA 字幕因 MIME 判定被拒绝。
 WebVTT 校验接受标准允许的单个 UTF-8 BOM。媒体范围读取通过存储 SPI 定位到请求偏移，
 S3/123 云盘验证上游返回的范围与长度，S3 流提前关闭时中止传输，避免拖动进度或取消请求仍读取整份对象。
@@ -81,6 +82,9 @@ S3/123 云盘验证上游返回的范围与长度，S3 流提前关闭时中止�
 点赞与收藏的计数使用原子 upsert，首次互动也能创建缺失的统计行，重复请求不重复计数。
 商城结算、取消与退款按 SKU ID 升序操作库存，避免反向订单形成行锁死锁；
 库存 SQL 同时递增 SKU 乐观锁版本，过期商品编辑会返回冲突，不能覆盖已提交的扣减或回补。
+买家订单状态筛选在数据库分页前执行；私信历史支持排他的 `beforeId` 游标，实时新消息不会推移已加载历史的边界。
+私信与弹幕保留既有文本传输编码，客户端仅在传输层解码一次并使用纯文本节点呈现。
+商城事件通知类型通过 V105 扩展为 `varchar(64)`，容纳退货寄回等长事件名称；升级时由 Flyway 执行。
 
 ---
 
@@ -161,6 +165,10 @@ QQ OAuth 的回调、登录交接与绑定均要求发起浏览器的 HttpOnly s
 启用受限 Redis ACL 时，将 [QQ OAuth 键权限](euframe-user/src/main/resources/redis/qq-oauth-permissions.txt)
 追加到现有应用账号；保留原有密码及命令限制。需要 GET、SET（TTL）、GETDEL 及 Lua 比较删除权限，
 缺少 `oauth:qq:handoff:*` 会导致已绑定账号登录失败。升级前生成的无浏览器绑定票据须重新发起 QQ 登录。
+QQ 令牌交换由 `QqIdentityProvider` 的 HTTP 适配器负责，固定访问 QQ 来源、禁止跟随重定向，并限制响应大小与超时。
+state Cookie 仅属于发起登录的主机，登录发起与回调须使用同一主机。部署到 next / nextdev 时，
+需在 QQ 平台分别确认 `https://next.eqmemory.cn/api/auth/qq/callback` 和
+`https://nextdev.eqmemory.cn/api/auth/qq/callback` 可用，不能由父域名审核结果推断子域名已获准。
 
 ---
 
@@ -262,5 +270,13 @@ docs/                团队本地资料（不跟踪、不上传）
 只验证媒体库与小说下载时，增加 `-Deuframe.browser-spec=creator-media-export.spec.ts` 并配置 `EUFRAME_EBOOK_CONVERTER`。
 只验证 QQ 浏览器绑定与深层正文 SSR 时，使用 `-Deuframe.browser-spec=security-boundaries.spec.ts`。
 该用例使用合成 QQ 交接票据，真实执行后续 Redis、数据库、HTTP、Cookie 和浏览器流程；不代表已验证 QQ 外部令牌交换。
+不指定 `euframe.browser-spec` 时运行完整浏览器套件，商城完成后在同一隔离数据库上追加财务结算/提现阶段。
+完整套件包含 GreenMail 注册/改邮箱/密码恢复、账号权益、五类作品发布与修订审核、商城售后、私信、弹幕和后台权限/配置操作。
+论坛审核策略需要单独运行 `-Deuframe.browser-spec=forum-governance.spec.ts`，覆盖版主、举报、处罚与解除；
+它使用需要审核的论坛配置，避免改变普通发帖用例的业务前提。外部真实支付、QQ 人工授权不由合成夹具代替。
+
+查询容量基线可运行 `mvn -pl euframe-content,euframe-message -am -Dtest=ContentQueryCapacityTest,ChatQueryCapacityIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false -Dcapacity.rows=100000 test`。
+结果与 PostgreSQL 执行计划分别输出至模块 `target/capacity-sql.json`、`target/chat-capacity-sql.json`；
+测试同时核对分页、排序、权限和历史游标，不设置易抖动的耗时阈值，也不将本机串行查询时间当作生产 p95/p99。
 数据库升级及已有媒体引用回填由 `MediaLibraryMigrationTest` 验证；快照与正式迁移由 `IntegrationSchemaMatchesMigrationsTest` 比较。
 测试报告、浏览器截图、日志和各模块 `target/` 是生成物，可在验证结束且相关进程停止后清理；保留测试源码、协议夹具、正式迁移与集成测试快照。

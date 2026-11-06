@@ -85,9 +85,11 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
     }
 
     @Override
-    public PageResult<ShopOrder> findByBuyer(long buyerUserId, PageWindow window) {
+    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
         PageRequest request = PageRequest.of(window.number(), window.size());
-        Page<ShopOrderEntity> page = orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request);
+        Page<ShopOrderEntity> page = status == null
+                ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
+                : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
         return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
     }
 

@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.order.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
+import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.order.application.CheckoutService;
 import com.eypasoft.euframe.commerce.order.application.OrderLifecycleService;
 import com.eypasoft.euframe.commerce.order.application.OrderPaymentService;
@@ -74,9 +75,10 @@ public class OrderController {
     @GetMapping
     public Result<PageResult<OrderView>> list(@RequestParam(defaultValue = "1") @Min(1) int page,
                                               @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
+                                              @RequestParam(required = false) OrderStatus status,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return Result.success(queryService.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return Result.success(queryService.listMine(requireLogin(user), status, new PageWindow(page - 1, size)));
     }
 
     @GetMapping("/{orderId}")

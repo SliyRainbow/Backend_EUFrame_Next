@@ -40,7 +40,7 @@ public interface OrderStoragePort {
     Optional<ShopOrder> findByIdForUpdate(long orderId);
 
     /** 买家订单列表，新单在前。 */
-    PageResult<ShopOrder> findByBuyer(long buyerUserId, PageWindow window);
+    PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window);
 
     /**
      * 商户订单列表，新单在前。{@code status} 为 null 表示不筛选。

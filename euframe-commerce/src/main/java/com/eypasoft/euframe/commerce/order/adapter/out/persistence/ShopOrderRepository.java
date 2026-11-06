@@ -28,6 +28,8 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     Page<ShopOrderEntity> findByBuyerUserIdOrderByIdDesc(Long buyerUserId, Pageable pageable);
 
+    Page<ShopOrderEntity> findByBuyerUserIdAndStatusOrderByIdDesc(Long buyerUserId, String status, Pageable pageable);
+
     /** 商户后台的全部订单。走 {@code idx_shop_order_merchant} 的前缀列。 */
     Page<ShopOrderEntity> findByMerchantIdOrderByIdDesc(Long merchantId, Pageable pageable);
 

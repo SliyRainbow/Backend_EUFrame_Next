@@ -75,8 +75,18 @@ class ContentQueryCapacityTest {
                 }
             }
             for (int page : new int[]{0, Math.min(200, rows / 100)}) {
-                search.search("安全验证", null, new PageWindow(page, 20), false, ContentRating.GENERAL);
-                capturing.savePlan("search-page-" + page, report);
+                for (boolean popular : new boolean[]{false, true}) {
+                    var result = search.search("安全验证", null, new PageWindow(page, 20), popular, ContentRating.GENERAL);
+                    assertThat(result.totalElements()).isEqualTo(visible);
+                    String order = popular ? "s.like_count DESC, a.id DESC" : "a.published_at DESC, a.id DESC";
+                    var expected = jdbc.queryForList("""
+                            SELECT a.id FROM content.article a JOIN content.article_stat s ON s.article_id=a.id
+                            WHERE a.author_id=? AND a.status='PUBLISHED' AND a.content_rating='GENERAL'
+                            ORDER BY
+                            """ + order + " LIMIT 20 OFFSET ?", Long.class, owner, page * 20);
+                    assertThat(result.content().stream().map(row -> row.id())).containsExactlyElementsOf(expected);
+                    capturing.savePlan("search-" + (popular ? "popular-" : "latest-") + "page-" + page, report);
+                }
             }
             Files.createDirectories(Path.of("target"));
             new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(Path.of("target", "capacity-sql.json").toFile(), report);

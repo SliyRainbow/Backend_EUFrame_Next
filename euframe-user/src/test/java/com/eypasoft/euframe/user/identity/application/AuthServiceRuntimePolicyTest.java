@@ -27,6 +27,45 @@ class AuthServiceRuntimePolicyTest {
     private final AuthService service = new AuthService(users, mock(PasswordEncoder.class), mock(JwtUtil.class), settings,
             mock(UserGrowthService.class), mock(UserWalletService.class), mock(RefreshSessionService.class), verification);
 
+    @Test void registrationPreservesChineseDisplayNameAndAcceptsTheHttpUsernameContract() {
+        when(settings.allowRegistration()).thenReturn(true);
+        when(users.saveAndFlush(any())).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            user.setId(11L);
+            return user;
+        });
+        var request = request(null);
+        request.setUsername("pony-fan");
+        request.setNickname("  小马爱好者  ");
+        var result = service.register(request);
+        assertEquals("pony-fan", result.username());
+        assertEquals("小马爱好者", result.nickname());
+    }
+
+    @Test void usernameLimitsAgreeBetweenHttpValidationAndApplicationCalls() {
+        when(settings.allowRegistration()).thenReturn(true);
+        when(users.saveAndFlush(any())).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            user.setId(11L);
+            return user;
+        });
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (String username : java.util.List.of("a-b", "a".repeat(30))) {
+                var request = request(null);
+                request.setUsername(username);
+                assertEquals(0, validator.validate(request).size());
+                assertEquals(username, service.register(request).username());
+            }
+            for (String username : java.util.List.of("ab", "a".repeat(31), "中文用户名")) {
+                var request = request(null);
+                request.setUsername(username);
+                org.junit.jupiter.api.Assertions.assertFalse(validator.validate(request).isEmpty());
+                assertThrows(BusinessException.class, () -> service.register(request));
+            }
+        }
+    }
+
     @Test void registrationGateRunsBeforePersistence() {
         when(settings.allowRegistration()).thenReturn(false);
         assertThrows(BusinessException.class, () -> service.register(new RegisterRequest()));

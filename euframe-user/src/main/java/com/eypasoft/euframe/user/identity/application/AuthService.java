@@ -65,6 +65,8 @@ public class AuthService {
         // 基础格式校验：用户名 / 邮箱
         validateUsername(req.getUsername());
         validateEmail(req.getEmail());
+        String nickname = req.getNickname() == null ? "" : req.getNickname().strip();
+        if (nickname.length() > 30) throw new BusinessException("昵称不能超过 30 个字符");
         // 密码强度：长度 ≥8 + 含字母 + 含数字 + 不等于用户名
         PasswordPolicy.requireAcceptable(req.getPassword(), req.getUsername());
 
@@ -83,7 +85,7 @@ public class AuthService {
         User user = new User();
         user.setUsername(req.getUsername());
         user.setEmail(req.getEmail());
-        user.setNickname("User_" + req.getUsername());
+        user.setNickname(nickname.isEmpty() ? "User_" + req.getUsername() : nickname);
         user.setPassword(passwordEncoder.encode(req.getPassword()));
         String defaultAvatar = runtimeSettings.defaultAvatarUrl();
         if (defaultAvatar != null && !defaultAvatar.isBlank()) {
@@ -169,12 +171,12 @@ public class AuthService {
 
     // 用户名与邮箱的格式；密码强度由注册、改密和找回密码共用的 PasswordPolicy 校验。
 
-    private static final java.util.regex.Pattern USERNAME_RE = java.util.regex.Pattern.compile("^[A-Za-z0-9_]{3,32}$");
+    private static final java.util.regex.Pattern USERNAME_RE = java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]{3,30}$");
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
 
     private void validateUsername(String username) {
         if (username == null || !USERNAME_RE.matcher(username).matches()) {
-            throw new BusinessException("用户名仅支持字母 / 数字 / 下划线，长度 3–32");
+            throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 3–30");
         }
     }
 

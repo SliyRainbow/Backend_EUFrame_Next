@@ -51,10 +51,11 @@ public class MessageController {
     @GetMapping("/history")
     public Result<MessageHistoryPageDTO> getHistory(
             @RequestParam @Positive Long withUserId,
+            @RequestParam(required = false) @Positive Long beforeId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        Page<ChatMessageDTO> result = messageService.historyWithUser(currentUserId(), withUserId, page, size);
+        Page<ChatMessageDTO> result = messageService.historyWithUser(currentUserId(), withUserId, page, size, beforeId);
         List<ChatMessageDTO> ordered = new ArrayList<>(result.getContent());
         Collections.reverse(ordered);
         return Result.success(new MessageHistoryPageDTO(

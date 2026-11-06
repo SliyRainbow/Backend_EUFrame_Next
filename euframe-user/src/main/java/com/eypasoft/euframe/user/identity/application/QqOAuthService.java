@@ -9,11 +9,7 @@ import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccoun
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.HttpUrl;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
+import com.eypasoft.euframe.user.identity.application.port.out.QqIdentityProvider;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -21,15 +17,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 @Service
 public class QqOAuthService {
@@ -42,8 +33,7 @@ public class QqOAuthService {
     private final PasswordEncoder passwords;
     private final JwtUtil jwt;
     private final RefreshSessionService refreshSessions;
-    private final OkHttpClient http;
-    private final ObjectMapper json;
+    private final QqIdentityProvider identities;
 
     public QqOAuthService(RuntimeSettingsProvider settings,
                           StringRedisTemplate redis,
@@ -51,7 +41,8 @@ public class QqOAuthService {
                           ExternalAccountRepository externalAccounts,
                           PasswordEncoder passwords,
                           JwtUtil jwt,
-                          RefreshSessionService refreshSessions) {
+                          RefreshSessionService refreshSessions,
+                          QqIdentityProvider identities) {
         this.settings = settings;
         this.redis = redis;
         this.users = users;
@@ -59,15 +50,7 @@ public class QqOAuthService {
         this.passwords = passwords;
         this.jwt = jwt;
         this.refreshSessions = refreshSessions;
-        // QQ 互联是登录回调的关键路径：显式收紧超时（B40），外部服务挂起时
-        // 请求线程最多占用 12 秒，而不是 OkHttp 默认（无 callTimeout）的无限等待。
-        this.http = new OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .writeTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(12, TimeUnit.SECONDS)
-                .build();
-        this.json = new ObjectMapper();
+        this.identities = identities;
     }
 
     public String authorizationUrl(String returnTo) {
@@ -82,8 +65,7 @@ public class QqOAuthService {
         RuntimeSettingsProvider.QqOAuthSettings qq = requireConfig();
         String returnTo = consume("oauth:qq:state:" + state);
         if (returnTo == null || code == null || code.isBlank()) throw authError();
-        String accessToken = fetchToken(qq, code);
-        String openId = fetchOpenId(accessToken);
+        String openId = identities.exchangeCode(qq, code);
         ExternalAccount binding = externalAccounts.findByProviderAndProviderUserId(PROVIDER, openId).orElse(null);
         if (binding != null) {
             User user = users.findById(binding.getUserId()).orElseThrow(QqOAuthService::authError);
@@ -139,43 +121,6 @@ public class QqOAuthService {
         return qq;
     }
 
-    private String fetchToken(RuntimeSettingsProvider.QqOAuthSettings qq, String code) {
-        HttpUrl url = Objects.requireNonNull(HttpUrl.parse("https://graph.qq.com/oauth2.0/token"))
-                .newBuilder()
-                .addQueryParameter("grant_type", "authorization_code")
-                .addQueryParameter("client_id", qq.appId())
-                .addQueryParameter("client_secret", qq.appKey())
-                .addQueryParameter("code", code)
-                .addQueryParameter("redirect_uri", qq.redirectUri())
-                .build();
-        String token = parseQuery(get(url)).get("access_token");
-        if (token == null || token.isBlank()) throw authError();
-        return token;
-    }
-
-    private String fetchOpenId(String token) {
-        String body = get(Objects.requireNonNull(HttpUrl.parse("https://graph.qq.com/oauth2.0/me"))
-                .newBuilder().addQueryParameter("access_token", token).build());
-        try {
-            int start = body.indexOf('{');
-            int end = body.lastIndexOf('}');
-            String openId = json.readTree(body.substring(start, end + 1)).path("openid").asText();
-            if (openId.isBlank()) throw authError();
-            return openId;
-        } catch (Exception exception) {
-            throw authError();
-        }
-    }
-
-    private String get(HttpUrl url) {
-        try (Response response = http.newCall(new Request.Builder().url(url).get().build()).execute()) {
-            if (!response.isSuccessful() || response.body() == null) throw authError();
-            return response.body().string();
-        } catch (Exception exception) {
-            throw authError();
-        }
-    }
-
     private LoginResult login(User user) {
         LoginResponse response = new LoginResponse();
         BeanUtils.copyProperties(user, response);
@@ -220,18 +165,6 @@ public class QqOAuthService {
 
     private static String encode(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
-    }
-
-    private static Map<String, String> parseQuery(String value) {
-        Map<String, String> result = new HashMap<>();
-        for (String part : value.split("&")) {
-            int separator = part.indexOf('=');
-            if (separator > 0) {
-                result.put(URLDecoder.decode(part.substring(0, separator), StandardCharsets.UTF_8),
-                        URLDecoder.decode(part.substring(separator + 1), StandardCharsets.UTF_8));
-            }
-        }
-        return result;
     }
 
     private static BusinessException authError() {

@@ -153,6 +153,25 @@ class OrderPersistenceIntegrationTest {
     }
 
     @Test
+    void buyerStatusFilterRunsBeforePaginationAndKeepsOwnershipAndCounts() {
+        var paidIds = new java.util.ArrayList<Long>();
+        for (int i = 0; i < 4; i++) {
+            var order = OrderTestFixtures.pendingOrder("buyer-filter-" + i, BUYER_ID, merchantId,
+                    List.of(line(null, null, "Item", "Default", "10.00", null, 1)), null, FIXED_NOW);
+            if (i % 2 == 0) order.markPaid(PaymentMethod.BALANCE, FIXED_NOW);
+            var saved = orders.save(order);
+            if (i % 2 == 0) paidIds.add(saved.id());
+        }
+        var first = orders.findByBuyer(BUYER_ID, OrderStatus.PAID, new PageWindow(0, 1));
+        assertThat(first.content()).extracting(ShopOrder::id).containsExactly(paidIds.get(1));
+        assertThat(first.totalElements()).isEqualTo(2);
+        assertThat(orders.findByBuyer(BUYER_ID, OrderStatus.PAID, new PageWindow(1, 1)).content())
+                .extracting(ShopOrder::id).containsExactly(paidIds.getFirst());
+        assertThat(orders.findByBuyer(OWNER_ID, OrderStatus.PAID, new PageWindow(0, 1)).content()).isEmpty();
+        assertThat(orders.findByBuyer(BUYER_ID, null, new PageWindow(0, 1)).totalElements()).isEqualTo(4);
+    }
+
+    @Test
     void theIdempotencyUniqueIndexIsTheLastLineOfDefence() {
         orders.save(OrderTestFixtures.pendingOrder("202609200002", BUYER_ID, merchantId,
                 List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-dup", FIXED_NOW));

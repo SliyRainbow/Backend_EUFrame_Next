@@ -139,6 +139,28 @@ class DecorationPersistenceIntegrationTest {
     }
 
     @Test
+    void appearanceProjectionSeesEquipAndUnequipBeforeTheUseCaseTransactionCommits() {
+        CatalogItem sakura = own(save(frame("樱花", 0, true)), WEARER, null);
+        CatalogItem stars = own(save(frame("星河", 1, true)), WEARER, null);
+        var transaction = new TransactionTemplate(persistence.transactions());
+
+        transaction.executeWithoutResult(status -> {
+            persistence.wardrobe().lock(WEARER);
+            persistence.wardrobe().equip(WEARER, DecorationKind.AVATAR_FRAME, sakura.id());
+            assertThat(persistence.wardrobe().findWorn(List.of(WEARER), NOW).get(WEARER)).containsExactly(sakura);
+            persistence.wardrobe().equip(WEARER, DecorationKind.AVATAR_FRAME, stars.id());
+            assertThat(persistence.wardrobe().findWorn(List.of(WEARER), NOW).get(WEARER)).containsExactly(stars);
+        });
+        transaction.executeWithoutResult(status -> {
+            persistence.wardrobe().lock(WEARER);
+            persistence.wardrobe().unequip(WEARER, DecorationKind.AVATAR_FRAME);
+            assertThat(persistence.wardrobe().findWorn(List.of(WEARER), NOW)).isEmpty();
+            status.setRollbackOnly();
+        });
+        assertThat(persistence.wardrobe().findWorn(List.of(WEARER), NOW).get(WEARER)).containsExactly(stars);
+    }
+
+    @Test
     void wornItemsSkipExpiredOnesAndBannedAccounts() {
         CatalogItem sakura = own(save(frame("樱花", 0, true)), WEARER, null);
         CatalogItem lapsed = save(new CatalogItem(CatalogItem.UNSAVED_ID, DecorationKind.USER_TITLE, "元老", null,

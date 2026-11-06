@@ -124,8 +124,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     ) top
                 )
                 """;
-        String cards = SEARCH_SELECT.replace("SELECT a.id,", "SELECT selected.total, a.id,")
-                .replace("FROM content.article a", "FROM selected JOIN LATERAL (SELECT * FROM content.article WHERE id=selected.id OFFSET 0) a ON TRUE");
+        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
         var rows = jdbc.query(ranked + cards + " ORDER BY a.article_type,selected.likes DESC,a.id DESC", parameters,
                 (row, index) -> new OverviewRow(mapRow(row, index), row.getLong("total")));
         var result = new java.util.EnumMap<ArticleType, PageResult<SearchRow>>(ArticleType.class);
@@ -170,8 +169,18 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         String order = popularFirst
                 ? " ORDER BY COALESCE(s.like_count, 0) DESC, a.id DESC "
                 : " ORDER BY a.published_at DESC, a.id DESC ";
-        List<SearchRow> items = jdbc.query(SEARCH_SELECT + "WHERE " + " " + PUBLIC_PREDICATE + typePredicate + order + " LIMIT :limit OFFSET :offset ",
-                parameters, this::mapRow);
+        // Page lightweight candidates before loading media previews and tags. Otherwise a deep
+        // offset can hydrate every matching article merely to discard it during the final sort.
+        String selected = """
+                WITH selected AS MATERIALIZED (
+                    SELECT a.id, a.published_at, COALESCE(s.like_count, 0) AS likes
+                    FROM content.article a LEFT JOIN content.article_stat s ON s.article_id = a.id
+                    WHERE
+                """ + PUBLIC_PREDICATE + typePredicate + order + " LIMIT :limit OFFSET :offset) ";
+        String selectedOrder = popularFirst
+                ? " ORDER BY selected.likes DESC, selected.id DESC "
+                : " ORDER BY selected.published_at DESC, selected.id DESC ";
+        List<SearchRow> items = jdbc.query(selected + selectedCardSelect() + selectedOrder, parameters, this::mapRow);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE "
                 + PUBLIC_PREDICATE + typePredicate, parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
@@ -249,6 +258,13 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     private static String cardSelect() {
         return SEARCH_SELECT;
+    }
+
+    private static String selectedCardSelect() {
+        // Keep the bounded page as the driving relation; OFFSET 0 prevents flattening the
+        // indexed article lookup back into a scan of the full article table.
+        return SEARCH_SELECT.replace("FROM content.article a",
+                "FROM selected JOIN LATERAL (SELECT * FROM content.article WHERE id=selected.id OFFSET 0) a ON TRUE");
     }
 
     private SearchRow mapRow(ResultSet rs, int rowNumber) throws SQLException {

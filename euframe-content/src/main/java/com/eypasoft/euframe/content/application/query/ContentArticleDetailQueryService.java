@@ -33,7 +33,8 @@ public class ContentArticleDetailQueryService implements GetContentArticleDetail
 
     @Override
     @Transactional(readOnly = true)
-    @Cacheable(cacheNames = "content-article", key = "#articleId", sync = true)
+    // Spring unwraps Optional before caching. Empty public reads must not enter the non-null Redis cache.
+    @Cacheable(cacheNames = "content-article", key = "#articleId", unless = "#result == null")
     public Optional<ContentArticleDetailView> getPublicDetail(long articleId) {
         return articleReader.findPubliclyReadable(articleId).map(detailViews::assemblePublic);
     }

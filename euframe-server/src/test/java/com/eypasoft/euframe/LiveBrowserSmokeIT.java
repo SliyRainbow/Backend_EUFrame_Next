@@ -19,11 +19,18 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 
 /** Explicit opt-in browser suite: mvn -Dtest=LiveBrowserSmokeIT -Deuframe.frontend=... test. */
 @TestPropertySource(properties = "app.security.allowed-origins=http://127.0.0.1:3198,http://127.0.0.1:3000")
-class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
+class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
+    @DynamicPropertySource
+    static void browserPolicy(DynamicPropertyRegistry properties) {
+        properties.add("app.forum.review-before-publish",
+                () -> "forum-governance.spec.ts".equals(System.getProperty("euframe.browser-spec")));
+    }
     private static final String R2_LOCATION = "r2-browser-smoke";
     @TempDir Path mediaRoot;
     private final JdbcTemplate jdbc;
@@ -46,7 +53,9 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
     void frontendUsesActualBackendForListDetailAndMusicFlows(
             @Autowired com.eypasoft.euframe.user.identity.application.AuthService auth,
             @Autowired com.eypasoft.euframe.system.service.SysConfigService settings,
-            @Autowired org.springframework.data.redis.core.StringRedisTemplate redis) throws Exception {
+            @Autowired org.springframework.data.redis.core.StringRedisTemplate redis,
+            @Autowired com.eypasoft.euframe.user.ledger.application.UserWalletService wallets,
+            @Autowired com.eypasoft.euframe.commerce.settlement.application.MerchantSettlementService settlements) throws Exception {
         String frontendProperty = System.getProperty("euframe.frontend");
         assertThat(frontendProperty).as("Explicit frontend checkout required for browser suite").isNotBlank();
         Path frontend = Path.of(frontendProperty).toAbsolutePath().normalize();
@@ -55,6 +64,22 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         seed();
         seedSecurityFlows(auth, settings, redis);
         boolean r2Smoke = "true".equals(System.getenv("EUFRAME_R2_SMOKE"));
+        String browserSpec = System.getProperty("euframe.browser-spec");
+        CommerceBrowserFixture commerce = !r2Smoke && (browserSpec == null || browserSpec.equals("commerce-lifecycle.spec.ts"))
+                ? new CommerceBrowserFixture(auth, wallets, jdbc) : null;
+        AccountBrowserFixture accounts = !r2Smoke && (browserSpec == null || browserSpec.equals("account-lifecycle.spec.ts"))
+                ? new AccountBrowserFixture(auth, wallets, jdbc) : null;
+        if ("forum-governance.spec.ts".equals(browserSpec)) seedForumAccounts(auth);
+        if (!r2Smoke && (browserSpec == null || "messaging-lifecycle.spec.ts".equals(browserSpec))) seedMessagingAccounts(auth);
+        if (!r2Smoke && (browserSpec == null || "admin-lifecycle.spec.ts".equals(browserSpec))) seedAdminAccounts(auth);
+        if (!r2Smoke && (browserSpec == null || "content-publication.spec.ts".equals(browserSpec))) {
+            var reviewer = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+            reviewer.setUsername("content-reviewer");
+            reviewer.setEmail("content-reviewer@example.test");
+            reviewer.setPassword("FixturePassword1234");
+            long reviewerId = auth.register(reviewer).id();
+            jdbc.update("UPDATE identity.user_account SET role='EDITOR' WHERE id=?", reviewerId);
+        }
         String browserPort = r2Smoke ? "3000" : "3198";
         boolean windows = System.getProperty("os.name").toLowerCase().contains("win");
         var command = new ArrayList<>(windows
@@ -73,6 +98,7 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
         builder.environment().put("CI", "1");
         builder.environment().put("PLAYWRIGHT_JSON_OUTPUT_FILE", frontend.resolve("target/live-browser-results.json").toString());
         builder.environment().put("EUFRAME_E2E_LIVE_BACKEND", "1");
+        if ("forum-governance.spec.ts".equals(browserSpec)) builder.environment().put("EUFRAME_E2E_FORUM_REVIEW", "1");
         builder.environment().put("EUFRAME_E2E_PORT", browserPort);
         builder.environment().put("NUXT_API_PROXY_TARGET", "http://127.0.0.1:" + port);
         builder.environment().put("NUXT_PUBLIC_WS_BASE", "http://127.0.0.1:" + port);
@@ -84,21 +110,102 @@ class LiveBrowserSmokeIT extends SessionHttpIntegrationTest {
             builder.environment().put("EUFRAME_E2E_R2_PUBLICATION", "1");
             builder.environment().keySet().removeIf(name -> name.startsWith("EUFRAME_R2_"));
         }
-        var process = builder.start();
-        try {
-            assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
-            assertThat(process.exitValue()).as("Browser output: target/live-browser.log").isZero();
-            assertThat(jdbc.queryForObject("""
+        boolean needsMail = !r2Smoke && (browserSpec == null || browserSpec.equals("identity-lifecycle.spec.ts"));
+        try (var mail = needsMail ? new MailBrowserFixture(settings) : null) {
+            if (mail != null) mail.configure(builder);
+            try {
+                runBrowser(builder);
+                if (accounts != null) accounts.verify();
+                if (commerce != null) {
+                    commerce.verify();
+                    commerce.prepareSettlements(settlements, settings);
+                    var financeCommand = new ArrayList<>(command);
+                    financeCommand.removeIf(argument -> argument.startsWith("tests/e2e/"));
+                    financeCommand.add("tests/e2e/finance-lifecycle.spec.ts");
+                    builder.command(financeCommand).redirectOutput(frontend.resolve("target/live-finance-browser.log").toFile());
+                    builder.environment().put("EUFRAME_E2E_FINANCE_PHASE", "1");
+                    builder.environment().put("PLAYWRIGHT_JSON_OUTPUT_FILE", frontend.resolve("target/live-finance-results.json").toString());
+                    runBrowser(builder);
+                    commerce.verifyWithdrawals();
+                }
+                assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM content.lyrics_credit
                     WHERE lyrics_id=975401 AND credited_name='Fixture translator'
                     """, Integer.class)).isEqualTo(1);
+            } finally {
+                if (r2Smoke) cleanupR2(frontend);
+            }
+        }
+    }
+
+    private static void runBrowser(ProcessBuilder builder) throws Exception {
+        var process = builder.start();
+        try {
+            assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
+            assertThat(process.exitValue()).as("Browser output: %s", builder.redirectOutput().file()).isZero();
+            assertThat(Files.readString(builder.redirectOutput().file().toPath()))
+                    .as("Server-side Nuxt context must survive authenticated navigation")
+                    .doesNotContain("[NUXT_E1001]");
         } finally {
             if (process.isAlive()) {
                 process.descendants().forEach(ProcessHandle::destroy);
                 process.destroy();
                 process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS);
             }
-            if (r2Smoke) cleanupR2(frontend);
+        }
+    }
+
+    private void seedForumAccounts(com.eypasoft.euframe.user.identity.application.AuthService auth) {
+        for (String device : List.of("desktop", "mobile")) {
+            for (String role : List.of("author", "moderator", "admin")) {
+                String name = "forum_" + role + "_" + device;
+                var request = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+                request.setUsername(name);
+                request.setNickname(name);
+                request.setEmail(name + "@example.test");
+                request.setPassword("FixturePassword1234");
+                long id = auth.register(request).id();
+                if (role.equals("admin")) jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE id=?", id);
+            }
+        }
+    }
+
+    private void seedAdminAccounts(com.eypasoft.euframe.user.identity.application.AuthService auth) {
+        for (String device : List.of("desktop", "mobile")) {
+            for (String role : List.of("admin", "editor")) {
+                String name = "review_" + role + "_" + device;
+                var request = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+                request.setUsername(name);
+                request.setEmail(name + "@example.test");
+                request.setPassword("FixturePassword1234");
+                long id = auth.register(request).id();
+                jdbc.update("UPDATE identity.user_account SET role=? WHERE id=?",
+                        role.toUpperCase(java.util.Locale.ROOT), id);
+            }
+            for (String name : List.of("规范标签 " + device, "别名标签 " + device)) {
+                jdbc.update("INSERT INTO content.tag(name,normalized_name) VALUES(?,?)", name, name);
+            }
+        }
+    }
+
+    private void seedMessagingAccounts(com.eypasoft.euframe.user.identity.application.AuthService auth) {
+        for (String device : List.of("desktop", "mobile")) {
+            var ids = new ArrayList<Long>();
+            for (String role : List.of("sender", "receiver", "outsider")) {
+                String name = "chat_" + role + "_" + device;
+                var request = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+                request.setUsername(name);
+                request.setNickname(name);
+                request.setEmail(name + "@example.test");
+                request.setPassword("FixturePassword1234");
+                ids.add(auth.register(request).id());
+            }
+            for (int i = 1; i <= 35; i++) {
+                jdbc.update("""
+                        INSERT INTO message.chat_message(sender_id,receiver_id,content,type,status,created_at)
+                        VALUES (?, ?, ?, 1, 1, now() - interval '1 day')
+                        """, ids.get(0), ids.get(1), "历史私信 " + i);
+            }
         }
     }
 

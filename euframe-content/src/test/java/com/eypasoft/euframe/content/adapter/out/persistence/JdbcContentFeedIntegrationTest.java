@@ -203,6 +203,24 @@ class JdbcContentFeedIntegrationTest {
             });
         }
         assertEquals(expected, visited);
+        // Popularity ties also need an id tie-breaker before pagination and full previews afterwards.
+        jdbc.update("UPDATE content.article_stat SET like_count = 7 WHERE article_id IN (SELECT id FROM content.article WHERE author_id = ?)",
+                TEST_USER_ID);
+        jdbc.update("UPDATE content.article_stat SET like_count = 9 WHERE article_id = ?", LITERATURE_ARTICLE_ID);
+        var popularIds = new java.util.ArrayList<Long>();
+        for (int pageNumber = 1; pageNumber <= 3; pageNumber++) {
+            var page = search.search("Mixed search", null, pageNumber, 2, true, ContentRating.GENERAL);
+            page.content().forEach(item -> {
+                popularIds.add(item.id());
+                assertEquals(onlyItem(item.type().name().toLowerCase(java.util.Locale.ROOT)).preview(), item.preview());
+            });
+        }
+        var popularExpected = new java.util.ArrayList<Long>();
+        popularExpected.add(LITERATURE_ARTICLE_ID);
+        expected.stream().filter(id -> id != LITERATURE_ARTICLE_ID).sorted(java.util.Comparator.reverseOrder())
+                .forEach(popularExpected::add);
+        assertEquals(popularExpected, popularIds);
+        assertTrue(search.search("Mixed search", null, 4, 2, true, ContentRating.GENERAL).content().isEmpty());
         jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", MUSIC_ARTICLE_ID);
         jdbc.update("UPDATE content.article SET status = 'DRAFT' WHERE id = ?", GAME_ARTICLE_ID);
         var guest = search.search("Mixed search", null, 1, 20, false, ContentRating.GENERAL);

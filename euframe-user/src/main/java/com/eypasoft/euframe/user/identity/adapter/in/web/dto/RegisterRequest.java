@@ -13,6 +13,9 @@ public class RegisterRequest {
     @Pattern(regexp = "^[A-Za-z0-9_\\-]+$", message = "用户名仅支持字母、数字、下划线、短横线")
     private String username;
 
+    @Size(max = 30, message = "昵称不能超过 30 个字符")
+    private String nickname;
+
     @NotBlank(message = "邮箱不能为空")
     @Email(message = "邮箱格式不正确")
     @Size(max = 100, message = "邮箱过长")
@@ -22,7 +25,7 @@ public class RegisterRequest {
     @Size(min = 8, max = 64, message = "密码长度需在 8-64 位之间")
     private String password;
 
-    // 验证码 (暂时先不强制校验，后续对接 SMTP 再加)
+    // Whether a code is required is determined by the site's registration policy.
     @Size(max = 20, message = "验证码格式不正确")
     private String code;
 }

@@ -32,10 +32,15 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -45,6 +50,71 @@ import static org.mockito.Mockito.when;
 class MediaUploadRecoveryIntegrationTest {
     @TempDir Path directory;
     private static final byte[] CONTENT = {0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'};
+
+    @Test
+    void twoWorkersRespectLiveClaimsAndFenceAnExpiredWorkerAfterRemoteCompletion() throws Exception {
+        var source = PostgresIntegrationDatabase.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var named = new NamedParameterJdbcTemplate(source);
+        var managerA = new DataSourceTransactionManager(source);
+        var managerB = new DataSourceTransactionManager(source);
+        var sessionsA = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), managerA, MediaUploadSessionPort.class);
+        var sessionsB = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), managerB, MediaUploadSessionPort.class);
+        var workA = proxy(new JdbcMediaUploadWorkAdapter(named, sessionsA), managerA, MediaUploadWorkPort.class);
+        var workB = proxy(new JdbcMediaUploadWorkAdapter(named, sessionsB), managerB, MediaUploadWorkPort.class);
+        var provider = spy(new LocalDiskStorageProvider("local", directory));
+        var registry = mock(ObjectStorageProviderRegistry.class);
+        when(registry.require("local")).thenReturn(provider);
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.uploadPolicy()).thenReturn(UploadPolicy.defaults());
+        long owner = 9700912;
+        jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
+                + "VALUES(?,'recovery-two-workers','x','USER',1,now(),now(),0,0)", owner);
+        var remoteComplete = new CountDownLatch(1);
+        var releaseOldWorker = new CountDownLatch(1);
+        var attempts = new AtomicInteger();
+        doAnswer(invocation -> {
+            var result = invocation.callRealMethod();
+            if (attempts.incrementAndGet() == 1) {
+                remoteComplete.countDown();
+                assertThat(releaseOldWorker.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return result;
+        }).when(provider).completeUpload(any());
+        try (var leasesA = new MediaUploadLeaseGuard(workA); var leasesB = new MediaUploadLeaseGuard(workB);
+             var pool = Executors.newSingleThreadExecutor()) {
+            var workerA = new MediaUploadWorker(sessionsA, workA, registry, leasesA,
+                    new UploadedMediaInspector(), new MediaUploadPolicyValidator(settings));
+            var workerB = new MediaUploadWorker(sessionsB, workB, registry, leasesB,
+                    new UploadedMediaInspector(), new MediaUploadPolicyValidator(settings));
+            UUID id = create(sessionsA, provider, owner);
+            workA.beginCompletion(id, owner);
+            jdbc.update("UPDATE content.media_upload_work SET lease_until=now()-interval '1 second' WHERE session_id=?", id);
+            var first = pool.submit(workerA::recover);
+            try {
+                assertThat(remoteComplete.await(5, TimeUnit.SECONDS)).isTrue();
+                workerB.recover();
+                assertThat(attempts).hasValue(1);
+                assertThat(sessionsA.get(id, owner).status()).isEqualTo(MediaUploadStatus.COMPLETING);
+                // Simulate A losing its lease while its remote response is delayed.
+                jdbc.update("UPDATE content.media_upload_work SET lease_until=now()-interval '1 second' WHERE session_id=?", id);
+                workerB.recover();
+                assertThat(sessionsB.get(id, owner).status()).isEqualTo(MediaUploadStatus.COMPLETED);
+            } finally { releaseOldWorker.countDown(); }
+            first.get(5, TimeUnit.SECONDS);
+            workerB.recover();
+            assertThat(attempts).hasValue(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM content.media_asset WHERE owner_id=?", Integer.class, owner)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM content.media_upload_work WHERE session_id=?", Integer.class, id)).isZero();
+            assertThat(provider.headObject(com.eypasoft.euframe.objectstorage.StorageObjectRef.ofKey(sessionsB.get(id, owner).storageKey())))
+                    .isPresent();
+        } finally {
+            releaseOldWorker.countDown();
+            jdbc.update("DELETE FROM content.media_upload_session WHERE owner_id=?", owner);
+            jdbc.update("DELETE FROM content.media_asset WHERE owner_id=?", owner);
+            jdbc.update("DELETE FROM identity.user_account WHERE id=?", owner);
+        }
+    }
 
     @Test
     void processLossRemoteCleanupFailureAndPostCommitConfirmationAreRecoverable() {

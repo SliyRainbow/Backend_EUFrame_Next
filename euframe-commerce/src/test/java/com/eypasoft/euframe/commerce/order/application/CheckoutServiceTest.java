@@ -405,7 +405,7 @@ class CheckoutServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("库存不足");
         assertThat(stock.stockOf(skuA)).isEqualTo(100);
-        assertThat(orders.findByBuyer(BUYER, new com.eypasoft.euframe.common.model.PageWindow(0, 20))
+        assertThat(orders.findByBuyer(BUYER, null, new com.eypasoft.euframe.common.model.PageWindow(0, 20))
                 .content()).isEmpty();
     }
 

@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
+import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
@@ -31,8 +32,8 @@ public class OrderQueryService {
 
     /** 我的订单列表，新单在前。 */
     @Transactional(readOnly = true)
-    public PageResult<OrderView> listMine(long buyerId, PageWindow window) {
-        PageResult<ShopOrder> page = orders.findByBuyer(buyerId, window);
+    public PageResult<OrderView> listMine(long buyerId, OrderStatus status, PageWindow window) {
+        PageResult<ShopOrder> page = orders.findByBuyer(buyerId, status, window);
         // 一次取齐本页涉及的店铺名片，而不是每张订单查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ShopOrder::merchantId).distinct().toList());

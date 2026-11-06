@@ -85,9 +85,10 @@ public final class InMemoryOrders implements OrderStoragePort {
     }
 
     @Override
-    public PageResult<ShopOrder> findByBuyer(long buyerUserId, PageWindow window) {
+    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
         List<ShopOrder> matched = stored.values().stream()
                 .filter(order -> order.buyerUserId() == buyerUserId)
+                .filter(order -> status == null || order.status() == status)
                 .sorted(Comparator.comparingLong(ShopOrder::id).reversed())
                 .toList();
         return PageResult.of(matched, window, matched.size());

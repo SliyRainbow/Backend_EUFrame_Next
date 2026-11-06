@@ -19,13 +19,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
      */
     @Query("""
         SELECT m FROM ChatMessage m
-        WHERE (m.senderId = :userA AND m.receiverId = :userB)
-           OR (m.senderId = :userB AND m.receiverId = :userA)
+        WHERE ((m.senderId = :userA AND m.receiverId = :userB)
+           OR (m.senderId = :userB AND m.receiverId = :userA))
+          AND (:beforeId IS NULL OR m.id < :beforeId)
         ORDER BY m.id DESC
         """)
     Page<ChatMessage> findHistoryPage(
             @Param("userA") Long userA,
             @Param("userB") Long userB,
+            @Param("beforeId") Long beforeId,
             Pageable pageable
     );
 

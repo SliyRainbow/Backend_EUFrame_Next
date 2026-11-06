@@ -110,12 +110,15 @@ class JpaWardrobeStorageAdapter implements WardrobeStoragePort {
         EquippedItemEntity.SlotId slot = new EquippedItemEntity.SlotId(userId, kind);
         EquippedItemEntity entity = equipped.findById(slot).orElseGet(() -> new EquippedItemEntity(slot));
         entity.wear(itemId, clock.instant());
-        equipped.save(entity);
+        // The use case reads its resulting appearance via JDBC before committing.
+        // JDBC does not trigger Hibernate's AUTO flush; publish the slot change in this transaction.
+        equipped.saveAndFlush(entity);
     }
 
     @Override
     public void unequip(long userId, DecorationKind kind) {
         equipped.deleteById(new EquippedItemEntity.SlotId(userId, kind));
+        equipped.flush();
     }
 
     @Override
