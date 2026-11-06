@@ -16,6 +16,8 @@ public interface ForumTopicPersistencePort {
                                  StreamCursor cursor, int limit);
     /** 不过滤状态；可见性判断在应用层（PENDING/REJECTED/DRAFT 仅作者可见）。 */
     Optional<TopicRecord> findById(long topicId);
+    /** Serialize editing, moving, publishing and moderation against the same topic row. */
+    Optional<TopicRecord> findByIdForUpdate(long topicId);
     /** 同版块最新活跃的已发布帖（排除 excludeId），供详情页推荐。 */
     List<TopicRecord> listRelated(long boardId, long excludeId, int limit);
     /** 作者维度列表（我的帖子/个人主页），(created_at, id) keyset，statuses 过滤。 */

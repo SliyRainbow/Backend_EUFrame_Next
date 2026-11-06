@@ -54,13 +54,11 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                     SELECT id, :articleId, :actorId FROM default_collection
                     ON CONFLICT (collection_id, article_id) DO NOTHING
                     RETURNING 1
-                ), ensured_stat AS (
-                    INSERT INTO content.article_stat (article_id) VALUES (:articleId)
-                    ON CONFLICT (article_id) DO NOTHING
                 )
-                UPDATE content.article_stat
-                SET favorite_count = favorite_count + 1, updated_at = CURRENT_TIMESTAMP
-                WHERE article_id = :articleId AND EXISTS (SELECT 1 FROM inserted)
+                INSERT INTO content.article_stat (article_id, favorite_count)
+                SELECT :articleId, 1 FROM inserted
+                ON CONFLICT (article_id) DO UPDATE
+                SET favorite_count = content.article_stat.favorite_count + 1, updated_at = CURRENT_TIMESTAMP
                 """, Map.of("articleId", articleId, "actorId", actorId)) > 0;
     }
 

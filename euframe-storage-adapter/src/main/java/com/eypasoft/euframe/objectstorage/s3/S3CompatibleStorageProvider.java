@@ -4,6 +4,7 @@ import com.eypasoft.euframe.objectstorage.CompletedObject;
 import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.PartUploadGrant;
@@ -452,10 +453,10 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
     @Override
     public InputStream openObjectForInspection(StorageObjectRef object) {
         try {
-            return client.getObject(GetObjectRequest.builder()
+            return abortOnClose(client.getObject(GetObjectRequest.builder()
                     .bucket(properties.bucket())
                     .key(object.storageKey())
-                    .build());
+                    .build()));
         } catch (NoSuchKeyException e) {
             throw new ObjectStorageException(ObjectStorageException.ErrorKind.OBJECT_NOT_FOUND,
                     "object not found: inspection", e);
@@ -483,6 +484,63 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
         } catch (SdkException e) {
             throw translate("createReadGrant", e);
         }
+    }
+
+    @Override
+    public InputStream openObjectRange(StorageObjectRef object, ObjectReadRange range) {
+        try {
+            GetObjectRequest.Builder request = GetObjectRequest.builder().bucket(properties.bucket())
+                    .key(object.storageKey()).range(range.requestHeader());
+            String etag = range.expected().etag();
+            if (etag != null && !etag.isBlank()) request.ifMatch(etag);
+            ResponseInputStream<GetObjectResponse> input = client.getObject(request.build());
+            GetObjectResponse response = input.response();
+            if (response.sdkHttpResponse().statusCode() != 206
+                    || !Objects.equals(response.contentLength(), range.length())
+                    || !range.responseHeader().equals(response.contentRange())
+                    || (etag != null && !etag.isBlank() && !etag.equals(response.eTag()))) {
+                input.abort();
+                throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                        "object storage did not return the requested range");
+            }
+            return abortOnClose(input);
+        } catch (SdkException failure) {
+            throw translate("openObjectRange", failure);
+        }
+    }
+
+    /** AWS HTTP streams may drain unread bytes on close; cancellation must stop network I/O. */
+    private static InputStream abortOnClose(ResponseInputStream<GetObjectResponse> input) {
+        return new java.io.FilterInputStream(input) {
+            private long remaining = input.response().contentLength() == null ? -1 : input.response().contentLength();
+
+            @Override
+            public int read() throws IOException {
+                int value = input.read();
+                if (value >= 0 && remaining > 0) remaining--;
+                return value;
+            }
+
+            @Override
+            public int read(byte[] bytes, int offset, int length) throws IOException {
+                int count = input.read(bytes, offset, length);
+                if (count > 0 && remaining >= 0) remaining -= count;
+                return count;
+            }
+
+            @Override
+            public long skip(long count) throws IOException {
+                long skipped = input.skip(count);
+                if (remaining >= 0) remaining -= skipped;
+                return skipped;
+            }
+
+            @Override
+            public void close() throws IOException {
+                if (remaining == 0) input.close();
+                else input.abort();
+            }
+        };
     }
 
     /** RFC 5987 双编码：ASCII 回退 + filename* 精确恢复原始文件名。 */

@@ -51,7 +51,7 @@ final class Fake123Platform extends Dispatcher {
     public MockResponse dispatch(RecordedRequest request) {
         try {
             String path = request.getRequestUrl().encodedPath();
-            if (path.startsWith("/download/")) return download(Long.parseLong(path.substring("/download/".length())));
+            if (path.startsWith("/download/")) return download(Long.parseLong(path.substring("/download/".length())), request);
             if (path.equals("/api/v1/access_token")) {
                 return ok(Map.of("accessToken", TOKEN, "expiredAt", OffsetDateTime.now().plusHours(1).toString()));
             }
@@ -119,9 +119,20 @@ final class Fake123Platform extends Dispatcher {
         return ok(Map.of("size", file.content().length, "etag", md5(file.content()), "trashed", file.trashed() ? 1 : 0));
     }
 
-    private MockResponse download(long fileId) {
+    private MockResponse download(long fileId, RecordedRequest request) {
         StoredFile file = files.get(fileId);
         if (file == null || file.trashed()) return new MockResponse().setResponseCode(404);
+        String range = request.getHeader("Range");
+        if (range != null) {
+            Matcher match = Pattern.compile("bytes=(\\d+)-(\\d+)").matcher(range);
+            if (!match.matches()) return new MockResponse().setResponseCode(416);
+            int start = Integer.parseInt(match.group(1));
+            int end = Integer.parseInt(match.group(2));
+            if (start < 0 || start > end || end >= file.content().length) return new MockResponse().setResponseCode(416);
+            return new MockResponse().setResponseCode(206)
+                    .addHeader("Content-Range", "bytes " + start + "-" + end + "/" + file.content().length)
+                    .setBody(new okio.Buffer().write(file.content(), start, end - start + 1));
+        }
         return new MockResponse().setResponseCode(200).setBody(new okio.Buffer().write(file.content()));
     }
 

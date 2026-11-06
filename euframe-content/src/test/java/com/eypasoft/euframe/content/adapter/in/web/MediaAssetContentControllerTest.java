@@ -11,6 +11,9 @@ import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
+import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
+import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
@@ -256,6 +259,31 @@ class MediaAssetContentControllerTest {
         assertEquals(HttpStatus.PARTIAL_CONTENT, response.getStatusCode());
         assertEquals("bytes 2-5/10", response.getHeaders().getFirst("Content-Range"));
         assertEquals("2345", output.toString(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    void seeksThroughTheProviderInsteadOfReadingGigabytesBeforeARequestedTail() throws Exception {
+        MediaAsset asset = asset();
+        ObjectStorageProvider provider = streamingProvider(asset, "unused");
+        ProviderDescriptor descriptor = mock(ProviderDescriptor.class);
+        when(provider.describe()).thenReturn(descriptor);
+        when(descriptor.supports(StorageCapability.RANGE_READ)).thenReturn(true);
+        long size = 5L * 1024 * 1024 * 1024;
+        ObjectStat stat = new ObjectStat(size, "video/mp4", "etag", null);
+        when(provider.headObject(any())).thenReturn(Optional.of(stat));
+        when(provider.openObjectRange(any(), any())).thenReturn(new ByteArrayInputStream(new byte[]{7, 8, 9}));
+        readable(asset);
+        when(providers.require("PAN123")).thenReturn(provider);
+
+        var response = controller.content(55, "inline", "bytes=-3", null, embedded(), new MockHttpServletResponse());
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        response.getBody().writeTo(output);
+
+        assertEquals(HttpStatus.PARTIAL_CONTENT, response.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{7, 8, 9}, output.toByteArray());
+        verify(provider).openObjectRange(new StorageObjectRef(asset.storageKey(), asset.providerObjectId()),
+                new ObjectReadRange(size - 3, 3, stat));
+        verify(provider, never()).openObjectForInspection(any());
     }
 
     @Test
@@ -537,6 +565,7 @@ class MediaAssetContentControllerTest {
         byte[] content = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         StorageObjectRef object = new StorageObjectRef(asset.storageKey(), asset.providerObjectId());
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
+        when(provider.describe()).thenReturn(mock(ProviderDescriptor.class));
         when(provider.headObject(object)).thenReturn(Optional.of(new ObjectStat(content.length, "video/mp4", null, null)));
         when(provider.openObjectForInspection(object)).thenReturn(new ByteArrayInputStream(content));
         return provider;

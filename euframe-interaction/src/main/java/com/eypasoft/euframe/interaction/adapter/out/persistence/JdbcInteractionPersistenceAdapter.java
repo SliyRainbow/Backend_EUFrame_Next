@@ -55,18 +55,16 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Transactional
     public boolean addArticleLike(long articleId, long actorId) {
         return jdbc.update("""
-                WITH ensured AS (
-                    INSERT INTO content.article_stat (article_id) VALUES (:articleId)
-                    ON CONFLICT (article_id) DO NOTHING
-                ), inserted AS (
+                WITH inserted AS (
                     INSERT INTO interaction.article_reaction (article_id, user_id, reaction_type)
                     VALUES (:articleId, :actorId, 'LIKE')
                     ON CONFLICT (article_id, user_id, reaction_type) DO NOTHING
                     RETURNING 1
                 )
-                UPDATE content.article_stat
-                SET like_count = like_count + 1, updated_at = CURRENT_TIMESTAMP
-                WHERE article_id = :articleId AND EXISTS (SELECT 1 FROM inserted)
+                INSERT INTO content.article_stat (article_id, like_count)
+                SELECT :articleId, 1 FROM inserted
+                ON CONFLICT (article_id) DO UPDATE
+                SET like_count = content.article_stat.like_count + 1, updated_at = CURRENT_TIMESTAMP
                 """, Map.of("articleId", articleId, "actorId", actorId)) > 0;
     }
 

@@ -21,15 +21,14 @@ public interface ForumTopicUseCase {
     /** 同版块的最新活跃帖（排除自身），用于详情页推荐。 */
     List<TopicSummary> listRelated(long topicId, int size, Viewer viewer);
     /** draft=true 存草稿（仅作者可见，不计数）；否则按先审后发判定 PENDING/PUBLISHED。 */
-    /** vip 用于版块发帖门槛（post_access=VIP 的版块）。 */
-    TopicDetail createTopic(long authorId, CreateTopic command, boolean canBypassReview, boolean vip);
+    TopicDetail createTopic(Viewer actor, CreateTopic command);
     /**
      * 作者编辑。DRAFT 可改版块/类型/投票；其余状态仅正文域字段。
      * REJECTED 编辑后自动重新送审（或直接发布）；PUBLISHED 编辑不重审（发布即见 + 事后管理）。
      */
-    TopicDetail updateTopic(long authorId, long topicId, UpdateTopic command, boolean canBypassReview);
-    /** 草稿发布：DRAFT → PENDING/PUBLISHED。 */
-    TopicDetail publishTopic(long authorId, long topicId, boolean canBypassReview);
+    TopicDetail updateTopic(Viewer actor, long topicId, UpdateTopic command);
+    /** 草稿发布：重新校验禁言与当前版块发帖权限后执行 DRAFT → PENDING/PUBLISHED。 */
+    TopicDetail publishTopic(Viewer actor, long topicId);
     /** 作者软删（任意非 DELETED 状态）。 */
     void deleteOwnTopic(long authorId, long topicId);
     /** 我的帖子：全部状态（不含 DELETED），可按单一状态过滤；游标 (created_at, id)。 */

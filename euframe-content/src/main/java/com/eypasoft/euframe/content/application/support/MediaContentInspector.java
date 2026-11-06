@@ -78,14 +78,19 @@ public final class MediaContentInspector {
         InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT));
         char[] buffer = new char[8192];
-        StringBuilder header = new StringBuilder(6);
+        StringBuilder header = new StringBuilder(7);
+        boolean firstCharacter = true;
         String tail = "";
         boolean ttmlRoot = false;
         try {
             int read;
             while ((read = reader.read(buffer)) != -1) {
                 if (mimeType.equals("text/vtt")) {
-                    for (int index = 0; index < read && header.length() < 6; index++) {
+                    for (int index = 0; index < read && header.length() < 7; index++) {
+                        if (firstCharacter) {
+                            firstCharacter = false;
+                            if (buffer[index] == '\uFEFF') continue;
+                        }
                         if (!header.isEmpty() || !Character.isWhitespace(buffer[index])) header.append(buffer[index]);
                     }
                 } else if (mimeType.equals("application/ttml+xml")) {
@@ -104,7 +109,7 @@ public final class MediaContentInspector {
             throw invalidSignature();
         }
         boolean valid = switch (mimeType) {
-            case "text/vtt" -> "WEBVTT".contentEquals(header);
+            case "text/vtt" -> validWebVttHeader(header.toString());
             case "application/ttml+xml" -> ttmlRoot;
             case "application/x-subrip", "text/plain" -> true;
             default -> false;
@@ -163,7 +168,7 @@ public final class MediaContentInspector {
             case "audio/wav", "audio/x-wav" -> asciiAt(bytes, 0, "RIFF") && asciiAt(bytes, 8, "WAVE");
             case "audio/aac" -> bytes.length >= 2
                     && unsigned(bytes[0]) == 0xFF && (unsigned(bytes[1]) & 0xF6) == 0xF0;
-            case "text/vtt" -> validUtf8(bytes) && text(bytes).stripLeading().startsWith("WEBVTT");
+            case "text/vtt" -> validUtf8(bytes) && validWebVttHeader(withoutByteOrderMark(text(bytes)));
             case "application/ttml+xml" -> validUtf8(bytes) && text(bytes).contains("<tt");
             case "application/x-subrip", "text/plain" -> validUtf8(bytes) && !containsNull(bytes);
             case "application/pdf" -> asciiAt(bytes, 0, "%PDF-");
@@ -181,6 +186,16 @@ public final class MediaContentInspector {
 
     private static BusinessException invalidSignature() {
         return new BusinessException("File signature does not match the declared MIME type");
+    }
+
+    /** WebVTT requires a delimiter after its signature; BOM removal applies only at the start of the input. */
+    private static boolean validWebVttHeader(String text) {
+        String header = text.stripLeading();
+        return header.startsWith("WEBVTT") && (header.length() == 6 || " \t\r\n".indexOf(header.charAt(6)) >= 0);
+    }
+
+    private static String withoutByteOrderMark(String text) {
+        return text.startsWith("\uFEFF") ? text.substring(1) : text;
     }
 
     private static boolean starts(byte[] bytes, int... signature) {

@@ -11,6 +11,8 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
+import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import jakarta.servlet.http.HttpServletRequest;
@@ -270,8 +272,11 @@ public class MediaAssetContentController {
         }
 
         StreamingResponseBody body = output -> {
-            try (InputStream input = provider.openObjectForInspection(object)) {
-                skipFully(input, range.start());
+            boolean nativeRange = range.partial() && provider.describe().supports(StorageCapability.RANGE_READ);
+            try (InputStream input = nativeRange
+                    ? provider.openObjectRange(object, new ObjectReadRange(range.start(), range.length(), stat.get()))
+                    : provider.openObjectForInspection(object)) {
+                if (!nativeRange) skipFully(input, range.start());
                 copy(input, output, range.length());
             }
         };
@@ -340,9 +345,8 @@ public class MediaAssetContentController {
     /**
      * 迁移期占位摘要。
      *
-     * <p>从 WordPress 迁入的资产只有远程 CDN URL、没法算内容摘要，迁移脚本统一写了 64 个 0。
-     * 当前全部 6939 个资产都是这个值（distinct sha256 = 1），所以 sha256 对存量数据
-     * 完全不具备区分度，不能直接当 ETag 用——那会给出一个"看起来在做校验、其实恒等"的假验证器。</p>
+     * <p>仅有远程 CDN URL 的 WordPress 迁入资产使用 64 个 0 表示摘要未知。
+     * 该值不能区分资源，生成 ETag 时必须回退到资产 ID 和更新时间。</p>
      */
     private static final String PLACEHOLDER_SHA256 = "0".repeat(64);
 

@@ -78,12 +78,17 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (hasMore) floors = floors.subList(0, limit);
 
         Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(floors);
-        Map<Long, AuthorSummary> authorMap = loadAuthors(floors, childrenByParent);
+        List<ReplyRecord> highlights = cursor == null ? replies.listHighlighted(topicId, HIGHLIGHT_LIMIT) : List.of();
+        Map<Long, ReplyRecord> displayed = new java.util.LinkedHashMap<>();
+        floors.forEach(reply -> displayed.put(reply.id(), reply));
+        highlights.forEach(reply -> displayed.put(reply.id(), reply));
+        List<ReplyRecord> displayedFloors = List.copyOf(displayed.values());
+        Map<Long, AuthorSummary> authorMap = loadAuthors(displayedFloors, childrenByParent);
         Long acceptedReplyId = topic.acceptedReplyId();
-        Set<Long> likedIds = loadLikedIds(viewerId, floors, childrenByParent);
+        Set<Long> likedIds = loadLikedIds(viewerId, displayedFloors, childrenByParent);
 
         final List<ReplyRecord> page = floors;
-        Map<Long, Long> childCounts = replies.countChildren(page.stream().map(ReplyRecord::id).toList());
+        Map<Long, Long> childCounts = replies.countChildren(List.copyOf(displayed.keySet()));
         List<ReplyView> items = page.stream()
                 .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
                         authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L), moderator))
@@ -91,9 +96,9 @@ public class ForumReplyService implements ForumReplyUseCase {
         String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
 
         // 精彩回复只在第一页给：它是整帖的切面，跟着翻页重复没有意义
-        List<ReplyView> highlighted = cursor != null ? List.of() : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT).stream()
-                .map(reply -> toView(reply, List.of(), loadAuthors(List.of(reply), Map.of()), acceptedReplyId, likedIds,
-                        0L, moderator))
+        List<ReplyView> highlighted = highlights.stream()
+                .map(reply -> toView(reply, List.of(), authorMap, acceptedReplyId, likedIds,
+                        childCounts.getOrDefault(reply.id(), 0L), moderator))
                 .toList();
         return new ReplyPage(items, highlighted, nextCursor, hasMore);
     }

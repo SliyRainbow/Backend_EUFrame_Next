@@ -108,12 +108,12 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        return Result.success(topics.createTopic(requireUserId(user),
+        requireUserId(user);
+        return Result.success(topics.createTopic(toViewer(user, authentication),
                 new ForumTopicUseCase.CreateTopic(
                         request.board(), request.title(), request.content(),
                         parseType(request.type()), request.coverImage(), request.topic(), request.tags(),
-                        request.viewAccess(), toPollSpec(request.poll()), request.draft()),
-                canBypassReview(authentication), hasAnyRole(authentication, "ROLE_VIP")));
+                        request.viewAccess(), toPollSpec(request.poll()), request.draft())));
     }
 
     @PutMapping("/{topicId}")
@@ -123,13 +123,13 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        return Result.success(topics.updateTopic(requireUserId(user), topicId,
+        requireUserId(user);
+        return Result.success(topics.updateTopic(toViewer(user, authentication), topicId,
                 new ForumTopicUseCase.UpdateTopic(
                         request.board(), request.title(), request.content(),
                         request.type() == null ? null : parseType(request.type()),
                         request.coverImage(), request.topic(), request.tags(),
-                        request.viewAccess(), toPollSpec(request.poll())),
-                canBypassReview(authentication)));
+                        request.viewAccess(), toPollSpec(request.poll()))));
     }
 
     @PostMapping("/{topicId}/publish")
@@ -138,7 +138,8 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        return Result.success(topics.publishTopic(requireUserId(user), topicId, canBypassReview(authentication)));
+        requireUserId(user);
+        return Result.success(topics.publishTopic(toViewer(user, authentication), topicId));
     }
 
     @DeleteMapping("/{topicId}")
@@ -257,11 +258,6 @@ public class ForumTopicController {
         boolean vip = hasAnyRole(authentication, "ROLE_VIP");
         boolean moderator = hasAnyRole(authentication, "ROLE_ADMIN", "ROLE_EDITOR");
         return new ForumTopicUseCase.Viewer(id, vip, moderator);
-    }
-
-    /** 管理角色（EDITOR/ADMIN）在先审后发开启时直接发布。 */
-    private static boolean canBypassReview(Authentication authentication) {
-        return hasAnyRole(authentication, "ROLE_ADMIN", "ROLE_EDITOR");
     }
 
     private static boolean hasAnyRole(Authentication authentication, String... roles) {

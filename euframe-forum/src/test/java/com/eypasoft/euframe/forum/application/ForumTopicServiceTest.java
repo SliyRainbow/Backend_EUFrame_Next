@@ -63,6 +63,7 @@ class ForumTopicServiceTest {
     private ForumAuthorDirectoryPort authors;
     private ForumGrowthPort growth;
     private ForumNotificationPort notifications;
+    private UserSanctionQuery sanctions;
 
     private static final long AUTHOR_ID = 7L;
     private static final long TOPIC_ID = 42L;
@@ -77,10 +78,12 @@ class ForumTopicServiceTest {
         authors = mock(ForumAuthorDirectoryPort.class);
         growth = mock(ForumGrowthPort.class);
         notifications = mock(ForumNotificationPort.class);
+        sanctions = mock(UserSanctionQuery.class);
 
         when(authors.findByIds(any())).thenReturn(Map.of());
         when(tags.listByTopicIds(any())).thenReturn(Map.of());
         when(polls.findByTopicId(anyLong())).thenReturn(Optional.empty());
+        stubBoard();
     }
 
     /** 固定的业务「今天」：浏览去重日期不应随运行机器的时区或当天日期漂移。 */
@@ -98,8 +101,6 @@ class ForumTopicServiceTest {
 
     private ForumTopicService service(boolean reviewBeforePublish, ForumModeratorPersistencePort moderators) {
         // 未被禁言：SpeechGuard 拿到 empty 即放行
-        UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
-        when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
         var authority = new ForumModeratorAuthority(moderators);
         var views = new ForumTopicViews(authors, tags, replies, polls, new JsoupForumContentSanitizer(), authority);
         return new ForumTopicService(boards, topics, tags, replies, polls, views,
@@ -125,7 +126,7 @@ class ForumTopicServiceTest {
         stubBoard();
         stubInsertReturning("DRAFT");
 
-        var detail = service(false).createTopic(AUTHOR_ID, createCommand(true), false, false);
+        var detail = service(false).createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(true));
 
         assertEquals("DRAFT", detail.status());
         verify(topics).insertTopic(argThatStatus("DRAFT"));
@@ -137,7 +138,7 @@ class ForumTopicServiceTest {
         stubBoard();
         stubInsertReturning("PENDING");
 
-        var detail = service(true).createTopic(AUTHOR_ID, createCommand(false), false, false);
+        var detail = service(true).createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false));
 
         assertEquals("PENDING", detail.status());
         verifyNoInteractions(growth);
@@ -148,7 +149,7 @@ class ForumTopicServiceTest {
         stubBoard();
         stubInsertReturning("PUBLISHED");
 
-        var detail = service(true).createTopic(AUTHOR_ID, createCommand(false), true, false);
+        var detail = service(true).createTopic(new Viewer(AUTHOR_ID, false, true), createCommand(false));
 
         assertEquals("PUBLISHED", detail.status());
         verify(growth).fireTask(AUTHOR_ID, ForumGrowthPort.TASK_POST);
@@ -161,7 +162,7 @@ class ForumTopicServiceTest {
         CreateTopic tooShort = new CreateTopic("chat", "a", "<p>body</p>",
                 TopicType.DISCUSSION, null, null, List.of(), null, null, false);
 
-        assertThrows(BusinessException.class, () -> service.createTopic(AUTHOR_ID, tooShort, false, false));
+        assertThrows(BusinessException.class, () -> service.createTopic(new Viewer(AUTHOR_ID, false, false), tooShort));
         verify(topics, never()).insertTopic(any());
     }
 
@@ -172,7 +173,7 @@ class ForumTopicServiceTest {
         CreateTopic scriptOnly = new CreateTopic("chat", "标题", "<script>alert(1)</script>",
                 TopicType.DISCUSSION, null, null, List.of(), null, null, false);
 
-        assertThrows(BusinessException.class, () -> service.createTopic(AUTHOR_ID, scriptOnly, false, false));
+        assertThrows(BusinessException.class, () -> service.createTopic(new Viewer(AUTHOR_ID, false, false), scriptOnly));
         verify(topics, never()).insertTopic(any());
     }
 
@@ -183,7 +184,7 @@ class ForumTopicServiceTest {
         stubTopic(topic("DRAFT"));
         when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED")).thenReturn(Optional.of("DRAFT"));
 
-        service(false).publishTopic(AUTHOR_ID, TOPIC_ID, false);
+        service(false).publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID);
 
         verify(topics).changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED");
         verify(growth).fireTask(AUTHOR_ID, ForumGrowthPort.TASK_POST);
@@ -194,7 +195,7 @@ class ForumTopicServiceTest {
         stubTopic(topic("DRAFT"));
         when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PENDING")).thenReturn(Optional.of("DRAFT"));
 
-        service(true).publishTopic(AUTHOR_ID, TOPIC_ID, false);
+        service(true).publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID);
 
         verify(topics).changeStatus(TOPIC_ID, Set.of("DRAFT"), "PENDING");
         verifyNoInteractions(growth);
@@ -205,7 +206,7 @@ class ForumTopicServiceTest {
         stubTopic(topic("PUBLISHED"));
         ForumTopicService service = service(false);
 
-        assertThrows(BusinessException.class, () -> service.publishTopic(AUTHOR_ID, TOPIC_ID, false));
+        assertThrows(BusinessException.class, () -> service.publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID));
     }
 
     // ---------- 编辑 ----------
@@ -217,7 +218,7 @@ class ForumTopicServiceTest {
         UpdateTopic patch = updateCommand("新标题", null, null);
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.updateTopic(AUTHOR_ID, TOPIC_ID, patch, false));
+                () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, patch));
         assertEquals(403, error.getCode());
     }
 
@@ -228,7 +229,7 @@ class ForumTopicServiceTest {
         UpdateTopic patch = updateCommand(null, "other-board", null);
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.updateTopic(AUTHOR_ID, TOPIC_ID, patch, false));
+                () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, patch));
         assertEquals(400, error.getCode());
     }
 
@@ -237,7 +238,7 @@ class ForumTopicServiceTest {
         stubTopic(topic("REJECTED"));
         when(topics.changeStatus(TOPIC_ID, Set.of("REJECTED"), "PENDING")).thenReturn(Optional.of("REJECTED"));
 
-        service(true).updateTopic(AUTHOR_ID, TOPIC_ID, updateCommand("改好了", null, null), false);
+        service(true).updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, updateCommand("改好了", null, null));
 
         verify(topics).changeStatus(TOPIC_ID, Set.of("REJECTED"), "PENDING");
     }
@@ -249,7 +250,7 @@ class ForumTopicServiceTest {
         UpdateTopic patch = updateCommand("篡改", null, null);
 
         BusinessException error = assertThrows(BusinessException.class,
-                () -> service.updateTopic(AUTHOR_ID + 1, TOPIC_ID, patch, false));
+                () -> service.updateTopic(new Viewer(AUTHOR_ID + 1, false, false), TOPIC_ID, patch));
         assertEquals(403, error.getCode());
     }
 
@@ -471,7 +472,7 @@ class ForumTopicServiceTest {
                 "<p>问问 <span data-mention=\"31\">@某人</span></p>",
                 TopicType.DISCUSSION, null, null, List.of(), null, null, false);
 
-        service(false).createTopic(AUTHOR_ID, command, false, false);
+        service(false).createTopic(new Viewer(AUTHOR_ID, false, false), command);
 
         ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
         verify(notifications).publish(captor.capture());
@@ -487,7 +488,7 @@ class ForumTopicServiceTest {
                 "<p><span data-mention=\"31\">@某人</span></p>",
                 TopicType.DISCUSSION, null, null, List.of(), null, null, true);
 
-        service(false).createTopic(AUTHOR_ID, command, true, false);
+        service(false).createTopic(new Viewer(AUTHOR_ID, false, true), command);
 
         verifyNoInteractions(notifications);
     }
@@ -500,12 +501,12 @@ class ForumTopicServiceTest {
         ForumTopicService service = service(false);
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.createTopic(AUTHOR_ID, createCommand(false), false, false)).getCode());
+                () -> service.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
 
         stubInsertReturning("PUBLISHED");
-        service.createTopic(AUTHOR_ID, createCommand(false), false, true);
+        service.createTopic(new Viewer(AUTHOR_ID, true, false), createCommand(false));
         // 管理员即便不是 VIP 也进得去：门槛是运营手段，不该挡住站务
-        service.createTopic(AUTHOR_ID, createCommand(false), true, false);
+        service.createTopic(new Viewer(AUTHOR_ID, false, true), createCommand(false));
         verify(topics, times(2)).insertTopic(any());
     }
 
@@ -517,12 +518,58 @@ class ForumTopicServiceTest {
 
         // VIP 不等于版主，公告版这类版块只认任命
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.createTopic(AUTHOR_ID, createCommand(false), false, true)).getCode());
+                () -> service.createTopic(new Viewer(AUTHOR_ID, true, false), createCommand(false))).getCode());
 
         when(moderators.isModerator(3L, AUTHOR_ID)).thenReturn(true);
         stubInsertReturning("PUBLISHED");
-        service.createTopic(AUTHOR_ID, createCommand(false), false, false);
+        service.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false));
         verify(topics).insertTopic(any());
+    }
+
+    @Test
+    void movingADraftMustCheckTheDestinationPostingGate() {
+        stubTopic(topic("DRAFT"));
+        stubBoardWithAccess("MODERATOR");
+        var service = service(false);
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, updateCommand(null, "chat", null))).getCode());
+        verify(topics, never()).updateContent(anyLong(), any());
+    }
+
+    @Test
+    void publishingAnExistingDraftMustRecheckTheCurrentBoardGate() {
+        stubTopic(topic("DRAFT"));
+        stubBoardWithAccess("VIP");
+        when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED")).thenReturn(Optional.of("DRAFT"));
+        var service = service(false);
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID)).getCode());
+        verify(topics, never()).changeStatus(anyLong(), any(), any());
+    }
+
+    @Test
+    void aMutedAuthorCannotPublishOrEditAnEarlierTopic() {
+        stubTopic(topic("DRAFT"));
+        when(sanctions.findActiveMute(AUTHOR_ID)).thenReturn(Optional.of(new UserSanctionQuery.ActiveMute(null, "test mute")));
+        var service = service(false);
+        var actor = new Viewer(AUTHOR_ID, false, false);
+        assertThrows(BusinessException.class, () -> service.publishTopic(actor, TOPIC_ID));
+        assertThrows(BusinessException.class, () -> service.updateTopic(actor, TOPIC_ID, updateCommand("新标题", null, null)));
+        verify(topics, never()).changeStatus(anyLong(), any(), any());
+        verify(topics, never()).updateContent(anyLong(), any());
+    }
+
+    @Test
+    void vipCanPublishExistingDraftButDisabledBoardsRejectPublication() {
+        stubTopic(topic("DRAFT"));
+        stubBoardWithAccess("VIP");
+        when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED")).thenReturn(Optional.of("DRAFT"));
+        var service = service(false);
+        service.publishTopic(new Viewer(AUTHOR_ID, true, false), TOPIC_ID);
+        when(boards.findActiveBySlug("chat")).thenReturn(Optional.empty());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.publishTopic(new Viewer(AUTHOR_ID, true, false), TOPIC_ID)).getCode());
+        verify(topics, times(1)).changeStatus(anyLong(), any(), any());
     }
 
     // ---------- fixtures ----------
@@ -543,6 +590,7 @@ class ForumTopicServiceTest {
 
     private void stubTopic(TopicRecord record) {
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(record));
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(record));
     }
 
     private static CreateTopic createCommand(boolean draft) {

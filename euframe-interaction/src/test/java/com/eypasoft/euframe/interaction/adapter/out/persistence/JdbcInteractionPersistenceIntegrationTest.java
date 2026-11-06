@@ -76,6 +76,15 @@ class JdbcInteractionPersistenceIntegrationTest {
     }
 
     @Test
+    void firstLikeRepairsMissingStatisticsAndRemainsIdempotent() {
+        jdbc.update("DELETE FROM content.article_stat WHERE article_id = ?", ARTICLE_ID);
+        assertTrue(persistence.addArticleLike(ARTICLE_ID, USER_ID));
+        assertEquals(1, count("like_count"));
+        assertFalse(persistence.addArticleLike(ARTICLE_ID, USER_ID));
+        assertEquals(1, count("like_count"));
+    }
+
+    @Test
     void likedArticleIdsOnlyReportTheViewersOwnLikesAmongTheAskedIds() {
         persistence.addArticleLike(ARTICLE_ID, USER_ID);
 

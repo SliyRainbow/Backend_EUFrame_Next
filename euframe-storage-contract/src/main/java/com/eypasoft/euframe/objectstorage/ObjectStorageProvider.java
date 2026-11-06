@@ -108,6 +108,16 @@ public interface ObjectStorageProvider {
     InputStream openObjectForInspection(StorageObjectRef object);
 
     /**
+     * Open at the requested byte offset without downloading the preceding bytes.
+     * The caller reads at most {@link ObjectReadRange#length()} bytes and closes the stream;
+     * closing early must release the transport without draining the remaining object.
+     * Providers declaring {@link StorageCapability#RANGE_READ} must implement this operation.
+     */
+    default InputStream openObjectRange(StorageObjectRef object, ObjectReadRange range) {
+        throw new UnsupportedStorageOperationException(describe().locationCode(), "openObjectRange");
+    }
+
+    /**
      * 为对象签发短期读取授权（预览/下载）。
      *
      * @throws UnsupportedStorageOperationException 若 provider 不支持临时读取地址

@@ -158,11 +158,13 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     @Override
     @Transactional
-    public TopicDetail createTopic(long authorId, CreateTopic command, boolean canBypassReview, boolean vip) {
+    public TopicDetail createTopic(Viewer actor, CreateTopic command) {
+        long authorId = requireActor(actor);
+        boolean canBypassReview = actor.moderator();
         SpeechGuard.requireCanSpeak(sanctions, authorId);
         var board = boards.findActiveBySlug(normalizeSlug(command.boardSlug()))
                 .orElseThrow(() -> new BusinessException(404, "版块不存在"));
-        requireCanPost(board, authorId, vip, canBypassReview);
+        requireCanPost(board, authorId, actor.vip(), canBypassReview);
         String title = validateTitle(command.title());
         String contentHtml = validateContent(command.content());
         String coverImage = normalizeCover(command.coverImage());
@@ -189,14 +191,17 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         TopicRecord created = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子创建失败"));
-        return views.detail(created, new Viewer(authorId, false, false), false, 0);
+        return views.detail(created, actor, false, 0);
     }
 
     @Override
     @Transactional
-    public TopicDetail updateTopic(long authorId, long topicId, UpdateTopic command, boolean canBypassReview) {
+    public TopicDetail updateTopic(Viewer actor, long topicId, UpdateTopic command) {
+        long authorId = requireActor(actor);
+        boolean canBypassReview = actor.moderator();
         TopicRecord topic = requireEditable(authorId, topicId, canBypassReview);
         boolean byModerator = topic.authorId() != authorId;
+        if (!byModerator) SpeechGuard.requireCanSpeak(sanctions, authorId);
         boolean draft = "DRAFT".equals(topic.status());
         // 锁定是拦作者的，不该把来处理问题的版主也一起拦在外面
         if (!draft && topic.locked() && !byModerator) {
@@ -210,10 +215,11 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
 
         Long boardId = null;
-        if (draft && command.boardSlug() != null) {
-            boardId = boards.findActiveBySlug(normalizeSlug(command.boardSlug()))
-                    .orElseThrow(() -> new BusinessException(404, "版块不存在"))
-                    .id();
+        if (draft || "REJECTED".equals(topic.status())) {
+            String slug = draft && command.boardSlug() != null ? normalizeSlug(command.boardSlug()) : topic.boardSlug();
+            var board = boards.findActiveBySlug(slug).orElseThrow(() -> new BusinessException(404, "版块不存在"));
+            requireCanPost(board, authorId, actor.vip(), canBypassReview);
+            if (draft && command.boardSlug() != null) boardId = board.id();
         }
         String title = command.title() == null ? null : validateTitle(command.title());
         String contentHtml = command.content() == null ? null : validateContent(command.content());
@@ -252,17 +258,22 @@ public class ForumTopicService implements ForumTopicUseCase {
 
         TopicRecord updated = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子更新失败"));
-        return views.detail(updated, new Viewer(authorId, false, false),
+        return views.detail(updated, actor,
                 topics.hasFavorite(topicId, authorId), scores.findUserScore(topicId, authorId));
     }
 
     @Override
     @Transactional
-    public TopicDetail publishTopic(long authorId, long topicId, boolean canBypassReview) {
+    public TopicDetail publishTopic(Viewer actor, long topicId) {
+        long authorId = requireActor(actor);
+        boolean canBypassReview = actor.moderator();
+        SpeechGuard.requireCanSpeak(sanctions, authorId);
         TopicRecord topic = requireOwnMutable(authorId, topicId);
         if (!"DRAFT".equals(topic.status())) {
             throw new BusinessException(400, "只有草稿可以发布");
         }
+        var board = boards.findActiveBySlug(topic.boardSlug()).orElseThrow(() -> new BusinessException(404, "版块不存在"));
+        requireCanPost(board, authorId, actor.vip(), canBypassReview);
         String target = reviewBeforePublish && !canBypassReview ? "PENDING" : "PUBLISHED";
         topics.changeStatus(topicId, Set.of("DRAFT"), target)
                 .orElseThrow(() -> new BusinessException(400, "发布失败，请刷新后重试"));
@@ -271,7 +282,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         TopicRecord published = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子发布失败"));
-        return views.detail(published, new Viewer(authorId, false, false), false, 0);
+        return views.detail(published, actor, false, 0);
     }
 
     @Override
@@ -472,7 +483,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private TopicRecord requireEditable(long actorId, long topicId, boolean siteWide) {
-        TopicRecord topic = topics.findById(topicId)
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         if (topic.authorId() != actorId) {
             // 草稿是作者还没发布的东西，版主也不该编辑
@@ -487,7 +498,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private TopicRecord requireOwnMutable(long authorId, long topicId) {
-        TopicRecord topic = topics.findById(topicId)
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         if (topic.authorId() != authorId) {
             throw new BusinessException(403, "只能操作自己的帖子");
@@ -496,6 +507,11 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(404, "帖子不存在");
         }
         return topic;
+    }
+
+    private static long requireActor(Viewer actor) {
+        if (actor == null || !actor.present()) throw new BusinessException(401, "请先登录");
+        return actor.id();
     }
 
     private static Set<String> normalizeMineStatus(String status) {

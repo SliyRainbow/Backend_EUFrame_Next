@@ -2,6 +2,8 @@ package com.eypasoft.euframe.objectstorage.pan123;
 
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
+import com.eypasoft.euframe.objectstorage.ObjectStat;
 import com.eypasoft.euframe.objectstorage.ReadGrantCommand;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadContext;
@@ -16,6 +18,8 @@ import okhttp3.tls.HeldCertificate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
@@ -214,6 +218,36 @@ class Pan123StorageProviderTest {
         assertEquals("/api/v1/access_token", token.getPath());
         assertEquals("/api/v1/file/download_info?fileId=42", downloadInfo.getPath());
         assertEquals("/download/file", download.getPath());
+    }
+
+    @Test
+    void rangeDownloadRequestsOnlyTheTailWithoutSendingApiCredentialsToTheDownloadHost() throws Exception {
+        enqueueDownloadLink();
+        server.enqueue(new MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 7-9/10").setBody("789"));
+        try (InputStream input = provider.openObjectRange(new StorageObjectRef("file.bin", "42"),
+                new ObjectReadRange(7, 3, new ObjectStat(10, null, null, null)))) {
+            assertEquals("789", new String(input.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        server.takeRequest();
+        server.takeRequest();
+        RecordedRequest download = server.takeRequest();
+        assertEquals("bytes=7-9", download.getHeader("Range"));
+        assertEquals("identity", download.getHeader("Accept-Encoding"));
+        org.junit.jupiter.api.Assertions.assertNull(download.getHeader("Authorization"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {200, 206})
+    void rangeDownloadRefusesIgnoredOrIncorrectRanges(int status) {
+        enqueueDownloadLink();
+        server.enqueue(new MockResponse().setResponseCode(status).setHeader("Content-Range", "bytes 0-2/10").setBody("012"));
+        assertThrows(ObjectStorageException.class, () -> provider.openObjectRange(new StorageObjectRef("file.bin", "42"),
+                new ObjectReadRange(7, 3, new ObjectStat(10, null, null, null))));
+    }
+
+    private void enqueueDownloadLink() {
+        enqueueToken();
+        server.enqueue(json(200, "{\"code\":0,\"data\":{\"downloadUrl\":\"" + server.url("/download/file") + "\"}}"));
     }
 
     private void enqueueToken() {

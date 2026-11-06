@@ -78,6 +78,41 @@ class JdbcForumTopicTimelineIntegrationTest {
     }
 
     @Test
+    void topicWriteLockExcludesConcurrentPublicationUntilCommit() throws Exception {
+        long topicId = adapter.insertTopic(topic(ALICE, "DRAFT"));
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
+        var locked = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var editing = executor.submit(() -> transaction.execute(status -> {
+                assertThat(adapter.findByIdForUpdate(topicId)).map(TopicRecord::status).contains("DRAFT");
+                locked.countDown();
+                try {
+                    assertThat(release.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                return true;
+            }));
+            try {
+                assertThat(locked.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> transaction.execute(status -> {
+                    jdbc.execute("SET LOCAL lock_timeout = '200ms'");
+                    return adapter.changeStatus(topicId, Set.of("DRAFT"), "PUBLISHED");
+                })).isInstanceOf(org.springframework.dao.DataAccessException.class)
+                        .rootCause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                                failure -> assertThat(failure.getSQLState()).isEqualTo("55P03"));
+            } finally {
+                release.countDown();
+            }
+            assertThat(editing.get(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(adapter.changeStatus(topicId, Set.of("DRAFT"), "PUBLISHED")).contains("DRAFT");
+    }
+
+    @Test
     void thePreviewImageProjectionFollowsTheBodyOnCreateAndEdit() {
         long topicId = adapter.insertTopic(new NewTopic(PUBLIC_BOARD, ALICE, "DISCUSSION", "带图的帖子",
                 "<p><img src=\"https://cdn.example/a.png\"></p><div data-hide=\"vip\"><img src=\"https://cdn.example/vip.png\"></div>",

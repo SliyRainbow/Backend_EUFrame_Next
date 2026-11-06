@@ -4,6 +4,7 @@ import com.eypasoft.euframe.objectstorage.CompletedObject;
 import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.PartUploadGrant;
@@ -191,6 +192,24 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
     @Override
     public ReadGrant createReadGrant(ReadGrantCommand command) {
         throw new UnsupportedStorageOperationException(locationCode, "createReadGrant");
+    }
+
+    @Override
+    public InputStream openObjectRange(StorageObjectRef object, ObjectReadRange range) {
+        try {
+            var channel = java.nio.channels.FileChannel.open(resolve(object.storageKey()), java.nio.file.StandardOpenOption.READ);
+            try {
+                if (channel.size() != range.expected().byteSize()) throw new IOException("Object size changed before read");
+                channel.position(range.offset());
+                return java.nio.channels.Channels.newInputStream(channel);
+            } catch (IOException | RuntimeException failure) {
+                channel.close();
+                throw failure;
+            }
+        } catch (IOException failure) {
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "local object range could not be opened", failure);
+        }
     }
 
     @Override

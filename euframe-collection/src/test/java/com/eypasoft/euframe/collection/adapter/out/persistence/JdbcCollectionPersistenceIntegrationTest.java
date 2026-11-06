@@ -60,6 +60,15 @@ class JdbcCollectionPersistenceIntegrationTest {
     }
 
     @Test
+    void firstFavoriteRepairsAMissingStatisticsRowAndStillReportsTheChange() {
+        jdbc.update("DELETE FROM content.article_stat WHERE article_id = ?", ARTICLE_ID);
+        assertTrue(persistence.addToDefaultCollection(ARTICLE_ID, USER_ID));
+        assertEquals(1, favoriteCount());
+        assertFalse(persistence.addToDefaultCollection(ARTICLE_ID, USER_ID));
+        assertEquals(1, favoriteCount());
+    }
+
+    @Test
     void listsWhatAUserCollectedMostRecentlyAcrossAllTheirCollections() {
         long favourites = collection(USER_ID, "默认收藏夹", true);
         long reading = collection(USER_ID, "稍后再读", false);

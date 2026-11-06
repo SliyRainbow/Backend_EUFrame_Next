@@ -157,13 +157,25 @@ final class Pan123OpenApiClient {
 
     /** Reads a download link; closing the stream releases the HTTP response. */
     InputStream openDownload(String url) throws IOException {
-        Response response = http.newCall(new Request.Builder().url(url).get().build()).execute();
+        return openDownload(url, null);
+    }
+
+    InputStream openDownload(String url, com.eypasoft.euframe.objectstorage.ObjectReadRange range) throws IOException {
+        Request.Builder request = new Request.Builder().url(url).get();
+        if (range != null) request.header("Range", range.requestHeader()).header("Accept-Encoding", "identity");
+        Response response = http.newCall(request.build()).execute();
         ResponseBody body = response.body();
         if (!response.isSuccessful() || body == null) {
             int status = response.code();
             response.close();
             throw new ObjectStorageException(ObjectStorageException.ErrorKind.OBJECT_NOT_FOUND,
                     "123Pan download returned HTTP " + status);
+        }
+        if (range != null && (response.code() != 206 || body.contentLength() != range.length()
+                || !range.responseHeader().equals(response.header("Content-Range")))) {
+            response.close();
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "123Pan did not return the requested range");
         }
         return new FilterInputStream(body.byteStream()) {
             @Override

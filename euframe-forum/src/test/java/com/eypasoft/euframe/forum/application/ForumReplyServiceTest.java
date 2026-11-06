@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -51,6 +52,26 @@ class ForumReplyServiceTest {
     private ForumNotificationPort notifications;
     private ForumDiscussionAccess access;
     private ForumReplyService service;
+
+    @Test
+    void highlightsOutsideTheCurrentPageKeepTheirReactionAndChildCount() {
+        stubTopic("PUBLISHED");
+        when(replies.listFloors(eq(TOPIC_ID), isNull(), eq(21), any(), isNull()))
+                .thenReturn(List.of(floor(1, REPLIER, 1)));
+        when(replies.listHighlighted(TOPIC_ID, 3)).thenReturn(List.of(floor(50, TOPIC_AUTHOR, 50)));
+        when(replies.findReactedReplyIds(eq(REPLIER), any())).thenAnswer(invocation -> {
+            java.util.Collection<Long> ids = invocation.getArgument(1);
+            return ids.contains(50L) ? Set.of(50L) : Set.of();
+        });
+        when(replies.countChildren(any())).thenReturn(Map.of(50L, 4L));
+
+        var page = service.listReplies(TOPIC_ID, null, 20, null, false, REPLIER);
+
+        var highlighted = page.highlighted().getFirst();
+        assertTrue(highlighted.liked());
+        assertEquals(4, highlighted.childCount());
+        verify(authors).findByIds(Set.of(REPLIER, TOPIC_AUTHOR));
+    }
 
     @BeforeEach
     void setUp() {

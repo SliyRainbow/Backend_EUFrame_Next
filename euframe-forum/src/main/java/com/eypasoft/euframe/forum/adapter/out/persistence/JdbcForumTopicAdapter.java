@@ -150,6 +150,12 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
+    public Optional<TopicRecord> findByIdForUpdate(long topicId) {
+        return jdbc.query(DETAIL_SELECT + " WHERE t.id = :id FOR UPDATE OF t", Map.of("id", topicId), ROW_MAPPER)
+                .stream().findFirst();
+    }
+
+    @Override
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
         return jdbc.query(SUMMARY_SELECT + """
                 WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId

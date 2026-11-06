@@ -73,6 +73,11 @@ public abstract class ObjectStorageProviderContract {
         if (!descriptor.supports(StorageCapability.DELETE_OBJECT)) {
             assertThatThrownBy(() -> provider.deleteObject(missing)).isInstanceOf(UnsupportedStorageOperationException.class);
         }
+        if (!descriptor.supports(StorageCapability.RANGE_READ)) {
+            assertThatThrownBy(() -> provider.openObjectRange(missing,
+                    new ObjectReadRange(0, 1, new ObjectStat(1, null, null, null))))
+                    .isInstanceOf(UnsupportedStorageOperationException.class);
+        }
         if (!acceptsUploads()) {
             assertThatThrownBy(() -> provider.initiateUpload(command("contract/refused.bin", 4)))
                     .isInstanceOf(UnsupportedStorageOperationException.class);
@@ -106,6 +111,13 @@ public abstract class ObjectStorageProviderContract {
         }
         try (InputStream stored = provider.openObjectForInspection(completed.object())) {
             assertThat(stored.readAllBytes()).isEqualTo(content);
+        }
+        if (descriptor.supports(StorageCapability.RANGE_READ)) {
+            ObjectStat stat = provider.headObject(completed.object()).orElseThrow();
+            int offset = content.length - 17;
+            try (InputStream stored = provider.openObjectRange(completed.object(), new ObjectReadRange(offset, 17, stat))) {
+                assertThat(stored.readNBytes(17)).isEqualTo(Arrays.copyOfRange(content, offset, content.length));
+            }
         }
         if (descriptor.supports(StorageCapability.TEMPORARY_READ_URL)) {
             ReadGrant grant = provider.createReadGrant(new ReadGrantCommand(completed.object(),

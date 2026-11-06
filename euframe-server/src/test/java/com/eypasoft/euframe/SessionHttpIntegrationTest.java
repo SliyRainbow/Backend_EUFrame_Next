@@ -338,6 +338,45 @@ class SessionHttpIntegrationTest {
     }
 
     @Test
+    void draftEditsAndPublicationRespectBoardGatesAndCurrentMute(
+            @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
+            @Autowired com.eypasoft.euframe.user.identity.application.AuthService auth) throws Exception {
+        var registration = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+        registration.setUsername("forumgateprobe");
+        registration.setEmail("forumgate@example.test");
+        registration.setPassword("Password1234");
+        auth.register(registration);
+        var client = HttpClient.newHttpClient();
+        var mapper = new ObjectMapper();
+        var login = post(client, "/api/auth/login", "", "{\"account\":\"forumgateprobe\",\"password\":\"Password1234\"}");
+        assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
+        String cookie = "euframe_token=" + cookies(login).get("euframe_token");
+        long userId = mapper.readTree(login.body()).path("data").path("id").asLong();
+        long boardId = jdbc.queryForObject("""
+                INSERT INTO forum.board(slug,name,post_access) VALUES ('gate-probe','Gate probe','SIGNIN') RETURNING id
+                """, Long.class);
+        jdbc.update("INSERT INTO forum.board(slug,name,post_access) VALUES ('staff-gate-probe','Staff gate probe','MODERATOR')");
+        var created = post(client, "/api/forum/topics", cookie,
+                "{\"board\":\"gate-probe\",\"title\":\"Draft gate probe\",\"content\":\"<p>Draft body</p>\",\"draft\":true}");
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(200);
+        String topicId = mapper.readTree(created.body()).path("data").path("id").asText();
+        var move = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/forum/topics/" + topicId))
+                .timeout(Duration.ofSeconds(15)).header("Cookie", cookie).header("Content-Type", "application/json")
+                .header("X-EUFrame-CSRF", "1").PUT(HttpRequest.BodyPublishers.ofString("{\"board\":\"staff-gate-probe\"}")).build();
+        assertThat(client.send(move, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("SELECT board_id FROM forum.topic WHERE id=?", Long.class, Long.parseLong(topicId))).isEqualTo(boardId);
+        jdbc.update("UPDATE forum.board SET post_access='VIP' WHERE id=?", boardId);
+        assertThat(post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
+        jdbc.update("UPDATE forum.board SET post_access='SIGNIN' WHERE id=?", boardId);
+        jdbc.update("INSERT INTO moderation.user_sanction(user_id,issued_by,reason) VALUES (?,?,'integration mute')", userId, userId);
+        assertThat(post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
+        jdbc.update("UPDATE moderation.user_sanction SET revoked_at=now(),revoked_by=? WHERE user_id=?", userId, userId);
+        var published = post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}");
+        assertThat(published.statusCode()).as(published.body()).isEqualTo(200);
+        assertThat(mapper.readTree(published.body()).path("data").path("status").asText()).isEqualTo("PUBLISHED");
+    }
+
+    @Test
     void twoApplicationInstancesRoutePrivateSubscriptionsAndObserveRevocation(
             @Autowired org.springframework.core.env.Environment environment,
             @Autowired org.springframework.messaging.simp.SimpMessagingTemplate firstNode) throws Exception {

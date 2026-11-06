@@ -20,6 +20,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MediaContentInspectorTest {
     @Test
+    void acceptsWebVttWithTheOptionalUtf8ByteOrderMark() throws IOException {
+        byte[] bytes = "\uFEFFWEBVTT\n\n00:00.000 --> 00:01.000\n你好\n".getBytes(StandardCharsets.UTF_8);
+        var inspection = MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, "text/vtt");
+        assertThat(inspection.byteSize()).isEqualTo(bytes.length);
+        assertThat(MediaContentInspector.inspectPrefix(bytes, bytes.length, "text/vtt").sha256())
+                .isEqualTo(inspection.sha256());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"WEBVTTinvalid", "\uFEFF\uFEFFWEBVTT", "WE\uFEFFBVTT"})
+    void rejectsMalformedWebVttSignatures(String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, "text/vtt"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> MediaContentInspector.inspectPrefix(bytes, bytes.length, "text/vtt"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void hashesUtf8TextWithoutRequiringWholeFileBuffersOrAlignedCharacters() throws Exception {
         byte[] bytes = "你好，世界。".repeat(2048).getBytes(StandardCharsets.UTF_8);
         try (InputStream input = new FilterInputStream(new ByteArrayInputStream(bytes)) {

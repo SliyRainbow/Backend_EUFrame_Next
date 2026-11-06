@@ -4,6 +4,7 @@ import com.eypasoft.euframe.objectstorage.CompletedObject;
 import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.PartUploadGrant;
@@ -84,6 +85,7 @@ public class Pan123StorageProvider implements ObjectStorageProvider {
                         StorageCapability.LIST_PARTS,
                         StorageCapability.ABORT_UPLOAD,
                         StorageCapability.HEAD_OBJECT,
+                        StorageCapability.RANGE_READ,
                         StorageCapability.TEMPORARY_READ_URL,
                         StorageCapability.DELETE_OBJECT
                 ),
@@ -251,6 +253,16 @@ public class Pan123StorageProvider implements ObjectStorageProvider {
     @Override
     public ReadGrant createReadGrant(ReadGrantCommand command) {
         return new ReadGrant(downloadUrl(command.object()), Instant.now().plus(READ_GRANT_TTL));
+    }
+
+    @Override
+    public InputStream openObjectRange(StorageObjectRef object, ObjectReadRange range) {
+        try {
+            return api.openDownload(downloadUrl(object), range);
+        } catch (IOException failure) {
+            throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
+                    "123Pan range stream failed", failure);
+        }
     }
 
     private String downloadUrl(StorageObjectRef object) {
