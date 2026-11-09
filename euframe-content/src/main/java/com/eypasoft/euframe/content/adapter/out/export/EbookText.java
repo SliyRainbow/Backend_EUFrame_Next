@@ -18,6 +18,8 @@ final class EbookText {
     static Document document(String html) {
         Document source = Jsoup.parseBodyFragment(html == null ? "" : html);
         source.select("script,style,iframe,object,embed,video,audio").remove();
+        source.select("summary").forEach(element -> element.tagName("p"));
+        source.select("details").forEach(element -> element.tagName("div"));
         for (var image : source.select("img")) {
             image.replaceWith(new TextNode(image.attr("alt").isBlank() ? "[插图]" : "[" + image.attr("alt") + "]"));
         }

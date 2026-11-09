@@ -100,6 +100,16 @@ public class ContentSearchQueryService implements SearchContentUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public PageResult<ContentSearchView.Item> byTag(String tag, String keyword, ArticleType type, int page, int size, ContentRating viewerRating) {
+        if (tag == null || tag.isBlank() || tag.trim().length() > 60) {
+            throw new com.eypasoft.euframe.common.exception.BusinessException(400, "标签名称无效");
+        }
+        return map(reader.findByTag(tag.trim().toLowerCase(java.util.Locale.ROOT), keyword == null ? "" : keyword.trim(),
+                type, pageRequest(page, size), viewerRating));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size) {
         return map(reader.findOwned(ownerId, type, pageRequest(page, size)));
     }

@@ -2,6 +2,7 @@ package com.eypasoft.euframe.forum.adapter.out.sanitization;
 
 import com.eypasoft.euframe.common.utils.SafeHtml;
 import com.eypasoft.euframe.common.utils.SafeHtmlUrls;
+import com.eypasoft.euframe.common.utils.RichTextDisclosures;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -25,11 +26,12 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
 
     private static final Safelist SAFELIST = new Safelist()
             .addTags("p", "br", "h2", "h3", "strong", "b", "em", "i", "u", "s", "del",
-                    "ul", "ol", "li", "blockquote", "code", "pre", "a", "img", "div", "span")
+                    "ul", "ol", "li", "blockquote", "code", "pre", "a", "img", "div", "span", "details", "summary")
             .addAttributes("a", "href")
             .addAttributes("img", "src", "alt")
-            .addAttributes("div", "data-hide")
-            .addAttributes("span", "data-mention")
+            .addAttributes("div", "data-hide", "data-details-body")
+            .addAttributes("blockquote", "data-tone")
+            .addAttributes("span", "data-mention", "data-spoiler")
             .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https")
             // 站内图片是相对地址（/api/content/media-assets/…）。不保留相对链接的话，Jsoup 会把它
@@ -41,9 +43,16 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
     public String sanitize(String html) {
         if (html == null || html.isBlank()) return "";
         Document document = SafeHtml.parseClean(html, SAFELIST);
+        RichTextDisclosures.normalize(document);
+        for (Element quote : document.select("blockquote[data-tone]")) {
+            if (!Set.of("default", "red", "blue", "green", "purple", "teal", "yellow", "pink").contains(quote.attr("data-tone"))) {
+                quote.removeAttr("data-tone");
+            }
+        }
         // div 只允许作为隐藏块容器存在；类型非法或缺失的 div 摊平为普通内容
         for (Element div : document.select("div")) {
             String type = div.attr("data-hide").trim().toLowerCase();
+            if (div.hasAttr("data-details-body")) continue;
             if (HIDE_TYPES.contains(type)) {
                 div.attr("data-hide", type);
             } else {
@@ -52,6 +61,10 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
         }
         // span 只允许作为提及标记存在；id 非纯数字或缺失的 span 摊平为普通文本
         for (Element span : document.select("span")) {
+            if (span.hasAttr("data-spoiler")) {
+                span.removeAttr("data-mention");
+                continue;
+            }
             String mentionId = span.attr("data-mention").trim();
             if (MENTION_ID.matcher(mentionId).matches()) {
                 span.attr("data-mention", mentionId);

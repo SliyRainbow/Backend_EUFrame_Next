@@ -26,7 +26,7 @@ public interface ContentAccessPassAdministration {
     /** 撤销当前通行证。无未撤销通行证时为业务错误。 */
     void revoke(long userId, AuthenticatedAccount operator);
 
-    /** @param maxRating TEEN / MATURE / ADULT；@param expiresAt 空表示永久 */
+    /** @param maxRating 固定为 ADULT；@param expiresAt 空表示永久授予 */
     record GrantCommand(String maxRating, Instant expiresAt, String note) { }
 
     /** @param method LEGACY_VIP / ADMIN_GRANT / PURCHASE */

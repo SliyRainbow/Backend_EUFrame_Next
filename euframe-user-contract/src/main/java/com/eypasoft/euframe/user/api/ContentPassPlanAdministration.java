@@ -23,7 +23,7 @@ public interface ContentPassPlanAdministration {
     /**
      * 管理员填写的一档套餐。
      *
-     * @param maxRating    TEEN / MATURE / ADULT
+     * @param maxRating    固定为 ADULT；套餐仅按有效期区分
      * @param pricePoints  积分价，空为不收积分
      * @param priceAmount  余额价（元），空为不收余额；两者至少设一个
      * @param durationDays 一次购买得到的天数，空为永久

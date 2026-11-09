@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.port.out;
 
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 
 import java.util.Optional;
@@ -14,5 +15,6 @@ public interface GameDownloadLinkReader {
      */
     Optional<LinkSecret> findRevealable(long linkId, long viewerId, ContentRating viewerRating);
 
-    record LinkSecret(long linkId, long articleId, String url, String extractionCode) { }
+    record LinkSecret(long linkId, long articleId, long authorId, String url, String extractionCode,
+                      DownloadPolicy downloadPolicy) { }
 }

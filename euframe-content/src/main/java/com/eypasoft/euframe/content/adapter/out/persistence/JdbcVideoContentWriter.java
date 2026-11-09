@@ -55,7 +55,7 @@ final class JdbcVideoContentWriter {
                         UPDATE content.video_episode
                         SET title = :title, position = :position, video_asset_id = :videoAssetId,
                             poster_asset_id = :posterAssetId, duration_ms = :durationMs,
-                            is_preview = :preview, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                            updated_at = CURRENT_TIMESTAMP, version = version + 1
                         WHERE id = :episodeId AND article_id = :articleId
                         """, episodeParameters(articleId, episode).addValue("episodeId", episodeId));
                 if (updated != 1) throw new BusinessException(409, "视频分集在编辑期间已发生变化");
@@ -68,9 +68,9 @@ final class JdbcVideoContentWriter {
     private long insertEpisode(long articleId, ContentArticleWriteModel.VideoEpisodeWriteModel episode) {
         Long episodeId = jdbc.queryForObject("""
                 INSERT INTO content.video_episode (
-                    article_id, title, position, video_asset_id, poster_asset_id, duration_ms, is_preview
+                    article_id, title, position, video_asset_id, poster_asset_id, duration_ms
                 ) VALUES (
-                    :articleId, :title, :position, :videoAssetId, :posterAssetId, :durationMs, :preview
+                    :articleId, :title, :position, :videoAssetId, :posterAssetId, :durationMs
                 ) RETURNING id
                 """, episodeParameters(articleId, episode), Long.class);
         if (episodeId == null) throw new IllegalStateException("PostgreSQL did not return the video episode ID");
@@ -81,7 +81,6 @@ final class JdbcVideoContentWriter {
         return new MapSqlParameterSource()
                 .addValue("articleId", articleId).addValue("title", episode.title())
                 .addValue("position", episode.position()).addValue("videoAssetId", episode.videoAssetId())
-                .addValue("posterAssetId", episode.posterAssetId()).addValue("durationMs", episode.durationMs())
-                .addValue("preview", episode.preview());
+                .addValue("posterAssetId", episode.posterAssetId()).addValue("durationMs", episode.durationMs());
     }
 }

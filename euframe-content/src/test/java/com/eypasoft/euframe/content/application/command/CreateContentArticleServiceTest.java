@@ -462,7 +462,7 @@ class CreateContentArticleServiceTest {
                 "Summary", html, null, ContentRating.GENERAL, List.of("tag"), taxonomyTermIds,
                 new CreateContentArticleCommand.VideoCommand(List.of(
                         new CreateContentArticleCommand.VideoEpisodeCommand(
-                                "Episode", 0, 101, null, false, List.of(
+                                "Episode", 0, 101, null, List.of(
                                 new CreateContentArticleCommand.VideoSubtitleCommand(
                                         102, "zh-CN", "中文", SubtitleFormat.VTT, true, 0
                                 )

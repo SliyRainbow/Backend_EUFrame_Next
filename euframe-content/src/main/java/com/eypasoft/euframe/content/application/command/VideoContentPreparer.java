@@ -59,7 +59,7 @@ final class VideoContentPreparer {
                 .toList();
         return new ContentArticleWriteModel.VideoEpisodeWriteModel(
                 episode.episodeId(), requiredText(episode.title(), "分集标题", 200), episode.position(), episode.videoAssetId(),
-                episode.posterAssetId(), source.durationMs(), episode.preview(), subtitles
+                episode.posterAssetId(), source.durationMs(), subtitles
         );
     }
 

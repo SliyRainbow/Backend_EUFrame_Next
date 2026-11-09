@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.application;
 
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
@@ -35,39 +36,30 @@ class ContentPassShopServiceTest {
     private final InMemoryAccessPasses store = new InMemoryAccessPasses();
     private final RecordingWalletPayment wallet = new RecordingWalletPayment();
     private final ContentPassShopService shop = new ContentPassShopService(store, store, store, store,
-            new WalletCheckout(wallet), new FixedBusinessClock(NOW));
+            new WalletCheckout(wallet), new FixedBusinessClock(NOW), org.mockito.Mockito.mock(PassPurchaseHistoryPort.class));
 
     @Test
-    void theOverviewShowsMyPassAndWhatEachListedPlanWouldDo() {
-        PassPlan teen = plan("青少年月卡", PassRating.TEEN, 30, true, 2);
-        PassPlan adult = plan("成人年卡", PassRating.ADULT, 365, true, 1);
-        plan("下架的", PassRating.ADULT, 30, false, 0);
-        own(PassRating.MATURE, NOW.plus(Duration.ofDays(10)));
-
+    void theOverviewShowsOnlyTheTwoSupportedPremiumPlans() {
+        PassPlan month = plan("Premium", PassRating.ADULT, 30, true, 0);
+        PassPlan temporary = plan("Temporary", PassRating.ADULT, 15, true, 1);
+        plan("Old tier", PassRating.TEEN, 30, true, 2);
+        own(PassRating.ADULT, NOW.plus(Duration.ofDays(10)));
         PassOverview overview = shop.overviewOf(BUYER);
-
-        assertThat(overview.pass()).isEqualTo(new PassOverview.MyPass(PassRating.MATURE, PassMethod.ADMIN_GRANT,
-                NOW.minus(Duration.ofDays(20)), NOW.plus(Duration.ofDays(10)), true));
-        assertThat(overview.plans()).extracting(PassOverview.PlanOffer::id).containsExactly(adult.id(), teen.id());
-        PassOverview.PlanOffer upgrade = overview.plans().getFirst();
-        assertThat(upgrade.change()).isEqualTo(PassChange.UPGRADE);
-        assertThat(upgrade.resultingExpiresAt()).isEqualTo(NOW.plus(Duration.ofDays(365)));
-        assertThat(upgrade.ageAttestationRequired()).isTrue();
-        assertThat(overview.plans().get(1).unavailableReason()).isEqualTo(UnavailableReason.HIGHER_RATING_HELD);
-        assertThat(overview.plans().get(1).change()).isNull();
+        assertThat(overview.plans()).extracting(PassOverview.PlanOffer::id).containsExactly(month.id(), temporary.id());
+        assertThat(overview.plans()).allSatisfy(offer -> {
+            assertThat(offer.change()).isEqualTo(PassChange.EXTEND);
+            assertThat(offer.shortensCurrent()).isFalse();
+            assertThat(offer.ageAttestationRequired()).isTrue();
+        });
     }
 
     @Test
-    void someoneKnownToBeUnderEighteenSeesAdultPlansAsUnavailable() {
-        plan("成人月卡", PassRating.ADULT, 30, true, 0);
-        PassPlan teen = plan("青少年月卡", PassRating.TEEN, 30, true, 1);
+    void someoneKnownToBeUnderEighteenCannotBuyEitherPlan() {
+        plan("Premium", PassRating.ADULT, 30, true, 0);
+        plan("Temporary", PassRating.ADULT, 15, true, 1);
         store.bornOn(BUYER, LocalDate.of(2010, 1, 1));
-
-        assertThat(shop.overviewOf(BUYER).plans())
-                .extracting(PassOverview.PlanOffer::unavailableReason)
-                .containsExactly(UnavailableReason.UNDER_AGE, null);
-        assertThat(shop.purchase(BUYER, buy(teen, WalletAsset.POINTS, "500", "key-1", false, false)).change())
-                .isEqualTo(PassChange.GRANT);
+        assertThat(shop.overviewOf(BUYER).plans()).extracting(PassOverview.PlanOffer::unavailableReason)
+                .containsExactly(UnavailableReason.UNDER_AGE, UnavailableReason.UNDER_AGE);
     }
 
     @Test
@@ -118,17 +110,12 @@ class ContentPassShopServiceTest {
     }
 
     @Test
-    void anUpgradeThatEndsSoonerNeedsTheBuyersConsent() {
-        own(PassRating.TEEN, NOW.plus(Duration.ofDays(300)));
-        PassPlan adultMonth = plan("成人月卡", PassRating.ADULT, 30, true, 0);
-
-        assertRefused(() -> shop.purchase(BUYER, buy(adultMonth, WalletAsset.POINTS, "500", "key-1", false, true)),
-                409, "content_pass.shorter_pass_unconfirmed");
-        assertThat(wallet.debits()).isEmpty();
-
-        PassPurchaseReceipt receipt = shop.purchase(BUYER, buy(adultMonth, WalletAsset.POINTS, "500", "key-2", true, true));
-        assertThat(receipt.change()).isEqualTo(PassChange.UPGRADE);
-        assertThat(store.findCurrent(BUYER).map(AccessPass::rating)).contains(PassRating.ADULT);
+    void aTemporaryPlanExtendsTheRemainingPremiumTime() {
+        own(PassRating.ADULT, NOW.plus(Duration.ofDays(300)));
+        PassPlan temporary = plan("Temporary", PassRating.ADULT, 15, true, 0);
+        PassPurchaseReceipt receipt = shop.purchase(BUYER, buy(temporary, WalletAsset.POINTS, "500", "key-1", false, true));
+        assertThat(receipt.change()).isEqualTo(PassChange.EXTEND);
+        assertThat(receipt.expiresAt()).isEqualTo(NOW.plus(Duration.ofDays(315)));
     }
 
     @Test
@@ -140,14 +127,14 @@ class ContentPassShopServiceTest {
         assertRefused(() -> shop.purchase(BUYER, buy(adult, WalletAsset.POINTS, "500", "key-1", false, true)),
                 409, "content_pass.already_permanent");
         assertRefused(() -> shop.purchase(BUYER, buy(teen, WalletAsset.POINTS, "500", "key-2", false, false)),
-                409, "content_pass.higher_rating_held");
+                404, "content_pass.plan_not_found");
         assertThat(wallet.debits()).isEmpty();
         assertThat(store.purchases()).isEmpty();
     }
 
     @Test
     void adultRatingsNeedAnAttestationAndAreNeverSoldToAKnownMinor() {
-        PassPlan mature = plan("成人指导月卡", PassRating.MATURE, 30, true, 0);
+        PassPlan mature = plan("成人指导月卡", PassRating.ADULT, 30, true, 0);
 
         assertRefused(() -> shop.purchase(BUYER, buy(mature, WalletAsset.POINTS, "500", "key-1", false, false)),
                 400, "content_pass.age_attestation_required");

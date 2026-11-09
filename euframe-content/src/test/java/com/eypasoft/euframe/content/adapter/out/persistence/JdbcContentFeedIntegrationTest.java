@@ -105,6 +105,42 @@ class JdbcContentFeedIntegrationTest {
         assertEquals(Long.toString(VIDEO_ARTICLE_ID), videoOnly.items().getFirst().id());
     }
 
+    @Test
+    void tagBrowsingUsesExactCanonicalNamesAndKeepsVisibilityRatingAndPagination() {
+        long canonical = 9_630_001L, alias = 9_630_002L, other = 9_630_003L;
+        try {
+            jdbc.update("""
+                    INSERT INTO content.tag(id,name,normalized_name)
+                    VALUES (?, 'Tag & One','tag & one'),(?, 'Alias','alias'),(?, 'Tag & One More','tag & one more')
+                    """,
+                    canonical, alias, other);
+            jdbc.update("INSERT INTO content.tag_alias(tag_id,canonical_tag_id) VALUES (?,?)", alias, canonical);
+            for (long article : new long[]{VIDEO_ARTICLE_ID, MUSIC_ARTICLE_ID, UNLISTED_ARTICLE_ID, GAME_ARTICLE_ID}) {
+                jdbc.update("INSERT INTO content.article_tag(article_id,tag_id,position) VALUES (?,?,0)", article, canonical);
+            }
+            jdbc.update("INSERT INTO content.article_tag(article_id,tag_id,position) VALUES (?,?,0)", GALLERY_ARTICLE_ID, other);
+            jdbc.update("UPDATE content.article SET content_rating='ADULT' WHERE id=?", GAME_ARTICLE_ID);
+            var first = search.byTag(" TAG & ONE ", "", null, 1, 1, ContentRating.GENERAL);
+            assertEquals(2, first.totalElements());
+            assertEquals(MUSIC_ARTICLE_ID, first.content().getFirst().id());
+            assertEquals(VIDEO_ARTICLE_ID, search.byTag("alias", "", null, 2, 1, ContentRating.GENERAL).content().getFirst().id());
+            assertEquals(1, search.byTag("alias", "Video", null, 1, 20, ContentRating.GENERAL).totalElements());
+            assertEquals(1, search.byTag("alias", "", com.eypasoft.euframe.content.domain.model.ArticleType.VIDEO,
+                    1, 20, ContentRating.GENERAL).totalElements());
+            assertEquals(3, search.byTag("tag & one", "", null, 1, 20, ContentRating.ADULT).totalElements());
+            assertEquals(0, search.byTag("tag &", "", null, 1, 20, ContentRating.ADULT).totalElements());
+            assertEquals(0, search.byTag("' OR 1=1 --", "", null, 1, 20, ContentRating.ADULT).totalElements());
+            jdbc.update("UPDATE content.article SET visibility='PRIVATE' WHERE id=?", VIDEO_ARTICLE_ID);
+            assertEquals(1, search.byTag("alias", "", null, 1, 20, ContentRating.GENERAL).totalElements());
+            jdbc.update("UPDATE content.article SET status='DRAFT' WHERE id=?", MUSIC_ARTICLE_ID);
+            assertEquals(0, search.byTag("alias", "", null, 1, 20, ContentRating.GENERAL).totalElements());
+        } finally {
+            jdbc.update("DELETE FROM content.article_tag WHERE tag_id IN (?,?,?)", canonical, alias, other);
+            jdbc.update("DELETE FROM content.tag_alias WHERE tag_id=?", alias);
+            jdbc.update("DELETE FROM content.tag WHERE id IN (?,?,?)", canonical, alias, other);
+        }
+    }
+
     /**
      * feed 的 SQL 按 article_type 裁剪 join（8-join 规划 29ms → 2-join 13ms），
      * 于是每种类型都有一条**独立拼出来的** SQL。任一变体拼错（列名笔误、join 漏掉）

@@ -74,7 +74,7 @@ public class ArticleDetailViewAssembler {
     }
 
     private ContentArticleDetailView assemble(ContentArticle article, boolean complete) {
-        Map<Long, MediaAsset> assets = assetReader.findAllById(collectAssetIds(article));
+        Map<Long, MediaAsset> assets = assetReader.findAllById(DownloadViewMapping.includeAssets(collectAssetIds(article), article.downloads()));
         ArticleStatistics statistics = article.statistics();
         List<ContentArticleDetailView.TaxonomyView> taxonomy = taxonomyReader.assignmentsOf(article.id()).stream()
                 .map(assignment -> new ContentArticleDetailView.TaxonomyView(
@@ -91,7 +91,7 @@ public class ArticleDetailViewAssembler {
                 new ContentArticleDetailView.StatisticsView(
                         statistics.views(), statistics.likes(), statistics.comments(), statistics.favorites()
                 ),
-                typedContent(article.content(), assets, complete)
+                typedContent(article.content(), assets, complete), DownloadViewMapping.assemble(article.downloads(), assets)
         );
     }
 
@@ -112,7 +112,7 @@ public class ArticleDetailViewAssembler {
             case VideoContent video -> new ContentArticleDetailView.VideoContentView(
                     "VIDEO",
                     video.episodes().stream().map(episode -> new ContentArticleDetailView.VideoEpisodeView(
-                            id(episode.id()), episode.title(), episode.position(), episode.preview(),
+                            id(episode.id()), episode.title(), episode.position(),
                             required(episode.videoAssetId(), assets, complete),
                             optional(episode.posterAssetId(), assets, complete),
                             episode.subtitles().stream().map(subtitle -> new ContentArticleDetailView.VideoSubtitleView(
@@ -178,7 +178,7 @@ public class ArticleDetailViewAssembler {
                 .map(link -> new ContentArticleDetailView.GameDownloadLinkView(
                         id(link.id()), link.label(), link.platform(), host(link.url()), link.position(),
                         complete ? link.url() : null,
-                        complete ? link.extractionCode() : null
+                        complete ? link.extractionCode() : null, link.downloadPolicy()
                 ))
                 .toList();
         return new ContentArticleDetailView.GameReleaseView(

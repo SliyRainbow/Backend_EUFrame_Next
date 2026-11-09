@@ -21,18 +21,18 @@ import java.util.List;
 public record PassOverview(MyPass pass, List<PlanOffer> plans) {
 
     /** 自己的通行证。不含管理员备注与授予人：那是后台的事。 */
-    public record MyPass(PassRating rating, PassMethod method, Instant grantedAt, Instant expiresAt, boolean active) {
+    public record MyPass(PassRating rating, PassMethod method, Instant grantedAt, Instant expiresAt, boolean active, String name) {
 
-        static MyPass of(AccessPass pass, Instant now) {
-            return new MyPass(pass.rating(), pass.method(), pass.grantedAt(), pass.expiresAt(), pass.activeAt(now));
+        static MyPass of(AccessPass pass, Instant now, String name) {
+            return new MyPass(pass.rating(), pass.method(), pass.grantedAt(), pass.expiresAt(), pass.activeAt(now), name);
         }
     }
 
     /**
      * 一档套餐与买下它的结果。能买时 change 有值（resultingExpiresAt 空为永久），不能买时 unavailableReason 有值。
      *
-     * @param ageAttestationRequired 成人指导及以上：购买时要声明已满 18 周岁
-     * @param shortensCurrent        升级后反而比现在那张更早到期：购买时要明确同意
+     * @param ageAttestationRequired 兑换高级通行证时需声明已满18周岁
+     * @param shortensCurrent        保留原响应协议；当前套餐恒为 false
      */
     public record PlanOffer(
             long id, String name, String description, PassRating rating, Integer durationDays,

@@ -27,6 +27,10 @@ class ModerationPersistenceIntegrationTest {
         var jdbc = new JdbcTemplate(source);
         var reports = new JdbcReportAdapter(new NamedParameterJdbcTemplate(source));
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        jdbc.update("""
+                INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at)
+                VALUES(99992,'report-dedup-reporter','x','USER',1,now(),now())
+                """);
         try {
             transaction.executeWithoutResult(status -> {
                 assertThat(reports.insert("TOPIC", 99991, 99992, "SPAM", "")).isTrue();
@@ -34,7 +38,10 @@ class ModerationPersistenceIntegrationTest {
                 assertThat(jdbc.queryForObject("SELECT 1", Integer.class)).isEqualTo(1);
             });
             assertThat(jdbc.queryForObject("SELECT count(*) FROM moderation.report WHERE target_id=99991 AND reporter_id=99992", Long.class)).isEqualTo(1);
-        } finally { jdbc.update("DELETE FROM moderation.report WHERE target_id=99991 AND reporter_id=99992"); }
+        } finally {
+            jdbc.update("DELETE FROM moderation.report WHERE target_id=99991 AND reporter_id=99992");
+            jdbc.update("DELETE FROM identity.user_account WHERE id=99992");
+        }
     }
 
     @Test

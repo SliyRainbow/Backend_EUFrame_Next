@@ -52,14 +52,15 @@ public class SearchController {
 
     @GetMapping("/result")
     public Result<?> searchResult(
-            @RequestParam @Size(max = 200) String keyword,
+            @RequestParam(defaultValue = "") @Size(max = 200) String keyword,
             @RequestParam @Size(max = 32) String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
-            @AuthenticationPrincipal AuthenticatedAccount viewer
+            @AuthenticationPrincipal AuthenticatedAccount viewer,
+            @RequestParam(required = false) @Size(max = 60) String tag
     ) {
-        if (keyword == null || keyword.trim().isEmpty()) return Result.success(null);
-        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
+        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) return Result.success(null);
+        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
     }
 
     private static ForumSearchViewer forumViewer(AuthenticatedAccount viewer) {

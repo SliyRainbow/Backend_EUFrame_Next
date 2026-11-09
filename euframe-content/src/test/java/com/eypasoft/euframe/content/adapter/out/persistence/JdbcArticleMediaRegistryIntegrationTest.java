@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
+import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -111,7 +115,7 @@ class JdbcArticleMediaRegistryIntegrationTest {
             """;
 
     private JdbcTemplate jdbc;
-    private JdbcMediaAssetAccessReader accessReader;
+    private MediaAssetAccessReader accessReader;
     private JdbcContentAdministrationAdapter administration;
 
     @BeforeEach
@@ -119,7 +123,10 @@ class JdbcArticleMediaRegistryIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
-        accessReader = new JdbcMediaAssetAccessReader(named);
+        accessReader = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(named),
+                new JsoupContentBodyPolicy(),
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named));
         administration = new JdbcContentAdministrationAdapter(named);
         cleanup();
         seed();

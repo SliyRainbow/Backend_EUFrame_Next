@@ -57,15 +57,6 @@ class RuntimeSettingsProviderImplTest {
         assertThat(provider.allowDanmaku()).isTrue();
     }
 
-    /** 站点规则：TEEN 及以上要有通行证。没配置时游客和登录用户都只到 GENERAL，登录本身不抬高分级。 */
-    @Test
-    void ratingCeilingsDefaultToGeneralForGuestsAndMembersAlike() {
-        when(configs.getConfig("content_policy")).thenReturn(Collections.emptyMap());
-
-        assertThat(provider.guestViewerRating()).isEqualTo("GENERAL");
-        assertThat(provider.defaultViewerRating()).isEqualTo("GENERAL");
-    }
-
     @Test
     void downloadPolicyFallsBackToSafeDefaultsWhenUnset() {
         when(configs.getConfig("download_policy")).thenReturn(Collections.emptyMap());

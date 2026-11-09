@@ -1,5 +1,8 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
+import com.eypasoft.euframe.content.application.query.CachedContentArticleDetails;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.in.GetContentArticleDetailUseCase;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
@@ -65,6 +68,15 @@ class PublicArticleCacheIntegrationTest {
             assertThat(redis.hasKey("euframe:cache:v1:content-article:42")).isTrue();
             assertThat(query.getPublicDetail(42L)).contains(detail);
             verify(reader, times(3)).findPubliclyReadable(42L);
+
+            // The same Redis entry serves all viewers, but no unlocked HTML crosses identities.
+            context.getBean(CacheManager.class).getCache("content-article").clear();
+            when(context.getBean(ArticleDetailViewAssembler.class).assemblePublic(article)).thenReturn(
+                    detail.withBodyHtml("<p>Public</p><div data-hide='pass'><p>private-token</p></div>"));
+            assertThat(query.getPublicDetail(42L, 7L).orElseThrow().bodyHtml()).contains("private-token");
+            assertThat(query.getPublicDetail(42L).orElseThrow().bodyHtml()).doesNotContain("private-token");
+            assertThat(query.getPublicDetail(42L, 8L).orElseThrow().bodyHtml()).doesNotContain("private-token");
+            verify(reader, times(4)).findPubliclyReadable(42L);
         }
     }
 
@@ -97,9 +109,17 @@ class PublicArticleCacheIntegrationTest {
         ArticleDetailViewAssembler detailViews() { return mock(ArticleDetailViewAssembler.class); }
 
         @Bean
-        ContentArticleDetailQueryService query(ContentArticleReader reader, ArticleDetailViewAssembler detailViews) {
+        CachedContentArticleDetails cached(ContentArticleReader reader, ArticleDetailViewAssembler views) {
+            return new CachedContentArticleDetails(reader, views);
+        }
+
+        @Bean
+        ContentArticleDetailQueryService query(ContentArticleReader reader, ArticleDetailViewAssembler detailViews,
+                CachedContentArticleDetails cached) {
             return new ContentArticleDetailQueryService(reader, detailViews,
-                    mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class));
+                    mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class), cached,
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()));
         }
     }
 }

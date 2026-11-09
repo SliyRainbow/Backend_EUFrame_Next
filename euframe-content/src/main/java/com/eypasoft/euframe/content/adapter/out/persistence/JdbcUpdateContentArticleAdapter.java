@@ -43,7 +43,8 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                              AND NOT EXISTS (
                                  SELECT 1 FROM content.literature_chapter_image image WHERE image.chapter_id = chapter.id
                              )
-                       ) AS blank_chapter_ids
+                       ) AS blank_chapter_ids,
+                       ARRAY(SELECT asset_id FROM content.article_download WHERE article_id = a.id) AS download_asset_ids
                 FROM content.article a
                 WHERE a.id = :articleId AND a.deleted_at IS NULL
                 """, Map.of("articleId", articleId), (rs, rowNumber) -> new ArticleEditState(
@@ -51,7 +52,8 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 ArticleStatus.valueOf(rs.getString("status")),
                 rs.getObject("published_at", OffsetDateTime.class) == null
                         ? null : rs.getObject("published_at", OffsetDateTime.class).toInstant(),
-                rs.getLong("version"), longSet(rs.getArray("blank_chapter_ids")), rs.getBoolean("has_revision")
+                rs.getLong("version"), longSet(rs.getArray("blank_chapter_ids")), rs.getBoolean("has_revision"),
+                longSet(rs.getArray("download_asset_ids"))
         )).stream().findFirst();
     }
 

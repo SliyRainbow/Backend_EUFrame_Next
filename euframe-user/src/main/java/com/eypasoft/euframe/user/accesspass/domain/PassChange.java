@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.domain;
 
-/** 一次购买对通行证做了什么。取值与 {@code ck_content_access_pass_purchase_change} 一致。 */
+/** 当前购买命令对通行证做的确定变更；查询中的未知成交事实不进入购买命令。 */
 public enum PassChange {
     /** 原来没有（或已到期）：从现在起新开。 */
     GRANT,

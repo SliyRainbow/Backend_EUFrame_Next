@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.accesspass.domain.PassChange;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
@@ -27,14 +28,17 @@ class PassPurchaseEntity {
     @Column(name = "id", nullable = false, updatable = false)
     private Long id;
 
-    @Column(name = "purchase_no", nullable = false, updatable = false, length = 32)
+    @Column(name = "purchase_no", nullable = false, updatable = false, length = 100)
     private String purchaseNo;
 
     @Column(name = "user_id", nullable = false, updatable = false)
     private Long userId;
 
-    @Column(name = "plan_id", nullable = false, updatable = false)
+    @Column(name = "plan_id", updatable = false)
     private Long planId;
+
+    @Column(name = "plan_name", nullable = false, updatable = false, length = 80)
+    private String planName;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "max_rating", nullable = false, updatable = false, length = 16)
@@ -43,9 +47,8 @@ class PassPurchaseEntity {
     @Column(name = "duration_days", updatable = false)
     private Integer durationDays;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "payment_method", nullable = false, updatable = false, length = 16)
-    private WalletAsset paymentMethod;
+    private String paymentMethod;
 
     @Column(name = "paid_points", updatable = false)
     private Long paidPoints;
@@ -53,15 +56,20 @@ class PassPurchaseEntity {
     @Column(name = "paid_amount", updatable = false, precision = 19, scale = 2)
     private BigDecimal paidAmount;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "pass_change", nullable = false, updatable = false, length = 16)
-    private PassChange passChange;
+    private String passChange;
+
+    @Column(name = "expiry_known", nullable = false, updatable = false)
+    private boolean expiryKnown = true;
+
+    @Column(name = "import_batch_id", updatable = false, length = 80)
+    private String importBatchId;
 
     @Column(name = "expires_at", updatable = false)
     private Instant expiresAt;
 
-    @Column(name = "age_attested", nullable = false, updatable = false)
-    private boolean ageAttested;
+    @Column(name = "age_attested", updatable = false)
+    private Boolean ageAttested;
 
     @Column(name = "idempotency_key", nullable = false, updatable = false, length = 80)
     private String idempotencyKey;
@@ -78,12 +86,13 @@ class PassPurchaseEntity {
         entity.purchaseNo = purchase.purchaseNo();
         entity.userId = purchase.userId();
         entity.planId = purchase.planId();
+        entity.planName = purchase.planName();
         entity.maxRating = purchase.rating();
         entity.durationDays = purchase.durationDays();
-        entity.paymentMethod = purchase.charge().asset();
+        entity.paymentMethod = purchase.charge().asset().name();
         entity.paidPoints = purchase.charge().points();
         entity.paidAmount = purchase.charge().amount();
-        entity.passChange = purchase.change();
+        entity.passChange = purchase.change().name();
         entity.expiresAt = purchase.expiresAt();
         entity.ageAttested = purchase.ageAttested();
         entity.idempotencyKey = purchase.idempotencyKey();
@@ -92,8 +101,15 @@ class PassPurchaseEntity {
     }
 
     PassPurchase toDomain() {
-        return new PassPurchase(id, purchaseNo, userId, planId, maxRating, durationDays,
-                WalletCharge.of(paymentMethod, paidPoints, paidAmount), passChange, expiresAt, ageAttested,
+        // This conversion is only used for checkout idempotency. Ordinary purchase queries
+        // read a projection from the same table and do not relax the command's invariants.
+        if (importBatchId != null || planId == null || ageAttested == null || !expiryKnown) {
+            throw new BusinessException(409, "content_pass.idempotency_conflict",
+                    "这次请求的标识已用于另一笔购买，请刷新后重试");
+        }
+        return new PassPurchase(id, purchaseNo, userId, planId, planName, maxRating, durationDays,
+                WalletCharge.of(WalletAsset.valueOf(paymentMethod), paidPoints, paidAmount),
+                PassChange.valueOf(passChange), expiresAt, ageAttested,
                 idempotencyKey, createdAt);
     }
 }

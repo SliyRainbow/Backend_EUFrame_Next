@@ -222,6 +222,26 @@ class OrderPersistenceIntegrationTest {
     }
 
     @Test
+    void anImportedUnshippedOrderCanUseTheNormalCourierShipmentFlow() {
+        ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("shipment-import", BUYER_ID, merchantId,
+                List.of(line(null, null, "商品", "规格", "39.90", null, 1)), "shipment-key", FIXED_NOW));
+        saved.markPaid(PaymentMethod.CASH, FIXED_NOW);
+        orders.save(saved);
+        executeSql("UPDATE commerce.order_shipment SET delivery_method='UNKNOWN' WHERE order_id=" + saved.id());
+        executeSql("UPDATE commerce.shop_order SET settlement_mode='EXTERNAL' WHERE id=" + saved.id());
+
+        ShopOrder restored = orders.findById(saved.id()).orElseThrow();
+        restored.ship("顺丰速运", "SF10001", null, FIXED_NOW.plusSeconds(60));
+        orders.save(restored);
+        ShopOrder shipped = orders.findById(saved.id()).orElseThrow();
+        assertThat(shipped.status()).isEqualTo(OrderStatus.SHIPPED);
+        assertThat(shipped.automaticSettlement()).isFalse();
+        assertThat(shipped.shipment().trackingNo()).isEqualTo("SF10001");
+        assertThatThrownBy(() -> executeSql("UPDATE commerce.order_shipment SET delivery_method='OFFLINE' WHERE order_id=" + saved.id()))
+                .hasMessageContaining("ck_order_shipment_shipped");
+    }
+
+    @Test
     void eventsAreAppendedInOrder() {
         ShopOrder saved = orders.save(OrderTestFixtures.pendingOrder("202609200005", BUYER_ID, merchantId,
                 List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-5", FIXED_NOW));

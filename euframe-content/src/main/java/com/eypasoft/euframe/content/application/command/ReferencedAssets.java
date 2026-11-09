@@ -19,10 +19,16 @@ final class ReferencedAssets {
 
     private final Map<Long, MediaAsset> assets;
     private final long actorId;
+    private final Set<Long> retainedAssetIds;
 
     ReferencedAssets(Map<Long, MediaAsset> assets, long actorId) {
+        this(assets, actorId, Set.of());
+    }
+
+    ReferencedAssets(Map<Long, MediaAsset> assets, long actorId, Set<Long> retainedAssetIds) {
         this.assets = Map.copyOf(assets);
         this.actorId = actorId;
+        this.retainedAssetIds = Set.copyOf(retainedAssetIds);
     }
 
     /** 收集待批量读取的资产 id；空值与非正数跳过，由后面的校验给出可读的报错。 */
@@ -39,7 +45,9 @@ final class ReferencedAssets {
         if (id <= 0) throw new BusinessException(field + " ID 无效");
         MediaAsset asset = assets.get(id);
         if (asset == null) throw new BusinessException(field + "不存在");
-        if (asset.ownerId() != actorId) throw new BusinessException(403, field + "不属于当前用户");
+        if (asset.ownerId() != actorId && !retainedAssetIds.contains(id)) {
+            throw new BusinessException(403, field + "不属于当前用户或当前作品");
+        }
         if (asset.status() != MediaAssetStatus.READY) throw new BusinessException(field + "尚未处理完成");
         if (!accepted.contains(asset.kind())) {
             throw new BusinessException(field + "类型不正确，需要 "

@@ -155,12 +155,35 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     @Override
     public PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating) {
+        return searchPage(keyword, type, pageable, popularFirst, viewerRating, null);
+    }
+
+    @Override
+    public PageResult<SearchRow> findByTag(String tag, String keyword, ArticleType type, PageWindow pageable, ContentRating viewerRating) {
+        return searchPage(keyword, type, pageable, false, viewerRating, tag);
+    }
+
+    private PageResult<SearchRow> searchPage(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst,
+                                            ContentRating viewerRating, String tag) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("keyword", pattern(keyword))
                 .addValue("query", keyword.trim())
                 .addValue("viewerRatings", ratingNames(viewerRating))
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
+        String predicate = keyword.isBlank() ? ContentVisibilitySql.VISIBLE_TO_VIEWER : PUBLIC_PREDICATE;
+        if (tag != null) {
+            parameters.addValue("tag", tag);
+            predicate += """
+                     AND a.id IN (
+                        SELECT article_id FROM content.article_tag WHERE tag_id = (
+                            SELECT COALESCE(alias.canonical_tag_id, tag.id)
+                            FROM content.tag tag LEFT JOIN content.tag_alias alias ON alias.tag_id = tag.id
+                            WHERE tag.normalized_name = :tag
+                        )
+                     )
+                    """;
+        }
         String typePredicate = "";
         if (type != null) {
             typePredicate = " AND a.article_type = :articleType ";
@@ -176,13 +199,13 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     SELECT a.id, a.published_at, COALESCE(s.like_count, 0) AS likes
                     FROM content.article a LEFT JOIN content.article_stat s ON s.article_id = a.id
                     WHERE
-                """ + PUBLIC_PREDICATE + typePredicate + order + " LIMIT :limit OFFSET :offset) ";
+                """ + predicate + typePredicate + order + " LIMIT :limit OFFSET :offset) ";
         String selectedOrder = popularFirst
                 ? " ORDER BY selected.likes DESC, selected.id DESC "
                 : " ORDER BY selected.published_at DESC, selected.id DESC ";
         List<SearchRow> items = jdbc.query(selected + selectedCardSelect() + selectedOrder, parameters, this::mapRow);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE "
-                + PUBLIC_PREDICATE + typePredicate, parameters, Long.class);
+                + predicate + typePredicate, parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
     }
 

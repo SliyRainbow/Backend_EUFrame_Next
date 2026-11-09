@@ -18,6 +18,7 @@ final class JdbcContentArticleAggregateWriter {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final JdbcArticleTagWriter tags;
+    private final JdbcArticleDownloadWriter downloads;
     private final JdbcArticleBodyImageWriter bodyImages;
     private final JdbcVideoContentWriter video;
     private final JdbcMusicContentWriter music;
@@ -27,6 +28,7 @@ final class JdbcContentArticleAggregateWriter {
 
     JdbcContentArticleAggregateWriter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.downloads = new JdbcArticleDownloadWriter(jdbc);
         this.tags = new JdbcArticleTagWriter(jdbc);
         this.bodyImages = new JdbcArticleBodyImageWriter(jdbc);
         JdbcContentTextAttachmentWriter textAttachments = new JdbcContentTextAttachmentWriter(jdbc);
@@ -48,6 +50,7 @@ final class JdbcContentArticleAggregateWriter {
             case ContentArticleWriteModel.GameWriteModel content -> game.insert(articleId, content);
             case ContentArticleWriteModel.LiteratureWriteModel content -> literature.insert(articleId, content, published(model));
         }
+        downloads.write(articleId, model.downloads());
     }
 
     void replace(long articleId, ContentArticleWriteModel model) {
@@ -63,6 +66,7 @@ final class JdbcContentArticleAggregateWriter {
             case ContentArticleWriteModel.GameWriteModel content -> game.replace(articleId, content);
             case ContentArticleWriteModel.LiteratureWriteModel content -> literature.replace(articleId, content, published(model));
         }
+        downloads.write(articleId, model.downloads());
     }
 
     private static boolean published(ContentArticleWriteModel model) {

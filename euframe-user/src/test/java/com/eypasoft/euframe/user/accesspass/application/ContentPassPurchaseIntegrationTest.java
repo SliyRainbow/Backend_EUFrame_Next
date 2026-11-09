@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.application;
 
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.accesspass.adapter.out.persistence.AccessPassPersistence;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;
@@ -48,6 +49,7 @@ class ContentPassPurchaseIntegrationTest {
     @BeforeEach
     void setUp() {
         persistence = AccessPassPersistence.open(PostgresIntegrationDatabase.dataSource(), Clock.fixed(NOW, ZoneOffset.UTC));
+        persistence.jdbc().update("DELETE FROM identity.content_access_pass_plan");
         persistence.createAccount(BUYER, null);
     }
 
@@ -116,17 +118,17 @@ class ContentPassPurchaseIntegrationTest {
 
     private ContentPassShopService shop(PassPurchaseStoragePort purchases) {
         return persistence.transactional(new ContentPassShopService(persistence.plans(), persistence.passes(), purchases,
-                persistence.birthdays(), new WalletCheckout(wallet), new FixedBusinessClock(NOW)));
+                persistence.birthdays(), new WalletCheckout(wallet), new FixedBusinessClock(NOW), org.mockito.Mockito.mock(PassPurchaseHistoryPort.class)));
     }
 
     private PassPlan listedPlan() {
-        PassPlan saved = persistence.plans().save(new PassPlan(PassPlan.UNSAVED_ID, "青少年月卡", null, PassRating.TEEN, 30,
+        PassPlan saved = persistence.plans().save(new PassPlan(PassPlan.UNSAVED_ID, "青少年月卡", null, PassRating.ADULT, 30,
                 new WalletPrice(500L, null), true, 0));
         planIds.add(saved.id());
         return saved;
     }
 
     private static PurchaseCommand buy(PassPlan plan, String key) {
-        return new PurchaseCommand(plan.id(), WalletAsset.POINTS, new BigDecimal("500"), false, false, key);
+        return new PurchaseCommand(plan.id(), WalletAsset.POINTS, new BigDecimal("500"), false, true, key);
     }
 }

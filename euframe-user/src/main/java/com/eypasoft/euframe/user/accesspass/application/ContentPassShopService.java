@@ -6,6 +6,8 @@ import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStora
 import com.eypasoft.euframe.user.accesspass.application.port.out.AccountBirthdayPort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
+import com.eypasoft.euframe.user.accesspass.domain.PassMethod;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
@@ -23,17 +25,7 @@ import java.time.Period;
 import java.util.List;
 import java.util.Optional;
 
-/**
- * 在用户中心买内容通行证：看自己的通行证与每一档套餐买下会怎样，用钱包（积分或余额）买下。
- *
- * <p>钱只认服务端：扣多少由库里的标价决定。买家提交的确认价只用来发现「看到的价已经变了」，
- * 对不上就 409、一分不扣；它从不作为扣款金额。会让买家少一段原分级时间的升级，要他在请求里明确同意，
- * 否则同样 409、一分不扣。</p>
- *
- * <p>成人指导及以上的套餐只卖给声明已满 18 周岁的人；资料里填了生日、按生日算未满 18 岁的直接拒绝。</p>
- *
- * <p>扣款、发放与记账在同一个事务里，任何一步失败整笔回滚。</p>
- */
+/** 高级通行证结账：服务端报价、成年校验、按用户加锁及幂等扣款；兑换与权益发放在同一事务中完成。 */
 @Service
 public class ContentPassShopService {
 
@@ -49,16 +41,18 @@ public class ContentPassShopService {
     private final AccountBirthdayPort birthdays;
     private final WalletCheckout checkout;
     private final BusinessClock clock;
+    private final PassPurchaseHistoryPort history;
 
     public ContentPassShopService(PassPlanStoragePort plans, AccessPassStoragePort passes,
                                   PassPurchaseStoragePort purchases, AccountBirthdayPort birthdays,
-                                  WalletCheckout checkout, BusinessClock clock) {
+                                  WalletCheckout checkout, BusinessClock clock, PassPurchaseHistoryPort history) {
         this.plans = plans;
         this.passes = passes;
         this.purchases = purchases;
         this.birthdays = birthdays;
         this.checkout = checkout;
         this.clock = clock;
+        this.history = history;
     }
 
     /** 自己的通行证，以及每一档在卖的套餐买下会怎样。按生日算未满 18 岁的，成人分级的几档直接标成不能买。 */
@@ -68,11 +62,14 @@ public class ContentPassShopService {
         AccessPass current = passes.findCurrent(userId).orElse(null);
         boolean minor = isKnownMinor(userId);
         List<PassOverview.PlanOffer> offers = plans.findListed().stream()
+                .filter(PassPlan::supported)
                 .map(plan -> PassOverview.PlanOffer.of(plan, minor && plan.rating().adultsOnly()
                         ? new PlanOutcome.Unavailable(UnavailableReason.UNDER_AGE)
                         : plan.outcomeFor(current, now)))
                 .toList();
-        return new PassOverview(current == null ? null : PassOverview.MyPass.of(current, now), offers);
+        String name = current != null && current.method() == PassMethod.PURCHASE
+                ? history.nameForGrant(userId, current.grantedAt()).orElse("高级通行证") : "高级通行证";
+        return new PassOverview(current == null ? null : PassOverview.MyPass.of(current, now, name), offers);
     }
 
     /**
@@ -89,6 +86,7 @@ public class ContentPassShopService {
         if (previous.isPresent()) return replay(previous.get(), command);
 
         PassPlan plan = plans.findById(command.planId()).filter(PassPlan::listed)
+                .filter(PassPlan::supported)
                 .orElseThrow(() -> new BusinessException(404, "content_pass.plan_not_found", "这档通行证不存在或已下架"));
         requireEligibleAge(userId, plan, command.ageAttested());
         WalletCharge charge = plan.price().chargeFor(command.paymentMethod());
@@ -102,11 +100,6 @@ public class ContentPassShopService {
             case PlanOutcome.Available available -> available;
             case PlanOutcome.Unavailable unavailable -> throw unavailable.reason().toException();
         };
-        if (outcome.shortensCurrent() && !command.acceptShorterPass()) {
-            throw new BusinessException(409, "content_pass.shorter_pass_unconfirmed",
-                    "升级后会比现在的通行证更早到期，请确认后再购买");
-        }
-
         String purchaseNo = WalletCheckout.newPurchaseNo(PURCHASE_NO_PREFIX, now);
         checkout.pay(userId, charge, WALLET_BUSINESS_TYPE, purchaseNo, "购买内容通行证「" + plan.name() + "」");
         passes.save(AccessPass.purchased(current, userId, plan.rating(), outcome.expiresAt(),
@@ -139,7 +132,7 @@ public class ContentPassShopService {
 
     /**
      * @param confirmedPrice    买家看到的价钱（积分付是积分数，余额付是元）
-     * @param acceptShorterPass 买家看过「升级后会更早到期」的提示并同意
+     * @param acceptShorterPass 保留原请求协议；当前套餐均为续期，不会缩短权益
      * @param ageAttested       买家声明已满 18 周岁
      * @param idempotencyKey    请求头 Idempotency-Key：重试、双击都带同一个
      */

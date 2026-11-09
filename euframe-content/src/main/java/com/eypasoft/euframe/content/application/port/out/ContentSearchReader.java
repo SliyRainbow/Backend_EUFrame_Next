@@ -20,6 +20,7 @@ public interface ContentSearchReader {
     java.util.Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating);
 
     PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating);
+    PageResult<SearchRow> findByTag(String tag, String keyword, ArticleType type, PageWindow pageable, ContentRating viewerRating);
 
     PageResult<SearchRow> findByAuthor(long authorId, ArticleType type, PageWindow pageable, ContentRating viewerRating);
 

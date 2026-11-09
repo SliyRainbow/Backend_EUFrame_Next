@@ -38,9 +38,15 @@ public interface UpdateContentArticlePort {
             Instant publishedAt,
             long version,
             Set<Long> blankChapterIds,
-            boolean hasRevision
+            boolean hasRevision,
+            Set<Long> downloadAssetIds
     ) {
+        public ArticleEditState(long articleId, long authorId, ArticleType type, ArticleStatus status, Instant publishedAt,
+                                long version, Set<Long> blankChapterIds, boolean hasRevision) {
+            this(articleId, authorId, type, status, publishedAt, version, blankChapterIds, hasRevision, Set.of());
+        }
         public ArticleEditState {
+            downloadAssetIds = Set.copyOf(downloadAssetIds);
             blankChapterIds = Set.copyOf(blankChapterIds);
         }
     }

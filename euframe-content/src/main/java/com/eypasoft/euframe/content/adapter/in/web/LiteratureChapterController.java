@@ -40,7 +40,8 @@ public class LiteratureChapterController {
     ) {
         Long viewerId = viewer == null ? null : viewer.getId();
         return switch (chapters.read(articleId, chapterId, viewerId, viewerRatings.viewerRating(viewer))) {
-            case ReadLiteratureChapterUseCase.Readable readable -> ResponseEntity.ok(Result.success(readable.chapter()));
+            case ReadLiteratureChapterUseCase.Readable readable -> ResponseEntity.ok()
+                    .cacheControl(org.springframework.http.CacheControl.noStore()).body(Result.success(readable.chapter()));
             case ReadLiteratureChapterUseCase.RatingRestricted ignored -> ResponseEntity.status(403)
                     .body(Result.error(ApiBusinessCode.RATING_RESTRICTED, "该内容受内容分级限制"));
             case ReadLiteratureChapterUseCase.NotFound ignored -> ResponseEntity.status(404)

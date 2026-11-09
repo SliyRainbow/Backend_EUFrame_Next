@@ -31,13 +31,18 @@ class ForumReplyTransactionIntegrationTest {
     void failedTopicUpdateRollsBackReplyAndTopicCounterThroughSpringProxy() {
         var source = PostgresIntegrationDatabase.dataSource();
         var jdbc = new JdbcTemplate(source);
+        jdbc.update("""
+                INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at)
+                VALUES(99121,'reply-transaction-author','x','USER',1,now(),now()),
+                      (99122,'reply-transaction-replier','x','USER',1,now(),now())
+                """);
         long board = jdbc.queryForObject("INSERT INTO forum.board(slug,name) VALUES ('tx-reply-probe','Probe') RETURNING id", Long.class);
         long topic = jdbc.queryForObject("INSERT INTO forum.topic(board_id,author_id,title,content_html,status,published_at) "
-                + "VALUES (?,7,'Probe','<p>body</p>','PUBLISHED',now()) RETURNING id", Long.class, board);
+                + "VALUES (?,99121,'Probe','<p>body</p>','PUBLISHED',now()) RETURNING id", Long.class, board);
         try {
             var topics = mock(ForumTopicPersistencePort.class);
-            when(topics.findById(topic)).thenReturn(Optional.of(new ForumTopicPersistencePort.TopicRecord(
-                    topic, board, "tx-reply-probe", "Probe", 7, "DISCUSSION", null, "Probe", "<p>body</p>", "",
+            when(topics.findByIdForUpdate(topic)).thenReturn(Optional.of(new ForumTopicPersistencePort.TopicRecord(
+                    topic, board, "tx-reply-probe", "Probe", 99121, "DISCUSSION", null, "Probe", "<p>body</p>", "",
                     "PUBLISHED", "PUBLIC", false, "NONE", false, 0, 0, 0, 0, 0, "PUBLIC",
                     Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, java.util.List.of(), true)));
             var authors = mock(ForumAuthorDirectoryPort.class);
@@ -51,7 +56,7 @@ class ForumReplyTransactionIntegrationTest {
             var proxy = new ProxyFactory(raw);
             proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
             var service = (ForumReplyUseCase) proxy.getProxy();
-            assertThatThrownBy(() -> service.createReply(topic, 8, new ForumReplyUseCase.CreateReply("<p>reply</p>", null, null)))
+            assertThatThrownBy(() -> service.createReply(topic, 99122, new ForumReplyUseCase.CreateReply("<p>reply</p>", null, null)))
                     .isInstanceOf(IllegalStateException.class);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM forum.reply WHERE topic_id=?", Long.class, topic)).isZero();
             assertThat(jdbc.queryForObject("SELECT reply_count FROM forum.topic WHERE id=?", Long.class, topic)).isZero();
@@ -59,6 +64,7 @@ class ForumReplyTransactionIntegrationTest {
             jdbc.update("DELETE FROM forum.reply WHERE topic_id=?", topic);
             jdbc.update("DELETE FROM forum.topic WHERE id=?", topic);
             jdbc.update("DELETE FROM forum.board WHERE id=?", board);
+            jdbc.update("DELETE FROM identity.user_account WHERE id IN (99121,99122)");
         }
     }
 }

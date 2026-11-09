@@ -3,40 +3,43 @@ package com.eypasoft.euframe.content.application.query;
 import com.eypasoft.euframe.content.application.port.in.GetContentArticleDetailUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
-import org.springframework.cache.annotation.CacheConfig;
 
 @Service
-@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ContentArticleDetailQueryService implements GetContentArticleDetailUseCase {
 
     private final ContentArticleReader articleReader;
     private final ArticleDetailViewAssembler detailViews;
     private final ArticleRevisionPort revisions;
     private final ArticleRevisionViewAssembler revisionViews;
+    private final CachedContentArticleDetails cachedDetails;
+    private final ContentBodyAccessService bodyAccess;
 
     public ContentArticleDetailQueryService(
             ContentArticleReader articleReader,
             ArticleDetailViewAssembler detailViews,
             ArticleRevisionPort revisions,
-            ArticleRevisionViewAssembler revisionViews
+            ArticleRevisionViewAssembler revisionViews,
+            CachedContentArticleDetails cachedDetails,
+            ContentBodyAccessService bodyAccess
     ) {
         this.articleReader = articleReader;
         this.detailViews = detailViews;
         this.revisions = revisions;
         this.revisionViews = revisionViews;
+        this.cachedDetails = cachedDetails;
+        this.bodyAccess = bodyAccess;
     }
 
     @Override
     @Transactional(readOnly = true)
-    // Spring unwraps Optional before caching. Empty public reads must not enter the non-null Redis cache.
-    @Cacheable(cacheNames = "content-article", key = "#articleId", unless = "#result == null")
-    public Optional<ContentArticleDetailView> getPublicDetail(long articleId) {
-        return articleReader.findPubliclyReadable(articleId).map(detailViews::assemblePublic);
+    public Optional<ContentArticleDetailView> getPublicDetail(long articleId, Long viewerId) {
+        return cachedDetails.read(articleId).map(detail -> detail.withBodyHtml(bodyAccess.readable(
+                articleId, Long.parseLong(detail.authorId()), viewerId, detail.bodyHtml()))
+                .withDownloads(bodyAccess.downloads(articleId, Long.parseLong(detail.authorId()), viewerId, detail.downloads())));
     }
 
     /** 作者打开编辑器：有修订稿就编辑修订稿里那一版，线上版本留给读者 */

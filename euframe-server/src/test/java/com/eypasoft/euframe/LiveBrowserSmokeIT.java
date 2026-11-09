@@ -141,7 +141,8 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
     private static void runBrowser(ProcessBuilder builder) throws Exception {
         var process = builder.start();
         try {
-            assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
+            long timeoutMinutes = System.getProperty("euframe.browser-spec") == null ? 25 : 10;
+            assertThat(process.waitFor(timeoutMinutes, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
             assertThat(process.exitValue()).as("Browser output: %s", builder.redirectOutput().file()).isZero();
             assertThat(Files.readString(builder.redirectOutput().file().toPath()))
                     .as("Server-side Nuxt context must survive authenticated navigation")
@@ -308,8 +309,8 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         jdbc.update("INSERT INTO content.article_stat(article_id) SELECT id FROM content.article WHERE author_id=975001");
         jdbc.update("INSERT INTO content.video_article(article_id) SELECT id FROM content.article WHERE author_id=975001");
         jdbc.update("""
-                INSERT INTO content.video_episode(article_id,video_asset_id,poster_asset_id,title,position,is_preview)
-                SELECT id,975102,975101,'Episode',0,false FROM content.article WHERE author_id=975001
+                INSERT INTO content.video_episode(article_id,video_asset_id,poster_asset_id,title,position)
+                SELECT id,975102,975101,'Episode',0 FROM content.article WHERE author_id=975001
                 """);
         jdbc.update("""
                 INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,search_text,
@@ -405,7 +406,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
             auth.register(registration);
             String ticket = (device.equals("desktop") ? "a" : "b").repeat(64);
             String state = (device.equals("desktop") ? "c" : "d").repeat(64);
-            redis.opsForValue().set("oauth:qq:ticket:" + ticket, state + ":browser-qq-" + device, java.time.Duration.ofMinutes(10));
+            redis.opsForValue().set("oauth:qq:ticket:" + ticket, state + ":browser-qq-" + device, java.time.Duration.ofMinutes(30));
         }
         jdbc.update("UPDATE content.article SET body_html=? WHERE id=976060",
                 "<span>".repeat(12_000) + "Nested browser text" + "</span>".repeat(12_000));

@@ -1,0 +1,58 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.Map;
+
+/**
+ * Reads asset references through the indexed article_media registry and applies publication/rating rules.
+ * Ordinary bodies never leave the database; only works containing hidden blocks supply HTML for the
+ * application policy. All occurrences within a work are considered together so a playback reference
+ * cannot accidentally grant the separate download restricted in its body.
+ */
+@Repository
+public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort {
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public JdbcMediaAssetVisibilityReader(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public java.util.List<Reference> readableReferences(long assetId, ContentRating viewerRating) {
+        if (assetId <= 0) return java.util.List.of();
+        // 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
+        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        return jdbc.query("""
+                SELECT 0::bigint AS article_id, 0::bigint AS author_id, true AS inline_public, NULL::text AS body_html
+                FROM content.media_asset asset WHERE asset.id = :assetId AND asset.publicly_readable
+                UNION ALL
+                SELECT 0::bigint, 0::bigint, true, NULL::text
+                WHERE EXISTS (SELECT 1 FROM content.document_image i JOIN content.document d ON d.id=i.document_id
+                    WHERE i.asset_id=:assetId AND d.status='PUBLISHED')
+                UNION ALL
+                SELECT a.id, a.author_id,
+                    bool_or(media.source_kind NOT IN ('ARTICLE_ASSET', 'LITERATURE_CHAPTER_IMAGE')) AS inline_public,
+                    CASE WHEN a.article_type = 'LITERATURE' THEN
+                             CASE WHEN a.body_html LIKE '%%data-hide%%' OR EXISTS (
+                                 SELECT 1 FROM content.literature_chapter ch WHERE ch.article_id = a.id
+                                     AND ch.body_html LIKE '%%data-hide%%')
+                             THEN concat_ws('', a.body_html, (SELECT string_agg(ch.body_html, '')
+                                 FROM content.literature_chapter ch WHERE ch.article_id = a.id)) END
+                         WHEN a.body_html LIKE '%%data-hide%%' THEN a.body_html END AS body_html
+                FROM content.article_media media
+                JOIN content.article a ON a.id = media.article_id
+                WHERE media.asset_id = :assetId AND %s
+                  AND media.source_kind <> 'ARTICLE_DOWNLOAD'
+                  AND (media.source_kind <> 'ARTICLE_ASSET' OR media.role = 'BODY_IMAGE' OR NOT EXISTS (
+                      SELECT 1 FROM content.article_download d WHERE d.article_id = a.id AND d.asset_id = :assetId)) GROUP BY a.id
+                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER),
+                Map.of("assetId", assetId, "viewerRatings", effective.atMostNames()),
+                (rs, row) -> new Reference(rs.getLong("article_id"), rs.getLong("author_id"),
+                        rs.getBoolean("inline_public"), rs.getString("body_html")));
+    }
+}

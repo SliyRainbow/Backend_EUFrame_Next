@@ -1,6 +1,10 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.account.adapter.in.web.AccountRecordsController;
+import com.eypasoft.euframe.account.application.AccountRecordsService;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -9,6 +13,7 @@ import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;
 import com.eypasoft.euframe.user.accesspass.application.PassOverview;
 import com.eypasoft.euframe.user.accesspass.application.PassPurchaseReceipt;
+import com.eypasoft.euframe.user.accesspass.application.PassPurchaseHistoryService;
 import com.eypasoft.euframe.user.accesspass.domain.PassChange;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
@@ -58,6 +63,21 @@ class ContentPassAuthorizationTest {
 
     private AnnotationConfigWebApplicationContext context;
     private MockMvc mvc;
+
+    @Test
+    void unifiedAccountRecordsUseOnlyTheAuthenticatedOwner() throws Exception {
+        var records = context.getBean(AccountRecordsService.class);
+        mvc.perform(anonymous(get("/api/users/me/orders"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(get("/api/users/me/wallet/records"))).andExpect(status().isUnauthorized());
+        verifyNoInteractions(records);
+        when(records.orders(eq(VIEWER), any(), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
+        when(records.wallet(eq(VIEWER), eq("BALANCE"), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
+        mvc.perform(signedIn(get("/api/users/me/orders").param("userId", "99"))).andExpect(status().isOk());
+        mvc.perform(signedIn(get("/api/users/me/wallet/records").param("userId", "99"))).andExpect(status().isOk());
+        verify(records).orders(VIEWER, null, new PageWindow(0, 20));
+        verify(records).wallet(VIEWER, "BALANCE", new PageWindow(0, 20));
+        mvc.perform(signedIn(get("/api/users/me/orders").param("size", "1000"))).andExpect(status().isBadRequest());
+    }
 
     @BeforeEach
     void setUp() {
@@ -151,7 +171,7 @@ class ContentPassAuthorizationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
-            MyContentPassController.class, GlobalExceptionHandler.class})
+            MyContentPassController.class, AccountRecordsController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }
         @Bean IdentityAccountDirectory accounts() { return mock(IdentityAccountDirectory.class); }
@@ -163,6 +183,8 @@ class ContentPassAuthorizationTest {
         }
         @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
         @Bean ContentPassShopService shop() { return mock(ContentPassShopService.class); }
+        @Bean PassPurchaseHistoryService history() { return mock(PassPurchaseHistoryService.class); }
+        @Bean AccountRecordsService accountRecords() { return mock(AccountRecordsService.class); }
         @Bean RateLimiter rateLimiter() { return mock(RateLimiter.class); }
         @Bean static MethodValidationPostProcessor methodValidation() { return new MethodValidationPostProcessor(); }
     }

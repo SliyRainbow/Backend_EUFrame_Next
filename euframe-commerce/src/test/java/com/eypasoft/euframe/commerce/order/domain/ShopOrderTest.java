@@ -326,6 +326,17 @@ class ShopOrderTest {
     }
 
     @Test
+    void anExternallySettledOrderCannotCreditTheMerchantAgain() {
+        ShopOrder order = ShopOrder.rehydrate(7L, "recorded-order", 21L, 11L, "recorded-key",
+                List.of(line(1L, "39.90", null, 1)), OrderStatus.FULFILLED, PaymentMethod.CASH,
+                NOW, null, null, NOW, null, null, OrderCharges.NONE, false);
+
+        assertThat(order.automaticSettlement()).isFalse();
+        assertThatThrownBy(() -> order.markSettled(NOW)).isInstanceOf(BusinessException.class);
+        assertThat(order.settledAt()).isNull();
+    }
+
+    @Test
     void aLegacyOrderWithoutShipmentIsRejectedAtShipTimeNotAtLoadTime() {
         // V57 之前建立的订单没有发货记录。读得出来（否则历史订单页直接 500），
         // 但发货时必须被明确拒绝，而不是空指针。

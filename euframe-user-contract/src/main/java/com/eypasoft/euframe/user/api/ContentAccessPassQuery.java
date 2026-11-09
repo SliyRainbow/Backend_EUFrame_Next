@@ -13,7 +13,7 @@ import java.util.Optional;
 public interface ContentAccessPassQuery {
 
     /**
-     * 返回用户当前有效通行证的最高分级（{@code TEEN} / {@code MATURE} / {@code ADULT}）。
+     * 返回用户有效高级通行证对应的 {@code ADULT} 权限，无有效权限时返回空。
      * 无通行证、已撤销或已到期时返回空。值以字符串透传，由内容模块解析为其分级枚举——
      * user 模块不依赖 content-contract。
      */

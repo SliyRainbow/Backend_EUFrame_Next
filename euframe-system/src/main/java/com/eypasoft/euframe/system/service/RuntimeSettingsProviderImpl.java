@@ -54,12 +54,6 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             return fallback;
         }
     }
-    /**
-     * 分级门禁是安全策略：缺省值必须偏严，放宽只能来自明确保存的配置。
-     * 游客与登录用户缺省都只到 GENERAL——TEEN 及以上要有通行证（站点规则），登录本身不抬高分级。
-     */
-    public String guestViewerRating() { return str("content_policy", "guestViewerRating", "GENERAL"); }
-    public String defaultViewerRating() { return str("content_policy", "defaultViewerRating", "GENERAL"); }
     public QqOAuthSettings qqOAuth() {
         Map<String, Object> c = configs.getConfig("oauth_config");
         return new QqOAuthSettings(bool(c, "qqEnabled", false), str(c, "qqAppId", ""), secrets.read("oauth_config", "qqAppKey"), str(c, "qqRedirectUri", ""));

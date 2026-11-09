@@ -183,7 +183,7 @@ class ForumModerationServiceTest {
     void adminCannotDeleteAnAcceptedAnswerEither() {
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(
                 new ReplyRecord(11L, TOPIC_ID, AUTHOR_ID, null, null, 1, "<p>答</p>", 0, false, Instant.EPOCH, true)));
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED", 11L)));
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED", 11L)));
 
         assertThrows(BusinessException.class, () -> service.deleteReply(11L, "违规", OPERATOR_ID));
         verify(replies, never()).softDeleteWithChildren(anyLong());

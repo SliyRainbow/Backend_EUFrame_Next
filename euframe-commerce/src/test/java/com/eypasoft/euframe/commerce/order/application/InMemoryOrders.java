@@ -61,7 +61,7 @@ public final class InMemoryOrders implements OrderStoragePort {
         ShopOrder saved = ShopOrder.rehydrate(id, order.orderNo(), order.buyerUserId(), order.merchantId(),
                 order.idempotencyKey(), lines, order.status(), order.paymentMethod(), order.paidAt(),
                 order.cancelledAt(), order.cancelReason(), order.createdAt(), order.shipment(), order.settledAt(),
-                order.charges());
+                order.charges(), order.automaticSettlement());
         stored.put(id, saved);
         if (isNew) createdAtById.put(id, order.createdAt());
         return saved;

@@ -49,8 +49,13 @@ public record GameContent(String developer, String engine, LocalDate releaseDate
     }
 
     public record GameDownloadLink(
-            long id, String label, String url, String extractionCode, GamePlatform platform, int position
+            long id, String label, String url, String extractionCode, GamePlatform platform, int position,
+            DownloadPolicy downloadPolicy
     ) {
+        public GameDownloadLink(long id, String label, String url, String extractionCode, GamePlatform platform, int position) {
+            this(id, label, url, extractionCode, platform, position, DownloadPolicy.ALLOW);
+        }
+
         public GameDownloadLink {
             if (id <= 0) throw new IllegalArgumentException("game download link ID must be positive");
             if (label == null || label.isBlank()) throw new IllegalArgumentException("game download link label must not be blank");

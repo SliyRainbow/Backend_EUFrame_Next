@@ -56,7 +56,7 @@ class MediaAssetContentControllerTest {
     private static final String SESSION = "sZ0wJ8m2Qy3vX1tK7pL4nR9cF6hD5bG2aE8uW0iO3yT";
 
     private final MediaAssetReader assets = mock(MediaAssetReader.class);
-    private final MediaAssetAccessReader access = mock(MediaAssetAccessReader.class);
+    private final MediaAssetAccessReader access = mock(MediaAssetAccessReader.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     private final ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
     private final MediaDeliveryPort delivery = mock(MediaDeliveryPort.class);
     private final DownloadRateGuard guard = mock(DownloadRateGuard.class);
@@ -206,7 +206,7 @@ class MediaAssetContentControllerTest {
                 .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.eqmemory.cn/v2/o/abc?d=1", Instant.parse("2026-07-19T01:00:00Z")));
         MockHttpServletResponse servlet = new MockHttpServletResponse();
 
-        var response = controller.downloadUrl(55, new MockHttpServletRequest(), servlet);
+        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), servlet);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("https://file.eqmemory.cn/v2/o/abc?d=1", response.getBody().getData().url());
@@ -223,7 +223,7 @@ class MediaAssetContentControllerTest {
                 "https://download.example.test/attach", Instant.parse("2026-07-19T01:00:00Z")));
         MockHttpServletResponse servlet = new MockHttpServletResponse();
 
-        var response = controller.downloadUrl(55, new MockHttpServletRequest(), servlet);
+        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), servlet);
 
         assertEquals("https://download.example.test/attach", response.getBody().getData().url());
         assertEquals("no-store", response.getHeaders().getCacheControl());
@@ -378,6 +378,19 @@ class MediaAssetContentControllerTest {
     }
 
     @Test
+    void aDownloadRequestCannotUseAnotherWorksPermissionForItsArticleContext() {
+        readable(asset());
+        when(access.isDownloadableBy(55, ContentRating.GENERAL, null, 678L)).thenReturn(false);
+        assertEquals(HttpStatus.NOT_FOUND,
+                controller.downloadUrl(55, 678L, new MockHttpServletRequest(), new MockHttpServletResponse()).getStatusCode());
+        var navigation = request("same-origin", "document", "navigate");
+        navigation.addParameter("articleId", "678");
+        assertEquals(HttpStatus.NOT_FOUND,
+                controller.content(55, "attachment", null, null, navigation, new MockHttpServletResponse()).getStatusCode());
+        verifyNoInteractions(delivery, downloadTickets, providers);
+    }
+
+    @Test
     void localDownloadUrlContainsASessionBoundTicketIssuedAfterTheRateGuard() {
         MediaAsset asset = asset();
         readable(asset);
@@ -385,7 +398,7 @@ class MediaAssetContentControllerTest {
                 "/api/content/media-assets/55/content?disposition=attachment", Instant.now().plusSeconds(300)));
         Instant expires = Instant.parse("2026-10-18T12:00:00Z");
         when(downloadTickets.issue(eq(55L), any())).thenReturn(new MediaDownloadTickets.Grant("unique-ticket", expires));
-        var response = controller.downloadUrl(55, new MockHttpServletRequest(), new MockHttpServletResponse());
+        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), new MockHttpServletResponse());
         assertEquals("/api/content/media-assets/55/content?disposition=attachment&ticket=unique-ticket",
                 response.getBody().getData().url());
         assertEquals(expires, response.getBody().getData().expiresAt());

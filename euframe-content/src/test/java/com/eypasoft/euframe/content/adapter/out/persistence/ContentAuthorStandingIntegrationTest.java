@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
+import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader.SearchRow;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
@@ -50,7 +54,7 @@ class ContentAuthorStandingIntegrationTest {
     private JdbcContentMetricsReader metrics;
     private JdbcArticleActionPolicyQuery actions;
     private JdbcPublicVideoEpisodeAccessQuery episodes;
-    private JdbcMediaAssetAccessReader media;
+    private MediaAssetAccessReader media;
     private long episodeId;
 
     @BeforeEach
@@ -72,7 +76,10 @@ class ContentAuthorStandingIntegrationTest {
         metrics = new JdbcContentMetricsReader(named);
         actions = new JdbcArticleActionPolicyQuery(named);
         episodes = new JdbcPublicVideoEpisodeAccessQuery(named);
-        media = new JdbcMediaAssetAccessReader(named);
+        media = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(named),
+                new JsoupContentBodyPolicy(),
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named));
         cleanup();
         seed();
     }

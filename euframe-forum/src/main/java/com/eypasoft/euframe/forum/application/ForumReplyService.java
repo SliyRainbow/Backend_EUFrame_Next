@@ -164,7 +164,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (reply.authorId() != actorId) {
             throw new BusinessException(403, "只能删除自己的回复");
         }
-        Long acceptedReplyId = topics.findById(topicId).map(TopicRecord::acceptedReplyId).orElse(null);
+        Long acceptedReplyId = topics.findByIdForUpdate(topicId).map(TopicRecord::acceptedReplyId).orElse(null);
         if (acceptedReplyId != null && acceptedReplyId == replyId) {
             throw new BusinessException(400, "已被采纳的回复不能删除");
         }
@@ -259,7 +259,9 @@ public class ForumReplyService implements ForumReplyUseCase {
 
     /** forWrite=true 时要求 PUBLISHED（待审/隐藏帖不可回复）；读操作放宽到"存在且未删除"。 */
     private TopicRecord requireTopic(long topicId, boolean forWrite) {
-        TopicRecord topic = topics.findById(topicId)
+        // Reply creation/deletion and answer acceptance serialize on the topic,
+        // before checking parent visibility or the accepted-answer pointer.
+        TopicRecord topic = (forWrite ? topics.findByIdForUpdate(topicId) : topics.findById(topicId))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         if ("DELETED".equals(topic.status()) || (forWrite && !"PUBLISHED".equals(topic.status()))) {
             throw new BusinessException(404, "帖子不存在或不可回复");

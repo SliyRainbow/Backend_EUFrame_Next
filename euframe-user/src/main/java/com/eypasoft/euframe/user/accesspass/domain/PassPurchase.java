@@ -17,7 +17,7 @@ import java.util.Objects;
  * @param idempotencyKey 用户这次请求带的 Idempotency-Key：同一个键只成交一次
  */
 public record PassPurchase(
-        long id, String purchaseNo, long userId, long planId, PassRating rating, Integer durationDays,
+        long id, String purchaseNo, long userId, long planId, String planName, PassRating rating, Integer durationDays,
         WalletCharge charge, PassChange change, Instant expiresAt, boolean ageAttested,
         String idempotencyKey, Instant createdAt
 ) {
@@ -26,6 +26,10 @@ public record PassPurchase(
 
     public PassPurchase {
         Objects.requireNonNull(purchaseNo, "purchaseNo");
+        if (planId <= 0) throw new IllegalArgumentException("purchase requires a plan");
+        if (planName == null || planName.isBlank() || planName.length() > 80) {
+            throw new IllegalArgumentException("purchase requires a plan name snapshot");
+        }
         Objects.requireNonNull(rating, "rating");
         Objects.requireNonNull(charge, "charge");
         Objects.requireNonNull(change, "change");
@@ -39,7 +43,7 @@ public record PassPurchase(
     /** 记下一次成交：哪一档、付了多少、做了什么、买完到什么时候。 */
     public static PassPurchase of(String purchaseNo, long userId, PassPlan plan, WalletCharge charge,
                                   PlanOutcome.Available outcome, boolean ageAttested, String idempotencyKey, Instant now) {
-        return new PassPurchase(UNSAVED_ID, purchaseNo, userId, plan.id(), plan.rating(), plan.durationDays(), charge,
+        return new PassPurchase(UNSAVED_ID, purchaseNo, userId, plan.id(), plan.name(), plan.rating(), plan.durationDays(), charge,
                 outcome.change(), outcome.expiresAt(), ageAttested, idempotencyKey, now);
     }
 

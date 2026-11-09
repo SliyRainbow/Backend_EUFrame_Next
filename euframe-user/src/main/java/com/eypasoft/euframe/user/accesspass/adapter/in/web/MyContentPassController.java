@@ -6,6 +6,13 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
 import com.eypasoft.euframe.user.accesspass.application.PassOverview;
 import com.eypasoft.euframe.user.accesspass.application.PassPurchaseReceipt;
+import com.eypasoft.euframe.user.accesspass.application.PassPurchaseHistoryService;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.eypasoft.euframe.user.ledger.application.WalletCheckout;
 import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
 import jakarta.validation.Valid;
@@ -39,9 +46,19 @@ import java.math.BigDecimal;
 public class MyContentPassController {
 
     private final ContentPassShopService shop;
+    private final PassPurchaseHistoryService history;
 
-    public MyContentPassController(ContentPassShopService shop) {
+    public MyContentPassController(ContentPassShopService shop, PassPurchaseHistoryService history) {
         this.shop = shop;
+        this.history = history;
+    }
+
+    @GetMapping("/purchases")
+    public Result<PageResult<PassPurchaseHistoryPort.Purchase>> purchases(
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return Result.success(history.listMine(requireLogin(user), new PageWindow(page - 1, size)));
     }
 
     @GetMapping
@@ -69,8 +86,8 @@ public class MyContentPassController {
 
     /**
      * @param confirmedPrice    买家看到的价钱：积分付是积分数，余额付是元
-     * @param acceptShorterPass 买家看过「升级后会更早到期」的提示并同意；不涉及时可不填
-     * @param ageAttested       买家声明已满 18 周岁；成人指导及以上必填 true
+     * @param acceptShorterPass 保留原请求协议，当前套餐不会缩短已有权益
+     * @param ageAttested       买家声明已满18周岁，当前套餐必须为 true
      */
     record PurchaseRequest(
             @NotNull @Positive Long planId,

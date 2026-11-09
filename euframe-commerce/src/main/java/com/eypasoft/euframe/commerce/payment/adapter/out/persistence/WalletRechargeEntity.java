@@ -35,6 +35,9 @@ public class WalletRechargeEntity {
     @Column(name = "status", nullable = false, length = 16)
     private String status;
 
+    @Column(name = "channel", nullable = false, updatable = false, length = 32)
+    private String channel = "EPAY";
+
     @Column(name = "channel_trade_no", length = 64)
     private String channelTradeNo;
 
@@ -84,6 +87,10 @@ public class WalletRechargeEntity {
 
     String getStatus() {
         return status;
+    }
+
+    String getChannel() {
+        return channel;
     }
 
     void setStatus(String status) {

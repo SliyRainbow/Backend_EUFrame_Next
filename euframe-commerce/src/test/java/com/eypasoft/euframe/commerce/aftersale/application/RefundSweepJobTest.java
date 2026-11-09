@@ -43,6 +43,19 @@ class RefundSweepJobTest {
     }
 
     @Test
+    void anUnappliedPaymentFromAnotherChannelIsNotRefundedThroughEpay() {
+        PaymentAttempt late = unappliedPayment();
+        bed.attempts.save(PaymentAttempt.rehydrate(late.id(), late.payNo(), late.orderId(), "ALIPAY",
+                late.amount(), late.status(), late.channelTradeNo(), late.rawNotify(), late.notifyCount(), late.paidAt()));
+
+        job.sweep();
+
+        assertThat(bed.epay.refundRequests()).isEmpty();
+        assertThat(bed.refunds.all()).isEmpty();
+        assertThat(bed.attempts.findByPayNo(late.payNo()).orElseThrow().status()).isEqualTo(PaymentAttemptStatus.UNAPPLIED);
+    }
+
+    @Test
     void unappliedCashIsReturnedWithoutAnyoneAsking() {
         PaymentAttempt late = unappliedPayment();
 

@@ -22,7 +22,6 @@ public record VideoContent(List<VideoEpisode> episodes) implements ArticleConten
             long videoAssetId,
             Long posterAssetId,
             Long durationMs,
-            boolean preview,
             List<VideoSubtitle> subtitles
     ) {
         public VideoEpisode {

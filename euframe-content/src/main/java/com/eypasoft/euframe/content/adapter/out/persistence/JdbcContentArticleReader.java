@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -90,7 +91,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 article.id(), article.authorId(), article.type(), article.status(), article.visibility(),
                 article.slug(), article.title(), article.summary(), article.bodyHtml(), article.coverAssetId(),
                 article.rating(), article.publishedAt(), article.createdAt(), article.updatedAt(), article.version(),
-                tags, article.statistics(), typedContent, article.rejectionReason()
+                tags, article.statistics(), typedContent, article.rejectionReason(), new JdbcContentDownloadReader(jdbc).settings(articleId)
         ));
     }
 
@@ -117,7 +118,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
         });
 
         List<VideoContent.VideoEpisode> episodes = jdbc.query("""
-                SELECT id, title, position, video_asset_id, poster_asset_id, duration_ms, is_preview
+                SELECT id, title, position, video_asset_id, poster_asset_id, duration_ms
                 FROM content.video_episode
                 WHERE article_id = :id
                 ORDER BY position, id
@@ -126,7 +127,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
             return new VideoContent.VideoEpisode(
                     episodeId, rs.getString("title"), rs.getInt("position"), rs.getLong("video_asset_id"),
                     nullableLong(rs, "poster_asset_id"), nullableLong(rs, "duration_ms"),
-                    rs.getBoolean("is_preview"), subtitles.getOrDefault(episodeId, List.of())
+                    subtitles.getOrDefault(episodeId, List.of())
             );
         });
         return new VideoContent(episodes);
@@ -236,13 +237,14 @@ public class JdbcContentArticleReader implements ContentArticleReader {
         });
         Map<Long, List<GameContent.GameDownloadLink>> links = new LinkedHashMap<>();
         jdbc.query("""
-                SELECT id, release_id, label, url, extraction_code, platform, position
+                SELECT id, release_id, label, url, extraction_code, platform, position, download_policy
                 FROM content.game_download_link WHERE article_id = :id ORDER BY position, id
                 """, parameters, rs -> {
             while (rs.next()) {
                 links.computeIfAbsent(rs.getLong("release_id"), ignored -> new ArrayList<>()).add(new GameContent.GameDownloadLink(
                         rs.getLong("id"), rs.getString("label"), rs.getString("url"), rs.getString("extraction_code"),
-                        GamePlatform.valueOf(rs.getString("platform")), rs.getInt("position")
+                        GamePlatform.valueOf(rs.getString("platform")), rs.getInt("position"),
+                        DownloadPolicy.valueOf(rs.getString("download_policy"))
                 ));
             }
             return null;

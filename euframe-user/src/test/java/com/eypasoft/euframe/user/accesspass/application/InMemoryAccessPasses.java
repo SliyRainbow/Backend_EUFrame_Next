@@ -119,7 +119,7 @@ final class InMemoryAccessPasses
     @Override
     public PassPurchase save(PassPurchase purchase) {
         PassPurchase saved = new PassPurchase(nextPurchaseId++, purchase.purchaseNo(), purchase.userId(), purchase.planId(),
-                purchase.rating(), purchase.durationDays(), purchase.charge(), purchase.change(), purchase.expiresAt(),
+                purchase.planName(), purchase.rating(), purchase.durationDays(), purchase.charge(), purchase.change(), purchase.expiresAt(),
                 purchase.ageAttested(), purchase.idempotencyKey(), purchase.createdAt());
         purchases.add(saved);
         return saved;

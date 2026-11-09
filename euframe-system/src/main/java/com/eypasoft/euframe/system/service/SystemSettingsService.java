@@ -34,11 +34,13 @@ public class SystemSettingsService {
 
     /**
      * 组装前台可消费的公开设置。结构稳定，前端按分组读取：
-     *   { site, modules, registration, content, announcement, oauth, upload }
+     *   { site, quotes, modules, registration, content, announcement, oauth, upload }
      */
     public Map<String, Object> getPublicSettings() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("site", buildSite());
+        SiteQuotesSettings quotes = SiteQuotesSettings.read(sysConfigService.getConfig(SiteQuotesSettings.CONFIG_KEY));
+        out.put("quotes", new SiteQuotesSettings(quotes.enabled(), quotes.enabled() ? quotes.entries() : java.util.List.of()));
         out.put("modules", buildModules());
         out.put("registration", buildRegistration());
         out.put("content", buildContent());

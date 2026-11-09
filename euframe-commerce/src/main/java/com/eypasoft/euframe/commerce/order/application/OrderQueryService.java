@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
+import com.eypasoft.euframe.commerce.application.port.in.BuyerOrderQuery;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
@@ -14,13 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Collection;
 
 /**
  * 买家订单查询。只读；不存在与无权访问都是 404（与支付/取消同一约定——
  * 订单归谁不该被枚举出来）。
  */
 @Service
-public class OrderQueryService {
+public class OrderQueryService implements BuyerOrderQuery {
 
     private final OrderStoragePort orders;
     private final MerchantDirectory merchants;
@@ -38,6 +40,17 @@ public class OrderQueryService {
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ShopOrder::merchantId).distinct().toList());
         return page.map(order -> OrderViews.of(order, sellers.get(order.merchantId())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrderView> findMineByIds(long buyerId, Collection<Long> orderIds) {
+        if (orderIds.isEmpty()) return List.of();
+        if (orderIds.size() > 60) throw new BusinessException(400, "订单查询数量超出限制");
+        List<ShopOrder> selected = orders.findAllByIds(orderIds).stream()
+                .filter(order -> order.buyerUserId() == buyerId).toList();
+        Map<Long, MerchantSummary> sellers = merchants.summariesOf(selected.stream().map(ShopOrder::merchantId).distinct().toList());
+        return selected.stream().map(order -> OrderViews.of(order, sellers.get(order.merchantId()))).toList();
     }
 
     /** 我的订单详情，带状态迁移事件。 */

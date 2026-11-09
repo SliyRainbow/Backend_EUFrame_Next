@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import org.jsoup.Jsoup;
+import com.eypasoft.euframe.content.adapter.out.sanitization.ContentBodyMarkup;
 
 /** Search is a rebuildable persistence projection, never an alternative source for rendering HTML. */
 final class ArticleSearchText {
@@ -8,6 +8,6 @@ final class ArticleSearchText {
 
     static String from(String title, String summary, String html) {
         return (title == null ? "" : title) + "\n" + (summary == null ? "" : summary) + "\n"
-                + Jsoup.parseBodyFragment(html == null ? "" : html).text();
+                + ContentBodyMarkup.publicText(html);
     }
 }

@@ -144,6 +144,7 @@ public class PaymentService {
             // 不是订单支付就是余额充值：按单号路由，两边共用同一份验签
             return rechargeService.handleVerifiedNotify(params);
         }
+        if (!"EPAY".equals(attempt.channel())) return "fail";
         // 重复通知幂等：渠道重发是常态，这笔流水记过就直接确认
         if (attempt.hasRecordedTrade(tradeNo)) return "success";
 

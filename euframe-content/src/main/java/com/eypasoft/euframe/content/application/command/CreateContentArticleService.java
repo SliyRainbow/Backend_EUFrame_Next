@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.command;
 
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
@@ -142,7 +143,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
                 instanceof CreateContentArticleCommand.LiteratureCommand literatureCommand
                 ? literature.sanitize(literatureCommand) : null;
         ReferencedAssets assets = new ReferencedAssets(
-                assetReader.findAllById(collectAssetIds(command, bodyImages, chapters)), actorId
+                assetReader.findAllById(collectAssetIds(command, bodyImages, chapters)), actorId, existing.downloadAssetIds()
         );
         assets.optional(command.coverAssetId(), MediaKind.IMAGE, "文章封面");
         bodyImages.siteAssetIds().forEach(id -> assets.require(id, MediaKind.IMAGE, "正文图片"));
@@ -160,8 +161,21 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
 
         return new ContentArticleWriteModel(
                 command.type(), effectiveStatus, visibility, slug, title, summary, bodyHtml, bodyImages.siteAssetIds(),
-                command.coverAssetId(), rating, publishedAt, tags, taxonomy, typedContent
+                command.coverAssetId(), rating, publishedAt, tags, taxonomy, typedContent,
+                prepareDownloads(command.downloads(), assets)
         );
+    }
+
+    private ContentDownloadSettings prepareDownloads(
+            ContentDownloadSettings settings, ReferencedAssets assets) {
+        if (settings == null) return null;
+        if (settings.resources().size() > 1000) throw new BusinessException("每篇作品最多配置 1000 个下载文件");
+        Set<Long> seen = new java.util.HashSet<>();
+        for (var resource : settings.resources()) {
+            if (!seen.add(resource.assetId())) throw new BusinessException("同一个文件只能配置一条下载规则");
+            assets.require(resource.assetId(), java.util.EnumSet.allOf(MediaKind.class), "Download resource");
+        }
+        return settings;
     }
 
     private Set<Long> collectAssetIds(
@@ -178,6 +192,8 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
             case CreateContentArticleCommand.GameCommand gameCommand -> game.collectAssetIds(gameCommand, ids);
             case CreateContentArticleCommand.LiteratureCommand ignored -> chapters.collectAssetIds(ids);
         }
+        if (command.downloads() != null) command.downloads().resources().forEach(resource ->
+                ReferencedAssets.collect(ids, resource.assetId()));
         return ids;
     }
 

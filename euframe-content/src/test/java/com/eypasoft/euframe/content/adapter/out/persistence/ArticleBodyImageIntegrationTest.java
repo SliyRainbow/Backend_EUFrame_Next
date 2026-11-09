@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
+import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
@@ -37,7 +41,7 @@ class ArticleBodyImageIntegrationTest {
     private JdbcTemplate jdbc;
     private JdbcUpdateContentArticleAdapter updates;
     private JdbcContentAdministrationAdapter administration;
-    private JdbcMediaAssetAccessReader access;
+    private MediaAssetAccessReader access;
 
     @BeforeEach
     void setUp() {
@@ -46,7 +50,10 @@ class ArticleBodyImageIntegrationTest {
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
         updates = new JdbcUpdateContentArticleAdapter(namedJdbc);
         administration = new JdbcContentAdministrationAdapter(namedJdbc);
-        access = new JdbcMediaAssetAccessReader(namedJdbc);
+        access = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(namedJdbc),
+                new JsoupContentBodyPolicy(),
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(namedJdbc));
         cleanup();
         seed();
     }
@@ -111,7 +118,7 @@ class ArticleBodyImageIntegrationTest {
                 "带插图的作品", null, body, bodyImages, null, ContentRating.GENERAL,
                 Instant.parse("2026-09-26T00:00:00Z"), List.of(), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                        EPISODE_ID, "第一集", 0, VIDEO_ASSET_ID, null, 1_000L, false, List.of()
+                        EPISODE_ID, "第一集", 0, VIDEO_ASSET_ID, null, 1_000L, List.of()
                 )))
         );
     }

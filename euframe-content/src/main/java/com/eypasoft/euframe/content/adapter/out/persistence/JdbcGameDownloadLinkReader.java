@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 import com.eypasoft.euframe.content.application.port.out.GameDownloadLinkReader;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -23,7 +24,7 @@ public class JdbcGameDownloadLinkReader implements GameDownloadLinkReader {
         // 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
         ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
         return jdbc.query("""
-                SELECT link.id, link.article_id, link.url, link.extraction_code
+                SELECT link.id, link.article_id, a.author_id, link.url, link.extraction_code, link.download_policy
                 FROM content.game_download_link link
                 JOIN content.article a ON a.id = link.article_id
                 WHERE link.id = :linkId
@@ -32,7 +33,8 @@ public class JdbcGameDownloadLinkReader implements GameDownloadLinkReader {
                 """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER), new MapSqlParameterSource()
                 .addValue("linkId", linkId).addValue("viewerId", viewerId)
                 .addValue("viewerRatings", effective.atMostNames()), (rs, row) -> new LinkSecret(
-                rs.getLong("id"), rs.getLong("article_id"), rs.getString("url"), rs.getString("extraction_code")
+                rs.getLong("id"), rs.getLong("article_id"), rs.getLong("author_id"), rs.getString("url"), rs.getString("extraction_code"),
+                DownloadPolicy.valueOf(rs.getString("download_policy"))
         )).stream().findFirst();
     }
 }

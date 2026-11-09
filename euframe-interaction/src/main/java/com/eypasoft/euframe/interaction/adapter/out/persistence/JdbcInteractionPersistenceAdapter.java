@@ -107,9 +107,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
                        ) AS liked,
                        %s AS author_in_good_standing,
-                       g.author_name AS guest_author_name, g.reply_to_name AS guest_reply_to_name
+                       c.guest_author_name, c.guest_reply_to_name
                 FROM interaction.comment c
-                LEFT JOIN interaction.legacy_guest_attribution g ON g.comment_id = c.id
                 WHERE c.article_id = :articleId AND c.parent_id IS NULL AND c.status = 'VISIBLE'
                 """.formatted(COMMENTER_IN_GOOD_STANDING) + cursorClause + orderClause + """
                 LIMIT :limit
@@ -128,9 +127,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
                        ) AS liked,
                        %s AS author_in_good_standing,
-                       g.author_name AS guest_author_name, g.reply_to_name AS guest_reply_to_name
+                       c.guest_author_name, c.guest_reply_to_name
                 FROM interaction.comment c
-                LEFT JOIN interaction.legacy_guest_attribution g ON g.comment_id = c.id
                 WHERE c.parent_id IN (:rootIds) AND c.status = 'VISIBLE'
                 ORDER BY c.parent_id, c.id ASC
                 """.formatted(COMMENTER_IN_GOOD_STANDING), new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {

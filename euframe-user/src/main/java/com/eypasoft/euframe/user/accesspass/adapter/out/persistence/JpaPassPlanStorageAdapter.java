@@ -4,6 +4,8 @@ import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStorage
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.dao.DataIntegrityViolationException;
+import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -52,7 +54,11 @@ class JpaPassPlanStorageAdapter implements PassPlanStoragePort {
                 ? new PassPlanEntity(now)
                 : plans.findById(plan.id()).orElseThrow(() -> new IllegalStateException("plan " + plan.id() + " vanished"));
         entity.apply(plan, now);
-        return plans.save(entity).toDomain();
+        try {
+            return plans.saveAndFlush(entity).toDomain();
+        } catch (DataIntegrityViolationException conflict) {
+            throw new BusinessException(409, "content_pass.plan_conflict", "套餐配置冲突，请刷新后重试");
+        }
     }
 
     @Override

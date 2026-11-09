@@ -1,5 +1,8 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
+import com.eypasoft.euframe.content.application.query.CachedContentArticleDetails;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.query.ArticleDetailViewAssembler;
 import com.eypasoft.euframe.content.application.query.ArticleRevisionViewAssembler;
@@ -81,15 +84,17 @@ class JdbcContentIntegrationTest {
         assertEquals(3, assets.size());
         assertTrue(assets.containsKey(9_110_002L));
 
-        var detailService = new ContentArticleDetailQueryService(
-                articleReader, new ArticleDetailViewAssembler(assetReader,
+        var views = new ArticleDetailViewAssembler(assetReader,
                         com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                                 new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
                                 "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"))),
                         new JdbcArticleTaxonomyReader(new NamedParameterJdbcTemplate(jdbc.getDataSource())),
-                        Optional.empty()),
-                mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class)
-        );
+                        Optional.empty());
+        var detailService = new ContentArticleDetailQueryService(articleReader, views,
+                mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class),
+                new CachedContentArticleDetails(articleReader, views),
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (workId, userId) -> false, user -> java.util.Optional.empty()));
         ContentArticleDetailView detail = detailService.getPublicDetail(ARTICLE_ID).orElseThrow();
         var detailVideo = (ContentArticleDetailView.VideoContentView) detail.content();
         assertEquals("https://cdn.example/video/one.mp4", detailVideo.episodes().getFirst().source().url());
@@ -124,7 +129,7 @@ class JdbcContentIntegrationTest {
                 List.of("writer-integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                                "Episode", 0, ASSET_IDS.get(0), null, 1000L, false,
+                                "Episode", 0, ASSET_IDS.get(0), null, 1000L,
                                 List.of(new ContentArticleWriteModel.VideoSubtitleWriteModel(
                                         ASSET_IDS.get(1), "zh-CN", "中文", SubtitleFormat.VTT, true, 0
                                 ))
@@ -206,13 +211,13 @@ class JdbcContentIntegrationTest {
                 null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"), List.of("integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                                9_120_001L, "One updated", 1, ASSET_IDS.get(0), null, 1000L, false,
+                                9_120_001L, "One updated", 1, ASSET_IDS.get(0), null, 1000L,
                                 List.of(new ContentArticleWriteModel.VideoSubtitleWriteModel(
                                         ASSET_IDS.get(1), "zh-CN", "中文", SubtitleFormat.VTT, true, 0
                                 ))
                         ),
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                                9_120_002L, "Two updated", 0, ASSET_IDS.get(2), null, 2000L, false, List.of()
+                                9_120_002L, "Two updated", 0, ASSET_IDS.get(2), null, 2000L, List.of()
                         )
                 ))
         );

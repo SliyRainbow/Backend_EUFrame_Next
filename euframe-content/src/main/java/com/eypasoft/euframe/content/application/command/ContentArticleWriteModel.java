@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -35,8 +37,16 @@ public record ContentArticleWriteModel(
         Instant publishedAt,
         List<String> tags,
         List<TaxonomyAssignment> taxonomy,
-        TypedContentWriteModel content
+        TypedContentWriteModel content,
+        ContentDownloadSettings downloads
 ) {
+    public ContentArticleWriteModel(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String slug, String title,
+            String summary, String sanitizedBodyHtml, List<Long> bodyImageAssetIds, Long coverAssetId, ContentRating rating,
+            Instant publishedAt, List<String> tags, List<TaxonomyAssignment> taxonomy, TypedContentWriteModel content) {
+        this(type, status, visibility, slug, title, summary, sanitizedBodyHtml, bodyImageAssetIds, coverAssetId,
+                rating, publishedAt, tags, taxonomy, content, null);
+    }
+
     public ContentArticleWriteModel {
         bodyImageAssetIds = bodyImageAssetIds == null ? List.of() : List.copyOf(bodyImageAssetIds);
         taxonomy = taxonomy == null ? List.of() : List.copyOf(taxonomy);
@@ -50,13 +60,13 @@ public record ContentArticleWriteModel(
     public record VideoWriteModel(List<VideoEpisodeWriteModel> episodes) implements TypedContentWriteModel { }
     public record VideoEpisodeWriteModel(
             Long episodeId, String title, int position, long videoAssetId, Long posterAssetId, Long durationMs,
-            boolean preview, List<VideoSubtitleWriteModel> subtitles
+            List<VideoSubtitleWriteModel> subtitles
     ) {
         public VideoEpisodeWriteModel(
                 String title, int position, long videoAssetId, Long posterAssetId, Long durationMs,
-                boolean preview, List<VideoSubtitleWriteModel> subtitles
+                List<VideoSubtitleWriteModel> subtitles
         ) {
-            this(null, title, position, videoAssetId, posterAssetId, durationMs, preview, subtitles);
+            this(null, title, position, videoAssetId, posterAssetId, durationMs, subtitles);
         }
     }
     public record VideoSubtitleWriteModel(
@@ -135,6 +145,14 @@ public record ContentArticleWriteModel(
             Long packageId, long assetId, String label, GamePlatform platform, GameArchitecture architecture, int position
     ) { }
     public record GameDownloadLinkWriteModel(
-            Long linkId, String label, String url, String extractionCode, GamePlatform platform, int position
-    ) { }
+            Long linkId, String label, String url, String extractionCode, GamePlatform platform, int position,
+            DownloadPolicy downloadPolicy
+    ) {
+        public GameDownloadLinkWriteModel(Long linkId, String label, String url, String extractionCode, GamePlatform platform, int position) {
+            this(linkId, label, url, extractionCode, platform, position, DownloadPolicy.ALLOW);
+        }
+        public GameDownloadLinkWriteModel {
+            if (downloadPolicy == null) downloadPolicy = DownloadPolicy.ALLOW;
+        }
+ }
 }

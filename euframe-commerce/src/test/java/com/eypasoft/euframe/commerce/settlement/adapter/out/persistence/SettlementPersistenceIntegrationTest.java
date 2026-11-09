@@ -113,6 +113,16 @@ class SettlementPersistenceIntegrationTest {
     }
 
     @Test
+    void externalOrdersAreNeitherAutoSettledNorCountedAsPendingIncome() {
+        long order = insertOrder("FULFILLED", "CASH", "2026-10-01T08:00:00Z");
+        executeSql("UPDATE commerce.shop_order SET settlement_mode='EXTERNAL' WHERE id=" + order);
+
+        assertThat(settlements.findSettleableOrderIds(NOW, 20)).isEmpty();
+        assertThat(settlements.pendingTotalsOf(merchantId).amount()).isEqualByComparingTo("0");
+        assertThat(settlements.pendingTotalsOf(merchantId).points()).isZero();
+    }
+
+    @Test
     void aSettlementRoundTripsAndAnOrderIsSettledOnce() {
         long order = insertOrder("FULFILLED", "CASH", "2026-10-01T08:00:00Z");
         MerchantSettlement saved = settlements.save(MerchantSettlement.ofMoney(order, merchantId, PaymentMethod.CASH,

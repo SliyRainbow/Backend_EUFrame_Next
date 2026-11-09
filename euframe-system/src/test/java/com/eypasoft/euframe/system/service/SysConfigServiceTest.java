@@ -46,6 +46,38 @@ class SysConfigServiceTest {
         assertEquals("配置包含未知字段", unknownField.getMessage());
     }
 
+    @Test
+    void savesStructuredQuotesAndKeepsTheLibraryWhenOnlyTheSwitchChanges() {
+        SysConfig stored = new SysConfig();
+        stored.setConfigKey(SiteQuotesSettings.CONFIG_KEY);
+        stored.setConfigValue(new HashMap<>());
+        when(repository.findByIdForUpdate(SiteQuotesSettings.CONFIG_KEY)).thenReturn(Optional.of(stored));
+        service.saveConfig(SiteQuotesSettings.CONFIG_KEY, "底栏一言", Map.of("enabled", true,
+                "entries", List.of(Map.of("text", "  故事还在继续。  ", "source", "  出处  "))), null);
+        assertEquals(List.of(Map.of("text", "故事还在继续。", "source", "出处")), stored.getConfigValue().get("entries"));
+        service.saveConfig(SiteQuotesSettings.CONFIG_KEY, null, Map.of("enabled", false), null);
+        assertEquals(false, stored.getConfigValue().get("enabled"));
+        assertEquals(1, ((List<?>) stored.getConfigValue().get("entries")).size());
+    }
+
+    @Test
+    void rejectsInvalidQuoteLibrariesBeforeChangingTheStoredConfiguration() {
+        SysConfig stored = new SysConfig();
+        stored.setConfigKey(SiteQuotesSettings.CONFIG_KEY);
+        Map<String, Object> original = Map.of("enabled", true, "entries", List.of(Map.of("text", "原有句子")));
+        stored.setConfigValue(original);
+        when(repository.findByIdForUpdate(SiteQuotesSettings.CONFIG_KEY)).thenReturn(Optional.of(stored));
+        for (Object invalid : List.of("text", List.of(Map.of("text", " ")), List.of(Map.of("text", "x".repeat(201))),
+                List.of(Map.of("text", "句子", "source", "x".repeat(81))), List.of(Map.of("text", "句子", "url", "https://example.test")),
+                List.of(Map.of("text", "重复"), Map.of("text", " 重复 ")),
+                java.util.stream.IntStream.range(0, 201).mapToObj(i -> Map.of("text", "句子" + i)).toList())) {
+            assertThrows(BusinessException.class, () -> service.saveConfig(SiteQuotesSettings.CONFIG_KEY, null, Map.of("entries", invalid), null));
+            assertEquals(original, stored.getConfigValue());
+        }
+        assertThrows(BusinessException.class, () -> service.saveConfig(SiteQuotesSettings.CONFIG_KEY, null, Map.of("enabled", "true"), null));
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
     /** 上传限制搬到了 upload_policy；内容策略里那两个只做展示的旧字段不再收，库里的旧值随下次保存清掉 */
     @Test
     void theMallPolicyKeepsOnlyFieldsTheShopActuallyUses() {

@@ -65,7 +65,8 @@ public class ArticleRevisionViewAssembler {
             ContentArticle live, CreateContentArticleCommand proposed, ContentArticleDetailView.AuthorView author,
             Instant revisedAt
     ) {
-        Map<Long, MediaAsset> assets = assetReader.findAllById(assetIds(proposed));
+        var downloads = proposed.downloads() == null ? live.downloads() : proposed.downloads();
+        Map<Long, MediaAsset> assets = assetReader.findAllById(DownloadViewMapping.includeAssets(assetIds(proposed), downloads));
         return new ContentArticleDetailView(
                 id(live.id()), id(live.authorId()), live.type(), live.status(),
                 proposed.visibility() == null ? live.visibility() : proposed.visibility(),
@@ -75,7 +76,7 @@ public class ArticleRevisionViewAssembler {
                 taxonomy(live, proposed.taxonomyTermIds()), mapping.referencedMedia(proposed.coverAssetId(), assets), author,
                 new ContentArticleDetailView.StatisticsView(live.statistics().views(), live.statistics().likes(),
                         live.statistics().comments(), live.statistics().favorites()),
-                typedContent(live, proposed.content(), assets)
+                typedContent(live, proposed.content(), assets), DownloadViewMapping.assemble(downloads, assets)
         );
     }
 
@@ -100,7 +101,7 @@ public class ArticleRevisionViewAssembler {
         return switch (content) {
             case CreateContentArticleCommand.VideoCommand video -> new ContentArticleDetailView.VideoContentView(
                     "VIDEO", video.episodes().stream().map(episode -> new ContentArticleDetailView.VideoEpisodeView(
-                            optionalId(episode.episodeId()), episode.title(), episode.position(), episode.preview(),
+                            optionalId(episode.episodeId()), episode.title(), episode.position(),
                             mapping.referencedMedia(episode.videoAssetId(), assets),
                             mapping.referencedMedia(episode.posterAssetId(), assets),
                             episode.subtitles().stream().map(subtitle -> new ContentArticleDetailView.VideoSubtitleView(
@@ -148,7 +149,7 @@ public class ArticleRevisionViewAssembler {
                             }).toList(),
                             release.links().stream().map(link -> new ContentArticleDetailView.GameDownloadLinkView(
                                     optionalId(link.linkId()), link.label(), link.platform(), host(link.url()),
-                                    link.position(), link.url(), link.extractionCode()
+                                    link.position(), link.url(), link.extractionCode(), link.downloadPolicy()
                             )).toList()
                     )).toList()
             );

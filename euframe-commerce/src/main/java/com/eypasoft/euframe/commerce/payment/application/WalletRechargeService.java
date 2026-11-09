@@ -3,6 +3,7 @@ package com.eypasoft.euframe.commerce.payment.application;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
+import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
@@ -109,6 +110,8 @@ public class WalletRechargeService {
             log.warn("epay notify rejected reason=unknown_payment");
             return "fail";
         }
+        if (!"EPAY".equals(recharge.channel()) || recharge.status() == WalletRechargeStatus.REFUNDED
+                || recharge.status() == WalletRechargeStatus.CLOSED) return "fail";
         if (recharge.isPaid()) {
             // 渠道重发是常态，记过的流水直接确认。同一单号的另一笔成功流水是第二笔钱（个别易支付实现
             // 允许同一 out_trade_no 重复下单）：充值单只记得下一笔，告警后由人工按流水号退回
@@ -145,7 +148,10 @@ public class WalletRechargeService {
                 // 充值单归谁不该被枚举出来：他人的单号是 404，不是 403
                 .filter(candidate -> candidate.userId() == userId)
                 .orElseThrow(() -> new BusinessException(404, "commerce.payment.recharge_not_found", "充值单不存在"));
-        if (recharge.isPaid()) return recharge;
+        if (recharge.status() != WalletRechargeStatus.CREATED) return recharge;
+        if (!"EPAY".equals(recharge.channel())) {
+            throw new BusinessException(409, "commerce.payment.channel_unavailable", "该笔充值的支付通道尚未接入查单");
+        }
         EpaySettings settings = runtimeSettings.epay();
         if (!settings.configured()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "充值暂未配置");
@@ -160,7 +166,7 @@ public class WalletRechargeService {
         return transactions.execute(status -> {
             // 事务里重读：查单期间通知可能已经把这笔入了账
             WalletRecharge current = recharges.findByPayNo(payNo).orElseThrow();
-            if (!current.isPaid()) settleRecharge(current, result.tradeNo(), result.raw());
+            if (current.status() == WalletRechargeStatus.CREATED) settleRecharge(current, result.tradeNo(), result.raw());
             return recharges.findByPayNo(payNo).orElseThrow();
         });
     }

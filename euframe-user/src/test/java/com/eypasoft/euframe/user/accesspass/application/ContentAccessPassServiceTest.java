@@ -42,19 +42,19 @@ class ContentAccessPassServiceTest {
     @Test
     void theHotPathReportsOnlyAPassThatIsStillActive() {
         assertThat(service.activeMaxRating(USER)).isEmpty();
-        store.save(new AccessPass(AccessPass.UNSAVED_ID, USER, PassRating.MATURE, PassMethod.PURCHASE, null,
+        store.save(new AccessPass(AccessPass.UNSAVED_ID, USER, PassRating.ADULT, PassMethod.PURCHASE, null,
                 NOW.minus(Duration.ofDays(31)), NOW.minus(Duration.ofDays(1)), null));
         assertThat(service.activeMaxRating(USER)).isEmpty();
         assertThat(service.findCurrent(USER)).hasValueSatisfying(view -> assertThat(view.active()).isFalse());
 
-        service.grant(USER, new GrantCommand("MATURE", null, null), admin());
-        assertThat(service.activeMaxRating(USER)).contains("MATURE");
+        service.grant(USER, new GrantCommand("ADULT", null, null), admin());
+        assertThat(service.activeMaxRating(USER)).contains("ADULT");
         assertThat(service.activeMaxRating(0)).isEmpty();
     }
 
     @Test
     void anAdminGrantUpdatesTheCurrentRowAndRecordsWhoGaveIt() {
-        PassView first = service.grant(USER, new GrantCommand("TEEN", NOW.plus(Duration.ofDays(30)), " 核实过 "), admin());
+        PassView first = service.grant(USER, new GrantCommand("ADULT", NOW.plus(Duration.ofDays(30)), " 核实过 "), admin());
         PassView second = service.grant(USER, new GrantCommand("adult", null, null), admin());
 
         assertThat(second.id()).isEqualTo(first.id());
@@ -67,7 +67,7 @@ class ContentAccessPassServiceTest {
     void onlyAnAdminMayGrantOrRevoke() {
         AuthenticatedAccount editor = account("EDITOR");
         for (AuthenticatedAccount operator : new AuthenticatedAccount[]{null, editor}) {
-            assertRefused(() -> service.grant(USER, new GrantCommand("TEEN", null, null), operator), 403, "content_pass.forbidden");
+            assertRefused(() -> service.grant(USER, new GrantCommand("ADULT", null, null), operator), 403, "content_pass.forbidden");
             assertRefused(() -> service.revoke(USER, operator), 403, "content_pass.forbidden");
         }
         assertThat(store.locks()).isEmpty();
@@ -77,13 +77,13 @@ class ContentAccessPassServiceTest {
     void aGrantNeedsAKnownRatingAFutureExpiryAndAnExistingAccount() {
         assertRefused(() -> service.grant(USER, new GrantCommand("GENERAL", null, null), admin()), 400, "content_pass.rating_invalid");
         assertRefused(() -> service.grant(USER, null, admin()), 400, "content_pass.rating_invalid");
-        assertRefused(() -> service.grant(USER, new GrantCommand("TEEN", NOW, null), admin()), 400, "content_pass.expiry_invalid");
-        assertRefused(() -> service.grant(404L, new GrantCommand("TEEN", null, null), admin()), 400, "content_pass.user_not_found");
+        assertRefused(() -> service.grant(USER, new GrantCommand("ADULT", NOW, null), admin()), 400, "content_pass.expiry_invalid");
+        assertRefused(() -> service.grant(404L, new GrantCommand("ADULT", null, null), admin()), 400, "content_pass.user_not_found");
     }
 
     @Test
     void revokingMakesTheRowHistoryAndAllowsANewGrant() {
-        service.grant(USER, new GrantCommand("TEEN", null, null), admin());
+        service.grant(USER, new GrantCommand("ADULT", null, null), admin());
 
         service.revoke(USER, admin());
 

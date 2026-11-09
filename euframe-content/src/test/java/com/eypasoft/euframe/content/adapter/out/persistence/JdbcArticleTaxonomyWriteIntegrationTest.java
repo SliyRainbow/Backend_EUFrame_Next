@@ -101,7 +101,7 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
                 Instant.parse("2026-07-19T00:00:00Z"), List.of(), taxonomy,
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
-                                "Episode", 0, ASSET_ID, null, 1000L, false, List.of()
+                                "Episode", 0, ASSET_ID, null, 1000L, List.of()
                         )
                 ))
         );

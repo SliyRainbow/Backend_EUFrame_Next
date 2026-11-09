@@ -41,11 +41,12 @@ public class SysConfigService {
     private static final Map<String, Set<String>> ALLOWED_FIELDS = Map.ofEntries(
             Map.entry("site_basic", Set.of("siteName", "siteUrl", "logoUrl", "faviconUrl", "slogan", "description",
                     "keywords", "icpBeian", "policeBeian", "copyright", "contactEmail")),
+            Map.entry(SiteQuotesSettings.CONFIG_KEY, Set.of("enabled", "entries")),
             Map.entry("feature_modules", Set.of("video", "music", "gallery", "literature", "games", "community", "market", "search")),
             Map.entry("user_policy", Set.of("allowRegistration", "requireEmailVerification", "allowGuestBrowse",
                     "allowChangeUsername", "defaultRole", "usernameMinLength", "passwordMinLength", "defaultAvatarUrl")),
             Map.entry("content_policy", Set.of("requireReviewBeforePublish", "allowComments", "commentRequireReview",
-                    "allowDanmaku", "sensitiveWords", "guestViewerRating", "defaultViewerRating")),
+                    "allowDanmaku", "sensitiveWords")),
             Map.entry("community_policy", Set.of("allowNewThreads", "threadRequireReview", "allowGuestView", "dailyPostLimit", "minLevelToPost")),
             // 货币符号、积分兑换比例、全站运费已退役：只收人民币、积分与现金是两种独立的价格、运费由各店自定
             Map.entry("mall_policy", Set.of("mallEnabled", "allowPointsPayment", "minWithdrawAmount", "requireProductReview")),
@@ -163,6 +164,10 @@ public class SysConfigService {
     public void saveConfig(String key, String name, Map<String, Object> value, String desc) {
         validate(key, value);
         value = UploadPolicySettings.CONFIG_KEY.equals(key) ? uploadRules(value) : new LinkedHashMap<>(value);
+        if (SiteQuotesSettings.CONFIG_KEY.equals(key) && value.containsKey("entries")) {
+            value.put("entries", SiteQuotesSettings.read(value).entries().stream()
+                    .map(entry -> Map.of("text", entry.text(), "source", entry.source())).toList());
+        }
         SysConfig config = sysConfigRepository.findByIdForUpdate(key).orElse(new SysConfig());
         // All callers submit patches. Merge under the row lock, including the two
         // announcement views and fields omitted by older clients.
@@ -274,6 +279,7 @@ public class SysConfigService {
         Set<String> allowed = ALLOWED_FIELDS.get(key);
         if (allowed == null || value == null) throw new BusinessException("不支持的配置项");
         if (!allowed.containsAll(value.keySet())) throw new BusinessException("配置包含未知字段");
+        if (SiteQuotesSettings.CONFIG_KEY.equals(key)) SiteQuotesSettings.validate(value);
         for (Map.Entry<String, Object> e : value.entrySet()) {
             Object v = e.getValue();
             if (v instanceof String s && s.length() > 4000) throw new BusinessException("配置值过长");
@@ -323,12 +329,6 @@ public class SysConfigService {
             }
         }
         validateMail(value);
-        // 分级门禁的两个层级字段：白名单校验，防止写入无法解析的值让门禁静默退回缺省
-        for (String field : List.of("guestViewerRating", "defaultViewerRating")) {
-            Object rating = value.get(field);
-            if (rating != null && !Set.of("GENERAL", "TEEN", "MATURE", "ADULT").contains(String.valueOf(rating))) {
-                throw new BusinessException("内容分级值无效");
-            }
-        }
+
     }
 }

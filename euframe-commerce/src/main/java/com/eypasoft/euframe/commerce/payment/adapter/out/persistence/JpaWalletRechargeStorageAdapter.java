@@ -44,6 +44,6 @@ class JpaWalletRechargeStorageAdapter implements WalletRechargeStoragePort {
         return WalletRecharge.rehydrate(entity.getId(), entity.getPayNo(), entity.getUserId(),
                 entity.getAmount(), WalletRechargeStatus.valueOf(entity.getStatus()),
                 entity.getChannelTradeNo(), entity.getRawNotify(),
-                entity.getNotifyCount() == null ? 0 : entity.getNotifyCount(), entity.getPaidAt());
+                entity.getNotifyCount() == null ? 0 : entity.getNotifyCount(), entity.getPaidAt(), entity.getChannel());
     }
 }

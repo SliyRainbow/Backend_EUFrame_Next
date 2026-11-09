@@ -143,8 +143,9 @@ class RefundExecutor {
                 PaymentAttempt receipt = attempts.findByOrder(order.id()).stream()
                         .filter(attempt -> attempt.status() == PaymentAttemptStatus.PAID)
                         .findFirst()
-                        .orElseThrow(() -> new IllegalStateException("cash-paid order has no settled payment: "
-                                + order.id()));
+                        .orElseThrow(() -> new BusinessException(409, "commerce.refund.payment_evidence_missing",
+                                "订单已付款，但缺少可用于自动退款的支付交易记录，请联系平台核对"));
+                requireRefundChannel(receipt);
                 Refund refund = refunds.save(Refund.ofCash(refundNo, order.id(), sale.id(), receipt.id(),
                         receipt.amount(), now));
                 yield new ChannelRefund(refund.id(), order.id(), receipt.channelTradeNo(), receipt.amount());
@@ -203,6 +204,7 @@ class RefundExecutor {
                 throw new BusinessException(409, "commerce.refund.not_unapplied",
                         "这笔收款已结清订单或没有收到钱，不需要退回");
             }
+            requireRefundChannel(receipt);
             Optional<Refund> live = refunds.findLiveByPaymentAttempt(receipt.id());
             if (live.isPresent()) throw stillLive(live.get());
             Instant now = clock.instant();
@@ -214,6 +216,13 @@ class RefundExecutor {
         });
         callChannel(pending);
         return refunds.findById(pending.refundId()).orElseThrow();
+    }
+
+    private static void requireRefundChannel(PaymentAttempt receipt) {
+        if (!"EPAY".equals(receipt.channel())) {
+            throw new BusinessException(409, "commerce.refund.channel_unavailable",
+                    "该笔收款的支付通道尚未接入自动退款，请联系平台核对");
+        }
     }
 
     /**

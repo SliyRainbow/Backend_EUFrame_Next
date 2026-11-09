@@ -59,7 +59,7 @@ class ContentArticleControllerTest {
     void exposesStableStringIdsAndTypedVideoContract() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
-        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        when(useCase.getPublicDetail(eq(1L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
@@ -77,7 +77,7 @@ class ContentArticleControllerTest {
     void returnsBusiness404ForUnavailableArticle() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
-        when(useCase.getPublicDetail(99)).thenReturn(Optional.empty());
+        when(useCase.getPublicDetail(eq(99L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.empty());
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
@@ -96,7 +96,7 @@ class ContentArticleControllerTest {
     void gatesHigherRatedArticleBehindDistinctBusinessCode() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
-        when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
+        when(useCase.getPublicDetail(eq(7L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
@@ -112,7 +112,7 @@ class ContentArticleControllerTest {
     void ratingUpToArticleLevelUnlocksIt() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
-        when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
+        when(useCase.getPublicDetail(eq(7L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, createUseCase, fixedRating(ContentRating.ADULT), NOOP_VIEW_RECORDER))
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
@@ -128,7 +128,7 @@ class ContentArticleControllerTest {
     void authorBypassesRatingGateForOwnArticle() {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
-        when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
+        when(useCase.getPublicDetail(eq(7L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.ADULT)));
         AuthenticatedAccount author = mock(AuthenticatedAccount.class);
         when(author.getId()).thenReturn(9L); // detail() 的 authorId 是 "9"
 
@@ -143,7 +143,7 @@ class ContentArticleControllerTest {
     void recordsViewWithUserKeyWhenDetailIsServed() {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
-        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        when(useCase.getPublicDetail(eq(1L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         AuthenticatedAccount viewer = mock(AuthenticatedAccount.class);
         when(viewer.getId()).thenReturn(42L);
 
@@ -160,7 +160,7 @@ class ContentArticleControllerTest {
     void recordsViewWithHashedIpKeyForGuest() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
-        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        when(useCase.getPublicDetail(eq(1L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, mock(CreateContentArticleUseCase.class),
                         fixedRating(ContentRating.GENERAL), viewRecorder))
@@ -186,7 +186,7 @@ class ContentArticleControllerTest {
     void ignoresSpoofedForwardedHeaderFromUntrustedClient() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
-        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        when(useCase.getPublicDetail(eq(1L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, mock(CreateContentArticleUseCase.class),
                         fixedRating(ContentRating.GENERAL), viewRecorder))
@@ -212,7 +212,7 @@ class ContentArticleControllerTest {
     void honoursForwardedHeaderFromTrustedProxy() throws Exception {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
-        when(useCase.getPublicDetail(1)).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
+        when(useCase.getPublicDetail(eq(1L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.GENERAL)));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 controller(useCase, mock(CreateContentArticleUseCase.class),
                         fixedRating(ContentRating.GENERAL), viewRecorder))
@@ -246,8 +246,8 @@ class ContentArticleControllerTest {
     void doesNotRecordViewWhenDetailIsRestrictedOrMissing() {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         RecordArticleViewUseCase viewRecorder = mock(RecordArticleViewUseCase.class);
-        when(useCase.getPublicDetail(7)).thenReturn(Optional.of(detail(ContentRating.ADULT)));
-        when(useCase.getPublicDetail(99)).thenReturn(Optional.empty());
+        when(useCase.getPublicDetail(eq(7L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.ADULT)));
+        when(useCase.getPublicDetail(eq(99L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.empty());
         ContentArticleController controller = controller(
                 useCase, mock(CreateContentArticleUseCase.class), fixedRating(ContentRating.GENERAL), viewRecorder);
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -310,7 +310,7 @@ class ContentArticleControllerTest {
         );
         var content = new ContentArticleDetailView.VideoContentView(
                 "VIDEO", List.of(new ContentArticleDetailView.VideoEpisodeView(
-                "11", "Episode", 0, false, source, null, List.of()
+                "11", "Episode", 0, source, null, List.of()
         )));
         return new ContentArticleDetailView(
                 "1", "9", ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,

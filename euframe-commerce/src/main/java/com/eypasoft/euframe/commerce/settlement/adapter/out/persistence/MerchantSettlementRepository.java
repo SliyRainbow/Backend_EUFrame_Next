@@ -21,7 +21,7 @@ import java.util.List;
 interface MerchantSettlementRepository extends JpaRepository<MerchantSettlementEntity, Long> {
 
     @Query("SELECT o.id FROM ShopOrderEntity o, OrderShipmentEntity s"
-            + " WHERE s.orderId = o.id AND o.status = 'FULFILLED' AND o.settledAt IS NULL"
+            + " WHERE s.orderId = o.id AND o.status = 'FULFILLED' AND o.settledAt IS NULL AND o.settlementMode = 'AUTOMATIC'"
             + " AND s.confirmedAt < :receivedBefore"
             + " AND NOT EXISTS (SELECT 1 FROM AfterSaleEntity a WHERE a.orderId = o.id"
             + "     AND a.status NOT IN ('REFUNDED', 'WITHDRAWN', 'CLOSED'))"
@@ -40,7 +40,7 @@ interface MerchantSettlementRepository extends JpaRepository<MerchantSettlementE
     @Query("SELECT COALESCE(SUM(CASE WHEN o.paymentMethod IN ('BALANCE', 'CASH') THEN o.totalAmount ELSE 0 END), 0)"
             + " AS amount, COALESCE(SUM(CASE WHEN o.paymentMethod = 'POINTS' THEN o.totalPoints ELSE 0 END), 0)"
             + " AS points FROM ShopOrderEntity o WHERE o.merchantId = :merchant"
-            + " AND o.status IN ('PAID', 'SHIPPED', 'FULFILLED') AND o.settledAt IS NULL")
+            + " AND o.status IN ('PAID', 'SHIPPED', 'FULFILLED') AND o.settledAt IS NULL AND o.settlementMode = 'AUTOMATIC'")
     PendingRow pendingTotals(@Param("merchant") Long merchantId);
 
     interface SettledRow {

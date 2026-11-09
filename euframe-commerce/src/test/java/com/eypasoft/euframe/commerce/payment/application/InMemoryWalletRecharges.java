@@ -19,7 +19,7 @@ final class InMemoryWalletRecharges implements WalletRechargeStoragePort {
         long id = recharge.id() == WalletRecharge.UNSAVED_ID ? sequence.incrementAndGet() : recharge.id();
         WalletRecharge saved = WalletRecharge.rehydrate(id, recharge.payNo(), recharge.userId(),
                 recharge.amount(), recharge.status(), recharge.channelTradeNo(), recharge.rawNotify(),
-                recharge.notifyCount(), recharge.paidAt());
+                recharge.notifyCount(), recharge.paidAt(), recharge.channel());
         stored.put(id, saved);
         return saved;
     }

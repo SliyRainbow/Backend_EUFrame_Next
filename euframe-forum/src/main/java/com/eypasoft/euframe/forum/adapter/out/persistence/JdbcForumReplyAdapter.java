@@ -160,6 +160,13 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     @Override
     @Transactional
     public Optional<Integer> softDeleteWithChildren(long replyId) {
+        // Insertions lock the topic before adding a reply. Use the same order so the
+        // remaining-reply projection cannot race with a concurrent insertion.
+        var topicIds = jdbc.queryForList("""
+                SELECT t.id FROM forum.topic t JOIN forum.reply r ON r.topic_id = t.id
+                WHERE r.id = :id AND r.status = 'PUBLISHED' FOR UPDATE OF t
+                """, Map.of("id", replyId), Long.class);
+        if (topicIds.isEmpty()) return Optional.empty();
         return jdbc.query("""
                         WITH target AS (
                             SELECT id, topic_id FROM forum.reply
@@ -174,9 +181,16 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                             RETURNING r.id
                         ), total AS (
                             SELECT count(*) AS n FROM removed
+                        ), latest AS (
+                            SELECT r.author_id, r.created_at FROM forum.reply r
+                            WHERE r.topic_id = :topicId AND r.status = 'PUBLISHED'
+                              AND NOT EXISTS (SELECT 1 FROM removed d WHERE d.id = r.id)
+                            ORDER BY r.created_at DESC, r.id DESC LIMIT 1
                         ), topic_touch AS (
                             UPDATE forum.topic t
                             SET reply_count = GREATEST(0, t.reply_count - total.n),
+                                last_reply_user_id = (SELECT author_id FROM latest),
+                                last_reply_at = COALESCE((SELECT created_at FROM latest), t.published_at, t.created_at),
                                 updated_at = CURRENT_TIMESTAMP
                             FROM target, total
                             WHERE t.id = target.topic_id
@@ -189,9 +203,9 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                             WHERE b.id = topic_touch.board_id
                         )
                         SELECT n FROM total
-                        """, Map.of("id", replyId),
+                        """, Map.of("id", replyId, "topicId", topicIds.getFirst()),
                         (rs, i) -> rs.getInt(1))
-                .stream().findFirst();
+                .stream().filter(count -> count > 0).findFirst();
     }
 
     @Override

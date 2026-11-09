@@ -472,6 +472,26 @@ $$;
 
 
 --
+-- Name: sync_media_article_download(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.sync_media_article_download() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        DELETE FROM content.article_media WHERE source_kind = 'ARTICLE_DOWNLOAD' AND source_id = OLD.id;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        INSERT INTO content.article_media(article_id,asset_id,role,source_kind,source_id,position)
+        VALUES (NEW.article_id,NEW.asset_id,'DOWNLOAD','ARTICLE_DOWNLOAD',NEW.id,NEW.position);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: sync_media_gallery_image(); Type: FUNCTION; Schema: content; Owner: -
 --
 
@@ -1440,11 +1460,13 @@ CREATE TABLE commerce.order_shipment (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
+    delivery_method character varying(16) DEFAULT 'EXPRESS'::character varying NOT NULL,
     CONSTRAINT ck_order_shipment_confirmed CHECK (((confirmed_at IS NULL) OR (shipped_at IS NOT NULL))),
+    CONSTRAINT ck_order_shipment_delivery_method CHECK (((delivery_method)::text = ANY ((ARRAY['EXPRESS'::character varying, 'OFFLINE'::character varying, 'UNKNOWN'::character varying])::text[]))),
     CONSTRAINT ck_order_shipment_detail CHECK ((length(btrim((detail)::text)) > 0)),
     CONSTRAINT ck_order_shipment_receiver_name CHECK ((length(btrim((receiver_name)::text)) > 0)),
     CONSTRAINT ck_order_shipment_receiver_phone CHECK ((length(btrim((receiver_phone)::text)) > 0)),
-    CONSTRAINT ck_order_shipment_shipped CHECK ((((carrier IS NULL) AND (tracking_no IS NULL) AND (shipped_at IS NULL)) OR ((carrier IS NOT NULL) AND (tracking_no IS NOT NULL) AND (shipped_at IS NOT NULL) AND (length(btrim((carrier)::text)) > 0) AND (length(btrim((tracking_no)::text)) > 0))))
+    CONSTRAINT ck_order_shipment_shipped CHECK ((((shipped_at IS NULL) AND (carrier IS NULL) AND (tracking_no IS NULL) AND (confirmed_at IS NULL)) OR ((shipped_at IS NOT NULL) AND ((((delivery_method)::text = 'EXPRESS'::text) AND (carrier IS NOT NULL) AND (tracking_no IS NOT NULL) AND (length(btrim((carrier)::text)) > 0) AND (length(btrim((tracking_no)::text)) > 0)) OR (((delivery_method)::text = 'OFFLINE'::text) AND (carrier IS NULL) AND (tracking_no IS NULL))))))
 );
 
 
@@ -1453,6 +1475,13 @@ CREATE TABLE commerce.order_shipment (
 --
 
 COMMENT ON TABLE commerce.order_shipment IS 'Delivery record of an order: receiver snapshot taken at checkout plus carrier/tracking filled at ship time. Every order has one, except orders placed before V57.';
+
+
+--
+-- Name: COLUMN order_shipment.delivery_method; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.order_shipment.delivery_method IS 'EXPRESS requires tracking on shipment; OFFLINE preserves confirmed handover without fabricated tracking; UNKNOWN is unshipped.';
 
 
 --
@@ -1472,6 +1501,8 @@ CREATE TABLE commerce.payment_attempt (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     paid_at timestamp with time zone,
     version bigint DEFAULT 0 NOT NULL,
+    gateway_payment_no character varying(100),
+    import_batch_id character varying(80),
     CONSTRAINT ck_payment_attempt_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_payment_attempt_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
     CONSTRAINT ck_payment_attempt_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[])) = (paid_at IS NOT NULL))),
@@ -1499,6 +1530,13 @@ COMMENT ON COLUMN commerce.payment_attempt.status IS 'CREATED -> PAID (settled t
 --
 
 COMMENT ON COLUMN commerce.payment_attempt.paid_at IS 'When the channel received the money, for both PAID and UNAPPLIED.';
+
+
+--
+-- Name: COLUMN payment_attempt.gateway_payment_no; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.payment_attempt.gateway_payment_no IS 'Gateway merchant payment number; can be shared by allocations of a combined payment. pay_no identifies this order allocation.';
 
 
 --
@@ -2033,12 +2071,16 @@ CREATE TABLE commerce.shop_order (
     shipping_amount numeric(19,2) DEFAULT 0 NOT NULL,
     shipping_points bigint DEFAULT 0 NOT NULL,
     discount_amount numeric(19,2) DEFAULT 0 NOT NULL,
+    import_batch_id character varying(80),
+    settlement_mode character varying(16) DEFAULT 'AUTOMATIC'::character varying NOT NULL,
     CONSTRAINT ck_shop_order_cancelled CHECK ((((status)::text <> 'CANCELLED'::text) OR ((cancelled_at IS NOT NULL) AND (cancel_reason IS NOT NULL) AND (length(btrim((cancel_reason)::text)) > 0)))),
     CONSTRAINT ck_shop_order_discount CHECK ((discount_amount >= (0)::numeric)),
+    CONSTRAINT ck_shop_order_external_settlement CHECK ((((settlement_mode)::text <> 'EXTERNAL'::text) OR (settled_at IS NULL))),
     CONSTRAINT ck_shop_order_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'REFUNDED'::character varying])::text[])) = (paid_at IS NOT NULL))),
     CONSTRAINT ck_shop_order_paid_method CHECK (((paid_at IS NOT NULL) = (payment_method IS NOT NULL))),
     CONSTRAINT ck_shop_order_payment_method CHECK (((payment_method IS NULL) OR ((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[])))),
     CONSTRAINT ck_shop_order_settled CHECK (((settled_at IS NULL) OR ((status)::text = 'FULFILLED'::text))),
+    CONSTRAINT ck_shop_order_settlement_mode CHECK (((settlement_mode)::text = ANY ((ARRAY['AUTOMATIC'::character varying, 'EXTERNAL'::character varying])::text[]))),
     CONSTRAINT ck_shop_order_shipping CHECK (((shipping_amount >= (0)::numeric) AND (shipping_points >= 0) AND (shipping_amount <= total_amount) AND (shipping_points <= total_points))),
     CONSTRAINT ck_shop_order_status CHECK (((status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[]))),
     CONSTRAINT ck_shop_order_total_amount CHECK ((total_amount >= (0)::numeric)),
@@ -2079,6 +2121,13 @@ COMMENT ON COLUMN commerce.shop_order.payment_method IS 'How the order was paid:
 --
 
 COMMENT ON COLUMN commerce.shop_order.settled_at IS 'When the order was settled to the merchant (after the after-sales window, with no open after-sale). Settled orders can no longer be refunded.';
+
+
+--
+-- Name: COLUMN shop_order.settlement_mode; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON COLUMN commerce.shop_order.settlement_mode IS 'AUTOMATIC: settle in this platform; EXTERNAL: settlement is managed outside this platform, never credit twice.';
 
 
 --
@@ -2144,10 +2193,13 @@ CREATE TABLE commerce.wallet_recharge (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     paid_at timestamp with time zone,
     version bigint DEFAULT 0 NOT NULL,
+    channel character varying(32) DEFAULT 'EPAY'::character varying NOT NULL,
+    import_batch_id character varying(80),
     CONSTRAINT ck_wallet_recharge_amount CHECK ((amount > (0)::numeric)),
+    CONSTRAINT ck_wallet_recharge_channel CHECK ((length(btrim((channel)::text)) > 0)),
     CONSTRAINT ck_wallet_recharge_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
-    CONSTRAINT ck_wallet_recharge_paid CHECK ((((status)::text = 'PAID'::text) = (paid_at IS NOT NULL))),
-    CONSTRAINT ck_wallet_recharge_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying])::text[])))
+    CONSTRAINT ck_wallet_recharge_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'REFUNDED'::character varying])::text[])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_wallet_recharge_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying, 'REFUNDED'::character varying, 'CLOSED'::character varying])::text[])))
 );
 
 
@@ -2321,6 +2373,42 @@ ALTER TABLE content.article_credit ALTER COLUMN id ADD GENERATED BY DEFAULT AS I
 
 
 --
+-- Name: article_download; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.article_download (
+    id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    asset_id bigint NOT NULL,
+    policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_article_download_policy CHECK (((policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[]))),
+    CONSTRAINT ck_article_download_position CHECK (("position" >= 0))
+);
+
+
+--
+-- Name: TABLE article_download; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.article_download IS 'Per-work file downloads and their permissions. Stores references only; playback is independent.';
+
+
+--
+-- Name: article_download_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.article_download ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.article_download_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: article_id_seq; Type: SEQUENCE; Schema: content; Owner: -
 --
 
@@ -2349,7 +2437,7 @@ CREATE TABLE content.article_media (
     CONSTRAINT ck_article_media_position CHECK (("position" >= 0)),
     CONSTRAINT ck_article_media_role CHECK (((role)::text = ANY ((ARRAY['COVER'::character varying, 'ATTACHMENT'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'PROMOTION'::character varying, 'BODY_IMAGE'::character varying, 'VIDEO'::character varying, 'POSTER'::character varying, 'SUBTITLE'::character varying, 'AUDIO'::character varying, 'TRACK_COVER'::character varying, 'LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GALLERY_THUMBNAIL'::character varying, 'GAME_PACKAGE'::character varying])::text[]))),
     CONSTRAINT ck_article_media_source_id CHECK ((source_id >= 0)),
-    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY ((ARRAY['ARTICLE_COVER'::character varying, 'ARTICLE_ASSET'::character varying, 'VIDEO_EPISODE'::character varying, 'VIDEO_SUBTITLE'::character varying, 'MUSIC_TRACK'::character varying, 'MUSIC_LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GAME_PACKAGE'::character varying, 'LITERATURE_CHAPTER_IMAGE'::character varying])::text[])))
+    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY ((ARRAY['ARTICLE_COVER'::character varying, 'ARTICLE_ASSET'::character varying, 'VIDEO_EPISODE'::character varying, 'VIDEO_SUBTITLE'::character varying, 'MUSIC_TRACK'::character varying, 'MUSIC_LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GAME_PACKAGE'::character varying, 'LITERATURE_CHAPTER_IMAGE'::character varying, 'ARTICLE_DOWNLOAD'::character varying])::text[])))
 );
 
 
@@ -2552,6 +2640,104 @@ ALTER TABLE content.contributor ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDEN
 
 
 --
+-- Name: document; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.document (
+    id bigint NOT NULL,
+    category_id bigint NOT NULL,
+    slug character varying(120) NOT NULL,
+    title character varying(200) NOT NULL,
+    summary character varying(500) DEFAULT ''::character varying NOT NULL,
+    body_html text DEFAULT ''::text NOT NULL,
+    search_text text DEFAULT ''::text NOT NULL,
+    status character varying(16) DEFAULT 'DRAFT'::character varying NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    created_by bigint NOT NULL,
+    updated_by bigint NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    published_at timestamp with time zone,
+    CONSTRAINT ck_document_publication CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
+    CONSTRAINT document_position_check CHECK (("position" >= 0)),
+    CONSTRAINT document_slug_check CHECK (((slug)::text ~ '^[a-z0-9]+(-[a-z0-9]+)*$'::text)),
+    CONSTRAINT document_status_check CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'ARCHIVED'::character varying])::text[]))),
+    CONSTRAINT document_title_check CHECK ((length(TRIM(BOTH FROM title)) > 0)),
+    CONSTRAINT document_version_check CHECK ((version >= 0))
+);
+
+
+--
+-- Name: document_category; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.document_category (
+    id bigint NOT NULL,
+    slug character varying(80) NOT NULL,
+    title character varying(100) NOT NULL,
+    description character varying(300) DEFAULT ''::character varying NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT document_category_position_check CHECK (("position" >= 0)),
+    CONSTRAINT document_category_slug_check CHECK (((slug)::text ~ '^[a-z0-9]+(-[a-z0-9]+)*$'::text)),
+    CONSTRAINT document_category_title_check CHECK ((length(TRIM(BOTH FROM title)) > 0)),
+    CONSTRAINT document_category_version_check CHECK ((version >= 0))
+);
+
+
+--
+-- Name: document_category_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.document_category ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.document_category_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: document_id_seq; Type: SEQUENCE; Schema: content; Owner: -
+--
+
+ALTER TABLE content.document ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
+    SEQUENCE NAME content.document_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: document_image; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.document_image (
+    document_id bigint NOT NULL,
+    asset_id bigint NOT NULL
+);
+
+
+--
+-- Name: document_route; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.document_route (
+    path character varying(512) NOT NULL,
+    document_id bigint NOT NULL,
+    CONSTRAINT document_route_path_check CHECK ((((path)::text ~ '^/[^?#]*$'::text) AND ((path)::text !~~ '//%'::text)))
+);
+
+
+--
 -- Name: gallery_article; Type: TABLE; Schema: content; Owner: -
 --
 
@@ -2626,11 +2812,13 @@ CREATE TABLE content.game_download_link (
     platform character varying(32) DEFAULT 'OTHER'::character varying NOT NULL,
     "position" integer NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    download_policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
     CONSTRAINT ck_game_download_link_code CHECK (((extraction_code IS NULL) OR (btrim((extraction_code)::text) <> ''::text))),
     CONSTRAINT ck_game_download_link_label CHECK ((btrim((label)::text) <> ''::text)),
     CONSTRAINT ck_game_download_link_platform CHECK (((platform)::text = ANY ((ARRAY['WINDOWS'::character varying, 'MACOS'::character varying, 'LINUX'::character varying, 'ANDROID'::character varying, 'IOS'::character varying, 'WEB'::character varying, 'OTHER'::character varying])::text[]))),
     CONSTRAINT ck_game_download_link_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_game_download_link_url CHECK (((url)::text ~ '^https://[^/?#@[:space:]]+'::text))
+    CONSTRAINT ck_game_download_link_url CHECK (((url)::text ~ '^https://[^/?#@[:space:]]+'::text)),
+    CONSTRAINT ck_game_link_download_policy CHECK (((download_policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[])))
 );
 
 
@@ -2722,7 +2910,9 @@ CREATE TABLE content.literature_article (
     article_id bigint NOT NULL,
     word_count integer DEFAULT 0 NOT NULL,
     reading_minutes integer DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_literature_counts CHECK (((word_count >= 0) AND (reading_minutes >= 0)))
+    download_policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
+    CONSTRAINT ck_literature_counts CHECK (((word_count >= 0) AND (reading_minutes >= 0))),
+    CONSTRAINT ck_literature_download_policy CHECK (((download_policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[])))
 );
 
 
@@ -3394,7 +3584,6 @@ CREATE TABLE content.video_episode (
     video_asset_id bigint NOT NULL,
     poster_asset_id bigint,
     duration_ms bigint,
-    is_preview boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
@@ -4053,6 +4242,13 @@ COMMENT ON TABLE forum.topic IS '论坛主题帖。content_html 为服务端净�
 
 
 --
+-- Name: COLUMN topic.last_reply_user_id; Type: COMMENT; Schema: forum; Owner: -
+--
+
+COMMENT ON COLUMN forum.topic.last_reply_user_id IS 'Derived author of the latest published reply, ordered by created_at and id; null when no published replies remain.';
+
+
+--
 -- Name: COLUMN topic.hot_score; Type: COMMENT; Schema: forum; Owner: -
 --
 
@@ -4513,6 +4709,7 @@ CREATE TABLE identity.content_access_pass_plan (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_content_access_pass_plan_catalogue CHECK (((NOT listed) OR (((max_rating)::text = 'ADULT'::text) AND (duration_days IS NOT NULL) AND (duration_days = ANY (ARRAY[15, 30]))))),
     CONSTRAINT ck_content_access_pass_plan_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
     CONSTRAINT ck_content_access_pass_plan_name CHECK ((length(btrim((name)::text)) > 0)),
     CONSTRAINT ck_content_access_pass_plan_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
@@ -4525,7 +4722,7 @@ CREATE TABLE identity.content_access_pass_plan (
 -- Name: TABLE content_access_pass_plan; Type: COMMENT; Schema: identity; Owner: -
 --
 
-COMMENT ON TABLE identity.content_access_pass_plan IS 'Content access pass plans sold in the user center: rating, duration (null is permanent) and wallet prices.';
+COMMENT ON TABLE identity.content_access_pass_plan IS 'Premium access plans: identical ADULT access, sold for 30 or 15 days. Retired plans remain for purchase references.';
 
 
 --
@@ -4548,9 +4745,9 @@ ALTER TABLE identity.content_access_pass_plan ALTER COLUMN id ADD GENERATED BY D
 
 CREATE TABLE identity.content_access_pass_purchase (
     id bigint NOT NULL,
-    purchase_no character varying(32) NOT NULL,
+    purchase_no character varying(100) NOT NULL,
     user_id bigint NOT NULL,
-    plan_id bigint NOT NULL,
+    plan_id bigint,
     max_rating character varying(16) NOT NULL,
     duration_days integer,
     payment_method character varying(16) NOT NULL,
@@ -4558,14 +4755,20 @@ CREATE TABLE identity.content_access_pass_purchase (
     paid_amount numeric(19,2),
     pass_change character varying(16) NOT NULL,
     expires_at timestamp with time zone,
-    age_attested boolean DEFAULT false NOT NULL,
+    age_attested boolean DEFAULT false,
     idempotency_key character varying(80) NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_content_access_pass_purchase_age CHECK ((((max_rating)::text = 'TEEN'::text) OR age_attested)),
-    CONSTRAINT ck_content_access_pass_purchase_change CHECK (((pass_change)::text = ANY ((ARRAY['GRANT'::character varying, 'EXTEND'::character varying, 'UPGRADE'::character varying])::text[]))),
+    plan_name character varying(80) NOT NULL,
+    expiry_known boolean DEFAULT true NOT NULL,
+    import_batch_id character varying(80),
+    CONSTRAINT ck_content_access_pass_purchase_age CHECK ((((max_rating)::text = 'TEEN'::text) OR (age_attested IS TRUE) OR ((import_batch_id IS NOT NULL) AND (age_attested IS NULL)))),
+    CONSTRAINT ck_content_access_pass_purchase_change CHECK (((pass_change)::text = ANY ((ARRAY['GRANT'::character varying, 'EXTEND'::character varying, 'UPGRADE'::character varying, 'UNKNOWN'::character varying])::text[]))),
     CONSTRAINT ck_content_access_pass_purchase_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
+    CONSTRAINT ck_content_access_pass_purchase_evidence CHECK (((import_batch_id IS NOT NULL) OR ((plan_id IS NOT NULL) AND expiry_known AND (age_attested IS NOT NULL) AND ((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying])::text[])) AND ((pass_change)::text <> 'UNKNOWN'::text)))),
+    CONSTRAINT ck_content_access_pass_purchase_expiry CHECK ((expiry_known OR (expires_at IS NULL))),
     CONSTRAINT ck_content_access_pass_purchase_key CHECK ((length(btrim((idempotency_key)::text)) > 0)),
-    CONSTRAINT ck_content_access_pass_purchase_paid CHECK (((((payment_method)::text = 'POINTS'::text) AND (paid_points IS NOT NULL) AND (paid_points > 0) AND (paid_amount IS NULL)) OR (((payment_method)::text = 'BALANCE'::text) AND (paid_amount IS NOT NULL) AND (paid_amount > (0)::numeric) AND (paid_points IS NULL)))),
+    CONSTRAINT ck_content_access_pass_purchase_name CHECK ((length(btrim((plan_name)::text)) > 0)),
+    CONSTRAINT ck_content_access_pass_purchase_paid CHECK (((((payment_method)::text = 'POINTS'::text) AND (paid_points IS NOT NULL) AND (paid_points > 0) AND (paid_amount IS NULL)) OR (((payment_method)::text = 'BALANCE'::text) AND (paid_amount IS NOT NULL) AND (paid_amount > (0)::numeric) AND (paid_points IS NULL)) OR (((payment_method)::text = 'REDEMPTION'::text) AND (paid_amount IS NULL) AND (paid_points IS NULL) AND (import_batch_id IS NOT NULL)))),
     CONSTRAINT ck_content_access_pass_purchase_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'MATURE'::character varying, 'ADULT'::character varying])::text[])))
 );
 
@@ -4575,6 +4778,27 @@ CREATE TABLE identity.content_access_pass_purchase (
 --
 
 COMMENT ON TABLE identity.content_access_pass_purchase IS 'Insert-only purchases of content access passes, paid from the wallet. purchase_no is the wallet entry business key.';
+
+
+--
+-- Name: COLUMN content_access_pass_purchase.age_attested; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.content_access_pass_purchase.age_attested IS 'NULL means the imported record has no age declaration evidence; it must not be rewritten as true.';
+
+
+--
+-- Name: COLUMN content_access_pass_purchase.plan_name; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.content_access_pass_purchase.plan_name IS 'Plan title at purchase time. Immutable transaction snapshot, independent of later catalog edits.';
+
+
+--
+-- Name: COLUMN content_access_pass_purchase.expiry_known; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.content_access_pass_purchase.expiry_known IS 'Distinguishes an unknown historical expiry from a known permanent entitlement. Purchases never re-grant access during import.';
 
 
 --
@@ -4811,8 +5035,12 @@ CREATE TABLE interaction.comment (
     deleted_by bigint,
     deleted_at timestamp with time zone,
     delete_reason character varying(500),
+    guest_author_name character varying(64),
+    guest_reply_to_name character varying(64),
     CONSTRAINT ck_comment_content CHECK ((length(btrim((content_text)::text)) > 0)),
     CONSTRAINT ck_comment_deletion CHECK ((((status)::text = 'DELETED'::text) OR ((deleted_by IS NULL) AND (deleted_at IS NULL) AND (delete_reason IS NULL)))),
+    CONSTRAINT ck_comment_guest_author_name CHECK (((guest_author_name IS NULL) OR (length(btrim((guest_author_name)::text)) > 0))),
+    CONSTRAINT ck_comment_guest_reply_to_name CHECK (((guest_reply_to_name IS NULL) OR (length(btrim((guest_reply_to_name)::text)) > 0))),
     CONSTRAINT ck_comment_like_count CHECK ((like_count >= 0)),
     CONSTRAINT ck_comment_mentions CHECK ((cardinality(mention_user_ids) <= 10)),
     CONSTRAINT ck_comment_status CHECK (((status)::text = ANY (ARRAY[('VISIBLE'::character varying)::text, ('HIDDEN'::character varying)::text, ('DELETED'::character varying)::text, ('PENDING'::character varying)::text])))
@@ -4855,6 +5083,20 @@ COMMENT ON COLUMN interaction.comment.delete_reason IS '写给评论作者的删
 
 
 --
+-- Name: COLUMN comment.guest_author_name; Type: COMMENT; Schema: interaction; Owner: -
+--
+
+COMMENT ON COLUMN interaction.comment.guest_author_name IS 'Display attribution of a guest-authored comment; never a login identity or authorization subject.';
+
+
+--
+-- Name: COLUMN comment.guest_reply_to_name; Type: COMMENT; Schema: interaction; Owner: -
+--
+
+COMMENT ON COLUMN interaction.comment.guest_reply_to_name IS 'Name of the guest being addressed when reply_to_user_id identifies a shared system account.';
+
+
+--
 -- Name: comment_id_seq; Type: SEQUENCE; Schema: interaction; Owner: -
 --
 
@@ -4879,27 +5121,6 @@ CREATE TABLE interaction.comment_reaction (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_comment_reaction_type CHECK (((reaction_type)::text = 'LIKE'::text))
 );
-
-
---
--- Name: legacy_guest_attribution; Type: TABLE; Schema: interaction; Owner: -
---
-
-CREATE TABLE interaction.legacy_guest_attribution (
-    comment_id bigint NOT NULL,
-    author_name character varying(64),
-    reply_to_name character varying(64),
-    CONSTRAINT ck_legacy_guest_attribution_author_name CHECK (((author_name IS NULL) OR (length(btrim((author_name)::text)) > 0))),
-    CONSTRAINT ck_legacy_guest_attribution_present CHECK (((author_name IS NOT NULL) OR (reply_to_name IS NOT NULL))),
-    CONSTRAINT ck_legacy_guest_attribution_reply_to_name CHECK (((reply_to_name IS NULL) OR (length(btrim((reply_to_name)::text)) > 0)))
-);
-
-
---
--- Name: TABLE legacy_guest_attribution; Type: COMMENT; Schema: interaction; Owner: -
---
-
-COMMENT ON TABLE interaction.legacy_guest_attribution IS '老站游客的署名：游客写的评论记 author_name，回复游客的评论记 reply_to_name。只有历史导入的数据有。';
 
 
 --
@@ -5046,6 +5267,13 @@ CREATE TABLE message.notification (
 --
 
 COMMENT ON TABLE message.notification IS '站内通知。type 形如 FORUM_REPLY / FORUM_ACCEPT / FORUM_TOPIC_APPROVED。';
+
+
+--
+-- Name: COLUMN notification.actor_id; Type: COMMENT; Schema: message; Owner: -
+--
+
+COMMENT ON COLUMN message.notification.actor_id IS 'Optional live display reference; deleting an actor clears it without deleting the recipient notification.';
 
 
 --
@@ -5333,6 +5561,30 @@ CREATE TABLE system.configuration (
 --
 
 COMMENT ON COLUMN system.configuration.encrypted_secrets IS 'AES-256-GCM credential envelope bound to configuration key; never returned to browsers or Redis caches.';
+
+
+--
+-- Name: data_import_batch; Type: TABLE; Schema: system; Owner: -
+--
+
+CREATE TABLE system.data_import_batch (
+    id character varying(80) NOT NULL,
+    source_system character varying(64) NOT NULL,
+    source_sha256 character(64) NOT NULL,
+    plan_sha256 character(64) NOT NULL,
+    summary jsonb NOT NULL,
+    applied_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT data_import_batch_plan_sha256_check CHECK ((plan_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT data_import_batch_source_sha256_check CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT data_import_batch_summary_check CHECK ((jsonb_typeof(summary) = 'object'::text))
+);
+
+
+--
+-- Name: TABLE data_import_batch; Type: COMMENT; Schema: system; Owner: -
+--
+
+COMMENT ON TABLE system.data_import_batch IS 'Offline maintenance receipts: file/plan hashes, counts and commit time only. No duplicate business records or source payloads.';
 
 
 --
@@ -5795,6 +6047,14 @@ ALTER TABLE ONLY content.article_credit
 
 
 --
+-- Name: article_download article_download_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_download
+    ADD CONSTRAINT article_download_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: article article_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -5856,6 +6116,54 @@ ALTER TABLE ONLY content.article_view_dedup
 
 ALTER TABLE ONLY content.contributor
     ADD CONSTRAINT contributor_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: document_category document_category_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_category
+    ADD CONSTRAINT document_category_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: document_category document_category_slug_key; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_category
+    ADD CONSTRAINT document_category_slug_key UNIQUE (slug);
+
+
+--
+-- Name: document_image document_image_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_image
+    ADD CONSTRAINT document_image_pkey PRIMARY KEY (document_id, asset_id);
+
+
+--
+-- Name: document document_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document
+    ADD CONSTRAINT document_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: document_route document_route_pkey; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_route
+    ADD CONSTRAINT document_route_pkey PRIMARY KEY (path);
+
+
+--
+-- Name: document document_slug_key; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document
+    ADD CONSTRAINT document_slug_key UNIQUE (slug);
 
 
 --
@@ -6088,6 +6396,14 @@ ALTER TABLE ONLY content.track_credit
 
 ALTER TABLE ONLY content.article_asset
     ADD CONSTRAINT uk_article_asset_role_position UNIQUE (article_id, asset_role, "position");
+
+
+--
+-- Name: article_download uk_article_download_asset; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_download
+    ADD CONSTRAINT uk_article_download_asset UNIQUE (article_id, asset_id);
 
 
 --
@@ -6771,14 +7087,6 @@ ALTER TABLE ONLY interaction.comment_reaction
 
 
 --
--- Name: legacy_guest_attribution pk_legacy_guest_attribution; Type: CONSTRAINT; Schema: interaction; Owner: -
---
-
-ALTER TABLE ONLY interaction.legacy_guest_attribution
-    ADD CONSTRAINT pk_legacy_guest_attribution PRIMARY KEY (comment_id);
-
-
---
 -- Name: article_reaction uk_article_reaction_user_type; Type: CONSTRAINT; Schema: interaction; Owner: -
 --
 
@@ -6944,6 +7252,22 @@ ALTER TABLE ONLY recommendation.view_history
 
 ALTER TABLE ONLY system.cache_revision
     ADD CONSTRAINT cache_revision_pkey PRIMARY KEY (cache_name);
+
+
+--
+-- Name: data_import_batch data_import_batch_pkey; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.data_import_batch
+    ADD CONSTRAINT data_import_batch_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: data_import_batch data_import_batch_source_system_source_sha256_key; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.data_import_batch
+    ADD CONSTRAINT data_import_batch_source_system_source_sha256_key UNIQUE (source_system, source_sha256);
 
 
 --
@@ -7147,6 +7471,13 @@ CREATE INDEX idx_order_shipment_pending_confirm ON commerce.order_shipment USING
 
 
 --
+-- Name: idx_payment_attempt_import_batch; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_payment_attempt_import_batch ON commerce.payment_attempt USING btree (import_batch_id) WHERE (import_batch_id IS NOT NULL);
+
+
+--
 -- Name: idx_payment_attempt_order; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -7294,6 +7625,20 @@ CREATE INDEX idx_shop_order_buyer ON commerce.shop_order USING btree (buyer_user
 
 
 --
+-- Name: idx_shop_order_buyer_created; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_buyer_created ON commerce.shop_order USING btree (buyer_user_id, created_at DESC, id DESC);
+
+
+--
+-- Name: idx_shop_order_import_batch; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_import_batch ON commerce.shop_order USING btree (import_batch_id) WHERE (import_batch_id IS NOT NULL);
+
+
+--
 -- Name: idx_shop_order_merchant; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -7311,7 +7656,14 @@ CREATE INDEX idx_shop_order_pending_timeout ON commerce.shop_order USING btree (
 -- Name: idx_shop_order_unsettled; Type: INDEX; Schema: commerce; Owner: -
 --
 
-CREATE INDEX idx_shop_order_unsettled ON commerce.shop_order USING btree (id) WHERE (((status)::text = 'FULFILLED'::text) AND (settled_at IS NULL));
+CREATE INDEX idx_shop_order_unsettled ON commerce.shop_order USING btree (id) WHERE (((status)::text = 'FULFILLED'::text) AND (settled_at IS NULL) AND ((settlement_mode)::text = 'AUTOMATIC'::text));
+
+
+--
+-- Name: idx_wallet_recharge_import_batch; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_wallet_recharge_import_batch ON commerce.wallet_recharge USING btree (import_batch_id) WHERE (import_batch_id IS NOT NULL);
 
 
 --
@@ -7326,6 +7678,13 @@ CREATE INDEX idx_wallet_recharge_status_created ON commerce.wallet_recharge USIN
 --
 
 CREATE INDEX idx_wallet_recharge_user ON commerce.wallet_recharge USING btree (user_id, id DESC);
+
+
+--
+-- Name: idx_wallet_recharge_user_created; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_wallet_recharge_user_created ON commerce.wallet_recharge USING btree (user_id, created_at DESC, id DESC);
 
 
 --
@@ -7402,7 +7761,7 @@ CREATE INDEX idx_article_asset_asset ON content.article_asset USING btree (asset
 -- Name: idx_article_author_latest; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_article_author_latest ON content.article USING btree (author_id, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+CREATE INDEX idx_article_author_latest ON content.article USING btree (author_id, created_at DESC, id DESC);
 
 
 --
@@ -7437,7 +7796,7 @@ CREATE INDEX idx_article_command_article ON content.article_command USING btree 
 -- Name: idx_article_cover_asset; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_article_cover_asset ON content.article USING btree (cover_asset_id) WHERE ((cover_asset_id IS NOT NULL) AND (deleted_at IS NULL));
+CREATE INDEX idx_article_cover_asset ON content.article USING btree (cover_asset_id, deleted_at) WHERE (cover_asset_id IS NOT NULL);
 
 
 --
@@ -7452,6 +7811,13 @@ CREATE INDEX idx_article_credit_article ON content.article_credit USING btree (a
 --
 
 CREATE INDEX idx_article_credit_contributor ON content.article_credit USING btree (contributor_id, article_id) WHERE (contributor_id IS NOT NULL);
+
+
+--
+-- Name: idx_article_download_asset; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_download_asset ON content.article_download USING btree (asset_id, article_id);
 
 
 --
@@ -7606,6 +7972,55 @@ CREATE INDEX idx_content_article_view_dedup_day ON content.article_view_dedup US
 --
 
 CREATE INDEX idx_contributor_name ON content.contributor USING btree (normalized_name);
+
+
+--
+-- Name: idx_document_catalog; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_catalog ON content.document USING btree (category_id, "position", id);
+
+
+--
+-- Name: idx_document_created_by; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_created_by ON content.document USING btree (created_by);
+
+
+--
+-- Name: idx_document_image_asset; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_image_asset ON content.document_image USING btree (asset_id);
+
+
+--
+-- Name: idx_document_public_catalog; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_public_catalog ON content.document USING btree (category_id, "position", id) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
+-- Name: idx_document_route_document; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_route_document ON content.document_route USING btree (document_id);
+
+
+--
+-- Name: idx_document_search; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_search ON content.document USING gin (search_text public.gin_trgm_ops) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
+-- Name: idx_document_updated_by; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_document_updated_by ON content.document USING btree (updated_by);
 
 
 --
@@ -7994,10 +8409,24 @@ CREATE INDEX idx_forum_moderation_target ON forum.moderation_event USING btree (
 
 
 --
+-- Name: idx_forum_moderator_application_board; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_moderator_application_board ON forum.moderator_application USING btree (board_id);
+
+
+--
 -- Name: idx_forum_moderator_application_status; Type: INDEX; Schema: forum; Owner: -
 --
 
 CREATE INDEX idx_forum_moderator_application_status ON forum.moderator_application USING btree (status, created_at);
+
+
+--
+-- Name: idx_forum_moderator_application_user; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_moderator_application_user ON forum.moderator_application USING btree (user_id);
 
 
 --
@@ -8015,6 +8444,20 @@ CREATE INDEX idx_forum_poll_vote_option ON forum.poll_vote USING btree (option_i
 
 
 --
+-- Name: idx_forum_poll_vote_user; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_poll_vote_user ON forum.poll_vote USING btree (user_id);
+
+
+--
+-- Name: idx_forum_reply_author; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_author ON forum.reply USING btree (author_id);
+
+
+--
 -- Name: idx_forum_reply_highlighted; Type: INDEX; Schema: forum; Owner: -
 --
 
@@ -8022,10 +8465,31 @@ CREATE INDEX idx_forum_reply_highlighted ON forum.reply USING btree (topic_id, i
 
 
 --
+-- Name: idx_forum_reply_latest; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_latest ON forum.reply USING btree (topic_id, created_at DESC, id DESC) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
 -- Name: idx_forum_reply_parent; Type: INDEX; Schema: forum; Owner: -
 --
 
 CREATE INDEX idx_forum_reply_parent ON forum.reply USING btree (parent_reply_id) WHERE (parent_reply_id IS NOT NULL);
+
+
+--
+-- Name: idx_forum_reply_reaction_user; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_reaction_user ON forum.reply_reaction USING btree (user_id);
+
+
+--
+-- Name: idx_forum_reply_to_user; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_to_user ON forum.reply USING btree (reply_to_user_id) WHERE (reply_to_user_id IS NOT NULL);
 
 
 --
@@ -8082,6 +8546,13 @@ CREATE INDEX idx_forum_topic_favorite_user ON forum.topic_favorite USING btree (
 --
 
 CREATE INDEX idx_forum_topic_hot ON forum.topic USING btree (hot_score DESC, id DESC) WHERE ((status)::text = 'PUBLISHED'::text);
+
+
+--
+-- Name: idx_forum_topic_last_reply_user; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_topic_last_reply_user ON forum.topic USING btree (last_reply_user_id) WHERE (last_reply_user_id IS NOT NULL);
 
 
 --
@@ -8221,7 +8692,7 @@ CREATE INDEX idx_auth_session_replaced_by ON identity.auth_session USING btree (
 -- Name: idx_auth_session_user_family; Type: INDEX; Schema: identity; Owner: -
 --
 
-CREATE INDEX idx_auth_session_user_family ON identity.auth_session USING btree (user_id, family_id) WHERE (revoked_at IS NULL);
+CREATE INDEX idx_auth_session_user_family ON identity.auth_session USING btree (user_id, revoked_at, family_id);
 
 
 --
@@ -8250,6 +8721,20 @@ CREATE INDEX idx_content_access_pass_revoked_by ON identity.content_access_pass 
 --
 
 CREATE INDEX idx_content_access_pass_user ON identity.content_access_pass USING btree (user_id);
+
+
+--
+-- Name: idx_content_pass_purchase_import_batch; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_content_pass_purchase_import_batch ON identity.content_access_pass_purchase USING btree (import_batch_id) WHERE (import_batch_id IS NOT NULL);
+
+
+--
+-- Name: idx_content_pass_purchase_user_created; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_content_pass_purchase_user_created ON identity.content_access_pass_purchase USING btree (user_id, created_at DESC, id DESC);
 
 
 --
@@ -8337,6 +8822,13 @@ CREATE UNIQUE INDEX uk_content_access_pass_active ON identity.content_access_pas
 
 
 --
+-- Name: uk_content_access_pass_plan_listed_duration; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE UNIQUE INDEX uk_content_access_pass_plan_listed_duration ON identity.content_access_pass_plan USING btree (duration_days) WHERE listed;
+
+
+--
 -- Name: uq_auth_session_selector; Type: INDEX; Schema: identity; Owner: -
 --
 
@@ -8354,7 +8846,14 @@ CREATE INDEX idx_article_reaction_user_created ON interaction.article_reaction U
 -- Name: idx_comment_article_latest; Type: INDEX; Schema: interaction; Owner: -
 --
 
-CREATE INDEX idx_comment_article_latest ON interaction.comment USING btree (article_id, created_at DESC, id DESC) WHERE ((status)::text = 'VISIBLE'::text);
+CREATE INDEX idx_comment_article_latest ON interaction.comment USING btree (article_id, status, created_at DESC, id DESC);
+
+
+--
+-- Name: idx_comment_article_user_visible; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_article_user_visible ON interaction.comment USING btree (article_id, user_id) WHERE ((status)::text = 'VISIBLE'::text);
 
 
 --
@@ -8396,7 +8895,7 @@ CREATE INDEX idx_comment_reply_user ON interaction.comment USING btree (reply_to
 -- Name: idx_comment_user_latest; Type: INDEX; Schema: interaction; Owner: -
 --
 
-CREATE INDEX idx_comment_user_latest ON interaction.comment USING btree (user_id, created_at DESC, id DESC) WHERE ((status)::text = 'VISIBLE'::text);
+CREATE INDEX idx_comment_user_latest ON interaction.comment USING btree (user_id, status, created_at DESC, id DESC);
 
 
 --
@@ -8438,7 +8937,7 @@ CREATE INDEX idx_chat_message_unread ON message.chat_message USING btree (receiv
 -- Name: idx_danmaku_episode_timeline; Type: INDEX; Schema: message; Owner: -
 --
 
-CREATE INDEX idx_danmaku_episode_timeline ON message.danmaku USING btree (episode_id, video_time_ms, id) WHERE ((status)::text = 'VISIBLE'::text);
+CREATE INDEX idx_danmaku_episode_timeline ON message.danmaku USING btree (episode_id, status, video_time_ms, id);
 
 
 --
@@ -8460,6 +8959,13 @@ CREATE INDEX idx_message_notification_unread ON message.notification USING btree
 --
 
 CREATE INDEX idx_message_notification_user ON message.notification USING btree (user_id, id DESC);
+
+
+--
+-- Name: idx_notification_actor; Type: INDEX; Schema: message; Owner: -
+--
+
+CREATE INDEX idx_notification_actor ON message.notification USING btree (actor_id) WHERE (actor_id IS NOT NULL);
 
 
 --
@@ -8509,6 +9015,13 @@ CREATE INDEX idx_moderation_report_target ON moderation.report USING btree (targ
 --
 
 CREATE INDEX idx_moderation_report_type ON moderation.report USING btree (target_type, status, id DESC);
+
+
+--
+-- Name: idx_report_reporter; Type: INDEX; Schema: moderation; Owner: -
+--
+
+CREATE INDEX idx_report_reporter ON moderation.report USING btree (reporter_id);
 
 
 --
@@ -8642,6 +9155,13 @@ CREATE TRIGGER article_cache_revision AFTER INSERT OR DELETE OR UPDATE ON conten
 --
 
 CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_asset FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: article_download content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.article_download FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
 
 
 --
@@ -8820,6 +9340,13 @@ CREATE TRIGGER music_track_credit_source AFTER INSERT OR UPDATE OF artist ON con
 
 
 --
+-- Name: article_download trg_article_download_live_asset; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_download_live_asset BEFORE INSERT OR UPDATE OF asset_id ON content.article_download FOR EACH ROW EXECUTE FUNCTION content.guard_live_media_reference();
+
+
+--
 -- Name: article_media trg_article_media_live_asset; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -8894,6 +9421,13 @@ CREATE TRIGGER trg_sync_media_article_asset AFTER INSERT OR DELETE OR UPDATE ON 
 --
 
 CREATE TRIGGER trg_sync_media_article_cover AFTER INSERT OR UPDATE OF cover_asset_id ON content.article FOR EACH ROW EXECUTE FUNCTION content.sync_media_article_cover();
+
+
+--
+-- Name: article_download trg_sync_media_article_download; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_sync_media_article_download AFTER INSERT OR DELETE OR UPDATE ON content.article_download FOR EACH ROW EXECUTE FUNCTION content.sync_media_article_download();
 
 
 --
@@ -9464,6 +9998,30 @@ ALTER TABLE ONLY commerce.wallet_recharge
 
 
 --
+-- Name: payment_attempt payment_attempt_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.payment_attempt
+    ADD CONSTRAINT payment_attempt_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES system.data_import_batch(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: shop_order shop_order_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.shop_order
+    ADD CONSTRAINT shop_order_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES system.data_import_batch(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: wallet_recharge wallet_recharge_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.wallet_recharge
+    ADD CONSTRAINT wallet_recharge_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES system.data_import_batch(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: article_credit article_credit_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -9477,6 +10035,22 @@ ALTER TABLE ONLY content.article_credit
 
 ALTER TABLE ONLY content.article_credit
     ADD CONSTRAINT article_credit_contributor_id_fkey FOREIGN KEY (contributor_id) REFERENCES content.contributor(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: article_download article_download_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_download
+    ADD CONSTRAINT article_download_article_id_fkey FOREIGN KEY (article_id) REFERENCES content.article(id) ON DELETE CASCADE;
+
+
+--
+-- Name: article_download article_download_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.article_download
+    ADD CONSTRAINT article_download_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
 
 
 --
@@ -9501,6 +10075,54 @@ ALTER TABLE ONLY content.article_revision_media
 
 ALTER TABLE ONLY content.article_revision_media
     ADD CONSTRAINT article_revision_media_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: document document_category_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document
+    ADD CONSTRAINT document_category_id_fkey FOREIGN KEY (category_id) REFERENCES content.document_category(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: document document_created_by_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document
+    ADD CONSTRAINT document_created_by_fkey FOREIGN KEY (created_by) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: document_image document_image_asset_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_image
+    ADD CONSTRAINT document_image_asset_id_fkey FOREIGN KEY (asset_id) REFERENCES content.media_asset(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: document_image document_image_document_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_image
+    ADD CONSTRAINT document_image_document_id_fkey FOREIGN KEY (document_id) REFERENCES content.document(id) ON DELETE CASCADE;
+
+
+--
+-- Name: document_route document_route_document_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document_route
+    ADD CONSTRAINT document_route_document_id_fkey FOREIGN KEY (document_id) REFERENCES content.document(id) ON DELETE CASCADE;
+
+
+--
+-- Name: document document_updated_by_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.document
+    ADD CONSTRAINT document_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
 
 
 --
@@ -10064,6 +10686,94 @@ ALTER TABLE ONLY forum.board_moderator
 
 
 --
+-- Name: board_follow fk_forum_board_follow_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.board_follow
+    ADD CONSTRAINT fk_forum_board_follow_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: board_moderator fk_forum_board_moderator_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.board_moderator
+    ADD CONSTRAINT fk_forum_board_moderator_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: moderator_application fk_forum_moderator_application_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.moderator_application
+    ADD CONSTRAINT fk_forum_moderator_application_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: poll_vote fk_forum_poll_vote_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.poll_vote
+    ADD CONSTRAINT fk_forum_poll_vote_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: reply fk_forum_reply_author; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.reply
+    ADD CONSTRAINT fk_forum_reply_author FOREIGN KEY (author_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: reply_reaction fk_forum_reply_reaction_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.reply_reaction
+    ADD CONSTRAINT fk_forum_reply_reaction_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: reply fk_forum_reply_to_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.reply
+    ADD CONSTRAINT fk_forum_reply_to_user FOREIGN KEY (reply_to_user_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: topic fk_forum_topic_author; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.topic
+    ADD CONSTRAINT fk_forum_topic_author FOREIGN KEY (author_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: topic_favorite fk_forum_topic_favorite_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.topic_favorite
+    ADD CONSTRAINT fk_forum_topic_favorite_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: topic fk_forum_topic_last_reply_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.topic
+    ADD CONSTRAINT fk_forum_topic_last_reply_user FOREIGN KEY (last_reply_user_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: topic_score fk_forum_topic_score_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.topic_score
+    ADD CONSTRAINT fk_forum_topic_score_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: moderator_application moderator_application_board_id_fkey; Type: FK CONSTRAINT; Schema: forum; Owner: -
 --
 
@@ -10232,6 +10942,14 @@ ALTER TABLE ONLY growth.user_growth_account
 
 
 --
+-- Name: content_access_pass_purchase content_access_pass_purchase_import_batch_id_fkey; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.content_access_pass_purchase
+    ADD CONSTRAINT content_access_pass_purchase_import_batch_id_fkey FOREIGN KEY (import_batch_id) REFERENCES system.data_import_batch(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: auth_session fk_auth_session_replaced_by; Type: FK CONSTRAINT; Schema: identity; Owner: -
 --
 
@@ -10392,14 +11110,6 @@ ALTER TABLE ONLY interaction.comment
 
 
 --
--- Name: legacy_guest_attribution fk_legacy_guest_attribution_comment; Type: FK CONSTRAINT; Schema: interaction; Owner: -
---
-
-ALTER TABLE ONLY interaction.legacy_guest_attribution
-    ADD CONSTRAINT fk_legacy_guest_attribution_comment FOREIGN KEY (comment_id) REFERENCES interaction.comment(id) ON DELETE CASCADE;
-
-
---
 -- Name: user_wallet fk_user_wallet_user; Type: FK CONSTRAINT; Schema: ledger; Owner: -
 --
 
@@ -10453,6 +11163,38 @@ ALTER TABLE ONLY message.danmaku
 
 ALTER TABLE ONLY message.danmaku
     ADD CONSTRAINT fk_message_danmaku_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: notification fk_notification_actor; Type: FK CONSTRAINT; Schema: message; Owner: -
+--
+
+ALTER TABLE ONLY message.notification
+    ADD CONSTRAINT fk_notification_actor FOREIGN KEY (actor_id) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: notification fk_notification_recipient; Type: FK CONSTRAINT; Schema: message; Owner: -
+--
+
+ALTER TABLE ONLY message.notification
+    ADD CONSTRAINT fk_notification_recipient FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: report fk_report_reporter; Type: FK CONSTRAINT; Schema: moderation; Owner: -
+--
+
+ALTER TABLE ONLY moderation.report
+    ADD CONSTRAINT fk_report_reporter FOREIGN KEY (reporter_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: user_sanction fk_user_sanction_user; Type: FK CONSTRAINT; Schema: moderation; Owner: -
+--
+
+ALTER TABLE ONLY moderation.user_sanction
+    ADD CONSTRAINT fk_user_sanction_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
 
 
 --
@@ -10600,91 +11342,101 @@ SET row_security = off;
 -- Data for Name: merchant_tier; Type: TABLE DATA; Schema: commerce; Owner: -
 --
 
-INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-11-06 11:32:43.995269+00', '2026-11-06 11:32:43.995269+00', 0);
+INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-11-09 05:14:23.707917+00', '2026-11-09 05:14:23.707917+00', 0);
 
 
 --
 -- Data for Name: product_category; Type: TABLE DATA; Schema: commerce; Owner: -
 --
 
-INSERT INTO commerce.product_category (id, parent_id, slug, display_name, description, "position", is_active, created_at, updated_at, version) VALUES (1, NULL, 'physical', '实物商品', '需要物流发货的实体商品。', 0, true, '2026-11-06 11:32:44.026751+00', '2026-11-06 11:32:44.026751+00', 0);
+INSERT INTO commerce.product_category (id, parent_id, slug, display_name, description, "position", is_active, created_at, updated_at, version) VALUES (1, NULL, 'physical', '实物商品', '需要物流发货的实体商品。', 0, true, '2026-11-09 05:14:23.755114+00', '2026-11-09 05:14:23.755114+00', 0);
+
+
+--
+-- Data for Name: document_category; Type: TABLE DATA; Schema: content; Owner: -
+--
+
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (1, 'getting-started', '开始使用', '了解账号、首页与搜索。', 0, 0, '2026-11-09 05:14:25.447335+00', '2026-11-09 05:14:25.447335+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (2, 'creation', '创作与资源', '投稿、资源管理与下载。', 1, 0, '2026-11-09 05:14:25.447335+00', '2026-11-09 05:14:25.447335+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (3, 'community', '社区交流', '论坛使用与交流规范。', 2, 0, '2026-11-09 05:14:25.447335+00', '2026-11-09 05:14:25.447335+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (4, 'about', '关于我们', '站点与项目介绍。', 3, 0, '2026-11-09 05:14:25.447335+00', '2026-11-09 05:14:25.447335+00');
 
 
 --
 -- Data for Name: taxonomy_dimension; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
 
 
 --
 -- Data for Name: taxonomy_term; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-11-06 11:32:43.768808+00', '2026-11-06 11:32:43.768808+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
+INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-11-09 05:14:23.458449+00', '2026-11-09 05:14:23.458449+00');
 
 
 --
 -- Data for Name: board_category; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-11-06 11:32:43.614177+00', '2026-11-06 11:32:43.614177+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-11-06 11:32:43.614177+00', '2026-11-06 11:32:43.614177+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-11-06 11:32:43.614177+00', '2026-11-06 11:32:43.614177+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-11-06 11:32:43.614177+00', '2026-11-06 11:32:43.614177+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-11-09 05:14:23.302042+00', '2026-11-09 05:14:23.302042+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-11-09 05:14:23.302042+00', '2026-11-09 05:14:23.302042+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-11-09 05:14:23.302042+00', '2026-11-09 05:14:23.302042+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-11-09 05:14:23.302042+00', '2026-11-09 05:14:23.302042+00');
 
 
 --
 -- Data for Name: board; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-06 11:32:43.370563+00', '2026-11-06 11:32:43.370563+00', 0, 4, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-11-09 05:14:23.045232+00', '2026-11-09 05:14:23.045232+00', 0, 4, 'PUBLIC', 'SIGNIN');
 
 
 --
 -- Data for Name: hot_score_refresh; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-11-06 11:32:43.909649+00', '2026-11-06 11:32:43.909649+00');
+INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-11-09 05:14:23.606743+00', '2026-11-09 05:14:23.606743+00');
 
 
 --
@@ -10722,19 +11474,27 @@ INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_activ
 
 
 --
+-- Data for Name: content_access_pass_plan; Type: TABLE DATA; Schema: identity; Owner: -
+--
+
+INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (1, '高级通行证', '开放 ADULT 作品访问权限，有效期30天。', 'ADULT', 30, 620, NULL, true, 0, '2026-11-09 05:14:25.48543+00', '2026-11-09 05:14:25.48543+00', 0);
+INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (2, '临时高级通行证', '开放 ADULT 作品访问权限，有效期15天。', 'ADULT', 15, 256, NULL, true, 1, '2026-11-09 05:14:25.48543+00', '2026-11-09 05:14:25.48543+00', 0);
+
+
+--
 -- Data for Name: cache_revision; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 0);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 27);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 27);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 29);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 29);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 1);
 
 
 --
 -- Data for Name: storage_location; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at) VALUES (1, 'local', 'local', '2026-11-06 11:32:43.325417+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-11-06 11:32:43.325417+00');
+INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at) VALUES (1, 'local', 'local', '2026-11-09 05:14:23.00084+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-11-09 05:14:23.00084+00');
 
 
 --
@@ -10742,6 +11502,13 @@ INSERT INTO system.storage_location (id, location_code, provider_kind, created_a
 --
 
 SELECT pg_catalog.setval('commerce.product_category_id_seq', 2, true);
+
+
+--
+-- Name: document_category_id_seq; Type: SEQUENCE SET; Schema: content; Owner: -
+--
+
+SELECT pg_catalog.setval('content.document_category_id_seq', 4, true);
 
 
 --
@@ -10791,6 +11558,13 @@ SELECT pg_catalog.setval('growth.sys_signin_config_id_seq1', 7, true);
 --
 
 SELECT pg_catalog.setval('growth.sys_task_rule_id_seq1', 4, true);
+
+
+--
+-- Name: content_access_pass_plan_id_seq; Type: SEQUENCE SET; Schema: identity; Owner: -
+--
+
+SELECT pg_catalog.setval('identity.content_access_pass_plan_id_seq', 2, true);
 
 
 --

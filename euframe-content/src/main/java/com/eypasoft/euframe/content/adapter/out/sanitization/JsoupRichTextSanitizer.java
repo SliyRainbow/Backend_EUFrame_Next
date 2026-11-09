@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.sanitization;
 
 import com.eypasoft.euframe.common.utils.SafeHtmlUrls;
+import com.eypasoft.euframe.common.utils.RichTextDisclosures;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -30,8 +31,11 @@ public class JsoupRichTextSanitizer implements RichTextSanitizerPort {
                     "p", "br", "h1", "h2", "h3", "h4", "h5", "h6",
                     "strong", "b", "em", "i", "u", "s", "strike",
                     "ul", "ol", "li", "blockquote", "code", "pre",
-                    "a", "img", "span", "hr"
+                    "a", "img", "span", "hr", "div", "sup", "sub", "details", "summary"
             )
+            .addAttributes("div", "data-hide", "data-details-body")
+            .addAttributes("span", "data-spoiler")
+            .addAttributes("blockquote", "data-tone")
             .addAttributes("a", "href", "title")
             .addAttributes("img", "src", "alt", "title", "width", "height")
             .addProtocols("a", "href", "http", "https", "mailto")
@@ -69,9 +73,23 @@ public class JsoupRichTextSanitizer implements RichTextSanitizerPort {
     private static Document clean(String html) {
         Document dirty = Jsoup.parseBodyFragment(html, INTERNAL_BASE_URI);
         dirty.select("script, iframe, object, style").remove();
+        // Unknown restrictions must never turn into public content after sanitization.
+        for (Element block : dirty.select("[data-hide]")) {
+            if (!block.tagName().equals("div") || !ContentBodyMarkup.HIDDEN_RULES.contains(block.attr("data-hide"))) {
+                throw new com.eypasoft.euframe.common.exception.BusinessException(400, "不支持的隐藏内容规则");
+            }
+        }
+        if (!dirty.select("[data-hide-locked]").isEmpty()) {
+            throw new com.eypasoft.euframe.common.exception.BusinessException(400, "请使用编辑器中的隐藏内容区块");
+        }
 
         Document clean = new Cleaner(ARTICLE_SAFELIST).clean(dirty);
         clean.outputSettings(OUTPUT_SETTINGS);
+        RichTextDisclosures.normalize(clean);
+        for (Element div : clean.select("div:not([data-hide]):not([data-details-body])")) div.unwrap();
+        for (Element quote : clean.select("blockquote[data-tone]")) {
+            if (!ContentBodyMarkup.QUOTE_TONES.contains(quote.attr("data-tone"))) quote.removeAttr("data-tone");
+        }
         SafeHtmlUrls.enforceSafeUrls(clean);
         return clean;
     }

@@ -251,8 +251,8 @@ class ContentCreditMigrationTest {
 
     private ContentArticleWriteModel video(List<VideoSubtitleWriteModel> subtitles) {
         return model(ArticleType.VIDEO, new VideoWriteModel(List.of(
-                new VideoEpisodeWriteModel(9840723L, "Episode", 0, 9840721, null, null, false, subtitles),
-                new VideoEpisodeWriteModel(9840726L, "Other", 1, 9840721, null, null, false,
+                new VideoEpisodeWriteModel(9840723L, "Episode", 0, 9840721, null, null, subtitles),
+                new VideoEpisodeWriteModel(9840726L, "Other", 1, 9840721, null, null,
                         List.of(subtitle(9840727L, 0, true))))));
     }
 

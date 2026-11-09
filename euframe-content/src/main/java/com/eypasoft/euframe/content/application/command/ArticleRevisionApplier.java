@@ -38,7 +38,7 @@ class ArticleRevisionApplier {
                 .orElseThrow(() -> new BusinessException(409, "这部作品没有待审核的修订稿"));
         ContentArticleWriteModel model = preparer.prepareForWrite(
                 revision.content(), state.authorId(), ArticleStatus.PUBLISHED, state.publishedAt(),
-                ContentArticleWriteModelPreparer.ExistingContent.of(state.blankChapterIds())
+                ContentArticleWriteModelPreparer.ExistingContent.of(state.blankChapterIds(), state.downloadAssetIds())
         );
         articles.update(articleId, state.authorId(), expectedVersion, model);
         revisions.delete(articleId);

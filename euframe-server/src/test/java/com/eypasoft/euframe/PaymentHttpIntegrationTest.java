@@ -228,6 +228,47 @@ class PaymentHttpIntegrationTest {
         settings.saveConfig("site_basic", "Site", Map.of("siteUrl", "http://localhost:" + port), null);
     }
 
+    @Test
+    void importedAndNativePurchasesShareNormalPrivateQueriesWithoutCreditingAgain() throws Exception {
+        Session buyer = login("purchaseowner");
+        Session other = login("purchaseother");
+        jdbc.update("INSERT INTO system.data_import_batch(id,source_system,source_sha256,plan_sha256,summary)"
+                + " VALUES('purchase-fixture','fixture:purchase',repeat('a',64),repeat('b',64),'{}')");
+        jdbc.update("""
+                INSERT INTO identity.content_access_pass_purchase(purchase_no,user_id,plan_name,max_rating,
+                payment_method,pass_change,age_attested,idempotency_key,import_batch_id)
+                VALUES('redeemed-pass',?,'Permanent pass','ADULT','REDEMPTION','UNKNOWN',NULL,'imported-pass','purchase-fixture')
+                """, buyer.id());
+        jdbc.update("""
+                INSERT INTO commerce.wallet_recharge(pay_no,user_id,amount,status,channel,paid_at,import_batch_id)
+                VALUES('refunded-recharge',?,12.34,'REFUNDED','EPAY_WECHAT',now(),'purchase-fixture'),
+                      ('paid-recharge',?,5.00,'PAID','EPAY',now(),NULL)
+                """, buyer.id(), buyer.id());
+        String passes = "/api/users/me/content-pass/purchases";
+        String recharges = "/api/commerce/payments/wallet-recharge";
+        var passPage = data(get(passes, buyer.cookie()));
+        assertThat(passPage.path("totalElements").asInt()).isEqualTo(1);
+        assertThat(passPage.path("content").get(0).path("paymentMethod").asText()).isEqualTo("REDEMPTION");
+        assertThat(passPage.path("content").get(0).has("ageAttested")).isFalse();
+        assertThat(data(get(recharges, buyer.cookie())).path("totalElements").asInt()).isEqualTo(2);
+        assertThat(data(get(passes + "?userId=" + buyer.id(), other.cookie())).path("totalElements").asInt()).isZero();
+        assertThat(data(get(recharges + "?userId=" + buyer.id(), other.cookie())).path("totalElements").asInt()).isZero();
+        assertThat(get(passes, "").statusCode()).isEqualTo(401);
+        assertThat(get(recharges, "").statusCode()).isEqualTo(401);
+        assertThat(get(recharges + "?size=61", buyer.cookie()).statusCode()).isEqualTo(400);
+        assertThat(data(post(recharges + "/refunded-recharge/sync", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("REFUNDED");
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id=?",
+                java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.content_access_pass WHERE user_id=?",
+                Integer.class, buyer.id())).isZero();
+    }
+
+    private HttpResponse<String> get(String path, String cookie) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20));
+        if (!cookie.isEmpty()) request.header("Cookie", cookie);
+        return http.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     private Session login(String username) throws Exception {
         data(post("/api/auth/register", "", JSON.writeValueAsString(Map.of("username", username,
                 "email", username + "@example.test", "password", "Password1234"))));

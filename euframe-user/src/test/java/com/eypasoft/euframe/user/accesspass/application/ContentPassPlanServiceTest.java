@@ -24,34 +24,34 @@ class ContentPassPlanServiceTest {
 
     @Test
     void plansAreListedInOrderWithHowManyTimesEachSold() {
-        PlanView year = plans.create(draft("成人年卡", "ADULT", 365, true, 2));
+        PlanView year = plans.create(draft("成人年卡", "ADULT", 15, true, 2));
         PlanView month = plans.create(draft("成人月卡", "ADULT", 30, true, 1));
         sell(year);
         sell(year);
 
         assertThat(plans.list()).extracting(PlanView::name, PlanView::purchaseCount)
-                .containsExactly(tuple("成人月卡", 0L), tuple("成人年卡", 2L));
+                .containsExactly(tuple("高级通行证", 0L), tuple("临时高级通行证", 2L));
         assertThat(month.maxRating()).isEqualTo("ADULT");
         assertThat(month.priceAmount()).isEqualByComparingTo("6.00");
     }
 
     @Test
-    void anUpdateMayChangeAnythingButNeedsAnExistingPlan() {
-        PlanView month = plans.create(draft("成人月卡", "ADULT", 30, true, 0));
-
-        PlanView updated = plans.update(month.id(), draft("成人指导月卡", "mature", null, false, 3));
-
-        assertThat(updated).isEqualTo(new PlanView(month.id(), "成人指导月卡", null, "MATURE", null, 500L,
-                new BigDecimal("6.00"), false, 3, 0));
-        assertRefused(() -> plans.update(999L, draft("x", "TEEN", 30, false, 0)), 404, "content_pass.plan_not_found");
-        assertRefused(() -> plans.create(draft("x", "GENERAL", 30, false, 0)), 400, "content_pass.plan_rating_required");
+    void updatesPricesButRejectsNewRatingTiersAndUnsupportedDurations() {
+        PlanView month = plans.create(draft("Premium", "ADULT", 30, true, 0));
+        PlanView updated = plans.update(month.id(), draft("Temporary", "ADULT", 15, false, 3));
+        assertThat(updated.durationDays()).isEqualTo(15);
+        assertThat(updated.maxRating()).isEqualTo("ADULT");
+        assertRefused(() -> plans.update(999L, draft("x", "ADULT", 30, false, 0)), 404, "content_pass.plan_not_found");
+        assertRefused(() -> plans.create(draft("x", "TEEN", 30, false, 0)), 400, "content_pass.plan_duration_invalid");
+        assertRefused(() -> plans.create(draft("x", "ADULT", 3, false, 0)), 400, "content_pass.plan_duration_invalid");
+        assertRefused(() -> plans.create(draft("x", "ADULT", null, false, 0)), 400, "content_pass.plan_duration_invalid");
     }
 
     @Test
     void onlyAnUnlistedPlanNobodyBoughtCanBeDeleted() {
         PlanView listed = plans.create(draft("在卖的", "ADULT", 30, true, 0));
         PlanView sold = plans.create(draft("卖过的", "ADULT", 30, false, 1));
-        PlanView draftOnly = plans.create(draft("草稿", "TEEN", 30, false, 2));
+        PlanView draftOnly = plans.create(draft("草稿", "ADULT", 30, false, 2));
         sell(sold);
 
         assertRefused(() -> plans.delete(listed.id()), 409, "content_pass.plan_listed");
@@ -62,7 +62,7 @@ class ContentPassPlanServiceTest {
     }
 
     private void sell(PlanView plan) {
-        store.save(new PassPurchase(PassPurchase.UNSAVED_ID, "P" + System.nanoTime(), 7L, plan.id(), PassRating.ADULT, 30,
+        store.save(new PassPurchase(PassPurchase.UNSAVED_ID, "P" + System.nanoTime(), 7L, plan.id(), plan.name(), PassRating.ADULT, 30,
                 WalletCharge.ofPoints(500), PassChange.GRANT, null, true, "key-" + System.nanoTime(), Instant.EPOCH));
     }
 

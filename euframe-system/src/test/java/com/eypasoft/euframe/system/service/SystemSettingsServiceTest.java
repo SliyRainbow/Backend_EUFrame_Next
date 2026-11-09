@@ -40,6 +40,29 @@ class SystemSettingsServiceTest {
         assertThat(publicContent()).containsEntry("downloadLinkHosts", List.of("pan.baidu.com"));
     }
 
+    @Test
+    void publishesOnlyEnabledQuoteLibrariesAndHidesEmptyOrDisabledLibraries() {
+        assertThat(service.getPublicSettings().get("quotes")).isEqualTo(new SiteQuotesSettings(false, List.of()));
+        var entries = List.of(Map.of("text", "  保留喜欢的故事。  ", "source", "  出处  "));
+        when(configs.getConfig(SiteQuotesSettings.CONFIG_KEY)).thenReturn(Map.of("enabled", true, "entries", entries));
+        assertThat(service.getPublicSettings().get("quotes")).isEqualTo(new SiteQuotesSettings(true,
+                List.of(new SiteQuotesSettings.Entry("保留喜欢的故事。", "出处"))));
+        when(configs.getConfig(SiteQuotesSettings.CONFIG_KEY)).thenReturn(Map.of("enabled", false, "entries", entries));
+        assertThat(service.getPublicSettings().get("quotes")).isEqualTo(new SiteQuotesSettings(false, List.of()));
+    }
+
+    @Test
+    void preservesAllEntriesOfTheImportedBilingualLibrary() {
+        var entries = java.util.stream.IntStream.range(0, 162)
+                .mapToObj(i -> Map.of("text", "中文 " + i + "\nEnglish " + i, "source", "")).toList();
+        var config = Map.<String, Object>of("enabled", true, "entries", entries);
+        SiteQuotesSettings.validate(config);
+        when(configs.getConfig(SiteQuotesSettings.CONFIG_KEY)).thenReturn(config);
+        var published = (SiteQuotesSettings) service.getPublicSettings().get("quotes");
+        assertThat(published.entries()).hasSize(162);
+        assertThat(published.entries().getLast().text()).isEqualTo("中文 161\nEnglish 161");
+    }
+
     /** 上传框据此设置可选文件并提前提示；每类都要给出，没配的类别是缺省规则 */
     @Test
     @SuppressWarnings("unchecked")

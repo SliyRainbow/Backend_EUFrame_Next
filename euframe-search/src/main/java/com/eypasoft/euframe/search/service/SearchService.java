@@ -65,6 +65,14 @@ public class SearchService {
 
     public PageResult<?> searchByType(String keyword, String type, int page, int size, ContentRating viewerRating,
                                      ForumSearchViewer viewer) {
+        return searchByType(keyword, type, page, size, viewerRating, viewer, null);
+    }
+
+    public PageResult<?> searchByType(String keyword, String type, int page, int size, ContentRating viewerRating,
+                                     ForumSearchViewer viewer, String tag) {
+        if (tag != null && !tag.isBlank()) {
+            return toContentViews(content.byTag(tag, keyword, parseType(type), page, size, viewerRating));
+        }
         if ("USER".equalsIgnoreCase(type)) {
             return toSearchUserViews(accounts.searchPublic(keyword, Math.max(0, page - 1),
                     Math.min(Math.max(1, size), 50)));

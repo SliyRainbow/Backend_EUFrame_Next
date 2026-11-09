@@ -23,6 +23,7 @@ public final class WalletRecharge {
     private final String payNo;
     private final long userId;
     private final BigDecimal amount;
+    private String channel = "EPAY";
 
     private WalletRechargeStatus status;
     private String channelTradeNo;
@@ -63,9 +64,22 @@ public final class WalletRecharge {
                 channelTradeNo, rawNotify, notifyCount, paidAt);
     }
 
+    public static WalletRecharge rehydrate(long id, String payNo, long userId, BigDecimal amount,
+                                           WalletRechargeStatus status, String channelTradeNo,
+                                           Map<String, Object> rawNotify, int notifyCount, Instant paidAt, String channel) {
+        WalletRecharge recharge = rehydrate(id, payNo, userId, amount, status, channelTradeNo, rawNotify, notifyCount, paidAt);
+        recharge.channel = Objects.requireNonNull(channel, "channel");
+        return recharge;
+    }
+
+    public String channel() {
+        return channel;
+    }
+
     /** 结算成功。已 PAID 时幂等返回（渠道重发通知是常态）。 */
     public void markPaid(String tradeNo, Map<String, Object> raw, Instant now) {
         if (status == WalletRechargeStatus.PAID) return;
+        if (status != WalletRechargeStatus.CREATED) throw new IllegalStateException("recharge is already closed");
         this.status = WalletRechargeStatus.PAID;
         this.channelTradeNo = tradeNo;
         this.rawNotify = raw == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(raw));

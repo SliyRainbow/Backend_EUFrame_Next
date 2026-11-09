@@ -123,7 +123,7 @@ final class GameContentPreparer {
         if (code != null && !EXTRACTION_CODE.matcher(code).matches()) throw new BusinessException("提取码不能包含空白字符");
         return new ContentArticleWriteModel.GameDownloadLinkWriteModel(
                 link.linkId(), requiredText(link.label(), "网盘链接名称", 100), linkUrl(link.url(), policy), code,
-                Objects.requireNonNullElse(link.platform(), GamePlatform.OTHER), link.position()
+                Objects.requireNonNullElse(link.platform(), GamePlatform.OTHER), link.position(), link.downloadPolicy()
         );
     }
 

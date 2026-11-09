@@ -261,7 +261,7 @@ public class ForumModerationService implements ManageForumUseCase {
     public void deleteReply(long replyId, String reason, long operatorId) {
         var reply = replies.findPublishedById(replyId)
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
-        Long acceptedReplyId = topics.findById(reply.topicId())
+        Long acceptedReplyId = topics.findByIdForUpdate(reply.topicId())
                 .map(TopicRecord::acceptedReplyId).orElse(null);
         if (acceptedReplyId != null && acceptedReplyId == replyId) {
             throw new BusinessException(400, "已被采纳的回复不能删除");

@@ -72,6 +72,9 @@ public class ShopOrderEntity {
     @Column(name = "settled_at")
     private Instant settledAt;
 
+    @Column(name = "settlement_mode", nullable = false, updatable = false, length = 16)
+    private String settlementMode = "AUTOMATIC";
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -191,6 +194,10 @@ public class ShopOrderEntity {
 
     Instant getSettledAt() {
         return settledAt;
+    }
+
+    boolean automaticSettlement() {
+        return "AUTOMATIC".equals(settlementMode);
     }
 
     void setSettledAt(Instant settledAt) {

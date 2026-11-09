@@ -275,6 +275,22 @@ class PaymentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
+    void aDifferentChannelCannotBeSettledByTheCurrentGatewaysCallbackOrQuery() {
+        ShopOrder order = cashOrder();
+        var initiation = service.initiateCash(BUYER, order.id());
+        PaymentAttempt original = attempt(initiation.payNo());
+        attempts.save(PaymentAttempt.rehydrate(original.id(), original.payNo(), original.orderId(), "ALIPAY",
+                original.amount(), original.status(), null, null, 0, null));
+
+        assertThat(service.handleNotify(signedNotify(original.payNo(), "39.90"))).isEqualTo("fail");
+        assertThatThrownBy(() -> service.syncCashPayment(BUYER, order.id()))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("尚未接入查单");
+        assertThat(channel.queries()).isZero();
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(attempt(original.payNo()).notifyCount()).isZero();
+    }
+
+    @Test
     void aValidNotifySettlesTheOrder() {
         ShopOrder order = cashOrder();
         PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());

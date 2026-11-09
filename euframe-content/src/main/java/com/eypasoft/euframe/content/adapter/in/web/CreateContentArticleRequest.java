@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import jakarta.validation.Valid;
@@ -51,6 +53,29 @@ public class CreateContentArticleRequest {
     private List<@Positive Long> taxonomyTermIds;
 
     @Valid
+    private DownloadSettingsPayload downloads;
+
+    @Data
+    public static class DownloadSettingsPayload {
+        @Valid @Size(max = 1000)
+        private List<@NotNull DownloadResourcePayload> resources;
+        private DownloadPolicy ebookPolicy;
+
+        ContentDownloadSettings toCommand() {
+            return new ContentDownloadSettings(
+                    resources == null ? List.of() : resources.stream().map(resource ->
+                            new ContentDownloadSettings.Resource(
+                                    resource.assetId, resource.policy)).toList(), ebookPolicy);
+        }
+    }
+
+    @Data
+    public static class DownloadResourcePayload {
+        @Positive private long assetId;
+        @NotNull private DownloadPolicy policy;
+    }
+
+    @Valid
     private VideoPayload video;
     @Valid
     private MusicPayload music;
@@ -71,7 +96,7 @@ public class CreateContentArticleRequest {
         };
         return new CreateContentArticleCommand(
                 type, status, visibility, slug, title, summary, bodyHtml, coverAssetId, rating, tags,
-                taxonomyTermIds, content
+                taxonomyTermIds, content, downloads == null ? null : downloads.toCommand()
         );
     }
 
@@ -137,14 +162,13 @@ public class CreateContentArticleRequest {
         private long videoAssetId;
         @Positive
         private Long posterAssetId;
-        private boolean preview;
         @Valid
         @Size(max = 50)
         private List<VideoSubtitlePayload> subtitles;
 
         CreateContentArticleCommand.VideoEpisodeCommand toCommand() {
             return new CreateContentArticleCommand.VideoEpisodeCommand(
-                    episodeId, title, position, videoAssetId, posterAssetId, preview,
+                    episodeId, title, position, videoAssetId, posterAssetId,
                     subtitles == null ? List.of() : subtitles.stream().map(VideoSubtitlePayload::toCommand).toList()
             );
         }
@@ -361,6 +385,7 @@ public class CreateContentArticleRequest {
         @NotBlank
         @Size(max = 100)
         private String label;
+        private DownloadPolicy downloadPolicy;
         @NotBlank
         @Size(max = 2048)
         private String url;
@@ -372,7 +397,7 @@ public class CreateContentArticleRequest {
         private int position;
 
         CreateContentArticleCommand.GameDownloadLinkCommand toCommand() {
-            return new CreateContentArticleCommand.GameDownloadLinkCommand(linkId, label, url, extractionCode, platform, position);
+            return new CreateContentArticleCommand.GameDownloadLinkCommand(linkId, label, url, extractionCode, platform, position, downloadPolicy);
         }
     }
 }

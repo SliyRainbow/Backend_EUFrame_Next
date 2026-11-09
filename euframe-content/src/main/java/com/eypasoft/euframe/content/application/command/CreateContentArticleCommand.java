@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -25,8 +27,15 @@ public record CreateContentArticleCommand(
         ContentRating rating,
         List<String> tags,
         List<Long> taxonomyTermIds,
-        TypedContentCommand content
+        TypedContentCommand content,
+        ContentDownloadSettings downloads
 ) {
+    public CreateContentArticleCommand(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String slug, String title,
+            String summary, String bodyHtml, Long coverAssetId, ContentRating rating, List<String> tags,
+            List<Long> taxonomyTermIds, TypedContentCommand content) {
+        this(type, status, visibility, slug, title, summary, bodyHtml, coverAssetId, rating, tags, taxonomyTermIds, content, null);
+    }
+
     public CreateContentArticleCommand {
         tags = tags == null ? List.of() : List.copyOf(tags);
         taxonomyTermIds = taxonomyTermIds == null ? List.of() : List.copyOf(taxonomyTermIds);
@@ -53,7 +62,6 @@ public record CreateContentArticleCommand(
             int position,
             long videoAssetId,
             Long posterAssetId,
-            boolean preview,
             List<VideoSubtitleCommand> subtitles
     ) {
         public VideoEpisodeCommand {
@@ -62,9 +70,9 @@ public record CreateContentArticleCommand(
 
         public VideoEpisodeCommand(
                 String title, int position, long videoAssetId, Long posterAssetId,
-                boolean preview, List<VideoSubtitleCommand> subtitles
+                List<VideoSubtitleCommand> subtitles
         ) {
-            this(null, title, position, videoAssetId, posterAssetId, preview, subtitles);
+            this(null, title, position, videoAssetId, posterAssetId, subtitles);
         }
     }
 
@@ -227,6 +235,14 @@ public record CreateContentArticleCommand(
             String url,
             String extractionCode,
             GamePlatform platform,
-            int position
-    ) { }
+            int position,
+            DownloadPolicy downloadPolicy
+    ) {
+        public GameDownloadLinkCommand(Long linkId, String label, String url, String extractionCode, GamePlatform platform, int position) {
+            this(linkId, label, url, extractionCode, platform, position, DownloadPolicy.ALLOW);
+        }
+        public GameDownloadLinkCommand {
+            if (downloadPolicy == null) downloadPolicy = DownloadPolicy.ALLOW;
+        }
+ }
 }

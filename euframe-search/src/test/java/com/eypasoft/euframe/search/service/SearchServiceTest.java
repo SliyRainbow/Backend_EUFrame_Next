@@ -30,6 +30,21 @@ import static org.mockito.Mockito.when;
 class SearchServiceTest {
 
     @Test
+    void tagQueriesUseContentFilteringAndCannotAccidentallySearchUsersOrForumTopics() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new SearchService(content, forum, accounts);
+        when(content.byTag("C++", "", ArticleType.VIDEO, 1, 20, ContentRating.TEEN)).thenReturn(PageResult.empty(0, 20));
+        assertThat(service.searchByType("", "VIDEO", 1, 20, ContentRating.TEEN, ForumSearchViewer.anonymous(), "C++").content())
+                .isEmpty();
+        verify(content).byTag("C++", "", ArticleType.VIDEO, 1, 20, ContentRating.TEEN);
+        assertThatThrownBy(() -> service.searchByType("", "USER", 1, 20, ContentRating.TEEN, ForumSearchViewer.anonymous(), "C++"))
+                .isInstanceOf(BusinessException.class);
+        verifyNoInteractions(forum, accounts);
+    }
+
+    @Test
     void searchesAllArticlesAsOnePageWithoutCategoryCapsOrUnrelatedQueries() {
         var content = mock(SearchContentUseCase.class);
         var forum = mock(SearchForumUseCase.class);

@@ -7,7 +7,6 @@ import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUs
 import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
@@ -143,6 +142,7 @@ public class MediaAssetContentController {
     @GetMapping("/{assetId}/download-url")
     public ResponseEntity<com.eypasoft.euframe.common.response.Result<AccessUrlResponse>> downloadUrl(
             @PathVariable long assetId,
+            @RequestParam(required = false) Long articleId,
             HttpServletRequest request,
             HttpServletResponse servletResponse
     ) {
@@ -150,16 +150,17 @@ public class MediaAssetContentController {
         Long userId = currentUserId();
         downloadGuard.enforce(userId, clientIp);
 
-        MediaAsset asset = readableAsset(assetId);
+        MediaAsset asset = readableAsset(assetId, true, articleId);
         if (asset == null) return ResponseEntity.notFound().build();
 
         MediaDeliveryPort.AccessGrant grant = delivery.deliversThroughGateway(asset)
                 ? delivery.gatewayLink(asset, MediaDeliveryPort.Disposition.ATTACHMENT,
-                        sessions.ensure(request, servletResponse), exposure(asset))
+                        sessions.ensure(request, servletResponse), MediaDeliveryPort.Exposure.RESTRICTED)
                 : delivery.download(asset);
         if (grant.url().equals("/api/content/media-assets/" + asset.id() + "/content?disposition=attachment")) {
             MediaDownloadTickets.Grant ticket = downloadTickets.issue(asset.id(), sessions.ensure(request, servletResponse));
-            grant = new MediaDeliveryPort.AccessGrant(grant.url() + "&ticket=" + ticket.ticket(), ticket.expiresAt());
+            grant = new MediaDeliveryPort.AccessGrant(grant.url() + "&ticket=" + ticket.ticket()
+                    + (articleId == null ? "" : "&articleId=" + articleId), ticket.expiresAt());
         }
         log.info("download granted assetId={} userId={} ip={}", asset.id(), userId, clientIp);
         return ResponseEntity.ok()
@@ -186,7 +187,8 @@ public class MediaAssetContentController {
         if (!requestPolicy.allows(request, requestedDisposition)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        MediaAsset asset = readableAsset(assetId);
+        MediaAsset asset = readableAsset(assetId, requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT,
+                requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT ? downloadArticleId(request) : null);
         if (asset == null) return ResponseEntity.notFound().build();
 
         if (requestedDisposition == MediaDeliveryPort.Disposition.INLINE
@@ -300,8 +302,26 @@ public class MediaAssetContentController {
     }
 
     private MediaAsset readableAsset(long assetId) {
+        return readableAsset(assetId, false);
+    }
+
+    private static Long downloadArticleId(HttpServletRequest request) {
+        String value = request.getParameter("articleId");
+        if (value == null) return null;
+        try {
+            long id = Long.parseLong(value);
+            if (id > 0) return id;
+        } catch (NumberFormatException ignored) { }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid article ID");
+    }
+
+    private MediaAsset readableAsset(long assetId, boolean download) {
+        return readableAsset(assetId, download, null);
+    }
+
+    private MediaAsset readableAsset(long assetId, boolean download, Long articleId) {
         MediaAsset asset = assets.findById(assetId).orElse(null);
-        if (asset == null || asset.status() != MediaAssetStatus.READY || !canRead(asset)) return null;
+        if (asset == null || asset.status() != MediaAssetStatus.READY || !canRead(asset, download, articleId)) return null;
         return asset;
     }
 
@@ -310,17 +330,21 @@ public class MediaAssetContentController {
      * and other people's uploads count as restricted even when this viewer may see them.
      */
     private MediaDeliveryPort.Exposure exposure(MediaAsset asset) {
-        return accessReader.isReadableAt(asset.id(), ContentRating.GENERAL)
+        return accessReader.isReadableAt(asset.id(), viewerRatings.viewerRating(null))
                 ? MediaDeliveryPort.Exposure.PUBLIC : MediaDeliveryPort.Exposure.RESTRICTED;
     }
 
-    private boolean canRead(MediaAsset asset) {
+    private boolean canRead(MediaAsset asset, boolean download, Long articleId) {
         Long viewerId = currentUserId();
         // 版主/作者不受分级门禁约束（审核与自查需要）；公开素材（头像、横幅、论坛与商城图）谁都能看；
         // 其余查看者的分级上限由唯一判定入口 GetViewerContentRatingUseCase 给出，
         // 并直接进 SQL——媒体 URL 可猜测，这里是分级门禁最后也是最关键的一道
         return isContentModerator() || (viewerId != null && viewerId == asset.ownerId())
-                || accessReader.isReadableAt(asset.id(), viewerRatings.viewerRating(currentAccount()));
+                || (download
+                    ? (articleId == null
+                        ? accessReader.isDownloadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId)
+                        : accessReader.isDownloadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId, articleId))
+                    : accessReader.isReadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId));
     }
 
     private boolean isContentModerator() {

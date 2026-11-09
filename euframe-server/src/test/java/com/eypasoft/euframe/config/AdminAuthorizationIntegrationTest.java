@@ -4,6 +4,8 @@ import com.eypasoft.euframe.admin.controller.AdminAfterSaleController;
 import com.eypasoft.euframe.admin.controller.AdminCommentController;
 import com.eypasoft.euframe.admin.controller.AdminContentPassPlanController;
 import com.eypasoft.euframe.admin.controller.AdminDashboardController;
+import com.eypasoft.euframe.admin.controller.AdminDocumentationController;
+import com.eypasoft.euframe.content.application.port.in.ManageDocumentationUseCase;
 import com.eypasoft.euframe.admin.controller.AdminDecorationController;
 import com.eypasoft.euframe.admin.controller.AdminForumModeratorController;
 import com.eypasoft.euframe.admin.controller.AdminGrowthController;
@@ -104,6 +106,11 @@ class AdminAuthorizationIntegrationTest {
     void roleMatrixProtectsReadAndWriteEndpoints(String role) throws Exception {
         boolean administrator = role.equals("ADMIN");
         boolean editor = administrator || role.equals("EDITOR");
+        mvc.perform(as(role, get("/api/admin/content/documents"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, delete("/api/admin/content/documents/12").param("version", "3")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        if (editor) verify(context.getBean(ManageDocumentationUseCase.class)).delete(12L, 3L);
+        else verifyNoInteractions(context.getBean(ManageDocumentationUseCase.class));
         mvc.perform(as(role, get("/api/admin/dashboard/stats"))).andExpect(status().is(editor ? 200 : denied(role)));
         mvc.perform(as(role, get("/api/admin/growth/levels"))).andExpect(status().is(administrator ? 200 : denied(role)));
         mvc.perform(as(role, get("/api/admin/forum/moderator-applications")))
@@ -294,7 +301,7 @@ class AdminAuthorizationIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
-            AdminDashboardController.class, AdminForumModeratorController.class,
+            AdminDashboardController.class, AdminForumModeratorController.class, AdminDocumentationController.class,
             AdminGrowthController.class, AdminUserController.class, AdminCommentController.class,
             AdminRecommendationMetricsController.class, AdminProductEvaluationController.class,
             AdminProductCategoryController.class, AdminMerchantController.class, AdminOrderController.class,
@@ -314,6 +321,7 @@ class AdminAuthorizationIntegrationTest {
         }
         @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
         @Bean AdminDashboardService dashboard() { return mock(AdminDashboardService.class); }
+        @Bean ManageDocumentationUseCase documentation() { return mock(ManageDocumentationUseCase.class); }
         @Bean AdminGrowthService growth() { return mock(AdminGrowthService.class); }
         @Bean AdminUserService users() { return mock(AdminUserService.class); }
         @Bean ManageForumModeratorsUseCase moderators() { return mock(ManageForumModeratorsUseCase.class); }

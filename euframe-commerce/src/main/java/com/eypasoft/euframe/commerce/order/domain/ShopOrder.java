@@ -53,6 +53,7 @@ public final class ShopOrder {
     private Instant cancelledAt;
     private String cancelReason;
     private Instant settledAt;
+    private boolean automaticSettlement = true;
 
     private ShopOrder(long id, String orderNo, long buyerUserId, long merchantId,
                       String idempotencyKey, List<OrderLine> lines,
@@ -129,6 +130,23 @@ public final class ShopOrder {
         if (id <= 0) throw new IllegalArgumentException("rehydrated order needs a persisted id");
         return new ShopOrder(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines,
                 status, paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges);
+    }
+
+    /** 已在外部结算体系处理的订单仍是普通订单，但不能再次向本平台商户钱包结算。 */
+    public static ShopOrder rehydrate(long id, String orderNo, long buyerUserId, long merchantId,
+                                      String idempotencyKey, List<OrderLine> lines,
+                                      OrderStatus status, PaymentMethod paymentMethod, Instant paidAt,
+                                      Instant cancelledAt, String cancelReason, Instant createdAt,
+                                      OrderShipment shipment, Instant settledAt, OrderCharges charges,
+                                      boolean automaticSettlement) {
+        ShopOrder order = rehydrate(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines, status,
+                paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges);
+        order.automaticSettlement = automaticSettlement;
+        return order;
+    }
+
+    public boolean automaticSettlement() {
+        return automaticSettlement;
     }
 
     /**
@@ -239,6 +257,9 @@ public final class ShopOrder {
      * 结算给店铺。只有已完成的单能结算，且只结算一次；过没过售后期限、有没有进行中的售后，由调用方把关。
      */
     public void markSettled(Instant now) {
+        if (!automaticSettlement) {
+            throw new BusinessException(409, "commerce.order.external_settlement", "该订单的结算由外部账务处理");
+        }
         requireStatus(OrderStatus.FULFILLED, "结算");
         if (settledAt != null) {
             throw new BusinessException(409, "commerce.order.already_settled", "订单已经结算");

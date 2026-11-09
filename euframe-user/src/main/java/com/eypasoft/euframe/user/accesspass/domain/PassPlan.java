@@ -8,7 +8,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * 用户中心卖的一档内容通行证套餐：哪个分级、多少天（空为永久）、积分价 / 余额价。
+ * 高级通行证套餐。当前目录仅销售30天和15天，旧记录仍可读取用于对账。
  * 改价、改时长不影响已经卖出的——买家的到期时刻在购买时就算定了。
  *
  * @param durationDays 一次购买得到的天数，空为永久
@@ -55,40 +55,22 @@ public record PassPlan(
         return new PassPlan(newId, name, description, rating, durationDays, price, listed, sortOrder);
     }
 
-    /**
-     * 买下这一档会怎样。只看分级与到期，不看手上的通行证是怎么来的（购买、管理员授予、老站迁移一视同仁）：
-     * <ul>
-     *   <li>没有通行证或已到期：新开，从现在起算；</li>
-     *   <li>同一分级：续期，从当前到期时刻往后顺延；永久的不能再买，续完离现在超过十年的也不卖；</li>
-     *   <li>更低的分级：不卖——买了只会降级；</li>
-     *   <li>更高的分级：升级，从现在起算。手上是永久的，只能用永久套餐升级（否则到期后连原来的分级也没了）；
-     *       手上是限时的、升级后反而更早到期的，买家会少一段原分级的时间，要他明确同意。</li>
-     * </ul>
-     */
-    public PlanOutcome outcomeFor(AccessPass current, Instant now) {
-        Instant fromNow = expiryAfter(now);
-        if (current == null || !current.activeAt(now)) {
-            return new PlanOutcome.Available(PassChange.GRANT, fromNow, false);
-        }
-        if (current.rating().outranks(rating)) return new PlanOutcome.Unavailable(UnavailableReason.HIGHER_RATING_HELD);
-        if (current.rating() == rating) return renewalOf(current, now);
-        if (current.isPermanent() && !isPermanent()) {
-            return new PlanOutcome.Unavailable(UnavailableReason.PERMANENT_LOWER_HELD);
-        }
-        boolean shortens = fromNow != null && current.expiresAt() != null && fromNow.isBefore(current.expiresAt());
-        return new PlanOutcome.Available(PassChange.UPGRADE, fromNow, shortens);
+    /** Whether this plan belongs to the current premium-pass catalogue. */
+    public boolean supported() {
+        return rating == PassRating.ADULT && (Integer.valueOf(15).equals(durationDays)
+                || Integer.valueOf(30).equals(durationDays));
     }
 
-    private PlanOutcome renewalOf(AccessPass current, Instant now) {
+    /** Both durations grant the same access and extend an active pass without losing remaining time. */
+    public PlanOutcome outcomeFor(AccessPass current, Instant now) {
+        if (!supported()) return new PlanOutcome.Unavailable(UnavailableReason.PLAN_RETIRED);
+        if (current == null || !current.activeAt(now)) {
+            return new PlanOutcome.Available(PassChange.GRANT, now.plus(Duration.ofDays(durationDays)), false);
+        }
         if (current.isPermanent()) return new PlanOutcome.Unavailable(UnavailableReason.ALREADY_PERMANENT);
-        if (isPermanent()) return new PlanOutcome.Available(PassChange.EXTEND, null, false);
         Instant extended = current.expiresAt().plus(Duration.ofDays(durationDays));
         if (extended.isAfter(now.plus(MAX_REMAINING))) return new PlanOutcome.Unavailable(UnavailableReason.RENEWAL_LIMIT);
         return new PlanOutcome.Available(PassChange.EXTEND, extended, false);
-    }
-
-    private Instant expiryAfter(Instant start) {
-        return isPermanent() ? null : start.plus(Duration.ofDays(durationDays));
     }
 
     private static BusinessException invalid(String code, String message) {

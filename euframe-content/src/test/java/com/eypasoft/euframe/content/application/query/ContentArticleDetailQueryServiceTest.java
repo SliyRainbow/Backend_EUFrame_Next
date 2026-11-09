@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
@@ -56,7 +57,12 @@ class ContentArticleDetailQueryServiceTest {
     private final RichTextSanitizerPort sanitizer = mock(RichTextSanitizerPort.class);
     private final ContentArticleDetailQueryService service = new ContentArticleDetailQueryService(
             articleReader, new ArticleDetailViewAssembler(assetReader, deliveryPort, taxonomyReader, Optional.empty()),
-            revisions, new ArticleRevisionViewAssembler(assetReader, deliveryPort, taxonomyCatalog, sanitizer)
+            revisions,
+                new ArticleRevisionViewAssembler(assetReader, deliveryPort, taxonomyCatalog, sanitizer),
+                new CachedContentArticleDetails(articleReader,
+                new ArticleDetailViewAssembler(assetReader, deliveryPort, taxonomyReader, Optional.empty())),
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty())
     );
 
     @Test
@@ -232,10 +238,10 @@ class ContentArticleDetailQueryServiceTest {
                 "<p>Body</p>", null, ContentRating.GENERAL, now, now, now, 0, List.of("tag"),
                 new ArticleStatistics(10, 2, 3, 4),
                 new VideoContent(List.of(
-                        new VideoContent.VideoEpisode(11, "One", 0, 101, null, 1_000L, false, List.of(
+                        new VideoContent.VideoEpisode(11, "One", 0, 101, null, 1_000L, List.of(
                                 new VideoContent.VideoSubtitle(21, 102, "zh-CN", "中文", SubtitleFormat.VTT, true, 0)
                         )),
-                        new VideoContent.VideoEpisode(12, "Two", 1, 103, null, 2_000L, false, List.of())
+                        new VideoContent.VideoEpisode(12, "Two", 1, 103, null, 2_000L, List.of())
                 )),
                 null
         );

@@ -10,4 +10,16 @@ public interface MediaAssetAccessReader {
      * 否则封面/正片字节可以绕过前台列表过滤被直连拉取。
      */
     boolean isReadableAt(long assetId, ContentRating viewerRating);
+
+    default boolean isReadableBy(long assetId, ContentRating viewerRating, Long viewerId) {
+        return isReadableAt(assetId, viewerRating);
+    }
+
+    default boolean isDownloadableBy(long assetId, ContentRating viewerRating, Long viewerId) {
+        return isReadableBy(assetId, viewerRating, viewerId);
+    }
+
+    default boolean isDownloadableBy(long assetId, ContentRating viewerRating, Long viewerId, Long articleId) {
+        return isDownloadableBy(assetId, viewerRating, viewerId);
+    }
 }

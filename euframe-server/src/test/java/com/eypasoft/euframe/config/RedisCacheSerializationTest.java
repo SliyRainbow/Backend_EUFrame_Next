@@ -75,7 +75,7 @@ class RedisCacheSerializationTest {
                 new ContentArticleDetailView.AuthorView("7", "柚子茶", null),
                 new ContentArticleDetailView.StatisticsView(23_140L, 186L, 3L, 2L),
                 new ContentArticleDetailView.VideoContentView("VIDEO", List.of(new ContentArticleDetailView.VideoEpisodeView(
-                        "1", "第一集", 1, true, source, null, List.of()))));
+                        "1", "第一集", 1, source, null, List.of()))));
 
         assertThat(roundTrip(detail)).isEqualTo(detail);
     }

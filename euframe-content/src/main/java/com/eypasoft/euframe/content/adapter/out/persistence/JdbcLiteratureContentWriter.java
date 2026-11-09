@@ -158,7 +158,9 @@ final class JdbcLiteratureContentWriter {
                 .addValue("position", chapter.position())
                 .addValue("title", chapter.title())
                 .addValue("bodyHtml", text.sanitizedBodyHtml())
-                .addValue("searchText", chapter.title() + "\n" + text.plainText())
+                .addValue("searchText", chapter.title() + "\n" + (text.sanitizedBodyHtml().contains("data-hide")
+                        ? com.eypasoft.euframe.content.adapter.out.sanitization.ContentBodyMarkup.publicText(text.sanitizedBodyHtml())
+                        : text.plainText()))
                 .addValue("wordCount", text.wordCount());
     }
 

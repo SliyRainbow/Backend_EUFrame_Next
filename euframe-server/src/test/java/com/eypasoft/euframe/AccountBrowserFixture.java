@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Only accounts and opening funds are seeded; catalog, purchases, rewards and themes use the actual UI. */
+/** Accounts and opening funds are seeded; premium plans come from migrations and purchases use the actual UI. */
 final class AccountBrowserFixture {
     private final JdbcTemplate jdbc;
 
@@ -37,8 +37,16 @@ final class AccountBrowserFixture {
         for (String device : List.of("desktop", "mobile")) {
             var wallet = jdbc.queryForMap("SELECT w.* FROM ledger.user_wallet w JOIN identity.user_account u ON u.id=w.user_id "
                     + "WHERE u.username=?", "acceptance_member_" + device);
-            assertThat((BigDecimal) wallet.get("balance")).isEqualByComparingTo("93.00");
-            assertThat(((Number) wallet.get("points")).longValue()).isEqualTo(1955);
+            assertThat((BigDecimal) wallet.get("balance")).isEqualByComparingTo("98.00");
+            assertThat(((Number) wallet.get("points")).longValue()).isEqualTo(1129);
+            assertThat(jdbc.queryForList("SELECT paid_points FROM identity.content_access_pass_purchase "
+                    + "WHERE user_id=? ORDER BY created_at,id", Long.class, wallet.get("user_id"))).containsExactly(256L, 620L);
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM identity.content_access_pass_purchase p
+                    JOIN ledger.wallet_entry e ON e.user_id=p.user_id AND e.asset_type='POINTS'
+                      AND e.business_type='CONTENT_PASS_PURCHASE' AND e.business_key=p.purchase_no AND e.amount=-p.paid_points
+                    WHERE p.user_id=?
+                    """, Integer.class, wallet.get("user_id"))).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry "
                     + "WHERE user_id=? AND balance_before+amount<>balance_after", Integer.class, wallet.get("user_id"))).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM theme.user_theme WHERE user_id=?", Integer.class,

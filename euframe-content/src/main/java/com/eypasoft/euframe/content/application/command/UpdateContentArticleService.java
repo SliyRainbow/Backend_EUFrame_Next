@@ -86,7 +86,7 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
                         .orElse(command)
                 : command;
         ContentArticleWriteModelPreparer.ExistingContent existing =
-                ContentArticleWriteModelPreparer.ExistingContent.of(current.blankChapterIds());
+                ContentArticleWriteModelPreparer.ExistingContent.of(current.blankChapterIds(), current.downloadAssetIds());
 
         if (current.status() == ArticleStatus.PUBLISHED && (!submit || reviewRequired)) {
             ContentArticleWriteModel model = writeModelPreparer.prepareForWrite(

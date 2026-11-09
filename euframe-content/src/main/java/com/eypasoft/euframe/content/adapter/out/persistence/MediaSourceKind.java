@@ -18,6 +18,7 @@ enum MediaSourceKind {
     ARTICLE_COVER,
     /** content.article_asset.asset_id —— 附加文件（ATTACHMENT / SOURCE / DOWNLOAD / PROMOTION）。 */
     ARTICLE_ASSET,
+    ARTICLE_DOWNLOAD,
     /** content.video_episode 的 video_asset_id（role=VIDEO）或 poster_asset_id（role=POSTER）。 */
     VIDEO_EPISODE,
     /** content.video_subtitle.asset_id。 */
@@ -55,6 +56,10 @@ enum MediaSourceKind {
             case ARTICLE_COVER -> """
                     UPDATE content.article SET cover_asset_id = :newAssetId
                     WHERE id = :articleId AND cover_asset_id = :oldAssetId
+                    """;
+            case ARTICLE_DOWNLOAD -> """
+                    UPDATE content.article_download SET asset_id = :newAssetId
+                    WHERE id = :sourceId AND article_id = :articleId AND asset_id = :oldAssetId
                     """;
             case ARTICLE_ASSET -> """
                     UPDATE content.article_asset SET asset_id = :newAssetId

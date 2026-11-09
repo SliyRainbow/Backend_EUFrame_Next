@@ -63,9 +63,8 @@ public class ContentArticleController {
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             HttpServletRequest request
     ) {
-        // 分级门禁在缓存之后判：content-article 缓存按 articleId 存完整视图（含 rating），
-        // 这里对取出的视图做查看者相关的判定，缓存键不必带身份
-        return detailUseCase.getPublicDetail(articleId)
+        // The query gates hidden blocks after its shared snapshot cache; HTTP responses are private.
+        return detailUseCase.getPublicDetail(articleId, viewerId(viewer))
                 .map(detail -> {
                     if (!readableByRating(detail, viewer)) {
                         return ResponseEntity.status(403).<Result<ContentArticleDetailView>>body(
@@ -73,7 +72,8 @@ public class ContentArticleController {
                     }
                     // 计数走缓存之外的独立用例：缓存命中同样计一次；403/404 路径不计
                     viewRecorder.recordView(articleId, viewerKeys.resolve(viewerId(viewer), request));
-                    return ResponseEntity.ok(Result.success(detail));
+                    return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                            .body(Result.success(detail));
                 })
                 .orElseGet(() -> ResponseEntity.status(404).body(Result.error(404, "内容不存在或不可访问")));
     }

@@ -6,7 +6,7 @@
 
     <groupId>com.eypasoft</groupId>
     <artifactId>euframe-community</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <packaging>pom</packaging> <!-- 必须是 pom -->
 
     <modules>
@@ -50,7 +50,7 @@
         <java.version>21</java.version>
         <!-- Functional test forks have explicit bounds; capacity jobs may override this property. -->
         <test.jvm.args>-Xms64m -Xmx512m</test.jvm.args>
-        <euframe.version>1.0.0</euframe.version>
+        <euframe.version>1.1.0</euframe.version>
         <!-- Security patch levels not yet included in the Boot 3.5.16 BOM. -->
         <tomcat.version>10.1.60</tomcat.version>
         <postgresql.version>42.7.13</postgresql.version>

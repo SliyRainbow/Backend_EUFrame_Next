@@ -14,8 +14,7 @@ import java.time.Instant;
  * {@code commerce.order_shipment} 的持久化映射。
  *
  * <p>主键就是 {@code order_id}：与订单 1:1，不另发一个代理键——多一列自增 id
- * 只会让「一张订单两条发货记录」在物理上变成可能。这是全仓唯一一张自然主键表，
- * 因为它是全仓唯一一处真正的 1:1 从属关系。</p>
+ * 需要额外的唯一约束，直接共享主键即可表达这份 1:1 从属关系。</p>
  *
  * <p>代价是 Spring Data 无法靠「id 为空」判断新旧，{@code save()} 会退化成
  * merge（先 SELECT 再 INSERT）。实现 {@link Persistable} 显式回答这个问题，
@@ -62,6 +61,9 @@ public class OrderShipmentEntity implements Persistable<Long> {
 
     @Column(name = "shipped_at")
     private Instant shippedAt;
+
+    @Column(name = "delivery_method", nullable = false, length = 16)
+    private String deliveryMethod = "EXPRESS";
 
     @Column(name = "merchant_note", length = 300)
     private String merchantNote;
@@ -123,6 +125,10 @@ public class OrderShipmentEntity implements Persistable<Long> {
 
     String getReceiverName() {
         return receiverName;
+    }
+
+    void recordExpressDelivery() {
+        this.deliveryMethod = "EXPRESS";
     }
 
     String getReceiverPhone() {

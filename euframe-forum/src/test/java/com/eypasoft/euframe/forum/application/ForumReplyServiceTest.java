@@ -223,7 +223,7 @@ class ForumReplyServiceTest {
     @Test
     void refusesToDeleteAnAcceptedAnswer() {
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(reply(11L, REPLIER, null)));
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", 11L)));
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", 11L)));
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.deleteOwnReply(TOPIC_ID, 11L, REPLIER));
@@ -234,7 +234,7 @@ class ForumReplyServiceTest {
     @Test
     void deletesOwnReplyCascadingToItsChildren() {
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(reply(11L, REPLIER, null)));
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", null)));
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", null)));
         when(replies.softDeleteWithChildren(11L)).thenReturn(Optional.of(3));
 
         service.deleteOwnReply(TOPIC_ID, 11L, REPLIER);
@@ -260,7 +260,7 @@ class ForumReplyServiceTest {
 
     @Test
     void likingAReplyNotifiesItsAuthorWithADedupeKey() {
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", null)));
+        stubTopic("PUBLISHED");
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(reply(11L, REPLIER, null)));
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(false);
         when(replies.addReplyReaction(11L, 5L)).thenReturn(Optional.of(1L));
@@ -275,7 +275,7 @@ class ForumReplyServiceTest {
 
     @Test
     void unlikingAReplyOrLikingYourOwnNotifiesNobody() {
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topicRecord("PUBLISHED", null)));
+        stubTopic("PUBLISHED");
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(reply(11L, REPLIER, null)));
 
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(true);
@@ -393,6 +393,7 @@ class ForumReplyServiceTest {
 
     private void stubTopic(String status) {
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topicRecord(status, null)));
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topicRecord(status, null)));
     }
 
     private static TopicRecord topicRecord(String status, Long acceptedReplyId) {

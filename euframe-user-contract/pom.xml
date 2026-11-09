@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.eypasoft</groupId>
         <artifactId>euframe-community</artifactId>
-        <version>1.0.0</version>
+        <version>1.1.0</version>
     </parent>
     <artifactId>euframe-user-contract</artifactId>
     <name>EUFrame user module contracts</name>

@@ -144,16 +144,16 @@ class JdbcInteractionPersistenceIntegrationTest {
 
     /**
      * 老站游客的评论挂在系统占位账号名下：占位账号没被封禁，内容照常显示；
-     * 游客各自的署名从 legacy_guest_attribution 读出——游客写的记作者名，回复游客的记被回复者的名字。
+     * 游客各自的署名是评论的属性——游客写的记作者名，回复游客的记被回复者的名字。
      */
     @Test
     void readsLegacyGuestNamesAndKeepsTheSystemAccountsCommentsVisible() {
         jdbc.update("UPDATE identity.user_account SET status = 2 WHERE id = ?", REPLY_USER_ID);
         var guestComment = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "游客留言", "", List.of());
         var answer = persistence.createComment(ARTICLE_ID, USER_ID, guestComment.id(), REPLY_USER_ID, "回游客", "", List.of());
-        jdbc.update("INSERT INTO interaction.legacy_guest_attribution (comment_id, author_name) VALUES (?, '游客甲')",
+        jdbc.update("UPDATE interaction.comment SET guest_author_name='游客甲' WHERE id=?",
                 guestComment.id());
-        jdbc.update("INSERT INTO interaction.legacy_guest_attribution (comment_id, reply_to_name) VALUES (?, '游客甲')",
+        jdbc.update("UPDATE interaction.comment SET guest_reply_to_name='游客甲' WHERE id=?",
                 answer.id());
 
         var root = persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst();

@@ -19,13 +19,12 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
 
     private static final String SELECT = """
             SELECT c.id, c.article_id, a.title AS article_title, a.article_type, c.user_id,
-                   g.author_name AS guest_author_name, c.parent_id,
+                   c.guest_author_name, c.parent_id,
                    (SELECT count(*) FROM interaction.comment r
                     WHERE r.parent_id = c.id AND r.status = 'VISIBLE') AS reply_count,
                    c.content_text, c.status, c.like_count, c.created_at, c.deleted_by, c.deleted_at, c.delete_reason
             FROM interaction.comment c
             JOIN content.article a ON a.id = c.article_id AND a.deleted_at IS NULL
-            LEFT JOIN interaction.legacy_guest_attribution g ON g.comment_id = c.id
             """;
 
     private final NamedParameterJdbcTemplate jdbc;

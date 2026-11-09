@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
@@ -33,8 +34,32 @@ public record ContentArticleDetailView(
         MediaSourceView cover,
         AuthorView author,
         StatisticsView stats,
-        TypedContentView content
+        TypedContentView content,
+        DownloadsView downloads
 ) {
+    public ContentArticleDetailView(String id, String authorId, ArticleType type, ArticleStatus status,
+            ArticleVisibility visibility, String slug, String title, String summary, String bodyHtml,
+            ContentRating rating, Instant publishedAt, Instant updatedAt, long version, List<String> tags,
+            List<TaxonomyView> taxonomy, MediaSourceView cover, AuthorView author, StatisticsView stats, TypedContentView content) {
+        this(id, authorId, type, status, visibility, slug, title, summary, bodyHtml, rating, publishedAt, updatedAt,
+                version, tags, taxonomy, cover, author, stats, content, null);
+    }
+
+    public record DownloadsView(List<DownloadResourceView> resources,
+            DownloadPolicy ebookPolicy, boolean ebookAllowed) { }
+    public record DownloadResourceView(String assetId, String filename, String kind, long byteSize,
+            DownloadPolicy policy, boolean allowed) { }
+
+    public ContentArticleDetailView withDownloads(DownloadsView value) {
+        return new ContentArticleDetailView(id, authorId, type, status, visibility, slug, title, summary, bodyHtml,
+                rating, publishedAt, updatedAt, version, tags, taxonomy, cover, author, stats, content, value);
+    }
+
+    public ContentArticleDetailView withBodyHtml(String visibleBody) {
+        return new ContentArticleDetailView(id, authorId, type, status, visibility, slug, title, summary, visibleBody,
+                rating, publishedAt, updatedAt, version, tags, taxonomy, cover, author, stats, content, downloads);
+    }
+
     /** 文章已关联的一个子分类（含维度与子分类的双语名）；termId 供编辑器回填，key 供前台跳筛选。 */
     public record TaxonomyView(
             String dimensionKey,
@@ -63,7 +88,7 @@ public record ContentArticleDetailView(
 
     public record VideoContentView(String kind, List<VideoEpisodeView> episodes) implements TypedContentView { }
     public record VideoEpisodeView(
-            String id, String title, int position, boolean preview, MediaSourceView source,
+            String id, String title, int position, MediaSourceView source,
             MediaSourceView poster, List<VideoSubtitleView> subtitles
     ) { }
     public record VideoSubtitleView(
@@ -127,6 +152,14 @@ public record ContentArticleDetailView(
      */
     public record GameDownloadLinkView(
             String id, String label, GamePlatform platform, String host, int position,
-            String url, String extractionCode
-    ) { }
+            String url, String extractionCode,
+            DownloadPolicy downloadPolicy
+    ) {
+        public GameDownloadLinkView(String id, String label, GamePlatform platform, String host, int position, String url, String extractionCode) {
+            this(id, label, platform, host, position, url, extractionCode, DownloadPolicy.ALLOW);
+        }
+        public GameDownloadLinkView {
+            if (downloadPolicy == null) downloadPolicy = DownloadPolicy.ALLOW;
+        }
+ }
 }

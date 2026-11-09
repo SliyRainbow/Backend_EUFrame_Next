@@ -28,15 +28,20 @@ public interface ContentArticleWriteModelPreparer {
      * @param exists          是否编辑已有作品：只有编辑时子项才能沿用已有 id
      * @param blankChapterIds 小说里正文为空的已有章节：这些章节没回传正文就去提交，要在这里拦下
      */
-    record ExistingContent(boolean exists, Set<Long> blankChapterIds) {
-        public static final ExistingContent NONE = new ExistingContent(false, Set.of());
+    record ExistingContent(boolean exists, Set<Long> blankChapterIds, Set<Long> downloadAssetIds) {
+        public static final ExistingContent NONE = new ExistingContent(false, Set.of(), Set.of());
 
         public ExistingContent {
+            downloadAssetIds = Set.copyOf(downloadAssetIds);
             blankChapterIds = Set.copyOf(blankChapterIds);
         }
 
+        public static ExistingContent of(Set<Long> blankChapterIds, Set<Long> downloadAssetIds) {
+            return new ExistingContent(true, blankChapterIds, downloadAssetIds);
+        }
+
         public static ExistingContent of(Set<Long> blankChapterIds) {
-            return new ExistingContent(true, blankChapterIds);
+            return of(blankChapterIds, Set.of());
         }
     }
 }

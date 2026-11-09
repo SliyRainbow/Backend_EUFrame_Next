@@ -107,6 +107,7 @@ class CashPaymentSettlement implements CashPaymentPort {
      * @throws BusinessException 502：查不到，或通道报的金额与账面不符——这两种都不能当成「没付」
      */
     boolean syncWithChannel(PaymentAttempt attempt) {
+        requireSupportedChannel(attempt);
         EpaySettings settings = runtimeSettings.epay();
         if (!settings.configured()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
@@ -134,6 +135,7 @@ class CashPaymentSettlement implements CashPaymentPort {
         transactions.executeWithoutResult(status -> {
             ShopOrder order = lockOrderOf(snapshot);
             PaymentAttempt attempt = reload(snapshot);
+            requireSupportedChannel(attempt);
             // 并发的重复通知：先到的那个已经记过了
             if (attempt.hasRecordedTrade(tradeNo)) return;
             if (attempt.hasReceivedMoney()) {
@@ -160,6 +162,12 @@ class CashPaymentSettlement implements CashPaymentPort {
                     unappliedNote(order, attempt, tradeNo));
             notifier.paymentUnapplied(order, attempt.amount(), tradeNo);
         });
+    }
+
+    private static void requireSupportedChannel(PaymentAttempt attempt) {
+        if (!"EPAY".equals(attempt.channel())) {
+            throw new BusinessException(409, "commerce.payment.channel_unavailable", "该笔收款的支付通道尚未接入查单");
+        }
     }
 
     /**

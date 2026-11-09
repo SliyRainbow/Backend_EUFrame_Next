@@ -44,6 +44,7 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         Instant now = clock.now();
         return passes.findCurrent(userId)
                 .filter(pass -> pass.activeAt(now))
+                .filter(pass -> pass.rating() == PassRating.ADULT)
                 .map(pass -> pass.rating().name());
     }
 
@@ -59,7 +60,8 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
     public PassView grant(long userId, GrantCommand command, AuthenticatedAccount operator) {
         requireAdmin(operator);
         PassRating rating = Optional.ofNullable(command).flatMap(given -> PassRating.parse(given.maxRating()))
-                .orElseThrow(() -> new BusinessException(400, "content_pass.rating_invalid", "通行证分级必须是 TEEN、MATURE 或 ADULT"));
+                .filter(value -> value == PassRating.ADULT)
+                .orElseThrow(() -> new BusinessException(400, "content_pass.rating_invalid", "仅可授予高级通行证"));
         Instant now = clock.now();
         if (command.expiresAt() != null && !command.expiresAt().isAfter(now)) {
             throw new BusinessException(400, "content_pass.expiry_invalid", "通行证到期时间必须晚于当前时间");

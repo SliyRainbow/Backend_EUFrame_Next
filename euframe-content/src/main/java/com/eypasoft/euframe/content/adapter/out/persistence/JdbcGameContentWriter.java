@@ -141,8 +141,8 @@ final class JdbcGameContentWriter {
 
     private void insertLink(long articleId, long releaseId, ContentArticleWriteModel.GameDownloadLinkWriteModel link) {
         jdbc.update("""
-                INSERT INTO content.game_download_link (article_id, release_id, label, url, extraction_code, platform, position)
-                VALUES (:articleId, :releaseId, :label, :url, :extractionCode, :platform, :position)
+                INSERT INTO content.game_download_link (article_id, release_id, label, url, extraction_code, platform, position, download_policy)
+                VALUES (:articleId, :releaseId, :label, :url, :extractionCode, :platform, :position, :downloadPolicy)
                 """, linkParameters(articleId, releaseId, link));
     }
 
@@ -150,7 +150,7 @@ final class JdbcGameContentWriter {
         int updated = jdbc.update("""
                 UPDATE content.game_download_link
                 SET release_id = :releaseId, label = :label, url = :url, extraction_code = :extractionCode,
-                    platform = :platform, position = :position
+                    platform = :platform, position = :position, download_policy = :downloadPolicy
                 WHERE id = :linkId AND article_id = :articleId
                 """, linkParameters(articleId, releaseId, link).addValue("linkId", link.linkId()));
         if (updated != 1) throw new BusinessException(409, "网盘链接在编辑期间已发生变化");
@@ -184,6 +184,7 @@ final class JdbcGameContentWriter {
         return new MapSqlParameterSource()
                 .addValue("articleId", articleId).addValue("releaseId", releaseId).addValue("label", link.label())
                 .addValue("url", link.url()).addValue("extractionCode", link.extractionCode())
-                .addValue("platform", link.platform().name()).addValue("position", link.position());
+                .addValue("platform", link.platform().name()).addValue("position", link.position())
+                .addValue("downloadPolicy", link.downloadPolicy().name());
     }
 }

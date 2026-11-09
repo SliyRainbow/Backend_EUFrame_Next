@@ -44,9 +44,9 @@ class ArticleRevisionJsonTest {
     void everyContentTypeRoundTripsUnchanged() throws Exception {
         List<CreateContentArticleCommand.TypedContentCommand> contents = List.of(
                 new CreateContentArticleCommand.VideoCommand(List.of(new CreateContentArticleCommand.VideoEpisodeCommand(
-                        11L, "第一集", 0, 101, 102L, true, List.of(new CreateContentArticleCommand.VideoSubtitleCommand(
+                        11L, "第一集", 0, 101, 102L, List.of(new CreateContentArticleCommand.VideoSubtitleCommand(
                                 21L, 103, "zh-CN", "中文", SubtitleFormat.VTT, true, 0))),
-                        new CreateContentArticleCommand.VideoEpisodeCommand(null, "新的一集", 1, 104, null, false, List.of()))),
+                        new CreateContentArticleCommand.VideoEpisodeCommand(null, "新的一集", 1, 104, null, List.of()))),
                 new CreateContentArticleCommand.MusicCommand("专辑", "歌手", LocalDate.parse("2026-09-01"), List.of(
                         new CreateContentArticleCommand.MusicTrackCommand(31L, "曲目", null, 1, 1, 0, 201, null, List.of(
                                 new CreateContentArticleCommand.MusicLyricsCommand(null, "zh-CN", LyricsFormat.LRC,
@@ -71,6 +71,26 @@ class ArticleRevisionJsonTest {
             assertEquals(command, json.readValue(json.writeValueAsString(command), CreateContentArticleCommand.class),
                     content.type().name());
         }
+    }
+
+    @Test
+    void oldVideoRevisionDropsOnlyTheUnusedPreviewFlagWhenSavedAgain() throws Exception {
+        CreateContentArticleCommand read = json.readValue("""
+                {"type":"VIDEO","title":"Saved revision","tags":[],"taxonomyTermIds":[],
+                 "content":{"kind":"VIDEO","episodes":[{"episodeId":11,"title":"Episode","position":0,
+                   "videoAssetId":101,"posterAssetId":102,"preview":true,"subtitles":[
+                     {"subtitleId":21,"assetId":103,"languageTag":"zh-CN","label":"Subtitles",
+                      "format":"VTT","defaultSubtitle":true,"position":0}]}]},
+                 "downloads":{"resources":[{"assetId":101,"policy":"PASS"}],"ebookPolicy":"ALLOW"}}
+                """, CreateContentArticleCommand.class);
+        var video = (CreateContentArticleCommand.VideoCommand) read.content();
+        assertEquals(11L, video.episodes().getFirst().episodeId());
+        assertEquals(103L, video.episodes().getFirst().subtitles().getFirst().assetId());
+        assertEquals(com.eypasoft.euframe.content.domain.model.DownloadPolicy.PASS,
+                read.downloads().resources().getFirst().policy());
+        String saved = json.writeValueAsString(read);
+        assertTrue(!json.readTree(saved).at("/content/episodes/0").has("preview"));
+        assertEquals(read, json.readValue(saved, CreateContentArticleCommand.class));
     }
 
     @Test

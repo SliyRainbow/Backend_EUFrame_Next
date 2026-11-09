@@ -227,7 +227,7 @@ class UpdateContentArticleServiceTest {
                 ArticleType.VIDEO, status, ArticleVisibility.PUBLIC, "updated-video",
                 " Updated ", "Summary", "<p>Body</p><script>x</script>", null, ContentRating.GENERAL, List.of("tag"), List.of(),
                 new CreateContentArticleCommand.VideoCommand(List.of(
-                        new CreateContentArticleCommand.VideoEpisodeCommand(77L, "Episode", 0, 101, null, false, List.of())
+                        new CreateContentArticleCommand.VideoEpisodeCommand(77L, "Episode", 0, 101, null, List.of())
                 ))
         );
     }

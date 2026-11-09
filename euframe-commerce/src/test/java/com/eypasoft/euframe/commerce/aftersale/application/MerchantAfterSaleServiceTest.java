@@ -13,6 +13,7 @@ import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.FakeEpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient.RefundOutcome;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,24 @@ class MerchantAfterSaleServiceTest {
     // ------------------------------------------------------------------
     // 同意：积分、余额当场退完
     // ------------------------------------------------------------------
+
+    @Test
+    void anImportedGatewayReceiptCannotBeRefundedThroughTheCurrentGateway() {
+        ShopOrder order = bed.paidOrder(PaymentMethod.CASH);
+        PaymentAttempt receipt = bed.attempts.findByOrder(order.id()).getFirst();
+        bed.attempts.save(PaymentAttempt.rehydrate(receipt.id(), receipt.payNo(), receipt.orderId(),
+                "EPAY_WECHAT", receipt.amount(), receipt.status(), receipt.channelTradeNo(),
+                receipt.rawNotify(), receipt.notifyCount(), receipt.paidAt()));
+        AfterSaleView view = requested(order, REFUND_ONLY);
+
+        assertThatThrownBy(() -> bed.merchant.approve(SHOPKEEPER, view.id()))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("尚未接入自动退款");
+        assertThat(bed.epay.refundRequests()).isEmpty();
+        assertThat(bed.refunds.all()).isEmpty();
+        verifyNoInteractions(bed.wallet);
+        assertThat(bed.order(order.id()).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(bed.stock.stockOf(SKU)).isEqualTo(10);
+    }
 
     @Test
     void approvingAnUnshippedPointsOrderGivesThePointsBackAndRestocks() {

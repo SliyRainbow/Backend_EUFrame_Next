@@ -71,7 +71,7 @@ public class AdminContentPassPlanController {
     record PlanRequest(
             @NotBlank @Size(max = 40) String name,
             @Size(max = 200) String description,
-            @NotBlank @Pattern(regexp = "TEEN|MATURE|ADULT") String maxRating,
+            @NotBlank @Pattern(regexp = "ADULT") String maxRating,
             @Min(1) @Max(3650) Integer durationDays,
             @Positive Long pricePoints,
             @DecimalMin("0.01") @Digits(integer = 6, fraction = 2) BigDecimal priceAmount,

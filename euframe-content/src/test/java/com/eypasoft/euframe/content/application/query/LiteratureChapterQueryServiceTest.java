@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.port.in.ReadLiteratureChapterUseCase;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -22,7 +23,9 @@ class LiteratureChapterQueryServiceTest {
     private static final long AUTHOR = 9L;
 
     private final LiteratureChapterReader reader = mock(LiteratureChapterReader.class);
-    private final LiteratureChapterQueryService service = new LiteratureChapterQueryService(reader);
+    private final LiteratureChapterQueryService service = new LiteratureChapterQueryService(reader,
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()));
 
     @Test
     void readersWithinTheRatingSeeTheChapterOthersOnlyLearnItIsRestricted() {
@@ -51,7 +54,9 @@ class LiteratureChapterQueryServiceTest {
     @Test
     void invalidIdsNeverReachTheDatabase() {
         LiteratureChapterReader untouched = mock(LiteratureChapterReader.class);
-        LiteratureChapterQueryService guarded = new LiteratureChapterQueryService(untouched);
+        LiteratureChapterQueryService guarded = new LiteratureChapterQueryService(untouched,
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(),
+                        (article, user) -> false, user -> java.util.Optional.empty()));
 
         assertInstanceOf(ReadLiteratureChapterUseCase.NotFound.class, guarded.read(0, CHAPTER, null, ContentRating.ADULT));
         assertInstanceOf(ReadLiteratureChapterUseCase.NotFound.class, guarded.read(WORK, -1, null, ContentRating.ADULT));

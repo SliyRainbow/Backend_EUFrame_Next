@@ -15,9 +15,11 @@ import java.util.Optional;
 public class LiteratureChapterQueryService implements ReadLiteratureChapterUseCase {
 
     private final LiteratureChapterReader chapters;
+    private final ContentBodyAccessService bodyAccess;
 
-    public LiteratureChapterQueryService(LiteratureChapterReader chapters) {
+    public LiteratureChapterQueryService(LiteratureChapterReader chapters, ContentBodyAccessService bodyAccess) {
         this.chapters = chapters;
+        this.bodyAccess = bodyAccess;
     }
 
     @Override
@@ -26,8 +28,16 @@ public class LiteratureChapterQueryService implements ReadLiteratureChapterUseCa
         if (articleId <= 0 || chapterId <= 0) return new NotFound();
         return chapters.findReadable(articleId, chapterId)
                 .<ChapterReading>map(row -> readableBy(row, viewerId, viewerRating)
-                        ? new Readable(row.chapter()) : new RatingRestricted())
+                        ? new Readable(visibleChapter(articleId, viewerId, row)) : new RatingRestricted())
                 .orElseGet(NotFound::new);
+    }
+
+    private LiteratureChapterView.ReadableChapter visibleChapter(long articleId, Long viewerId,
+                                                                  LiteratureChapterReader.ReadableChapterRow row) {
+        var chapter = row.chapter();
+        return new LiteratureChapterView.ReadableChapter(chapter.id(), chapter.articleId(), chapter.position(),
+                chapter.title(), bodyAccess.readable(articleId, row.authorId(), viewerId, chapter.bodyHtml()),
+                chapter.wordCount(), chapter.publishedAt(), chapter.updatedAt(), chapter.previousChapterId(), chapter.nextChapterId());
     }
 
     @Override

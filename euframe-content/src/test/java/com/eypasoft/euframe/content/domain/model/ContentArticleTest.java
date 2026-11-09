@@ -15,8 +15,8 @@ class ContentArticleTest {
     @Test
     void modelsMultipleEpisodesAndCopiesMutableLists() {
         List<VideoContent.VideoEpisode> episodes = new ArrayList<>();
-        episodes.add(new VideoContent.VideoEpisode(1, "Episode 1", 0, 101, null, 1_000L, false, List.of()));
-        episodes.add(new VideoContent.VideoEpisode(2, "Episode 2", 1, 102, null, 2_000L, false, List.of()));
+        episodes.add(new VideoContent.VideoEpisode(1, "Episode 1", 0, 101, null, 1_000L, List.of()));
+        episodes.add(new VideoContent.VideoEpisode(2, "Episode 2", 1, 102, null, 2_000L, List.of()));
 
         ContentArticle article = article(ArticleType.VIDEO, new VideoContent(episodes));
         episodes.clear();
@@ -34,8 +34,8 @@ class ContentArticleTest {
     @Test
     void rejectsDuplicateEpisodePositions() {
         List<VideoContent.VideoEpisode> episodes = List.of(
-                new VideoContent.VideoEpisode(1, "Episode 1", 0, 101, null, null, false, List.of()),
-                new VideoContent.VideoEpisode(2, "Episode 2", 0, 102, null, null, false, List.of())
+                new VideoContent.VideoEpisode(1, "Episode 1", 0, 101, null, null, List.of()),
+                new VideoContent.VideoEpisode(2, "Episode 2", 0, 102, null, null, List.of())
         );
 
         assertThrows(IllegalArgumentException.class, () -> new VideoContent(episodes));

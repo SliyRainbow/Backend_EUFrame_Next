@@ -221,6 +221,7 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
         }
         entity.setCarrier(shipment.carrier());
         entity.setTrackingNo(shipment.trackingNo());
+        if (shipment.carrier() != null && shipment.trackingNo() != null) entity.recordExpressDelivery();
         entity.setShippedAt(shipment.shippedAt());
         entity.setMerchantNote(shipment.merchantNote());
         entity.setConfirmedAt(shipment.confirmedAt());
@@ -277,7 +278,8 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
                 entity.getPaidAt(),
                 entity.getCancelledAt(),
                 entity.getCancelReason(), entity.getCreatedAt(), shipment, entity.getSettledAt(),
-                new OrderCharges(entity.getShippingAmount(), entity.getShippingPoints(), entity.getDiscountAmount()));
+                new OrderCharges(entity.getShippingAmount(), entity.getShippingPoints(), entity.getDiscountAmount()),
+                entity.automaticSettlement());
     }
 
     private static OrderShipment toDomainShipment(OrderShipmentEntity entity) {

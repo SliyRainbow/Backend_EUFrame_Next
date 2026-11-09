@@ -117,6 +117,10 @@ management:
       application: ${spring.application.name}
 
 logging:
+  level:
+    # Hibernate 6.6 omits external DataSource details. DatabaseStartupLogger reports actual values.
+    # Keep this category's warnings and errors visible.
+    org.hibernate.orm.connections.pooling: WARN
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [traceId=%X{traceId:-}] %logger{36} - %msg%n"
 

@@ -156,7 +156,7 @@ public class MerchantSettlementService {
 
     /** 到了结算的时候：已完成、还没结算、收货早于期限。 */
     private boolean isDue(ShopOrder order) {
-        if (order.status() != OrderStatus.FULFILLED || order.settledAt() != null) return false;
+        if (!order.automaticSettlement() || order.status() != OrderStatus.FULFILLED || order.settledAt() != null) return false;
         Instant received = order.shipment() == null ? null : order.shipment().confirmedAt();
         return received != null && received.isBefore(receivedBefore());
     }

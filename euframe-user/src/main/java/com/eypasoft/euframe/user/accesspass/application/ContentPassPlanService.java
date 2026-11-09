@@ -33,6 +33,7 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
     @Override
     @Transactional
     public PlanView create(PlanDraft draft) {
+        requireAvailableDuration(PassPlan.UNSAVED_ID, draft);
         return view(plans.save(build(PassPlan.UNSAVED_ID, draft)), 0L);
     }
 
@@ -40,6 +41,7 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
     @Transactional
     public PlanView update(long planId, PlanDraft draft) {
         plans.findById(planId).orElseThrow(ContentPassPlanService::notFound);
+        requireAvailableDuration(planId, draft);
         PassPlan saved = plans.save(build(planId, draft));
         return view(saved, plans.countPurchases(List.of(planId)).getOrDefault(planId, 0L));
     }
@@ -63,9 +65,21 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
 
     private static PassPlan build(long id, PlanDraft draft) {
         if (draft == null) throw new BusinessException(400, "content_pass.plan_required", "请填写套餐信息");
-        return new PassPlan(id, draft.name(), draft.description(), PassRating.parse(draft.maxRating()).orElse(null),
+        if (!"ADULT".equals(draft.maxRating()) || (!Integer.valueOf(15).equals(draft.durationDays())
+                && !Integer.valueOf(30).equals(draft.durationDays()))) {
+            throw new BusinessException(400, "content_pass.plan_duration_invalid", "高级通行证仅支持30天或15天套餐");
+        }
+        String name = draft.durationDays() == 15 ? "临时高级通行证" : "高级通行证";
+        return new PassPlan(id, name, draft.description(), PassRating.ADULT,
                 draft.durationDays(), new WalletPrice(draft.pricePoints(), draft.priceAmount()), draft.listed(),
                 draft.sortOrder());
+    }
+
+    private void requireAvailableDuration(long id, PlanDraft draft) {
+        if (draft != null && draft.listed() && plans.findListed().stream()
+                .anyMatch(plan -> plan.id() != id && java.util.Objects.equals(plan.durationDays(), draft.durationDays()))) {
+            throw new BusinessException(409, "content_pass.plan_duration_exists", "该时长已有在售套餐，请修改现有套餐");
+        }
     }
 
     private static PlanView view(PassPlan plan, long purchaseCount) {

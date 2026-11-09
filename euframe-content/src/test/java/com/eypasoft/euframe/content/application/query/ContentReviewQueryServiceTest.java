@@ -118,7 +118,7 @@ class ContentReviewQueryServiceTest {
     @Test
     void aSubmissionWhoseFilesAreNoLongerAvailableStillOpens() {
         stored(ArticleStatus.IN_REVIEW, new VideoContent(List.of(new VideoContent.VideoEpisode(
-                1, "第一集", 0, 70, null, null, false, List.of()))), "简介");
+                1, "第一集", 0, 70, null, null, List.of()))), "简介");
 
         var detail = service.detail(5).orElseThrow();
 

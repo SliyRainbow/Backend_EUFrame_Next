@@ -386,7 +386,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     @Override
     @Transactional
     public void acceptReply(long topicId, long replyId, long actorId, boolean byModerator) {
-        TopicRecord topic = topics.findById(topicId)
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
                 .filter(t -> "PUBLISHED".equals(t.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         if (!"QUESTION".equals(topic.type())) {

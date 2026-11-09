@@ -59,15 +59,6 @@ public interface RuntimeSettingsProvider {
      */
     BigDecimal minWithdrawAmount();
 
-    /**
-     * 游客（未登录）的最高可见内容分级。合法值 GENERAL/TEEN/MATURE/ADULT，缺省 GENERAL。
-     * 解析与兜底由内容模块的 ViewerContentRatingService 统一完成，这里只透传配置字符串。
-     */
-    String guestViewerRating();
-
-    /** 已登录但无通行证用户的最高可见分级。合法值同上，缺省 GENERAL（TEEN 及以上要有通行证）。 */
-    String defaultViewerRating();
-
     QqOAuthSettings qqOAuth();
 
     /**

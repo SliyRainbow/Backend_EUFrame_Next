@@ -57,7 +57,7 @@ final class ArticleRevisionContent {
         return new CreateContentArticleCommand(
                 command.type(), null, model.visibility(), model.slug(), model.title(), model.summary(),
                 model.sanitizedBodyHtml(), model.coverAssetId(), model.rating(), model.tags(),
-                model.taxonomy().stream().map(ContentArticleWriteModel.TaxonomyAssignment::termId).toList(), content
+                model.taxonomy().stream().map(ContentArticleWriteModel.TaxonomyAssignment::termId).toList(), content, model.downloads()
         );
     }
 
@@ -67,7 +67,7 @@ final class ArticleRevisionContent {
         return new CreateContentArticleCommand(
                 command.type(), command.status(), command.visibility(), command.slug(), command.title(), command.summary(),
                 command.bodyHtml(), command.coverAssetId(), command.rating(), command.tags(), command.taxonomyTermIds(),
-                content
+                content, command.downloads()
         );
     }
 }

@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
 import com.eypasoft.euframe.user.accesspass.domain.PassChange;
 import com.eypasoft.euframe.user.accesspass.domain.PassMethod;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -44,6 +47,7 @@ class AccessPassPersistenceIntegrationTest {
     @BeforeEach
     void setUp() {
         persistence = AccessPassPersistence.open(PostgresIntegrationDatabase.dataSource(), Clock.fixed(NOW, ZoneOffset.UTC));
+        persistence.jdbc().update("DELETE FROM identity.content_access_pass_plan");
         persistence.createAccount(BUYER, LocalDate.of(2000, 1, 2));
         persistence.createAccount(OTHER, null);
     }
@@ -98,7 +102,7 @@ class AccessPassPersistenceIntegrationTest {
         assertThat(persistence.plans().findAll()).extracting(PassPlan::id).containsExactly(hidden.id(), first.id(), second.id());
         assertThat(persistence.plans().countPurchases(List.of(first.id(), second.id()))).containsExactly(entry(first.id(), 2L));
         PassPlan renamed = persistence.plans().save(new PassPlan(hidden.id(), "草稿·改", "说明", PassRating.MATURE, null,
-                new WalletPrice(null, new BigDecimal("9.90")), true, 5));
+                new WalletPrice(null, new BigDecimal("9.90")), false, 5));
         assertThat(persistence.plans().findById(hidden.id())).contains(renamed);
         assertThatThrownBy(() -> persistence.plans().delete(first.id())).hasStackTraceContaining("fk_content_access_pass_purchase_plan");
     }
@@ -114,11 +118,49 @@ class AccessPassPersistenceIntegrationTest {
     }
 
     @Test
+    void renamingAPlanDoesNotChangeThePurchasedTitle() {
+        PassPlan month = plan("成人月卡", 0, true);
+        purchase(month, "snapshot-title");
+        persistence.plans().save(new PassPlan(month.id(), "新名称", null, month.rating(), month.durationDays(),
+                month.price(), true, 0));
+
+        var history = new JdbcPassPurchaseHistoryAdapter(new NamedParameterJdbcTemplate(persistence.jdbc()));
+        assertThat(history.findByUser(BUYER, new PageWindow(0, 20)).content()).singleElement()
+                .satisfies(row -> assertThat(row.name()).isEqualTo("成人月卡"));
+    }
+
+    @Test
+    void incompleteRecordedPurchaseIsReadableButCannotBeReplayedAsCheckout() {
+        String batch = "access-pass-query-fixture";
+        persistence.jdbc().update("INSERT INTO system.data_import_batch(id,source_system,source_sha256,plan_sha256,summary)"
+                + " VALUES(?, ?, repeat('a',64),repeat('b',64),'{}')", batch, batch);
+        try {
+            persistence.jdbc().update("""
+                    INSERT INTO identity.content_access_pass_purchase(purchase_no,user_id,plan_name,max_rating,
+                        duration_days,payment_method,paid_points,pass_change,expiry_known,age_attested,idempotency_key,import_batch_id)
+                    VALUES('recorded-pass',?,'已成交月卡','ADULT',30,'POINTS',500,'EXTEND',false,NULL,'recorded-key',?)
+                    """, BUYER, batch);
+            var history = new JdbcPassPurchaseHistoryAdapter(new NamedParameterJdbcTemplate(persistence.jdbc()));
+            assertThat(history.findByUser(BUYER, new PageWindow(0, 20)).content()).singleElement()
+                    .satisfies(row -> {
+                        assertThat(row.name()).isEqualTo("已成交月卡");
+                        assertThat(row.expiryKnown()).isFalse();
+                    });
+            assertThatThrownBy(() -> persistence.purchases().findByIdempotencyKey(BUYER, "recorded-key"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("已用于另一笔购买");
+            assertThat(history.findByUser(OTHER, new PageWindow(0, 20)).content()).isEmpty();
+        } finally {
+            persistence.jdbc().update("DELETE FROM identity.content_access_pass_purchase WHERE import_batch_id=?", batch);
+            persistence.jdbc().update("DELETE FROM system.data_import_batch WHERE id=?", batch);
+        }
+    }
+
+    @Test
     void theTableRefusesAnAdultPurchaseWithoutAnAttestationOrWithTwoKindsOfPayment() {
         PassPlan month = plan("成人月卡", 0, true);
-        String insert = "INSERT INTO identity.content_access_pass_purchase (purchase_no, user_id, plan_id, max_rating,"
+        String insert = "INSERT INTO identity.content_access_pass_purchase (plan_name, purchase_no, user_id, plan_id, max_rating,"
                 + " payment_method, paid_points, paid_amount, pass_change, age_attested, idempotency_key)"
-                + " VALUES (?, ?, ?, ?, 'POINTS', 500, %s, 'GRANT', ?, ?)";
+                + " VALUES ('test plan', ?, ?, ?, ?, 'POINTS', 500, %s, 'GRANT', ?, ?)";
 
         assertThatThrownBy(() -> persistence.jdbc().update(insert.formatted("NULL"), "P1", BUYER, month.id(), "ADULT", false, "k1"))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_content_access_pass_purchase_age");
@@ -135,7 +177,7 @@ class AccessPassPersistenceIntegrationTest {
     }
 
     private PassPlan plan(String name, int sortOrder, boolean listed) {
-        PassPlan saved = persistence.plans().save(new PassPlan(PassPlan.UNSAVED_ID, name, null, PassRating.ADULT, 30,
+        PassPlan saved = persistence.plans().save(new PassPlan(PassPlan.UNSAVED_ID, name, null, PassRating.ADULT, sortOrder == 2 ? 15 : 30,
                 new WalletPrice(500L, null), listed, sortOrder));
         planIds.add(saved.id());
         return saved;
@@ -143,7 +185,7 @@ class AccessPassPersistenceIntegrationTest {
 
     private PassPurchase purchase(PassPlan plan, String key) {
         return persistence.purchases().save(new PassPurchase(PassPurchase.UNSAVED_ID, "P" + System.nanoTime() % 1_000_000_000L,
-                BUYER, plan.id(), PassRating.ADULT, 30, WalletCharge.ofPoints(500), PassChange.GRANT,
+                BUYER, plan.id(), plan.name(), PassRating.ADULT, 30, WalletCharge.ofPoints(500), PassChange.GRANT,
                 NOW.plus(Duration.ofDays(30)).truncatedTo(ChronoUnit.MICROS), true, key, NOW));
     }
 }
