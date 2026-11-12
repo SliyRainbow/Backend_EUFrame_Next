@@ -5,26 +5,18 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.growth.domain.GrowthAccount;
 import com.eypasoft.euframe.user.growth.domain.GrowthMovement;
 import com.eypasoft.euframe.user.growth.domain.LevelLadder;
-import com.eypasoft.euframe.user.growth.domain.LevelThreshold;
-import com.eypasoft.euframe.user.growth.adapter.in.web.dto.UserGrowthDTO;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.ExperienceEntry;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.LevelRule;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.RewardFact;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.SignInConfig;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.TaskRule;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserGrowthAccount;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignIn;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecord;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.ExperienceEntryRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.LevelRuleRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.RewardFactRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.SignInConfigRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.TaskRuleRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserGrowthAccountRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRecordRepository;
-import com.eypasoft.euframe.user.growth.adapter.out.persistence.UserSignInRepository;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
+import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort.Account;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort.SignInState;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort.SignInFact;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRulePersistencePort;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.Reward;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.ExperienceChange;
+import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
+import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,114 +31,93 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-@Slf4j
 @Service
-public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTaskExecutor {
+public class UserGrowthService implements UserGrowthUseCase {
     private static final Instant FAR_PAST = Instant.parse("2000-01-01T00:00:00Z");
     private static final int DEFAULT_REWARD_POINTS = 5;
     private static final int DEFAULT_REWARD_EXP = 5;
 
-    private final UserGrowthAccountRepository growthAccounts;
+    private final GrowthAccountPersistencePort accounts;
     private final UserWalletService wallets;
-    private final LevelRuleRepository levelRules;
-    private final TaskRuleRepository taskRules;
-    private final SignInConfigRepository signInConfigs;
-    private final UserSignInRepository signInStates;
-    private final UserSignInRecordRepository signInRecords;
-    private final ExperienceEntryRepository experienceEntries;
-    private final RewardFactRepository rewardFacts;
+    private final GrowthRulePersistencePort rules;
+    private final GrowthRewardPersistencePort rewards;
     private final BusinessTimeProvider time;
 
-    public UserGrowthService(
-            UserGrowthAccountRepository growthAccounts,
-            UserWalletService wallets,
-            LevelRuleRepository levelRules,
-            TaskRuleRepository taskRules,
-            SignInConfigRepository signInConfigs,
-            UserSignInRepository signInStates,
-            UserSignInRecordRepository signInRecords,
-            ExperienceEntryRepository experienceEntries,
-            RewardFactRepository rewardFacts,
-            BusinessTimeProvider time
-    ) {
-        this.growthAccounts = growthAccounts;
+    public UserGrowthService(GrowthAccountPersistencePort accounts, UserWalletService wallets,
+                             GrowthRulePersistencePort rules, GrowthRewardPersistencePort rewards, BusinessTimeProvider time) {
+        this.accounts = accounts;
         this.wallets = wallets;
-        this.levelRules = levelRules;
-        this.taskRules = taskRules;
-        this.signInConfigs = signInConfigs;
-        this.signInStates = signInStates;
-        this.signInRecords = signInRecords;
-        this.experienceEntries = experienceEntries;
-        this.rewardFacts = rewardFacts;
+        this.rules = rules;
+        this.rewards = rewards;
         this.time = time;
     }
 
+    @Override
     @Transactional
     public void initializeAccount(Long userId) {
-        if (growthAccounts.existsById(userId)) return;
-        growthAccounts.save(UserGrowthAccount.empty(userId));
-        experienceEntries.save(ExperienceEntry.create(userId, null, 0, 0,
+        if (accounts.exists(userId)) return;
+        accounts.save(Account.empty(userId));
+        rewards.appendExperience(new ExperienceChange(userId, null, 0, 0,
                 "ACCOUNT_OPENING", "ACCOUNT_OPENING", null, "成长账户开户"));
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public UserGrowthDTO.UserGrowthStatsVO getUserGrowthStats(Long userId) {
-        UserGrowthAccount account = requireGrowth(userId);
-        int currentLevel = account.getLevel();
-        long currentExp = account.getExperience();
+    public GrowthViews.UserGrowthStatsVO getUserGrowthStats(Long userId) {
+        Account account = requireGrowth(userId);
+        int currentLevel = account.level();
+        long currentExp = account.experience();
 
-        List<LevelRule> rules = levelRules.findAllByOrderByLevelAsc();
-        long nextLevelExp = rules.stream()
-                .filter(rule -> rule.getLevel() > currentLevel)
+        List<GrowthRuleDTO.Level> levelRules = rules.levels();
+        long nextLevelExp = levelRules.stream()
+                .filter(rule -> rule.level() > currentLevel)
                 .findFirst()
-                .map(rule -> rule.getMinExp().longValue())
+                .map(rule -> rule.minExp().longValue())
                 .orElse(currentExp);
 
-        // B15：完成度不再逐任务 COUNT（任务数 N = 查询数 N），改为两条分组查询——
-        // 日任务统计当天零点起的完成数，一次性任务统计全历史；窗口外自然计 0。
+        // Daily and lifetime task progress use two grouped queries, independent of the number of rules.
         Instant startOfToday = time.startOfDay(time.today());
-        Map<String, Long> doneToday = completionMap(rewardFacts.countByTaskSince(userId, startOfToday));
-        Map<String, Long> doneEver = completionMap(rewardFacts.countByTaskSince(userId, FAR_PAST));
+        Map<String, Long> doneToday = rewards.taskCompletions(userId, startOfToday);
+        Map<String, Long> doneEver = rewards.taskCompletions(userId, FAR_PAST);
 
-        List<UserGrowthDTO.TaskProgressVO> dailyTasks = new ArrayList<>();
-        List<UserGrowthDTO.TaskProgressVO> onceTasks = new ArrayList<>();
-        for (TaskRule task : taskRules.findAll()) {
-            if (!Boolean.TRUE.equals(task.getIsActive())) continue;
-            boolean once = "ONCE".equalsIgnoreCase(task.getType());
+        List<GrowthViews.TaskProgressVO> dailyTasks = new ArrayList<>();
+        List<GrowthViews.TaskProgressVO> onceTasks = new ArrayList<>();
+        for (GrowthRuleDTO.Task task : rules.tasks()) {
+            if (!Boolean.TRUE.equals(task.isActive())) continue;
+            boolean once = "ONCE".equalsIgnoreCase(task.type());
             long done = once
-                    ? doneEver.getOrDefault(task.getTaskCode(), 0L)
-                    : doneToday.getOrDefault(task.getTaskCode(), 0L);
-            boolean finished = task.getDailyLimit() > 0 && done >= task.getDailyLimit();
-            UserGrowthDTO.TaskProgressVO view = UserGrowthDTO.TaskProgressVO.builder()
-                    .name(task.getName())
-                    .description(task.getDescription())
-                    .rewardExp(nullToZero(task.getExpReward()))
-                    .rewardPoints(nullToZero(task.getPointsReward()))
+                    ? doneEver.getOrDefault(task.taskCode(), 0L)
+                    : doneToday.getOrDefault(task.taskCode(), 0L);
+            boolean finished = task.dailyLimit() > 0 && done >= task.dailyLimit();
+            GrowthViews.TaskProgressVO view = GrowthViews.TaskProgressVO.builder()
+                    .name(task.name())
+                    .description(task.description())
+                    .rewardExp(nullToZero(task.expReward()))
+                    .rewardPoints(nullToZero(task.pointsReward()))
                     .doneCount(Math.toIntExact(Math.min(done, Integer.MAX_VALUE)))
-                    .totalCount(nullToZero(task.getDailyLimit()))
+                    .totalCount(nullToZero(task.dailyLimit()))
                     .isFinished(finished)
                     .build();
             (once ? onceTasks : dailyTasks).add(view);
         }
 
-        List<UserGrowthDTO.ExpLogVO> recentLogs = experienceEntries
-                .findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, 20))
+        List<GrowthViews.ExpLogVO> recentLogs = rewards.recentExperience(userId, 20)
                 .stream()
-                .map(entry -> UserGrowthDTO.ExpLogVO.builder()
-                        .description(entry.getDescription())
-                        .changeExp(entry.getAmount())
-                        .createTime(time.formatMinute(entry.getCreatedAt()))
+                .map(entry -> GrowthViews.ExpLogVO.builder()
+                        .description(entry.description())
+                        .changeExp(entry.amount())
+                        .createTime(time.formatMinute(entry.createdAt()))
                         .build())
                 .toList();
 
-        List<UserGrowthDTO.LevelRuleVO> ruleViews = rules.stream()
-                .map(rule -> UserGrowthDTO.LevelRuleVO.builder()
-                        .level(rule.getLevel())
-                        .minExp(rule.getMinExp())
+        List<GrowthViews.LevelRuleVO> ruleViews = levelRules.stream()
+                .map(rule -> GrowthViews.LevelRuleVO.builder()
+                        .level(rule.level())
+                        .minExp(rule.minExp())
                         .build())
                 .toList();
 
-        return UserGrowthDTO.UserGrowthStatsVO.builder()
+        return GrowthViews.UserGrowthStatsVO.builder()
                 .currentLevel(currentLevel)
                 .currentExp(currentExp)
                 .nextLevelExp(nextLevelExp)
@@ -158,25 +129,29 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 .build();
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public UserGrowthDTO.SignInCalendarVO getSignInCalendar(Long userId, Integer year, Integer month) {
+    public GrowthViews.SignInCalendarVO getSignInCalendar(Long userId, Integer year, Integer month) {
         LocalDate today = time.today();
+        if (year != null && month != null && (year < 1 || year > 9999 || month < 1 || month > 12)) {
+            throw new BusinessException(400, "api.invalid_request", "签到日历年月无效");
+        }
         YearMonth target = year != null && month != null ? YearMonth.of(year, month) : YearMonth.from(today);
         LocalDate from = target.atDay(1);
         LocalDate to = target.atEndOfMonth();
 
-        List<Integer> signedDays = signInRecords.findByUserIdAndSignInDateBetween(userId, from, to)
-                .stream().map(record -> record.getSignInDate().getDayOfMonth()).sorted().toList();
-        UserSignIn state = signInStates.findByUserId(userId).orElse(new UserSignIn());
-        int consecutiveDays = nullToZero(state.getContinueDays());
-        boolean signedToday = today.equals(state.getLastSignInDate());
-        List<SignInConfig> configs = signInConfigs.findAllByOrderByDayNumberAsc();
-        Map<Integer, SignInConfig> configByDay = configs.stream().collect(Collectors.toMap(
-                SignInConfig::getDayNumber, value -> value, (first, ignored) -> first, HashMap::new));
-        int nextCycleDay = computeNextCycleDay(consecutiveDays, signedToday, configs);
-        SignInConfig next = configByDay.get(nextCycleDay);
+        List<Integer> signedDays = accounts.signedDates(userId, from, to)
+                .stream().map(LocalDate::getDayOfMonth).sorted().toList();
+        SignInState state = accounts.signInState(userId).orElse(SignInState.empty(userId));
+        int consecutiveDays = nullToZero(state.continueDays());
+        boolean signedToday = today.equals(state.lastSignInDate());
+        List<GrowthRuleDTO.SignIn> configs = rules.signInConfigs();
+        Map<Integer, GrowthRuleDTO.SignIn> configByDay = configs.stream().collect(Collectors.toMap(
+                GrowthRuleDTO.SignIn::dayNumber, value -> value, (first, ignored) -> first, HashMap::new));
+        int nextCycleDay = computeNextCycleDay(consecutiveDays, state.lastSignInDate(), today, configs);
+        GrowthRuleDTO.SignIn next = configByDay.get(nextCycleDay);
 
-        return UserGrowthDTO.SignInCalendarVO.builder()
+        return GrowthViews.SignInCalendarVO.builder()
                 .year(target.getYear())
                 .month(target.getMonthValue())
                 .daysInMonth(target.lengthOfMonth())
@@ -187,54 +162,43 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 .signedToday(signedToday)
                 .continueDays(consecutiveDays)
                 .nextCycleDay(nextCycleDay)
-                .nextRewardPoints(next == null ? DEFAULT_REWARD_POINTS : nullToZero(next.getRewardPoints()))
-                .nextRewardExp(next == null ? DEFAULT_REWARD_EXP : nullToZero(next.getRewardExp()))
-                .cycleRewards(configs.stream().map(config -> UserGrowthDTO.CycleRewardVO.builder()
-                        .dayNumber(config.getDayNumber())
-                        .rewardPoints(nullToZero(config.getRewardPoints()))
-                        .rewardExp(nullToZero(config.getRewardExp()))
-                        .isCycleEnd(Boolean.TRUE.equals(config.getIsCycleEnd()))
+                .nextRewardPoints(next == null ? DEFAULT_REWARD_POINTS : nullToZero(next.rewardPoints()))
+                .nextRewardExp(next == null ? DEFAULT_REWARD_EXP : nullToZero(next.rewardExp()))
+                .cycleRewards(configs.stream().map(config -> GrowthViews.CycleRewardVO.builder()
+                        .dayNumber(config.dayNumber())
+                        .rewardPoints(nullToZero(config.rewardPoints()))
+                        .rewardExp(nullToZero(config.rewardExp()))
+                        .isCycleEnd(Boolean.TRUE.equals(config.isCycleEnd()))
                         .build()).toList())
                 .build();
     }
 
+    @Override
     @Transactional
-    public UserGrowthDTO.SignInResultVO performSignIn(Long userId) {
+    public GrowthViews.SignInResultVO performSignIn(Long userId) {
         LocalDate today = time.today();
-        UserGrowthAccount growth = requireGrowthForUpdate(userId);
-        UserSignIn state = signInStates.findByUserId(userId).orElse(new UserSignIn());
-        if (state.getUserId() == null) {
-            state.setUserId(userId);
-            state.setContinueDays(0);
-        }
-        if (today.equals(state.getLastSignInDate()) || signInRecords.existsByUserIdAndSignInDate(userId, today)) {
+        Account growth = requireGrowthForUpdate(userId);
+        SignInState state = accounts.signInState(userId).orElse(SignInState.empty(userId));
+        if (today.equals(state.lastSignInDate()) || accounts.signedOn(userId, today)) {
             throw new BusinessException("今日已签到");
         }
 
-        int previous = nullToZero(state.getContinueDays());
-        int consecutive = today.minusDays(1).equals(state.getLastSignInDate()) ? previous + 1 : 1;
-        state.setContinueDays(consecutive);
-        state.setLastSignInDate(today);
+        int previous = nullToZero(state.continueDays());
+        int consecutive = today.minusDays(1).equals(state.lastSignInDate()) ? previous + 1 : 1;
+        state = new SignInState(state.id(), userId, consecutive, today);
 
-        List<SignInConfig> configs = signInConfigs.findAllByOrderByDayNumberAsc();
-        int cycleDay = configs.isEmpty() ? 0 : (consecutive - 1) % configs.get(configs.size() - 1).getDayNumber() + 1;
-        SignInConfig config = configs.stream().filter(value -> value.getDayNumber() == cycleDay).findFirst().orElse(null);
-        int rewardPoints = config == null ? DEFAULT_REWARD_POINTS : nullToZero(config.getRewardPoints());
-        int rewardExp = config == null ? DEFAULT_REWARD_EXP : nullToZero(config.getRewardExp());
+        List<GrowthRuleDTO.SignIn> configs = rules.signInConfigs();
+        int cycleDay = configs.isEmpty() ? 0 : (consecutive - 1) % configs.get(configs.size() - 1).dayNumber() + 1;
+        GrowthRuleDTO.SignIn config = configs.stream().filter(value -> value.dayNumber() == cycleDay).findFirst().orElse(null);
+        int rewardPoints = config == null ? DEFAULT_REWARD_POINTS : nullToZero(config.rewardPoints());
+        int rewardExp = config == null ? DEFAULT_REWARD_EXP : nullToZero(config.rewardExp());
 
-        UserSignInRecord record = new UserSignInRecord();
-        record.setUserId(userId);
-        record.setSignInDate(today);
-        record.setCycleDay(cycleDay);
-        record.setContinueDays(consecutive);
-        record.setRewardPoints(rewardPoints);
-        record.setRewardExp(rewardExp);
-        signInRecords.saveAndFlush(record);
-        signInStates.save(state);
+        accounts.recordSignIn(new SignInFact(userId, today, cycleDay, consecutive, rewardPoints, rewardExp));
+        accounts.saveSignInState(state);
 
         distributeRewards(growth, rewardPoints, rewardExp, "SIGN_IN", "SIGN_IN:" + today,
                 "SIGN_IN", null, "每日签到");
-        return UserGrowthDTO.SignInResultVO.builder()
+        return GrowthViews.SignInResultVO.builder()
                 .signInDate(today.toString())
                 .cycleDay(cycleDay)
                 .rewardPoints(rewardPoints)
@@ -243,77 +207,82 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
                 .build();
     }
 
-    @Transactional
     @Override
+    @Transactional
     public void executeTask(Long userId, String taskCode) {
-        TaskRule task = taskRules.findByTaskCode(taskCode);
-        if (task == null || !Boolean.TRUE.equals(task.getIsActive())) return;
-        UserGrowthAccount growth = requireGrowthForUpdate(userId);
-        boolean once = "ONCE".equalsIgnoreCase(task.getType());
+        GrowthRuleDTO.Task task = rules.task(taskCode).orElse(null);
+        if (task == null || !Boolean.TRUE.equals(task.isActive())) return;
+        Account growth = requireGrowthForUpdate(userId);
+        boolean once = "ONCE".equalsIgnoreCase(task.type());
         LocalDate today = time.today();
         Instant since = once ? FAR_PAST : time.startOfDay(today);
-        long completed = rewardFacts.countByUserIdAndTaskCodeAndCreatedAtAfter(userId, taskCode, since);
-        if (task.getDailyLimit() > 0 && completed >= task.getDailyLimit()) return;
+        long completed = rewards.completedTaskCount(userId, taskCode, since);
+        if (task.dailyLimit() > 0 && completed >= task.dailyLimit()) return;
 
         String period = once ? "ONCE" : today.toString();
         String businessKey = "TASK:" + taskCode + ":" + period + ":" + (completed + 1);
-        distributeRewards(growth, nullToZero(task.getPointsReward()), nullToZero(task.getExpReward()),
-                "TASK_REWARD", businessKey, taskCode, null, task.getName());
+        distributeRewards(growth, nullToZero(task.pointsReward()), nullToZero(task.expReward()),
+                "TASK_REWARD", businessKey, taskCode, null, task.name());
     }
 
+    @Override
     @Transactional
     public void adminAdjust(Long userId, Integer points, Integer exp, String reason,
                             String idempotencyKey, Long operatorUserId) {
-        UserGrowthAccount growth = requireGrowthForUpdate(userId);
+        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {
+            throw new BusinessException(400, "api.invalid_request", "缺少有效的幂等键");
+        }
+        Account growth = requireGrowthForUpdate(userId);
         String businessKey = "ADMIN_GROWTH:" + idempotencyKey;
         distributeRewards(growth, nullToZero(points), nullToZero(exp), "ADMIN_ADJUST",
                 businessKey, "ADMIN_ADJUST", operatorUserId,
                 reason == null || reason.isBlank() ? "管理员人工调整" : reason);
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public List<com.eypasoft.euframe.user.dto.GrowthRuleDTO.Level> getLevelRules() {
-        return levelRules.findAllByOrderByLevelAsc().stream()
-                .map(rule -> new com.eypasoft.euframe.user.dto.GrowthRuleDTO.Level(
-                        rule.getId(), rule.getLevel(), rule.getMinExp(), rule.getName(),
-                        rule.getIcon(), rule.getPrivileges()))
-                .toList();
-    }
+    public List<GrowthRuleDTO.Level> getLevelRules() { return rules.levels(); }
 
+    @Override
     @Transactional(readOnly = true)
     public Map<Long, GrowthAccountSnapshot> getAccountSnapshots(Collection<Long> userIds) {
         if (userIds == null || userIds.isEmpty()) return Map.of();
-        return growthAccounts.findAllById(userIds).stream().collect(Collectors.toUnmodifiableMap(
-                UserGrowthAccount::getUserId,
-                account -> new GrowthAccountSnapshot(account.getLevel(), account.getExperience())
+        return accounts.findAll(userIds).stream().collect(Collectors.toUnmodifiableMap(
+                Account::userId,
+                account -> new GrowthAccountSnapshot(account.level(), account.experience())
         ));
     }
 
+    @Override
     @Transactional(readOnly = true)
     public GrowthAccountSnapshot getAccountSnapshot(Long userId) {
-        return growthAccounts.findById(userId)
-                .map(account -> new GrowthAccountSnapshot(account.getLevel(), account.getExperience()))
+        return accounts.find(userId)
+                .map(account -> new GrowthAccountSnapshot(account.level(), account.experience()))
                 .orElse(GrowthAccountSnapshot.empty());
     }
 
-    private boolean distributeRewards(UserGrowthAccount growth, long points, long exp,
+    private boolean distributeRewards(Account growth, long points, long exp,
                                       String businessType, String businessKey, String taskCode,
                                       Long operatorUserId, String description) {
-        Long userId = growth.getUserId();
-        if (rewardFacts.existsByUserIdAndBusinessKey(userId, businessKey)) return false;
-        rewardFacts.saveAndFlush(RewardFact.create(userId, businessType, businessKey, taskCode,
-                exp, points, operatorUserId, description));
+        Long userId = growth.userId();
+        Reward requested = new Reward(userId, businessType, businessKey, taskCode, exp, points, operatorUserId, description);
+        var previous = rewards.find(userId, businessKey);
+        if (previous.isPresent()) {
+            if (!previous.get().equals(requested)) {
+                throw new BusinessException(409, "api.conflict", "幂等键已用于不同的成长调整");
+            }
+            return false;
+        }
+        rewards.record(requested);
 
         if (exp != 0) {
             // 等级由聚合按经验推导，不允许调用方单独设置——这是经验/等级不漂移的唯一保证。
             // 阶梯在本次调用内加载一次并复用，避免「重建聚合」和「增减经验」各查一次全表。
             LevelLadder ladder = loadLevelLadder();
-            GrowthMovement movement = GrowthAccount.of(growth.getExperience(), ladder).gain(exp, ladder);
-            growth.setExperience(movement.after());
-            growth.setLevel(movement.result().level());
-            experienceEntries.save(ExperienceEntry.create(userId, taskCode, exp, movement.after(),
+            GrowthMovement movement = GrowthAccount.of(growth.experience(), ladder).gain(exp, ladder);
+            rewards.appendExperience(new ExperienceChange(userId, taskCode, exp, movement.after(),
                     businessType, businessKey, operatorUserId, description));
-            growthAccounts.save(growth);
+            accounts.save(new Account(userId, movement.result().level(), movement.after(), growth.version()));
         }
         wallets.creditPoints(userId, points, businessType, businessKey, operatorUserId, description);
         return true;
@@ -325,32 +294,24 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
      * <p>刻意<b>不</b>缓存在字段上：本类是 Spring 单例，实例字段会跨请求跨线程共享，
      * 管理员改完等级规则后还会读到旧阈值。调用方在一次操作内复用返回值即可。</p>
      */
-    private LevelLadder loadLevelLadder() {
-        return new LevelLadder(levelRules.findAllByOrderByMinExpDesc().stream()
-                .map(rule -> new LevelThreshold(rule.getLevel(), rule.getMinExp()))
-                .toList());
+    private LevelLadder loadLevelLadder() { return new LevelLadder(rules.levelThresholds()); }
+
+    private Account requireGrowth(Long userId) {
+        return accounts.find(userId).orElseThrow(() -> new BusinessException("用户成长账户不存在"));
     }
 
-    private UserGrowthAccount requireGrowth(Long userId) {
-        return growthAccounts.findById(userId).orElseThrow(() -> new BusinessException("用户成长账户不存在"));
-    }
-
-    private UserGrowthAccount requireGrowthForUpdate(Long userId) {
+    private Account requireGrowthForUpdate(Long userId) {
         if (userId == null || userId <= 0) throw new BusinessException("用户不存在");
-        return growthAccounts.findByUserIdForUpdate(userId)
+        return accounts.lock(userId)
                 .orElseThrow(() -> new BusinessException("用户成长账户不存在"));
     }
 
-    public record GrowthAccountSnapshot(int level, long experience) {
-        public static GrowthAccountSnapshot empty() {
-            return new GrowthAccountSnapshot(1, 0L);
-        }
-    }
-
-    private static int computeNextCycleDay(int consecutiveDays, boolean signedToday, List<SignInConfig> configs) {
+    private static int computeNextCycleDay(int consecutiveDays, LocalDate lastSignInDate, LocalDate today,
+                                          List<GrowthRuleDTO.SignIn> configs) {
         if (configs.isEmpty()) return 0;
-        int max = configs.get(configs.size() - 1).getDayNumber();
-        int base = signedToday ? consecutiveDays + 1 : Math.max(1, consecutiveDays + 1);
+        int max = configs.get(configs.size() - 1).dayNumber();
+        boolean continuous = today.equals(lastSignInDate) || today.minusDays(1).equals(lastSignInDate);
+        int base = continuous ? consecutiveDays + 1 : 1;
         return (base - 1) % max + 1;
     }
 
@@ -366,12 +327,4 @@ public class UserGrowthService implements com.eypasoft.euframe.user.api.GrowthTa
         return value == null ? 0 : value;
     }
 
-    /** 分组结果转 taskCode → 完成数；同码多行（理论不出现）取最大值保守处理。 */
-    private static Map<String, Long> completionMap(List<RewardFactRepository.TaskCompletion> rows) {
-        Map<String, Long> result = new HashMap<>();
-        for (RewardFactRepository.TaskCompletion row : rows) {
-            result.merge(row.getTaskCode(), row.getDone(), Math::max);
-        }
-        return result;
-    }
 }

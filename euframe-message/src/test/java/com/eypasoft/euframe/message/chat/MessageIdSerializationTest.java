@@ -2,6 +2,7 @@ package com.eypasoft.euframe.message.chat;
 
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,7 @@ class MessageIdSerializationTest {
     @Test
     void idsStayExactAcrossHttpAndStompJsonWhileCountersRemainNumbers() throws Exception {
         var mapper = new ObjectMapper().findAndRegisterModules();
-        var chat = new ChatMessageDTO(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 1, 1, null, null);
+        var chat = ChatMessageDTO.from(new ChatMessageView(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 1, 1, null));
         var json = mapper.readTree(mapper.writeValueAsString(chat));
         assertThat(json.get("id").isTextual()).isTrue();
         assertThat(json.get("id").asText()).isEqualTo("9223372036854775807");

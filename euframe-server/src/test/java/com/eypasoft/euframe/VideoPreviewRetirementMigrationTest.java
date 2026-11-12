@@ -41,7 +41,8 @@ class VideoPreviewRetirementMigrationTest {
             var downloads = jdbc.queryForList("SELECT * FROM content.article_download ORDER BY id");
             long revision = jdbc.queryForObject("SELECT revision FROM system.cache_revision WHERE cache_name='content-article'", Long.class);
 
-            Flyway.configure().dataSource(source).load().migrate();
+            // Assert the retirement migration independently of later cache revision changes.
+            Flyway.configure().dataSource(source).target("114").load().migrate();
 
             assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM information_schema.columns

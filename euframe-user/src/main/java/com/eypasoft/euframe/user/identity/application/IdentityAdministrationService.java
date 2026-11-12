@@ -1,22 +1,22 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,17 +28,17 @@ import java.util.Objects;
 
 @Service
 public class IdentityAdministrationService implements IdentityAdministration {
-    private final UserRepository users;
+    private final IdentityAccountPersistencePort users;
     private final UserWalletService walletService;
-    private final UserGrowthService growthService;
+    private final UserGrowthUseCase growthService;
     private final TokenBlacklistService tokenBlacklist;
     private final PasswordEncoder passwordEncoder;
     private final long jwtMaxLifeMs;
 
     public IdentityAdministrationService(
-            UserRepository users,
+            IdentityAccountPersistencePort users,
             UserWalletService walletService,
-            UserGrowthService growthService,
+            UserGrowthUseCase growthService,
             TokenBlacklistService tokenBlacklist,
             PasswordEncoder passwordEncoder,
             @Value("${jwt.expiration}") long jwtMaxLifeMs
@@ -57,23 +57,23 @@ public class IdentityAdministrationService implements IdentityAdministration {
         int safePage = Math.max(1, page);
         int safeSize = Math.min(Math.max(1, size), 100);
         String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-        Page<User> result = users.searchAdminUsers(normalizedKeyword,
-                PageRequest.of(safePage - 1, safeSize, Sort.by("id").descending()));
-        List<Long> ids = result.getContent().stream().map(User::getId).toList();
+        PageResult<IdentityAccount> result = users.searchAdminUsers(normalizedKeyword,
+                new PageWindow(safePage - 1, safeSize));
+        List<Long> ids = result.content().stream().map(IdentityAccount::getId).toList();
         Map<Long, WalletBalance> walletByUser = walletService.getWalletSnapshots(ids);
-        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthByUser = growthService.getAccountSnapshots(ids);
-        Page<AdminAccountView> mapped = result.map(user -> view(
+        Map<Long, GrowthAccountSnapshot> growthByUser = growthService.getAccountSnapshots(ids);
+        PageResult<AdminAccountView> mapped = result.map(user -> view(
                 user,
                 walletByUser.getOrDefault(user.getId(), WalletBalance.opening()),
-                growthByUser.getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty())
+                growthByUser.getOrDefault(user.getId(), GrowthAccountSnapshot.empty())
         ));
-        return pageResult(mapped);
+        return mapped;
     }
 
     @Override
     @Transactional(readOnly = true)
     public AdminAccountView getAccount(Long userId) {
-        User user = requireUser(userId);
+        IdentityAccount user = requireUser(userId);
         return view(user, walletService.getWalletSnapshot(userId), growthService.getAccountSnapshot(userId));
     }
 
@@ -81,7 +81,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     @Transactional
     public void updateAccount(Long userId, AccountUpdateCommand command, AuthenticatedAccount operator) {
         requireBackoffice(operator);
-        User user = requireUser(userId);
+        IdentityAccount user = users.lockById(userId).orElseThrow(() -> new BusinessException("用户不存在"));
         enforceUpdateBoundary(operator, user, command);
 
         if (command.username() != null && !command.username().isBlank()) {
@@ -113,7 +113,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
         if (authenticationChanged) user.bumpTokenVersion();
 
         try {
-            users.saveAndFlush(user);
+            users.save(user);
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(409, "用户名或邮箱已被占用");
         }
@@ -134,7 +134,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
                 "ADMIN_WALLET:" + command.idempotencyKey(), operator.getId(), command.reason().trim());
     }
 
-    private User requireUser(Long id) {
+    private IdentityAccount requireUser(Long id) {
         return users.findById(id).orElseThrow(() -> new BusinessException("用户不存在"));
     }
 
@@ -142,7 +142,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
      * 系统占位账号（比如承接老站游客评论的「历史访客」）不对应真人：给它改密码、改状态就成了一个能登录的冒名账号，
      * 给它加钱更没有对象。后台对它只读。
      */
-    private static void requireNotSystem(User user) {
+    private static void requireNotSystem(IdentityAccount user) {
         if (AccountStatus.of(user.getStatus()) == AccountStatus.SYSTEM) {
             throw new BusinessException(409, "系统账号不能修改");
         }
@@ -161,7 +161,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     }
 
     private void enforceUpdateBoundary(
-            AuthenticatedAccount operator, User target, AccountUpdateCommand command) {
+            AuthenticatedAccount operator, IdentityAccount target, AccountUpdateCommand command) {
         requireNotSystem(target);
         boolean administrator = isAdministrator(operator.getRole());
         boolean targetIsBackoffice = isBackoffice(target.getRole());
@@ -197,15 +197,9 @@ public class IdentityAdministrationService implements IdentityAdministration {
         return "ADMIN".equals(role);
     }
 
-    private static <T> PageResult<T> pageResult(Page<T> page) {
-        return new PageResult<>(page.getContent(), page.getTotalElements(), page.getTotalPages(),
-                page.getNumber(), page.getSize(), page.isFirst(), page.isLast(), page.isEmpty(),
-                page.getNumberOfElements());
-    }
-
     private AdminAccountView view(
-            User user, WalletBalance wallet,
-            UserGrowthService.GrowthAccountSnapshot growth) {
+            IdentityAccount user, WalletBalance wallet,
+            GrowthAccountSnapshot growth) {
         return new AdminAccountView(
                 user.getId(), user.getUsername(), user.getEmail(), user.getPhone(), user.getNickname(),
                 AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()), user.getRole(), user.getStatus(),

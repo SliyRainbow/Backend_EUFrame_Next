@@ -3,7 +3,7 @@ package com.eypasoft.euframe.message.danmaku.adapter.in.web;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPayload;
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService;
+import com.eypasoft.euframe.message.danmaku.application.port.in.VideoEpisodeDanmakuUseCase;
 import jakarta.validation.Valid;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -14,12 +14,12 @@ import java.security.Principal;
 @Controller
 public class VideoEpisodeDanmakuSocketController {
 
-    private final VideoEpisodeDanmakuService danmaku;
+    private final VideoEpisodeDanmakuUseCase danmaku;
     private final VideoEpisodeAccessGuard access;
     private final RuntimeSettingsProvider settings;
 
     public VideoEpisodeDanmakuSocketController(
-            VideoEpisodeDanmakuService danmaku,
+            VideoEpisodeDanmakuUseCase danmaku,
             VideoEpisodeAccessGuard access,
             RuntimeSettingsProvider settings
     ) {
@@ -42,6 +42,6 @@ public class VideoEpisodeDanmakuSocketController {
             return;
         }
         if (!access.canAccess(userId, episodeId)) return;
-        danmaku.save(episodeId, userId, payload);
+        danmaku.save(episodeId, userId, payload.toCommand());
     }
 }

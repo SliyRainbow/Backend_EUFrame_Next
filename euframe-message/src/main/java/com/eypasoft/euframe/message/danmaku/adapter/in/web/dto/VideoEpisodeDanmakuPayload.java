@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
+import com.eypasoft.euframe.message.danmaku.application.command.CreateVideoEpisodeDanmakuCommand;
 
 @Data
 public class VideoEpisodeDanmakuPayload {
@@ -27,4 +28,8 @@ public class VideoEpisodeDanmakuPayload {
     @Min(0)
     @Max(2)
     private Integer mode;
+
+    public CreateVideoEpisodeDanmakuCommand toCommand() {
+        return new CreateVideoEpisodeDanmakuCommand(text, time, color, mode);
+    }
 }

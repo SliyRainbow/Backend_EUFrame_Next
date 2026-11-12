@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSession;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
+import com.eypasoft.euframe.user.identity.domain.RefreshSession;
+import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -28,23 +30,23 @@ import static org.mockito.Mockito.when;
  */
 class RefreshSessionServiceTest {
 
-    private static RefreshSessionService service(AuthSessionRepository sessions) {
+    private static RefreshSessionService service(RefreshSessionPersistencePort sessions) {
         return service(sessions, 2L);
     }
 
-    private static RefreshSessionService service(AuthSessionRepository sessions, long version) {
-        var users = mock(com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository.class);
-        var user = new com.eypasoft.euframe.user.identity.adapter.out.persistence.User();
+    private static RefreshSessionService service(RefreshSessionPersistencePort sessions, long version) {
+        var users = mock(com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort.class);
+        var user = new com.eypasoft.euframe.user.identity.domain.IdentityAccount();
         user.setId(42L);
         user.setStatus(1);
         user.setTokenVersion(version);
         when(sessions.findOwnerIdBySelector(any())).thenReturn(Optional.of(42L));
-        when(users.findByIdForUpdate(42L)).thenReturn(Optional.of(user));
+        when(users.lockById(42L)).thenReturn(Optional.of(user));
         return new RefreshSessionService(sessions, users, mock(ScheduledTaskRunner.class), 30);
     }
 
-    private static AuthSession openRow(String selector, String verifierHash, long userId, long familyId) {
-        AuthSession row = new AuthSession();
+    private static RefreshSession openRow(String selector, String verifierHash, long userId, long familyId) {
+        RefreshSession row = new RefreshSession();
         row.setId(familyId);
         row.setUserId(userId);
         row.setFamilyId(familyId);
@@ -58,10 +60,10 @@ class RefreshSessionServiceTest {
 
     @Test
     void openSessionIssuesSelectorDotVerifierAndPersistsHashOnly() {
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.nextFamilyId()).thenReturn(76L);
-        when(sessions.saveAndFlush(any(AuthSession.class))).thenAnswer(invocation -> {
-            AuthSession row = invocation.getArgument(0);
+        when(sessions.save(any(RefreshSession.class))).thenAnswer(invocation -> {
+            RefreshSession row = invocation.getArgument(0);
             row.setId(77L);
             return row;
         });
@@ -73,7 +75,7 @@ class RefreshSessionServiceTest {
         assertTrue(dot > 0 && dot < token.length() - 1, "cookie must be selector.verifier");
         assertEquals(43, token.substring(0, dot).length(), "selector is 32-byte base64url");
         // 落库的是 SHA-256(verifier)，不是明文；family_id 在插入前已定且独立于行 id。
-        verify(sessions).saveAndFlush(org.mockito.ArgumentMatchers.argThat(row ->
+        verify(sessions).save(org.mockito.ArgumentMatchers.argThat(row ->
                 row.getRefreshVerifierHash().matches("[0-9a-f]{64}")
                         && !token.contains(row.getRefreshVerifierHash())
                         && Long.valueOf(76L).equals(row.getFamilyId())));
@@ -82,11 +84,11 @@ class RefreshSessionServiceTest {
 
     @Test
     void rotateIssuesReplacementAndMarksOldRowRotated() {
-        AuthSession oldRow = openRow("sel-old", sha256("ver-old"), 42L, 9L);
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSession oldRow = openRow("sel-old", sha256("ver-old"), 42L, 9L);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.findBySelectorForUpdate("sel-old")).thenReturn(Optional.of(oldRow));
-        when(sessions.saveAndFlush(any(AuthSession.class))).thenAnswer(invocation -> {
-            AuthSession row = invocation.getArgument(0);
+        when(sessions.save(any(RefreshSession.class))).thenAnswer(invocation -> {
+            RefreshSession row = invocation.getArgument(0);
             if (row.getId() == null) row.setId(100L);
             return row;
         });
@@ -105,67 +107,67 @@ class RefreshSessionServiceTest {
 
     @Test
     void reusedRotatedTokenRevokesWholeFamily() {
-        AuthSession stolenRow = openRow("sel-old", sha256("ver-old"), 42L, 9L);
+        RefreshSession stolenRow = openRow("sel-old", sha256("ver-old"), 42L, 9L);
         stolenRow.setRotatedAt(Instant.now().minusSeconds(5));
         stolenRow.setReplacedById(100L);
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.findBySelectorForUpdate("sel-old")).thenReturn(Optional.of(stolenRow));
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel-old.ver-old"));
 
-        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
     }
 
     @Test
     void verifierMismatchIsTreatedAsTheftAndRevokesFamily() {
-        AuthSession row = openRow("sel", sha256("legit-verifier"), 42L, 9L);
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSession row = openRow("sel", sha256("legit-verifier"), 42L, 9L);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.findBySelectorForUpdate("sel")).thenReturn(Optional.of(row));
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel.forged-verifier"));
 
-        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
     }
 
     @Test
     void rotatedAwayTokenVersionBlocksRefreshAfterCredentialChange() {
-        AuthSession row = openRow("sel", sha256("ver"), 42L, 9L);
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSession row = openRow("sel", sha256("ver"), 42L, 9L);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.findBySelectorForUpdate("sel")).thenReturn(Optional.of(row));
 
         // 用户改密后 token_version 从 2 前进到 3，旧会话的刷新资格终止。
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions, 3L).rotate("sel.ver"));
 
-        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
         verify(sessions, never()).revokeFamily(anyLong(), anyLong(), any(Instant.class));
     }
 
     @Test
     void expiredSessionCannotRotate() {
-        AuthSession row = openRow("sel", sha256("ver"), 42L, 9L);
+        RefreshSession row = openRow("sel", sha256("ver"), 42L, 9L);
         row.setExpiresAt(Instant.now().minusSeconds(1));
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
         when(sessions.findBySelectorForUpdate("sel")).thenReturn(Optional.of(row));
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel.ver"));
 
-        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
     }
 
     @Test
     void malformedTokenIsRejectedWithoutDatabaseAccess() {
-        AuthSessionRepository sessions = mock(AuthSessionRepository.class);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
 
         for (String bad : new String[]{"", "nodot", ".leading", "trailing.", null}) {
             BusinessException error = assertThrows(BusinessException.class,
                     () -> service(sessions).rotate(bad));
-            assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+            assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
         }
         verify(sessions, never()).findBySelectorForUpdate(any());
     }

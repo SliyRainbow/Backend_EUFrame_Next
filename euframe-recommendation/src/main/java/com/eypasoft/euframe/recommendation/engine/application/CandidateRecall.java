@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
 import com.eypasoft.euframe.content.application.query.TitleMatch;
@@ -64,24 +65,28 @@ public class CandidateRecall {
     }
 
     public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now) {
+        return recall(signals, profile, rating, now, ContentScope.ALL);
+    }
+
+    public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now, ContentScope scope) {
         CandidatePool pool = new CandidatePool();
         Set<Long> excluded = signals.excludedArticleIds();
         if (!profile.tagWeights().isEmpty()) {
             addAll(pool, RecallChannel.INTEREST,
-                    content.matchingTags(profile.tagWeights(), rating, excluded, INTEREST_LIMIT));
+                    content.matchingTags(profile.tagWeights(), rating, excluded, INTEREST_LIMIT, scope));
         }
         if (!profile.seedWeights().isEmpty()) {
             addStrongest(pool, RecallChannel.SIMILAR, similarTo(profile.seedWeights(), signals.userId()),
                     excluded, SIMILAR_LIMIT);
-            addStrongest(pool, RecallChannel.TITLE, titleRelated(profile.seedWeights(), rating, excluded),
+            addStrongest(pool, RecallChannel.TITLE, titleRelated(profile.seedWeights(), rating, excluded, scope),
                     excluded, TITLE_LIMIT);
         }
         if (!signals.followedAuthorIds().isEmpty()) {
             addAll(pool, RecallChannel.FOLLOWING, content.publishedByAuthorsSince(
-                    signals.followedAuthorIds(), now.minus(FOLLOWING_WINDOW), rating, FOLLOWING_LIMIT));
+                    signals.followedAuthorIds(), now.minus(FOLLOWING_WINDOW), rating, FOLLOWING_LIMIT, scope));
         }
-        addAll(pool, RecallChannel.TRENDING, content.trending(rating, TRENDING_LIMIT));
-        addAll(pool, RecallChannel.FRESH, content.publishedSince(now.minus(FRESH_WINDOW), rating, FRESH_LIMIT));
+        addAll(pool, RecallChannel.TRENDING, content.trending(rating, TRENDING_LIMIT, scope));
+        addAll(pool, RecallChannel.FRESH, content.publishedSince(now.minus(FRESH_WINDOW), rating, FRESH_LIMIT, scope));
         pool.removeAll(excluded);
         return pool;
     }
@@ -96,9 +101,9 @@ public class CandidateRecall {
 
     /** 标题与种子作品相近的作品：种子权重 × 标题相似度，按种子累计。 */
     private Map<Long, AnchoredScore> titleRelated(Map<Long, Double> seedWeights, ContentRating rating,
-                                                  Collection<Long> excludedIds) {
+                                                  Collection<Long> excludedIds, ContentScope scope) {
         SeedContributions contributions = new SeedContributions();
-        for (TitleMatch match : content.similarTitles(seedWeights.keySet(), rating, excludedIds, TITLE_PER_SEED)) {
+        for (TitleMatch match : content.similarTitles(seedWeights.keySet(), rating, excludedIds, TITLE_PER_SEED, scope)) {
             Double seedWeight = seedWeights.get(match.seedArticleId());
             if (seedWeight != null) {
                 contributions.add(match.articleId(), match.seedArticleId(), seedWeight * match.similarity());

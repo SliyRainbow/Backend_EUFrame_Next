@@ -1,0 +1,59 @@
+package com.eypasoft.euframe.user.identity.adapter.out.persistence;
+
+import com.eypasoft.euframe.user.identity.domain.RefreshSession;
+import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
+import org.springframework.stereotype.Repository;
+import java.util.Optional;
+import java.time.Instant;
+
+@Repository
+public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
+    private final AuthSessionRepository repository;
+
+    public JpaRefreshSessionAdapter(AuthSessionRepository repository) {
+        this.repository = repository;
+    }
+
+    @Override public long nextFamilyId() { return repository.nextFamilyId(); }
+    @Override public Optional<Long> findOwnerIdBySelector(String selector) { return repository.findOwnerIdBySelector(selector); }
+    @Override public Optional<RefreshSession> findBySelectorForUpdate(String selector) {
+        return repository.findBySelectorForUpdate(selector).map(JpaRefreshSessionAdapter::toSession);
+    }
+    @Override public Optional<RefreshSession> findById(Long id) { return repository.findById(id).map(JpaRefreshSessionAdapter::toSession); }
+    @Override public RefreshSession save(RefreshSession session) { return toSession(repository.saveAndFlush(toEntity(session))); }
+    @Override public void revokeFamily(Long userId, Long familyId, Instant at) { repository.revokeFamily(userId, familyId, at); }
+    @Override public void revokeAllForUser(Long userId, Instant at) { repository.revokeAllForUser(userId, at); }
+    @Override public int deleteExpiredBatch(Instant cutoff, int limit) { return repository.deleteExpiredBatch(cutoff, limit); }
+
+    private static RefreshSession toSession(AuthSession source) {
+        RefreshSession target = new RefreshSession();
+        target.setId(source.getId());
+        target.setUserId(source.getUserId());
+        target.setFamilyId(source.getFamilyId());
+        target.setRefreshSelector(source.getRefreshSelector());
+        target.setRefreshVerifierHash(source.getRefreshVerifierHash());
+        target.setTokenVersion(source.getTokenVersion());
+        target.setIssuedAt(source.getIssuedAt());
+        target.setExpiresAt(source.getExpiresAt());
+        target.setRotatedAt(source.getRotatedAt());
+        target.setRevokedAt(source.getRevokedAt());
+        target.setReplacedById(source.getReplacedById());
+        return target;
+    }
+
+    private static AuthSession toEntity(RefreshSession source) {
+        AuthSession target = new AuthSession();
+        target.setId(source.getId());
+        target.setUserId(source.getUserId());
+        target.setFamilyId(source.getFamilyId());
+        target.setRefreshSelector(source.getRefreshSelector());
+        target.setRefreshVerifierHash(source.getRefreshVerifierHash());
+        target.setTokenVersion(source.getTokenVersion());
+        target.setIssuedAt(source.getIssuedAt());
+        target.setExpiresAt(source.getExpiresAt());
+        target.setRotatedAt(source.getRotatedAt());
+        target.setRevokedAt(source.getRevokedAt());
+        target.setReplacedById(source.getReplacedById());
+        return target;
+    }
+}

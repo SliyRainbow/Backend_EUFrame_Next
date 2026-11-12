@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
@@ -55,13 +56,15 @@ public class RecommendationController {
             @RequestParam(required = false) @Size(max = 256) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @RequestParam(required = false) @Positive Long seed,
+            @RequestParam(required = false) @Size(max = 16) String type,
+            @RequestParam(required = false) @Size(max = 64) String category,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         ContentRating rating = viewerRatings.viewerRating(viewer);
         RecommendationViewer who = viewer == null || viewer.getId() == null
                 ? RecommendationViewer.guest(rating)
                 : RecommendationViewer.member(viewer.getId(), rating);
-        return Result.success(recommendations.page(who, cursor, size, seed));
+        return Result.success(recommendations.page(who, cursor, size, seed, ContentScope.parse(type, category)));
     }
 
     /** 前端在他点开个性化推荐里的一张卡片时发（keepalive，不等回应）；没给他看过、已经点过的静默忽略。 */

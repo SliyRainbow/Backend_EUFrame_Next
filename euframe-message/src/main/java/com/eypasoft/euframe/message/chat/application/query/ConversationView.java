@@ -1,0 +1,7 @@
+package com.eypasoft.euframe.message.chat.application.query;
+
+import java.time.Instant;
+
+/** Latest message and unread count for one conversation participant. */
+public record ConversationView(Long otherUserId, String otherUserName, String otherUserAvatar,
+                               String lastMessage, Instant time, Integer unreadCount) { }

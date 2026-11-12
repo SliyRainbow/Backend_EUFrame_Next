@@ -1,14 +1,10 @@
 package com.eypasoft.euframe.architecture;
 
-import com.tngtech.archunit.core.domain.JavaClass;
-import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 
-import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -113,6 +109,8 @@ class ArchitectureRulesTest {
                     "com.eypasoft.euframe.collection.application..",
                     "com.eypasoft.euframe.forum.application..",
                     "com.eypasoft.euframe.message.notification.application..",
+                    "com.eypasoft.euframe.message.chat.application..",
+                    "com.eypasoft.euframe.message.danmaku.application..",
                     "com.eypasoft.euframe.moderation.application..",
                     "com.eypasoft.euframe.commerce.merchant.application..",
                     "com.eypasoft.euframe.commerce.merchant.domain..",
@@ -197,73 +195,17 @@ class ArchitectureRulesTest {
             .should().beFreeOfCycles()
             .because("identity, growth, ledger, decoration, accesspass and theme dependencies must remain directional");
 
-    /**
-     * 迁移区的债务闸门。
-     *
-     * <p>{@code applicationCoreMustNotDependOnAdapters} 只列了已经合规的包，因此它描述的是现状而不是
-     * 目标架构：user 与 message 的 application 层至今直接依赖 JPA adapter，那条规则既发现不了，
-     * 也拦不住继续增加。这里把当前数量冻结成上限——可以变少，不允许变多。</p>
-     *
-     * <p>新增用例必须走端口；只有把已有类改成依赖 port/out 才能下调 {@link #MIGRATION_DEBT_BASELINE}。
-     * 下调后同步收紧类清单和依赖边基线。纯查询适配器可直接实现已有读取契约，
-     * 不为目录形式增加仅转发调用的应用服务。</p>
-     */
-    static final int MIGRATION_DEBT_BASELINE = 11;
-    private static final java.util.Set<String> KNOWN_ADAPTER_DEPENDENTS = java.util.Set.of(
-            "com.eypasoft.euframe.message.chat.application.MessageService",
-            "com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService",
-            "com.eypasoft.euframe.user.growth.application.UserGrowthService",
-            "com.eypasoft.euframe.user.growth.application.GrowthAdministrationService",
-            "com.eypasoft.euframe.user.identity.application.UserService",
-            "com.eypasoft.euframe.user.identity.application.IdentityAdministrationService",
-            "com.eypasoft.euframe.user.identity.application.IdentityAccountDirectoryService",
-            "com.eypasoft.euframe.user.identity.application.AuthService",
-            "com.eypasoft.euframe.user.identity.application.RefreshSessionService",
-            "com.eypasoft.euframe.user.identity.application.LoginResult",
-            "com.eypasoft.euframe.user.identity.application.QqOAuthService");
-
     @ArchTest
-    static void migrationAreaMustNotAcquireMoreAdapterDependencies(JavaClasses classes) {
-        List<String> violating = classes.stream()
-                .filter(type -> type.getPackageName().matches("com\\.eypasoft\\.euframe\\.(user|message)\\..*\\.application(\\..*)?"))
-                // 只数顶层类：嵌套的行记录跟着外层类一起迁移，单独计数会让基线难以解读
-                .filter(type -> !type.getName().contains("$"))
-                .filter(type -> type.getDirectDependenciesFromSelf().stream()
-                        .anyMatch(dependency -> dependency.getTargetClass().getPackageName().contains(".adapter.")))
-                .map(JavaClass::getName)
-                .sorted()
-                .toList();
-
-        assertThat(violating)
-                .as("user/message 的 application 层不得新增对 adapter 的直接依赖；新增用例请走 port/out")
-                .hasSizeLessThanOrEqualTo(MIGRATION_DEBT_BASELINE)
-                .isSubsetOf(KNOWN_ADAPTER_DEPENDENTS);
-    }
-
-    @ArchTest
-    static final ArchRule notificationUseCasesMustNotDependOnPersistenceOrTransport = noClasses()
-            .that().resideInAPackage("com.eypasoft.euframe.message.notification.application..")
+    static final ArchRule messageUseCasesMustNotDependOnPersistenceOrTransport = noClasses()
+            .that().resideInAnyPackage("com.eypasoft.euframe.message.notification.application..",
+                    "com.eypasoft.euframe.message.chat.application..", "com.eypasoft.euframe.message.danmaku.application..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "org.springframework.jdbc..", "org.springframework.data..", "jakarta.persistence..",
                     "com.fasterxml.jackson..", "com.eypasoft.euframe.message.realtime..");
 
     @ArchTest
-    static void existingMigrationClassesMustNotAcquireNewAdapterEdges(JavaClasses classes) throws java.io.IOException {
-        var resource = ArchitectureRulesTest.class.getResourceAsStream("/architecture/legacy-adapter-dependencies.txt");
-        if (resource == null) throw new IllegalStateException("Missing reviewed adapter dependency baseline");
-        java.util.Set<String> allowed;
-        try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(resource, java.nio.charset.StandardCharsets.UTF_8))) {
-            allowed = reader.lines().map(String::trim).filter(line -> !line.isEmpty() && !line.startsWith("#"))
-                    .collect(java.util.stream.Collectors.toSet());
-        }
-        var current = classes.stream()
-                .filter(type -> type.getPackageName().matches("com\\.eypasoft\\.euframe\\.(user|message)\\..*\\.application(\\..*)?"))
-                .filter(type -> !type.getName().contains("$"))
-                .flatMap(type -> type.getDirectDependenciesFromSelf().stream())
-                .filter(dependency -> dependency.getTargetClass().getPackageName().contains(".adapter."))
-                .map(dependency -> dependency.getOriginClass().getName() + " -> " + dependency.getTargetClass().getName())
-                .collect(java.util.stream.Collectors.toSet());
-        assertThat(current).as("Existing migration classes may retire adapter dependencies, never silently add new ones")
-                .isSubsetOf(allowed);
-    }
+    static final ArchRule userUseCasesMustNotDependOnPersistenceOrTransport = noClasses()
+            .that().resideInAnyPackage("com.eypasoft.euframe.user..application..", "com.eypasoft.euframe.user..domain..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "org.springframework.jdbc..", "org.springframework.data..", "jakarta.persistence..", "com.fasterxml.jackson..");
 }

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import com.eypasoft.euframe.message.chat.application.command.SendPrivateMessage;
 
 public record SendChatMessageRequest(
         @NotNull @Positive Long receiverId,
@@ -13,4 +14,5 @@ public record SendChatMessageRequest(
         @Pattern(regexp = "^[A-Za-z0-9:_-]*$", message = "clientId 格式不合法")
         String clientId
 ) {
+    public SendPrivateMessage toCommand() { return new SendPrivateMessage(receiverId, content, clientId); }
 }

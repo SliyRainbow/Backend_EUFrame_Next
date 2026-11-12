@@ -1,15 +1,15 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
+
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,12 +25,12 @@ import java.util.Optional;
 public class IdentityAccountDirectoryService implements IdentityAccountDirectory {
     private static final int MAX_PAGE_SIZE = 100;
 
-    private final UserRepository users;
-    private final UserGrowthService growth;
+    private final IdentityAccountPersistencePort users;
+    private final UserGrowthUseCase growth;
 
     public IdentityAccountDirectoryService(
-            UserRepository users,
-            UserGrowthService growth
+            IdentityAccountPersistencePort users,
+            UserGrowthUseCase growth
     ) {
         this.users = users;
         this.growth = growth;
@@ -48,12 +48,12 @@ public class IdentityAccountDirectoryService implements IdentityAccountDirectory
         List<Long> ids = userIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) return Map.of();
 
-        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthByUser =
+        Map<Long, GrowthAccountSnapshot> growthByUser =
                 growth.getAccountSnapshots(ids);
         Map<Long, IdentityAccountView> result = new LinkedHashMap<>();
-        for (User user : users.findAllById(ids)) {
+        for (IdentityAccount user : users.findAllById(ids)) {
             result.put(user.getId(), view(user, growthByUser
-                    .getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty())
+                    .getOrDefault(user.getId(), GrowthAccountSnapshot.empty())
                     .level()));
         }
         return Map.copyOf(result);
@@ -69,18 +69,16 @@ public class IdentityAccountDirectoryService implements IdentityAccountDirectory
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
         String normalized = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-        Page<User> result = users.searchPublicUsers(
+        PageResult<IdentityAccount> result = users.searchPublicUsers(
                 normalized,
-                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"))
+                new PageWindow(safePage, safeSize)
         );
-        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthByUser =
-                growth.getAccountSnapshots(result.getContent().stream().map(User::getId).toList());
-        Page<IdentityAccountView> mapped = result.map(user -> view(user, growthByUser
-                .getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty())
+        Map<Long, GrowthAccountSnapshot> growthByUser =
+                growth.getAccountSnapshots(result.content().stream().map(IdentityAccount::getId).toList());
+        PageResult<IdentityAccountView> mapped = result.map(user -> view(user, growthByUser
+                .getOrDefault(user.getId(), GrowthAccountSnapshot.empty())
                 .level()));
-        return new PageResult<>(mapped.getContent(), mapped.getTotalElements(), mapped.getTotalPages(),
-                mapped.getNumber(), mapped.getSize(), mapped.isFirst(), mapped.isLast(), mapped.isEmpty(),
-                mapped.getNumberOfElements());
+        return mapped;
     }
 
     @Override
@@ -92,7 +90,7 @@ public class IdentityAccountDirectoryService implements IdentityAccountDirectory
         return growth.getAccountSnapshot(userId).level();
     }
 
-    private IdentityAccountView view(User user, Integer level) {
+    private IdentityAccountView view(IdentityAccount user, Integer level) {
         return new IdentityAccountView(
                 user.getId(),
                 user.getUsername(),

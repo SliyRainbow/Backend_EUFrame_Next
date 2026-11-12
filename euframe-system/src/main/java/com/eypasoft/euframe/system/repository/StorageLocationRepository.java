@@ -11,6 +11,10 @@ import java.util.Optional;
 
 public interface StorageLocationRepository extends JpaRepository<StorageLocationEntity, Long> {
 
+    /** Serialize configuration saves with the short transaction that first selects an upload binding. */
+    @Query(value = "SELECT CAST(pg_advisory_xact_lock(hashtextextended('system:storage-locations', 0)) AS text)", nativeQuery = true)
+    String lockConfiguration();
+
     @Transactional(readOnly = true)
     Optional<StorageLocationEntity> findByLocationCode(String code);
 

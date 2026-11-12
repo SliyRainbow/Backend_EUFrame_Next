@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.service.BusinessClock;
@@ -19,6 +21,7 @@ import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePri
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,7 +29,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 首页「推荐」。
+ * 首页与分区共用的推荐分页服务。
  *
  * <ul>
  *   <li>游客、关掉个性化的人：热度排序（与首页热度同一口径、同一份第一页缓存），不碰任何个人数据；</li>
@@ -54,6 +57,7 @@ public class RecommendationService implements GetRecommendationsUseCase {
     private final RecommendationReasons reasons;
     private final HomeFeedMetricsService metrics;
     private final BusinessClock clock;
+    private final ContentFeatureQuery scopedFeatures;
 
     public RecommendationService(GetContentFeedUseCase contentFeed,
                                  ListContentByIdsUseCase contentCards,
@@ -63,7 +67,7 @@ public class RecommendationService implements GetRecommendationsUseCase {
                                  RecommendationSessionStore sessions,
                                  RecommendationReasons reasons,
                                  HomeFeedMetricsService metrics,
-                                 BusinessClock clock) {
+                                 BusinessClock clock, ContentFeatureQuery scopedFeatures) {
         this.contentFeed = contentFeed;
         this.contentCards = contentCards;
         this.privacy = privacy;
@@ -73,23 +77,27 @@ public class RecommendationService implements GetRecommendationsUseCase {
         this.reasons = reasons;
         this.metrics = metrics;
         this.clock = clock;
+        this.scopedFeatures = scopedFeatures;
     }
 
     @Override
-    public RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed) {
+    public RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed, ContentScope scope) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         if (viewer.isGuest() || !privacy.settingOf(viewer.userId()).personalizedEnabled()) {
             ContentFeedView.Page trending = contentFeed.getFeed(
-                    null, TRENDING_SORT, cursor, pageSize, viewer.contentRating(), null, seed);
+                    scope.type() == null ? null : scope.type().name(), TRENDING_SORT, cursor, pageSize, viewer.contentRating(), scope.category(), seed);
             // 带回请求里的种子：前端据此重新验证第一页，拿到的还是这一个打乱顺序
             return new RecommendationPage(trending.items(), trending.nextCursor(), trending.hasMore(), pageSize,
                     seed, false, List.of());
         }
-        return personalized(viewer.userId(), viewer.contentRating(), cursor, pageSize, seed);
+        return personalized(viewer.userId(), viewer.contentRating(), cursor, pageSize, seed, scope);
     }
 
-    private RecommendationPage personalized(long userId, ContentRating rating, String cursor, int pageSize, Long seed) {
+    private RecommendationPage personalized(long userId, ContentRating rating, String cursor, int pageSize, Long seed, ContentScope scope) {
         SessionPosition position = cursor == null || cursor.isBlank() ? null : SessionPosition.fromCursor(cursor);
+        if (position != null && !position.scope().equals(scope)) {
+            throw new BusinessException(400, "推荐游标与当前分区或分类不匹配");
+        }
         if (seed != null && seed <= 0) throw new BusinessException(400, "推荐种子无效");
         // 游标说一个种子、请求又说另一个：说不清要接着哪一串翻，拒绝而不是猜
         if (position != null && seed != null && position.seed() != seed) {
@@ -98,31 +106,55 @@ public class RecommendationService implements GetRecommendationsUseCase {
         long sessionSeed = position != null ? position.seed() : seed != null ? seed : newSeed();
 
         int offset = position == null ? 0 : position.offset();
-        RecommendationSession session = sessions.find(userId)
-                .filter(existing -> existing.matches(sessionSeed, rating))
+        RecommendationSession session = sessions.find(userId, scope)
+                .filter(existing -> existing.matches(sessionSeed, rating, scope))
                 .orElse(null);
         if (session == null) {
             session = new RecommendationSession(sessionSeed, rating, pipeline.recommend(
                     signals.collect(userId), rating, sessionSeed, sessions.recentlyExposed(userId),
-                    SESSION_SIZE, clock.now(), RankingWeights.DEFAULT));
+                    SESSION_SIZE, clock.now(), RankingWeights.DEFAULT, scope), scope);
             sessions.save(userId, session);
             offset = 0;
         }
 
         List<RecommendedArticle> ranked = session.articles();
         int from = Math.min(offset, ranked.size());
-        int to = Math.min(from + pageSize, ranked.size());
-        List<RecommendedArticle> slice = ranked.subList(from, to);
-        List<ContentFeedView.Item> items = contentCards.listVisible(ids(slice), rating);
-        List<RecommendedArticle> shown = shown(slice, items);
+        VisiblePage page = visiblePage(ranked, from, pageSize, rating, scope);
+        int to = page.nextOffset();
+        List<ContentFeedView.Item> items = page.items();
+        List<RecommendedArticle> shown = shown(ranked.subList(from, to), items);
         if (!shown.isEmpty()) {
             Set<Long> firstShown = sessions.markExposed(userId, ids(shown));
             metrics.recordImpressions(shown.stream().filter(article -> firstShown.contains(article.articleId())).toList());
         }
         boolean hasMore = to < ranked.size();
-        return new RecommendationPage(items, hasMore ? new SessionPosition(sessionSeed, to).toCursor() : null,
+        return new RecommendationPage(items, hasMore ? new SessionPosition(sessionSeed, to, scope).toCursor() : null,
                 hasMore, pageSize, sessionSeed, true, reasons.describe(shown, rating));
     }
+
+    /** 缓存期间下架或移出分类的作品不再展示，按批次补足当前页。 */
+    private VisiblePage visiblePage(List<RecommendedArticle> ranked, int offset, int size,
+                                    ContentRating rating, ContentScope scope) {
+        List<ContentFeedView.Item> items = new ArrayList<>(size);
+        int next = offset;
+        while (next < ranked.size() && items.size() < size) {
+            List<Long> batch = ids(ranked.subList(next, Math.min(next + size, ranked.size())));
+            Set<Long> allowed = ContentScope.ALL.equals(scope) ? Set.copyOf(batch)
+                    : scopedFeatures.features(batch, rating, scope).keySet();
+            Map<Long, ContentFeedView.Item> visible = new HashMap<>();
+            contentCards.listVisible(batch.stream().filter(allowed::contains).toList(), rating)
+                    .forEach(item -> visible.put(Long.parseLong(item.id()), item));
+            for (long id : batch) {
+                next++;
+                ContentFeedView.Item item = visible.get(id);
+                if (item != null) items.add(item);
+                if (items.size() == size) break;
+            }
+        }
+        return new VisiblePage(List.copyOf(items), next);
+    }
+
+    private record VisiblePage(List<ContentFeedView.Item> items, int nextOffset) { }
 
     /** 这一页真正出了卡片的那些（他现在看不到的已被略去），与卡片同序。 */
     private static List<RecommendedArticle> shown(List<RecommendedArticle> slice, List<ContentFeedView.Item> cards) {

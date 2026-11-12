@@ -274,7 +274,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         registration.setUsername("forumgateprobe");
         registration.setEmail("forumgate@example.test");
         registration.setPassword("Password1234");
-        auth.register(registration);
+        auth.register(registration.toCommand());
         var client = HttpClient.newHttpClient();
         var mapper = new ObjectMapper();
         var login = post(client, "/api/auth/login", "", "{\"account\":\"forumgateprobe\",\"password\":\"Password1234\"}");

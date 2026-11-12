@@ -1,12 +1,16 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web.dto;
 
+import com.eypasoft.euframe.user.identity.application.command.RegisterAccountCommand;
+
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
-@Data
+@Getter
+@Setter
 public class RegisterRequest {
     @NotBlank(message = "用户名不能为空")
     @Size(min = 3, max = 30, message = "用户名长度需在 3-30 位之间")
@@ -28,4 +32,8 @@ public class RegisterRequest {
     // Whether a code is required is determined by the site's registration policy.
     @Size(max = 20, message = "验证码格式不正确")
     private String code;
+
+    public RegisterAccountCommand toCommand() {
+        return new RegisterAccountCommand(username, nickname, email, password, code);
+    }
 }

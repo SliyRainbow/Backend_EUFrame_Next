@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RecommendationController;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RecommendationExplanationController;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RelatedContentController;
@@ -125,7 +126,7 @@ class RecommendationAuthorizationTest {
                 context.getBean(RecordHomeFeedClickUseCase.class));
         verify(context.getBean(GetRelatedContentUseCase.class)).related(null, 5L, 8, ContentRating.TEEN);
         ArgumentCaptor<RecommendationViewer> viewer = ArgumentCaptor.forClass(RecommendationViewer.class);
-        verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), any());
+        verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), any(), eq(ContentScope.ALL));
         assertThat(viewer.getValue().isGuest()).isTrue();
     }
 
@@ -134,8 +135,20 @@ class RecommendationAuthorizationTest {
         mvc.perform(as("USER", get("/api/recommendations").param("seed", "5"))).andExpect(status().isOk());
 
         ArgumentCaptor<RecommendationViewer> viewer = ArgumentCaptor.forClass(RecommendationViewer.class);
-        verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), eq(5L));
+        verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), eq(5L), eq(ContentScope.ALL));
         assertThat(viewer.getValue()).isEqualTo(RecommendationViewer.member(42L, ContentRating.TEEN));
+    }
+
+    @Test
+    void recommendationScopesAreValidatedAndPassedToTheUseCase() throws Exception {
+        mvc.perform(as("USER", get("/api/recommendations").param("type", "video").param("category", "animations")))
+                .andExpect(status().isOk());
+        verify(context.getBean(GetRecommendationsUseCase.class)).page(any(), any(), anyInt(), any(),
+                eq(ContentScope.parse("VIDEO", "animations")));
+        mvc.perform(get("/api/recommendations").param("category", "animations")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/recommendations").param("type", "unknown")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/recommendations").param("type", "video").param("category", "../music"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -254,7 +267,7 @@ class RecommendationAuthorizationTest {
         @Bean GetViewerContentRatingUseCase ratings() { return viewer -> ContentRating.TEEN; }
         @Bean GetRecommendationsUseCase recommendations() {
             var useCase = mock(GetRecommendationsUseCase.class);
-            when(useCase.page(any(), any(), anyInt(), any()))
+            when(useCase.page(any(), any(), anyInt(), any(), any()))
                     .thenReturn(new RecommendationPage(List.of(), null, false, 20, null, false, List.of()));
             return useCase;
         }

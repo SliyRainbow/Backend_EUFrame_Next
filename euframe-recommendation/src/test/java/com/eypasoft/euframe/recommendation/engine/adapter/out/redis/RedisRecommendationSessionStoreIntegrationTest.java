@@ -2,6 +2,8 @@ package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
@@ -66,9 +68,40 @@ class RedisRecommendationSessionStoreIntegrationTest {
     }
 
     @Test
+    void scopesCoexistExpireIndependentlyAndAreEvictedTogether() {
+        ContentScope scope = new ContentScope(ArticleType.VIDEO, "animations");
+        RecommendationSession video = new RecommendationSession(8, ContentRating.GENERAL, session(8, 4L).articles(), scope);
+        store.save(7, session(7, 1L));
+        clock.now = T0.plus(Duration.ofMinutes(20));
+        store.save(7, video);
+        assertThat(store.find(7)).isPresent();
+        assertThat(store.find(7, scope)).contains(video);
+
+        clock.now = T0.plus(Duration.ofMinutes(31));
+        assertThat(store.find(7)).isEmpty();
+        assertThat(store.find(7, scope)).contains(video);
+        store.save(7, session(9, 2L));
+        store.evict(7);
+        assertThat(store.find(7)).isEmpty();
+        assertThat(store.find(7, scope)).isEmpty();
+    }
+
+    @Test
+    void arbitraryScopesCannotGrowTheCacheWithoutBoundOrEvictExistingSessions() {
+        store.save(7, session(7, 1L));
+        for (int index = 0; index < 100; index++) {
+            ContentScope scope = new ContentScope(ArticleType.VIDEO, "category-" + index);
+            store.save(7, new RecommendationSession(8, ContentRating.GENERAL, List.of(), scope));
+        }
+        assertThat(REDIS.opsForHash().size(RedisRecommendationSessionStore.SESSION_KEY + 7))
+                .isEqualTo(RedisRecommendationSessionStore.MAX_SCOPES);
+        assertThat(store.find(7)).contains(session(7, 1L));
+    }
+
+    @Test
     void aSessionThatCannotBeReadIsTreatedAsMissing() {
-        REDIS.opsForValue().set(RedisRecommendationSessionStore.SESSION_KEY + 7, "not|a-session");
-        REDIS.opsForValue().set(RedisRecommendationSessionStore.SESSION_KEY + 8, "42|TEEN|3,1,2");
+        REDIS.opsForHash().put(RedisRecommendationSessionStore.SESSION_KEY + 7, ContentScope.ALL.key(), "not|a-session");
+        REDIS.opsForHash().put(RedisRecommendationSessionStore.SESSION_KEY + 8, ContentScope.ALL.key(), "42|TEEN|3,1,2");
 
         assertThat(store.find(7)).isEmpty();
         // 改版前写的纯文本会话：读不出理由，当作没有、重排一份
@@ -166,7 +199,7 @@ class RedisRecommendationSessionStoreIntegrationTest {
         try (var connection = CONNECTION_FACTORY.getConnection()) {
             String[] arguments = {"SETUSER", "recommendation_test", "on", ">temporary-test-secret", "~euframe:cache:v1:*",
                     "+@connection", "+get", "+set", "+zadd", "+zscore", "+zrangebyscore", "+zremrangebyscore",
-                    "+zremrangebyrank", "+expire", "+del"};
+                    "+zremrangebyrank", "+expire", "+del", "+hget", "+hset", "+hexists", "+hlen", "+eval", "+evalsha"};
             connection.execute("ACL", Arrays.stream(arguments)
                     .map(value -> value.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new));
         }

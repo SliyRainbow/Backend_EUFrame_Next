@@ -2,6 +2,10 @@ package com.eypasoft.euframe.message.danmaku.application;
 
 import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPayload;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
+import com.eypasoft.euframe.message.danmaku.adapter.out.persistence.JdbcVideoEpisodeDanmakuAdapter;
+import com.eypasoft.euframe.message.danmaku.adapter.out.realtime.VideoEpisodeDanmakuOutboxAdapter;
+import com.eypasoft.euframe.message.danmaku.application.command.CreateVideoEpisodeDanmakuCommand;
+import com.eypasoft.euframe.message.danmaku.application.port.out.VideoEpisodeDanmakuEventPort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -9,8 +13,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class JdbcVideoEpisodeDanmakuIntegrationTest {
 
@@ -27,7 +36,7 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
-        service = new VideoEpisodeDanmakuService(namedJdbc, new RealtimeOutboxService(namedJdbc, new ObjectMapper()));
+        service = proxied(new VideoEpisodeDanmakuOutboxAdapter(new RealtimeOutboxService(namedJdbc, new ObjectMapper())));
         cleanup();
         jdbc.update("""
                 INSERT INTO identity.user_account (
@@ -72,7 +81,7 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
         payload.setColor("#f0a");
         payload.setMode(1);
 
-        var saved = service.save(EPISODE_ID, USER_ID, payload);
+        var saved = service.save(EPISODE_ID, USER_ID, payload.toCommand());
         var history = service.historyPage(EPISODE_ID, null, 1);
 
         assertEquals(saved.messageId(), history.items().getFirst().messageId());
@@ -85,8 +94,8 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
 
     @Test
     void readsHistoryWithStableTimelineCursor() {
-        VideoEpisodeDanmakuPayload first = payload("first", 1.0);
-        VideoEpisodeDanmakuPayload second = payload("second", 2.0);
+        CreateVideoEpisodeDanmakuCommand first = payload("first", 1.0);
+        CreateVideoEpisodeDanmakuCommand second = payload("second", 2.0);
         service.save(EPISODE_ID, USER_ID, first);
         service.save(EPISODE_ID, USER_ID, second);
 
@@ -101,13 +110,31 @@ class JdbcVideoEpisodeDanmakuIntegrationTest {
         assertEquals(false, secondPage.hasMore());
     }
 
-    private static VideoEpisodeDanmakuPayload payload(String text, double time) {
-        VideoEpisodeDanmakuPayload payload = new VideoEpisodeDanmakuPayload();
-        payload.setText(text);
-        payload.setTime(time);
-        payload.setColor("#FFFFFF");
-        payload.setMode(0);
-        return payload;
+    private static CreateVideoEpisodeDanmakuCommand payload(String text, double time) {
+        return new CreateVideoEpisodeDanmakuCommand(text, time, "#FFFFFF", 0);
+    }
+
+    @Test
+    void eventFailureRollsBackTheDanmakuAndAlreadyEnqueuedEvent() {
+        var named = new NamedParameterJdbcTemplate(jdbc);
+        var outbox = new VideoEpisodeDanmakuOutboxAdapter(new RealtimeOutboxService(named, new ObjectMapper()));
+        service = proxied((episode, view) -> {
+            outbox.created(episode, view);
+            throw new IllegalStateException("Event processing failed");
+        });
+        assertThrows(IllegalStateException.class, () -> service.save(EPISODE_ID, USER_ID, payload("rollback", 1)));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM message.danmaku WHERE episode_id = ?", Long.class, EPISODE_ID));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM message.outbox_event WHERE aggregate_type='DANMAKU' "
+                + "AND payload->>'episodeId'=?", Long.class, Long.toString(EPISODE_ID)));
+    }
+
+    private VideoEpisodeDanmakuService proxied(VideoEpisodeDanmakuEventPort events) {
+        var target = new VideoEpisodeDanmakuService(new JdbcVideoEpisodeDanmakuAdapter(new NamedParameterJdbcTemplate(jdbc)), events);
+        var proxy = new ProxyFactory(target);
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(jdbc.getDataSource()),
+                new AnnotationTransactionAttributeSource()));
+        return (VideoEpisodeDanmakuService) proxy.getProxy();
     }
 
     @Test

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
-import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuView;
+import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
 
 import java.util.List;

@@ -38,6 +38,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.id = :id")
     Optional<User> findByIdForUpdate(Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.emailNormalized = :account")
+    Optional<User> findByEmailForUpdate(String account);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.usernameNormalized = :account")
+    Optional<User> findByUsernameForUpdate(String account);
+
     Page<User> findByNicknameContainingIgnoreCase(String nickname, Pageable pageable);
 
     @Query("""

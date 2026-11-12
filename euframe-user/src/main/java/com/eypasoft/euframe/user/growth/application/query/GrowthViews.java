@@ -1,4 +1,4 @@
-package com.eypasoft.euframe.user.growth.adapter.in.web.dto;
+package com.eypasoft.euframe.user.growth.application.query;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -7,7 +7,8 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-public class UserGrowthDTO {
+public final class GrowthViews {
+    private GrowthViews() { }
 
     // === 签到相关 ===
 

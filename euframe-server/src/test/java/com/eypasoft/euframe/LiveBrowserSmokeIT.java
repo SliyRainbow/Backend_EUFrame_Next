@@ -77,7 +77,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
             reviewer.setUsername("content-reviewer");
             reviewer.setEmail("content-reviewer@example.test");
             reviewer.setPassword("FixturePassword1234");
-            long reviewerId = auth.register(reviewer).id();
+            long reviewerId = auth.register(reviewer.toCommand()).id();
             jdbc.update("UPDATE identity.user_account SET role='EDITOR' WHERE id=?", reviewerId);
         }
         String browserPort = r2Smoke ? "3000" : "3198";
@@ -165,7 +165,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 request.setNickname(name);
                 request.setEmail(name + "@example.test");
                 request.setPassword("FixturePassword1234");
-                long id = auth.register(request).id();
+                long id = auth.register(request.toCommand()).id();
                 if (role.equals("admin")) jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE id=?", id);
             }
         }
@@ -179,7 +179,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 request.setUsername(name);
                 request.setEmail(name + "@example.test");
                 request.setPassword("FixturePassword1234");
-                long id = auth.register(request).id();
+                long id = auth.register(request.toCommand()).id();
                 jdbc.update("UPDATE identity.user_account SET role=? WHERE id=?",
                         role.toUpperCase(java.util.Locale.ROOT), id);
             }
@@ -199,7 +199,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 request.setNickname(name);
                 request.setEmail(name + "@example.test");
                 request.setPassword("FixturePassword1234");
-                ids.add(auth.register(request).id());
+                ids.add(auth.register(request.toCommand()).id());
             }
             for (int i = 1; i <= 35; i++) {
                 jdbc.update("""
@@ -403,7 +403,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
             registration.setUsername("browser_qq_" + device);
             registration.setEmail("browser-qq-" + device + "@example.test");
             registration.setPassword("FixturePassword1234");
-            auth.register(registration);
+            auth.register(registration.toCommand());
             String ticket = (device.equals("desktop") ? "a" : "b").repeat(64);
             String state = (device.equals("desktop") ? "c" : "d").repeat(64);
             redis.opsForValue().set("oauth:qq:ticket:" + ticket, state + ":browser-qq-" + device, java.time.Duration.ofMinutes(30));

@@ -27,7 +27,6 @@ public class SignInConfig {
     @Column(columnDefinition = "TEXT")
     private String extraReward;   // 额外奖励 (JSON, 如勋章)
 
-    // 是否为周期的最后一天。
-    // true: 签完这天后，用户连续天数重置逻辑触发 (或循环回第1天)
+    /** 奖励预览中的周期结束标记；连续天数由签到用例维护，周期长度由最大 dayNumber 决定。 */
     private Boolean isCycleEnd = false;
 }

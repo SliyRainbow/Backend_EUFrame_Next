@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.chat.adapter.in.web;
 
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.SendChatMessageRequest;
-import com.eypasoft.euframe.message.chat.application.MessageService;
+import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -18,9 +18,9 @@ public class ChatController {
 
     private static final int MAX_ACK_LENGTH = 20;
 
-    private final MessageService messageService;
+    private final ChatMessageUseCase messageService;
 
-    public ChatController(MessageService messageService) {
+    public ChatController(ChatMessageUseCase messageService) {
         this.messageService = messageService;
     }
 
@@ -28,7 +28,7 @@ public class ChatController {
     public void handlePrivateMessage(@Valid @Payload SendChatMessageRequest request, Principal principal) {
         Long senderId = authenticatedUserId(principal);
         if (senderId == null) return;
-        messageService.sendPrivateMessage(senderId, request);
+        messageService.sendPrivateMessage(senderId, request.toCommand());
     }
 
     @MessageMapping("/ack")

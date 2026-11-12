@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.port.in;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
 import com.eypasoft.euframe.content.application.query.TitleMatch;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -34,18 +35,36 @@ public interface ContentCandidateQuery {
      * @param excludedIds 不要的作品（看过、赞过的）：最像画像的往往正是他已经互动过的那些，
      *                    不在查询里排除，前几百名会被它们占满
      */
+    default List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
+                                     Collection<Long> excludedIds, int limit) {
+        return matchingTags(tagWeights, viewerRating, excludedIds, limit, ContentScope.ALL);
+    }
+
     List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
-                                     Collection<Long> excludedIds, int limit);
+                                     Collection<Long> excludedIds, int limit, ContentScope scope);
 
     /** 热度前列，与首页热度排序同一口径（随时间衰减的互动分）。 */
-    List<ScoredContent> trending(ContentRating viewerRating, int limit);
+    default List<ScoredContent> trending(ContentRating viewerRating, int limit) {
+        return trending(viewerRating, limit, ContentScope.ALL);
+    }
+
+    List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope);
 
     /** since 以来发布的作品，越新越靠前；分数是发布时刻的秒数。 */
-    List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit);
+    default List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
+        return publishedSince(since, viewerRating, limit, ContentScope.ALL);
+    }
+
+    List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope);
 
     /** 这些作者 since 以来发布的作品，越新越靠前；分数是发布时刻的秒数。 */
+    default List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
+                                                ContentRating viewerRating, int limit) {
+        return publishedByAuthorsSince(authorIds, since, viewerRating, limit, ContentScope.ALL);
+    }
+
     List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
-                                                ContentRating viewerRating, int limit);
+                                                ContentRating viewerRating, int limit, ContentScope scope);
 
     /**
      * 标题与这些作品相近的作品，多半是同一系列：续集、新一话、同名作品的更新——还没什么人看过的新作，
@@ -57,6 +76,11 @@ public interface ContentCandidateQuery {
      *
      * @param excludedIds 不要的作品（他互动过的、说过不感兴趣的）
      */
+    default List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
+                                   Collection<Long> excludedIds, int perSeedLimit) {
+        return similarTitles(seedArticleIds, viewerRating, excludedIds, perSeedLimit, ContentScope.ALL);
+    }
+
     List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
-                                   Collection<Long> excludedIds, int perSeedLimit);
+                                   Collection<Long> excludedIds, int perSeedLimit, ContentScope scope);
 }

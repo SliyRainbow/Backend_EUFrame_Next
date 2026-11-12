@@ -54,6 +54,14 @@ class DiversityRerankerTest {
     }
 
     @Test
+    void aSingleSectionStillSpreadsAuthorsAfterTheFourthItem() {
+        List<RankedCandidate> ranked = List.of(video(1, 1, .9), video(2, 2, .8), video(3, 3, .7),
+                video(4, 4, .6), video(5, 4, .5), video(6, 1, .4), video(7, 2, .3), video(8, 3, .2));
+
+        assertThat(rerank(ranked, 8)).containsExactly(1L, 2L, 3L, 4L, 6L, 7L, 8L, 5L);
+    }
+
+    @Test
     void theReasonTravelsWithTheCandidate() {
         RankedCandidate followed = new RankedCandidate(1, 100, ArticleType.VIDEO, 0.9, false,
                 new RecommendationReason(RecallChannel.FOLLOWING, null));

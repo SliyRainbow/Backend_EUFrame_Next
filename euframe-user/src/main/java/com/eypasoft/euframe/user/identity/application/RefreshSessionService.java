@@ -3,15 +3,10 @@ package com.eypasoft.euframe.user.identity.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSession;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
+import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
+import com.eypasoft.euframe.user.identity.domain.RefreshSession;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -20,6 +15,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 刷新令牌会话生命周期（B6）：签发、轮换、重用检测与家族撤销。
@@ -35,26 +35,21 @@ import java.util.HexFormat;
  */
 @Slf4j
 @Service
-public class RefreshSessionService {
-
-    /** 见 {@link ApiBusinessCode#ACCESS_EXPIRED}：HTTP 仍 401，前端据 code 走刷新流程。 */
-    public static final int ACCESS_EXPIRED_CODE = ApiBusinessCode.ACCESS_EXPIRED;
-    /** 见 {@link ApiBusinessCode#REFRESH_REJECTED}：客户端必须丢弃会话重新登录。 */
-    public static final int REFRESH_REJECTED_CODE = ApiBusinessCode.REFRESH_REJECTED;
+public class RefreshSessionService implements RefreshSessionUseCase {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final int SELECTOR_BYTES = 32;   // 43 字符 base64url
     private static final int VERIFIER_BYTES = 32;
 
-    private final AuthSessionRepository sessions;
-    private final UserRepository users;
+    private final RefreshSessionPersistencePort sessions;
+    private final IdentityAccountPersistencePort users;
     private final ScheduledTaskRunner taskLock;
     private final Duration refreshLifetime;
 
     public RefreshSessionService(
-            AuthSessionRepository sessions,
-            UserRepository users,
+            RefreshSessionPersistencePort sessions,
+            IdentityAccountPersistencePort users,
             ScheduledTaskRunner taskLock,
             @Value("${app.auth.refresh-lifetime-days:30}") long refreshLifetimeDays
     ) {
@@ -66,6 +61,7 @@ public class RefreshSessionService {
 
     /** 登录/绑定成功后开一个新会话 family，返回交给控制器的完整登录产物。 */
     @Transactional
+    @Override
     public IssuedSession openSession(long userId, long tokenVersion) {
         // family_id 与主键同源取号（auth_session_id_seq）：登录时刻一次性分配，
         // 后续轮换行全部继承这个值；同族即可整体撤销。
@@ -79,20 +75,21 @@ public class RefreshSessionService {
      * 一致性错误，已写入的撤销必须随本事务提交（若让异常回滚，撤销会被一起
      * 卷掉，盗用者反而保住会话）。其余拒绝分支没有写入，提交无副作用。</p>
      *
-     * @throws BusinessException REFRESH_REJECTED_CODE 无效、已过期、verifier 不匹配、
+     * @throws BusinessException 无效、已过期、verifier 不匹配、
      *                           用户 token_version 已前进，或检测到旧令牌重用（family 已撤销）
      */
     @Transactional(noRollbackFor = BusinessException.class)
+    @Override
     public RotatedSession rotate(String presentedToken) {
         Instant now = Instant.now();
         String[] parts = split(presentedToken);
         // Lock the account before any session row: refresh, reuse and logout on
         // different members of one family must not race an INSERT against revocation.
         long userId = sessions.findOwnerIdBySelector(parts[0]).orElseThrow(() -> rejected("刷新令牌无效"));
-        var user = users.findByIdForUpdate(userId).orElseThrow(() -> rejected("登录状态已失效，请重新登录"));
+        var user = users.lockById(userId).orElseThrow(() -> rejected("登录状态已失效，请重新登录"));
         if (!Integer.valueOf(1).equals(user.getStatus())) throw rejected("登录状态已失效，请重新登录");
         long currentTokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
-        AuthSession session = sessions.findBySelectorForUpdate(parts[0])
+        RefreshSession session = sessions.findBySelectorForUpdate(parts[0])
                 .orElseThrow(() -> rejected("刷新令牌无效"));
         if (session.getRotatedAt() != null) {
             // 已轮换令牌再次出现 = 令牌被复制。撤销整族，两条派生链全部作废；
@@ -126,27 +123,30 @@ public class RefreshSessionService {
 
     /** logout：撤销整个 family（不是单条 jti），多端同族会话一并失效。 */
     @Transactional
+    @Override
     public void revokeByRefreshToken(String presentedToken) {
         String[] parts = splitOrNull(presentedToken);
         if (parts == null) return;
         Long userId = sessions.findOwnerIdBySelector(parts[0]).orElse(null);
-        if (userId == null || users.findByIdForUpdate(userId).isEmpty()) return;
+        if (userId == null || users.lockById(userId).isEmpty()) return;
         sessions.findBySelectorForUpdate(parts[0]).filter(session -> matchesVerifier(parts[1], session))
                 .ifPresent(session -> sessions.revokeFamily(session.getUserId(), session.getFamilyId(), Instant.now()));
     }
 
     /** Logout with a verified access principal also works when the refresh cookie is missing. */
     @Transactional
+    @Override
     public void revokeByAccessSession(long userId, long sessionId) {
-        if (users.findByIdForUpdate(userId).isEmpty()) return;
+        if (users.lockById(userId).isEmpty()) return;
         sessions.findById(sessionId).filter(session -> session.getUserId() == userId)
                 .ifPresent(session -> sessions.revokeFamily(userId, session.getFamilyId(), Instant.now()));
     }
 
     /** 管理端强制下线/改密场景：撤销该用户全部打开的会话 family。 */
     @Transactional
+    @Override
     public void revokeAllForUser(long userId) {
-        if (users.findByIdForUpdate(userId).isEmpty()) return;
+        if (users.lockById(userId).isEmpty()) return;
         sessions.revokeAllForUser(userId, Instant.now());
     }
 
@@ -173,7 +173,7 @@ public class RefreshSessionService {
     private IssuedSession openSessionInternal(long userId, long tokenVersion, Instant now, Long familyId) {
         String selector = randomToken(SELECTOR_BYTES);
         String verifier = randomToken(VERIFIER_BYTES);
-        AuthSession session = new AuthSession();
+        RefreshSession session = new RefreshSession();
         session.setUserId(userId);
         // family_id 在插入前已知（登录取号或轮换继承），一次 insert 即满足 NOT NULL。
         session.setFamilyId(familyId);
@@ -182,12 +182,12 @@ public class RefreshSessionService {
         session.setTokenVersion(tokenVersion);
         session.setIssuedAt(now);
         session.setExpiresAt(now.plus(refreshLifetime));
-        sessions.saveAndFlush(session);
+        session = sessions.save(session);
         return new IssuedSession(session.getId(), selector, verifier, session.getExpiresAt());
     }
 
     private static BusinessException rejected(String message) {
-        return new BusinessException(REFRESH_REJECTED_CODE, message);
+        return new BusinessException(ApiBusinessCode.REFRESH_REJECTED, message);
     }
 
     private static String[] split(String token) {
@@ -203,7 +203,7 @@ public class RefreshSessionService {
         return new String[]{token.substring(0, dot), token.substring(dot + 1)};
     }
 
-    private static boolean matchesVerifier(String verifier, AuthSession session) {
+    private static boolean matchesVerifier(String verifier, RefreshSession session) {
         return MessageDigest.isEqual(sha256Hex(verifier).getBytes(StandardCharsets.US_ASCII),
                 session.getRefreshVerifierHash().getBytes(StandardCharsets.US_ASCII));
     }
@@ -223,13 +223,4 @@ public class RefreshSessionService {
         }
     }
 
-    /** 控制器写入刷新 cookie 的材料；verifier 不落任何日志。 */
-    public record IssuedSession(long sessionId, String selector, String verifier, Instant expiresAt) {
-        public String cookieValue() {
-            return selector + "." + verifier;
-        }
-    }
-
-    public record RotatedSession(long userId, long tokenVersion, IssuedSession next) {
-    }
 }

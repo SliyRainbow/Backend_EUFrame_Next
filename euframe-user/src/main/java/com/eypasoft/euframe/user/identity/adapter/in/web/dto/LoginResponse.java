@@ -10,4 +10,12 @@ public class LoginResponse {
     private String username;
     private String nickname;
     private String avatar;
+    public static LoginResponse from(com.eypasoft.euframe.user.identity.application.query.AccountSummary summary) {
+        LoginResponse response = new LoginResponse();
+        response.setId(summary.id());
+        response.setUsername(summary.username());
+        response.setNickname(summary.nickname());
+        response.setAvatar(summary.avatar());
+        return response;
+    }
 }

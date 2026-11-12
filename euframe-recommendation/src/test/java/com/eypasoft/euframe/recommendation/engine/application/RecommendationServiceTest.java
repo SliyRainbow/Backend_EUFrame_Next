@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
@@ -9,6 +10,8 @@ import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
 import com.eypasoft.euframe.content.application.query.ContentFeedView;
 import com.eypasoft.euframe.content.application.query.ContentTagView;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.application.query.ContentFeatures;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationSessionStore;
@@ -73,10 +76,62 @@ class RecommendationServiceTest {
     @BeforeEach
     void setUp() {
         when(signals.collect(USER)).thenReturn(new UserSignals(USER, List.of(), Set.of()));
-        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any())).thenReturn(ranked(1, 45));
+        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(ranked(1, 45));
         BusinessClock clock = fixedClock();
         service = new RecommendationService(trending, cards, privacy, signals, pipeline, sessions,
-                new RecommendationReasons(features, tags), new HomeFeedMetricsService(stats, sessions, clock), clock);
+                new RecommendationReasons(features, tags), new HomeFeedMetricsService(stats, sessions, clock), clock, features);
+    }
+
+    @Test
+    void scopeIsPassedToAnonymousAndNonPersonalizedFeeds() {
+        ContentScope scope = new ContentScope(ArticleType.GAME, "visual-novels");
+        service.page(RecommendationViewer.guest(ContentRating.GENERAL), null, 20, null, scope);
+        assertThat(trending.lastType).isEqualTo("GAME");
+        assertThat(trending.lastCategory).isEqualTo("visual-novels");
+        privacy.setting = new PrivacySetting(true, false);
+        service.page(member(ContentRating.TEEN), null, 20, null, scope);
+        assertThat(trending.lastType).isEqualTo("GAME");
+        assertThat(trending.lastCategory).isEqualTo("visual-novels");
+        verifyNoInteractions(signals, pipeline, features);
+    }
+
+    @Test
+    void switchingScopesPreservesPaginationAndRejectsForeignCursors() {
+        ContentScope scope = new ContentScope(ArticleType.VIDEO, "animations");
+        when(features.features(any(), any(), eq(scope))).thenAnswer(invocation -> {
+            Collection<Long> ids = invocation.getArgument(0);
+            Map<Long, ContentFeatures> visible = new HashMap<>();
+            ids.forEach(id -> visible.put(id, new ContentFeatures(id, 2, ArticleType.VIDEO, NOW, List.of())));
+            return visible;
+        });
+        RecommendationPage home = service.page(member(ContentRating.GENERAL), null, 5, 10L);
+        RecommendationPage section = service.page(member(ContentRating.GENERAL), null, 5, 11L, scope);
+        RecommendationPage homeNext = service.page(member(ContentRating.GENERAL), home.nextCursor(), 5, null);
+        RecommendationPage sectionNext = service.page(member(ContentRating.GENERAL), section.nextCursor(), 5, null, scope);
+        assertThat(ids(homeNext)).containsExactlyElementsOf(range(6, 10));
+        assertThat(ids(sectionNext)).containsExactlyElementsOf(range(6, 10));
+        verify(pipeline, times(2)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any());
+        assertThatThrownBy(() -> service.page(member(ContentRating.GENERAL), home.nextCursor(), 5, null, scope))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.page(member(ContentRating.GENERAL), section.nextCursor(), 5, null))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void cachedWorksMovedOutOfTheCategoryAreSkippedWithoutLeavingAnEmptyFirstPage() {
+        ContentScope scope = new ContentScope(ArticleType.VIDEO, "animations");
+        when(features.features(any(), any(), eq(scope))).thenAnswer(invocation -> {
+            Collection<Long> ids = invocation.getArgument(0);
+            Map<Long, ContentFeatures> visible = new HashMap<>();
+            ids.stream().filter(id -> id > 5).forEach(id -> visible.put(id,
+                    new ContentFeatures(id, 2, ArticleType.VIDEO, NOW, List.of())));
+            return visible;
+        });
+        RecommendationPage first = service.page(member(ContentRating.GENERAL), null, 5, 10L, scope);
+        assertThat(ids(first)).containsExactlyElementsOf(range(6, 10));
+        RecommendationPage next = service.page(member(ContentRating.GENERAL), first.nextCursor(), 5, null, scope);
+        assertThat(ids(next)).containsExactlyElementsOf(range(11, 15));
+        assertThat(sessions.exposed).doesNotContain(1L, 2L, 3L, 4L, 5L);
     }
 
     @Test
@@ -121,7 +176,7 @@ class RecommendationServiceTest {
         assertThat(ids(last)).containsExactlyElementsOf(range(41, 45));
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
-        verify(pipeline, times(1)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any());
+        verify(pipeline, times(1)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any());
         assertThat(sessions.exposed).containsExactlyElementsOf(range(1, 45));
     }
 
@@ -132,7 +187,7 @@ class RecommendationServiceTest {
         RecommendationPage again = service.page(member(ContentRating.GENERAL), null, 20, first.seed());
 
         assertThat(ids(again)).isEqualTo(ids(first));
-        verify(pipeline, times(1)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any());
+        verify(pipeline, times(1)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -140,22 +195,22 @@ class RecommendationServiceTest {
         service.page(member(ContentRating.GENERAL), null, 20, 5L);
         service.page(member(ContentRating.GENERAL), null, 20, 6L);
 
-        verify(pipeline).recommend(any(), eq(ContentRating.GENERAL), eq(5L), any(), anyInt(), any(), eq(RankingWeights.DEFAULT));
-        verify(pipeline).recommend(any(), eq(ContentRating.GENERAL), eq(6L), any(), anyInt(), any(), eq(RankingWeights.DEFAULT));
+        verify(pipeline).recommend(any(), eq(ContentRating.GENERAL), eq(5L), any(), anyInt(), any(), eq(RankingWeights.DEFAULT), eq(ContentScope.ALL));
+        verify(pipeline).recommend(any(), eq(ContentRating.GENERAL), eq(6L), any(), anyInt(), any(), eq(RankingWeights.DEFAULT), eq(ContentScope.ALL));
         assertThat(sessions.find(USER)).map(RecommendationSession::seed).contains(6L);
     }
 
     @Test
     void anExpiredSessionIsRebuiltUnderTheSameSeedAndServedFromTheTop() {
         RecommendationPage first = service.page(member(ContentRating.GENERAL), null, 20, 5L);
-        sessions.current = null;
+        sessions.current.clear();
         // 重排出来的是另一串（刚才那 20 部已记为曝光，被挪到了后面）
-        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any())).thenReturn(ranked(100, 130));
+        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(ranked(100, 130));
 
         RecommendationPage next = service.page(member(ContentRating.GENERAL), first.nextCursor(), 20, null);
 
         assertThat(ids(next)).containsExactlyElementsOf(range(100, 119));
-        verify(pipeline, times(2)).recommend(any(), any(), eq(5L), any(), anyInt(), any(), any());
+        verify(pipeline, times(2)).recommend(any(), any(), eq(5L), any(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -164,7 +219,7 @@ class RecommendationServiceTest {
 
         service.page(member(ContentRating.TEEN), first.nextCursor(), 20, null);
 
-        verify(pipeline).recommend(any(), eq(ContentRating.TEEN), eq(5L), any(), anyInt(), any(), any());
+        verify(pipeline).recommend(any(), eq(ContentRating.TEEN), eq(5L), any(), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -173,15 +228,15 @@ class RecommendationServiceTest {
 
         RecommendationPage first = service.page(member(ContentRating.GENERAL), null, 5, null);
 
-        assertThat(ids(first)).containsExactly(1L, 2L, 4L, 5L);
-        assertThat(first.reasons()).extracting(RecommendationPage.Reason::articleId).containsExactly(1L, 2L, 4L, 5L);
+        assertThat(ids(first)).containsExactly(1L, 2L, 4L, 5L, 6L);
+        assertThat(first.reasons()).extracting(RecommendationPage.Reason::articleId).containsExactly(1L, 2L, 4L, 5L, 6L);
         assertThat(sessions.exposed).doesNotContain(3L);
-        assertThat(stats.impressions).containsExactly(entry(RecallChannel.INTEREST, 4));
+        assertThat(stats.impressions).containsExactly(entry(RecallChannel.INTEREST, 5));
     }
 
     @Test
     void everyCardSaysWhyAndNamesWhatTheReasonPointsAt() {
-        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any())).thenReturn(List.of(
+        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(List.of(
                 recommended(1, RecallChannel.SIMILAR, 900L),
                 recommended(2, RecallChannel.INTEREST, 5L),
                 recommended(3, RecallChannel.FOLLOWING, null),
@@ -201,7 +256,7 @@ class RecommendationServiceTest {
 
     @Test
     void impressionsAreCountedByReasonOnlyTheFirstTimeSomeoneIsShownAWork() {
-        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any())).thenReturn(List.of(
+        when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(List.of(
                 recommended(1, RecallChannel.INTEREST, null),
                 recommended(2, RecallChannel.INTEREST, null),
                 recommended(3, RecallChannel.TRENDING, null)));
@@ -221,7 +276,7 @@ class RecommendationServiceTest {
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.page(member(ContentRating.GENERAL), "not-a-cursor", 20, null))
                 .isInstanceOf(BusinessException.class);
-        verify(pipeline, never()).recommend(any(), any(), eq(6L), any(), anyInt(), any(), any());
+        verify(pipeline, never()).recommend(any(), any(), eq(6L), any(), anyInt(), any(), any(), any());
     }
 
     private static RecommendationViewer member(ContentRating rating) {
@@ -261,6 +316,8 @@ class RecommendationServiceTest {
     private static final class FakeTrendingFeed implements GetContentFeedUseCase {
         Long lastSeed;
         ContentRating lastRating;
+        String lastType;
+        String lastCategory;
 
         @Override
         public ContentFeedView.Page getFeed(String type, String sort, String cursor, int size,
@@ -268,6 +325,8 @@ class RecommendationServiceTest {
             assertThat(sort).isEqualTo("trending");
             lastSeed = seed;
             lastRating = viewerRating;
+            lastType = type;
+            lastCategory = category;
             return new ContentFeedView.Page(List.of(card(900)), "trending-cursor", true, size);
         }
     }
@@ -297,20 +356,20 @@ class RecommendationServiceTest {
     }
 
     private static final class InMemorySessions implements RecommendationSessionStore {
-        RecommendationSession current;
+        final Map<ContentScope, RecommendationSession> current = new HashMap<>();
         final List<RecommendationSession> saved = new ArrayList<>();
         final List<Long> exposed = new ArrayList<>();
         final Map<Long, Instant> exposedAt = new HashMap<>();
         final Set<Long> clicked = new HashSet<>();
 
         @Override
-        public Optional<RecommendationSession> find(long userId) {
-            return Optional.ofNullable(current);
+        public Optional<RecommendationSession> find(long userId, ContentScope scope) {
+            return Optional.ofNullable(current.get(scope));
         }
 
         @Override
         public void save(long userId, RecommendationSession session) {
-            current = session;
+            current.put(session.scope(), session);
             saved.add(session);
         }
 

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
 import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
@@ -184,6 +185,11 @@ class ViewHistoryServiceTest {
 
     private static final class FakeContent implements ContentFeatureQuery, ListContentByIdsUseCase {
         final Set<Long> invisible = new HashSet<>();
+
+        @Override
+        public Map<Long, ContentFeatures> features(Collection<Long> ids, ContentRating rating, ContentScope scope) {
+            return features(ids, rating);
+        }
 
         @Override
         public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating) {

@@ -4,6 +4,7 @@ import lombok.Data;
 import java.time.Instant;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import com.eypasoft.euframe.message.chat.application.query.ConversationView;
 
 @Data
 public class ConversationDTO {
@@ -14,4 +15,15 @@ public class ConversationDTO {
     private String lastMessage;
     private Instant time;
     private Integer unreadCount;
+
+    public static ConversationDTO from(ConversationView view) {
+        ConversationDTO dto = new ConversationDTO();
+        dto.setOtherUserId(view.otherUserId());
+        dto.setOtherUserName(view.otherUserName());
+        dto.setOtherUserAvatar(view.otherUserAvatar());
+        dto.setLastMessage(view.lastMessage());
+        dto.setTime(view.time());
+        dto.setUnreadCount(view.unreadCount());
+        return dto;
+    }
 }

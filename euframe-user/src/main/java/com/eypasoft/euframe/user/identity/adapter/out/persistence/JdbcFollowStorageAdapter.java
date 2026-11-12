@@ -1,6 +1,9 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.user.identity.application.port.out.FollowStoragePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowQueryPort;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -8,11 +11,43 @@ import java.util.List;
 import java.util.Map;
 
 @Repository
-public class JdbcFollowStorageAdapter implements FollowStoragePort {
+public class JdbcFollowStorageAdapter implements FollowStoragePort, FollowQueryPort {
     private final NamedParameterJdbcTemplate jdbc;
 
     public JdbcFollowStorageAdapter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public boolean isFollowing(Long followerId, Long followingId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM identity.user_follow
+                               WHERE follower_id = :followerId AND following_id = :followingId)
+                """, Map.of("followerId", followerId, "followingId", followingId), Boolean.class));
+    }
+
+    @Override
+    public long followerCount(Long userId) {
+        return jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE following_id = :userId",
+                Map.of("userId", userId), Long.class);
+    }
+
+    @Override
+    public long followingCount(Long userId) {
+        return jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE follower_id = :userId",
+                Map.of("userId", userId), Long.class);
+    }
+
+    @Override
+    public PageResult<Long> accountIds(Long userId, boolean following, PageWindow page) {
+        String ownerColumn = following ? "follower_id" : "following_id";
+        String relatedColumn = following ? "following_id" : "follower_id";
+        var parameters = Map.of("userId", userId, "limit", page.size(), "offset", page.offset());
+        long total = jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE " + ownerColumn + " = :userId",
+                parameters, Long.class);
+        List<Long> ids = jdbc.queryForList("SELECT " + relatedColumn + " FROM identity.user_follow WHERE "
+                + ownerColumn + " = :userId ORDER BY id DESC LIMIT :limit OFFSET :offset", parameters, Long.class);
+        return PageResult.of(ids, page, total);
     }
 
     /** 走 (follower_id, created_at DESC, id DESC) 索引取前 limit 条，再按主键回表确认账号状态。 */

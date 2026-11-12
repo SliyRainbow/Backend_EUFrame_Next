@@ -2,7 +2,7 @@ package com.eypasoft.euframe.message.danmaku.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPage;
+import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuPage;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService;
 import org.junit.jupiter.api.Test;

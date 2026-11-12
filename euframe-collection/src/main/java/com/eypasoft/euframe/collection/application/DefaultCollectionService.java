@@ -5,6 +5,7 @@ import com.eypasoft.euframe.collection.application.port.out.ArticleCollectionAcc
 import com.eypasoft.euframe.collection.application.port.out.CollectionChangePort;
 import com.eypasoft.euframe.collection.application.port.out.CollectionPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.collection.domain.CollectionVisibility;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
@@ -52,5 +53,21 @@ public class DefaultCollectionService implements DefaultCollectionUseCase {
         if (articleId <= 0 || !access.canCollect(articleId, actorId)) {
             throw new BusinessException(404, "文章不存在或不可收藏");
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Settings getSettings(long actorId) {
+        if (actorId <= 0) throw new BusinessException(401, "请先登录");
+        return new Settings(persistence.defaultVisibility(actorId));
+    }
+
+    @Override
+    @Transactional
+    public Settings updateSettings(long actorId, CollectionVisibility visibility) {
+        if (actorId <= 0) throw new BusinessException(401, "请先登录");
+        if (visibility == null) throw new BusinessException(400, "请选择收藏可见范围");
+        persistence.setDefaultVisibility(actorId, visibility);
+        return new Settings(visibility);
     }
 }

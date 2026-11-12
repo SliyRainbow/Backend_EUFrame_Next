@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.utils.RateLimiter;
@@ -104,8 +106,9 @@ class AuthControllerSecurityTest {
         browserResponse.setId(42L);
         browserResponse.setUsername("demo");
         browserResponse.setNickname("Demo");
-        when(authService.login(any(LoginRequest.class)))
-                .thenReturn(new LoginResult("long-lived-jwt", browserResponse, refresh(9L)));
+        when(authService.login(any(com.eypasoft.euframe.user.identity.application.command.PasswordLoginCommand.class)))
+                .thenReturn(new LoginResult("long-lived-jwt", new com.eypasoft.euframe.user.identity.application.query.AccountSummary(
+                        browserResponse.getId(), browserResponse.getUsername(), browserResponse.getNickname(), browserResponse.getAvatar()), refresh(9L)));
         when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong()))
                 .thenReturn(true);
         when(clientIpResolver.resolve(any(HttpServletRequest.class))).thenReturn("127.0.0.1");
@@ -168,7 +171,7 @@ class AuthControllerSecurityTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> controller.refresh(new MockHttpServletRequest(), response));
 
-        assertEquals(RefreshSessionService.REFRESH_REJECTED_CODE, error.getCode());
+        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
         verify(refreshSessions, never()).rotate(anyString());
         // 拒绝时清提示 cookie：客户端 boot 不再反复撞无效刷新。
         assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).stream()

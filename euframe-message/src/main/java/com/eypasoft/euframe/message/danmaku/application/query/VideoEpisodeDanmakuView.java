@@ -1,4 +1,4 @@
-package com.eypasoft.euframe.message.danmaku.adapter.in.web.dto;
+package com.eypasoft.euframe.message.danmaku.application.query;
 
 public record VideoEpisodeDanmakuView(
         String messageId,

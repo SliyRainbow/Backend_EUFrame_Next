@@ -1,42 +1,43 @@
 package com.eypasoft.euframe.user.identity.application;
 
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
-import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest;
-import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
-import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import org.springframework.beans.BeanUtils;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import com.eypasoft.euframe.user.identity.application.command.PasswordLoginCommand;
+import com.eypasoft.euframe.user.identity.application.command.RegisterAccountCommand;
+import com.eypasoft.euframe.user.identity.application.port.in.AuthenticationUseCase;
+import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.application.query.AccountSummary;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class AuthService {
-    private final UserRepository userRepository;
+public class AuthService implements AuthenticationUseCase {
+    private final IdentityAccountPersistencePort accounts;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final RuntimeSettingsProvider runtimeSettings;
-    private final UserGrowthService userGrowthService;
+    private final UserGrowthUseCase userGrowthService;
     private final UserWalletService userWalletService;
-    private final RefreshSessionService refreshSessions;
+    private final RefreshSessionUseCase refreshSessions;
     private final EmailVerificationService emailVerification;
 
-    public AuthService(UserRepository userRepository,
+    public AuthService(IdentityAccountPersistencePort accounts,
                        PasswordEncoder passwordEncoder,
                        JwtUtil jwtUtil,
                        RuntimeSettingsProvider runtimeSettings,
-                       UserGrowthService userGrowthService,
+                       UserGrowthUseCase userGrowthService,
                        UserWalletService userWalletService,
-                       RefreshSessionService refreshSessions,
+                       RefreshSessionUseCase refreshSessions,
                        EmailVerificationService emailVerification) {
-        this.userRepository = userRepository;
+        this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.runtimeSettings = runtimeSettings;
@@ -50,52 +51,51 @@ public class AuthService {
      * 注册前发邮箱验证码：只在后台要求注册验证邮箱时开放。邮箱已注册就直说——
      * 注册本身也会这样提示，这里藏着不说挡不住枚举，只会让人白等一封收不到的信。
      */
+    @Override
     public void sendRegistrationCode(String email) {
         if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
         if (!runtimeSettings.requireEmailVerification()) throw new BusinessException("当前注册不需要验证邮箱");
         validateEmail(email);
-        if (userRepository.existsByEmail(email)) throw new BusinessException("该邮箱已被注册");
+        if (accounts.existsByEmail(email)) throw new BusinessException("该邮箱已被注册");
         emailVerification.send(EmailVerificationPurpose.REGISTER, email, null, null);
     }
 
     /** 注册账号、钱包、成长记录及注册奖励，任一写入失败均回滚。 */
     @Transactional
-    public RegisteredAccount register(RegisterRequest req) {
+    @Override
+    public AccountSummary register(RegisterAccountCommand req) {
         if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
-        // 基础格式校验：用户名 / 邮箱
-        validateUsername(req.getUsername());
-        validateEmail(req.getEmail());
-        String nickname = req.getNickname() == null ? "" : req.getNickname().strip();
+        validateUsername(req.username());
+        validateEmail(req.email());
+        String nickname = req.nickname() == null ? "" : req.nickname().strip();
         if (nickname.length() > 30) throw new BusinessException("昵称不能超过 30 个字符");
-        // 密码强度：长度 ≥8 + 含字母 + 含数字 + 不等于用户名
-        PasswordPolicy.requireAcceptable(req.getPassword(), req.getUsername());
+        PasswordPolicy.requireAcceptable(req.password(), req.username());
 
-        if (userRepository.existsByUsername(req.getUsername())) {
+        if (accounts.existsByUsername(req.username())) {
             throw new BusinessException("用户名已存在，请换一个试试");
         }
-        if (userRepository.existsByEmail(req.getEmail())) {
+        if (accounts.existsByEmail(req.email())) {
             throw new BusinessException("该邮箱已被注册");
         }
-        // 验证码最后核对：用户名被占这类可以改了重交的错误不会白白用掉它；后面写入失败回滚时它也恢复可用
+        // Consume verification only after recoverable validation failures have been excluded.
         if (runtimeSettings.requireEmailVerification()) {
             if (!emailVerification.mailAvailable()) throw new BusinessException(503, "注册暂时不可用：邮件服务没有配置好，请联系管理员");
-            emailVerification.consume(EmailVerificationPurpose.REGISTER, req.getEmail(), null, req.getCode());
+            emailVerification.consume(EmailVerificationPurpose.REGISTER, req.email(), null, req.code());
         }
 
-        User user = new User();
-        user.setUsername(req.getUsername());
-        user.setEmail(req.getEmail());
-        user.setNickname(nickname.isEmpty() ? "User_" + req.getUsername() : nickname);
-        user.setPassword(passwordEncoder.encode(req.getPassword()));
+        IdentityAccount user = new IdentityAccount();
+        user.setUsername(req.username());
+        user.setEmail(req.email());
+        user.setNickname(nickname.isEmpty() ? "User_" + req.username() : nickname);
+        user.setPassword(passwordEncoder.encode(req.password()));
         String defaultAvatar = runtimeSettings.defaultAvatarUrl();
         if (defaultAvatar != null && !defaultAvatar.isBlank()) {
             user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(defaultAvatar));
         }
 
-        // 1. 保存新用户
-        User savedUser;
+        IdentityAccount savedUser;
         try {
-            savedUser = userRepository.saveAndFlush(user);
+            savedUser = accounts.save(user);
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(409, "用户名或邮箱已被占用");
         }
@@ -105,35 +105,23 @@ public class AuthService {
         userWalletService.initializeAccount(savedUser.getId());
         userGrowthService.initializeAccount(savedUser.getId());
 
-        // 注册与注册奖励处于同一事务：任何一侧失败都整体回滚，避免注册成功却漏发奖励。
         userGrowthService.executeTask(savedUser.getId(), "REGISTER");
 
-        return new RegisteredAccount(
-                savedUser.getId(),
-                savedUser.getUsername(),
-                savedUser.getNickname(),
-                AvatarUrlNormalizer.normalizeForResponse(savedUser.getAvatar())
-        );
+        return AccountSummary.from(savedUser);
     }
 
     /** 校验凭据，在同一事务中处理登录奖励并创建刷新会话，返回仅供控制器写 Cookie 的凭据。 */
     @Transactional
-    public LoginResult login(LoginRequest req) {
-        // 1. 查找用户
-        User user = userRepository.findByEmail(req.getAccount()).orElse(null);
-        if (user == null) {
-            user = userRepository.findByUsername(req.getAccount()).orElse(null);
-        }
+    @Override
+    public LoginResult login(PasswordLoginCommand req) {
+        IdentityAccount user = accounts.lockByLogin(req.account()).orElse(null);
 
-        // 2. 校验密码——把"账号不存在"和"密码错误"合并成同一条消息，
-        //    避免攻击者通过错误文案差异枚举有效用户名。
-        //    user==null 时仍调一次 passwordEncoder.matches 走 dummy hash，把分支
-        //    时间差也削平（基本的 timing-attack 防御）。
+        // Missing accounts and incorrect passwords share the same public failure.
         boolean passwordOk = user != null
-                && passwordEncoder.matches(req.getPassword(), user.getPassword());
+                && passwordEncoder.matches(req.password(), user.getPassword());
         if (user == null) {
             // 用一个固定的 BCrypt hash 占位，让响应时间和真实校验对齐
-            passwordEncoder.matches(req.getPassword(),
+            passwordEncoder.matches(req.password(),
                     "$2a$10$0000000000000000000000.0000000000000000000000000000000000000");
         }
         if (!passwordOk) {
@@ -145,28 +133,22 @@ public class AuthService {
         }
 
         if (passwordEncoder.upgradeEncoding(user.getPassword())) {
-            user.setPassword(passwordEncoder.encode(req.getPassword()));
+            user.setPassword(passwordEncoder.encode(req.password()));
             user.bumpTokenVersion();
-            userRepository.saveAndFlush(user);
+            accounts.save(user);
         }
 
         // 成长模块按用户、任务和业务日期保证每日登录奖励幂等。
         userGrowthService.executeTask(user.getId(), "DAILY_LOGIN");
 
         // 使用当前事务内的账号状态签发会话。
-        User updatedUser = userRepository.findById(user.getId()).orElse(user);
+        IdentityAccount updatedUser = accounts.findById(user.getId()).orElse(user);
 
         // 访问令牌绑定本次刷新会话的 ID，撤销会话后访问令牌也随之失效。
         var refresh = refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser));
         String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser), refresh.sessionId());
 
-        // 6. 构建浏览器可见的用户响应。长期 token 只保留在内部结果中，
-        // controller 用它设置 HttpOnly cookie，绝不序列化进 JSON body。
-        LoginResponse resp = new LoginResponse();
-        BeanUtils.copyProperties(updatedUser, resp);
-        resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(updatedUser.getAvatar()));
-
-        return new LoginResult(token, resp, refresh);
+        return new LoginResult(token, AccountSummary.from(updatedUser), refresh);
     }
 
     // 用户名与邮箱的格式；密码强度由注册、改密和找回密码共用的 PasswordPolicy 校验。
@@ -186,10 +168,8 @@ public class AuthService {
         }
     }
 
-    private static long tokenVersion(User user) {
+    private static long tokenVersion(IdentityAccount user) {
         return user.getTokenVersion() == null ? 0L : user.getTokenVersion();
     }
 
-    public record RegisteredAccount(Long id, String username, String nickname, String avatar) {
-    }
 }

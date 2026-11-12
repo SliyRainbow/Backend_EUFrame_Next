@@ -1,12 +1,16 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web.dto;
 
+import com.eypasoft.euframe.user.identity.application.command.UpdateProfileCommand;
+
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.LocalDate;
 
-@Data
+@Getter
+@Setter
 public class UserUpdateDTO {
     @Size(max = 30, message = "昵称最长 30 位")
     private String nickname;
@@ -44,4 +48,8 @@ public class UserUpdateDTO {
 
     @Size(min = 8, max = 64, message = "新密码长度需在 8-64 位之间")
     private String newPassword;
+
+    public UpdateProfileCommand toCommand() {
+        return new UpdateProfileCommand(nickname, avatar, banner, bio, qqId, birthday, gender, race, privacy, location, oldPassword, newPassword);
+    }
 }

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application.port.in;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 
 /**
@@ -11,5 +12,9 @@ public interface GetRecommendationsUseCase {
      * @param seed 「换一换」的种子，只在第一页传：个性化时是会话的键，热度时是打乱的种子。
      *             第一页不传时，个性化推荐由服务端生成新会话；后续页种子随游标走，不用再传
      */
-    RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed);
+    default RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed) {
+        return page(viewer, cursor, size, seed, ContentScope.ALL);
+    }
+
+    RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed, ContentScope scope);
 }

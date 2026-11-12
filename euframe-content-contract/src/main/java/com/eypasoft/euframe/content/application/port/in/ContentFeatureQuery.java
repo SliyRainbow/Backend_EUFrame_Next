@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.port.in;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.query.ContentFeatures;
 import com.eypasoft.euframe.content.application.query.TagStatistics;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -15,6 +16,9 @@ public interface ContentFeatureQuery {
 
     /** 这些作品里查看者看得到的那几部的特征，按作品 id 索引；看不到的不在结果里。 */
     Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating);
+
+    /** 在给定分区与有效子分类内读取可见作品特征。 */
+    Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating, ContentScope scope);
 
     /** 全站公开作品的标签文档频率（不分分级：它是基准分布，不向谁展示任何作品）。 */
     TagStatistics tagStatistics();

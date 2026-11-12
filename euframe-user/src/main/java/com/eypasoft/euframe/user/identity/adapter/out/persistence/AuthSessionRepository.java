@@ -9,7 +9,6 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -24,11 +23,6 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from AuthSession s where s.refreshSelector = :selector")
     Optional<AuthSession> findBySelectorForUpdate(String selector);
-
-    /** refresh 端点预检用：只读事务内反查归属用户，不能拿悲观锁（PG 只读事务禁止 FOR UPDATE）。 */
-    Optional<AuthSession> findByRefreshSelector(String selector);
-
-    List<AuthSession> findByUserIdAndFamilyIdAndRevokedAtIsNull(Long userId, Long familyId);
 
     /**
      * 撤销家族内全部仍存活的会话。expiresAt > :at 与 ck_auth_session_revocation 对齐：

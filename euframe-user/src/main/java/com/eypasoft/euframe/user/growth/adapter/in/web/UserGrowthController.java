@@ -1,10 +1,11 @@
 package com.eypasoft.euframe.user.growth.adapter.in.web;
 
 import com.eypasoft.euframe.common.response.Result;
-import com.eypasoft.euframe.user.growth.adapter.in.web.dto.UserGrowthDTO;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,44 +17,36 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 用户成长中心 + 签到对外接口。
- *
- * 鉴权：HttpOnly cookie。JwtAuthenticationFilter 已经把 User 写进 SecurityContext 的 principal，
- * 这里直接从 SecurityContext 拿 userId，不需要再读 Authorization 头（cookie 流程下没这个头）。
- *
- * 历史教训：之前 `@RequestHeader("Authorization") String token` 导致 cookie 鉴权后前端
- * 收到 500——前端走 cookie 不发 Bearer 头，强制要求会让请求直接挂掉。
+ * 用户成长与签到接口。身份从 Spring Security 认证主体读取，Cookie 认证由统一过滤器处理。
  */
 @RestController
 @RequestMapping("/api/growth")
 public class UserGrowthController {
 
-    private final UserGrowthService userGrowthService;
+    private final UserGrowthUseCase userGrowthService;
 
-    public UserGrowthController(UserGrowthService userGrowthService) {
+    public UserGrowthController(UserGrowthUseCase userGrowthService) {
         this.userGrowthService = userGrowthService;
     }
 
-    private Long getCurrentUserId() {
+    private Long requireCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) return null;
-        Object principal = auth.getPrincipal();
-        if (principal instanceof AuthenticatedUser user) {
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof AuthenticatedUser user
+                && user.getId() != null && user.getId() > 0) {
             return user.getId();
         }
-        return null;
+        throw new BusinessException(401, "api.authentication_required", "未登录");
     }
 
     /**
      * 拉取签到日历视图。year/month 不传时返回当前月。
      */
     @GetMapping("/signin/calendar")
-    public Result<UserGrowthDTO.SignInCalendarVO> getSignInCalendar(
+    public Result<GrowthViews.SignInCalendarVO> getSignInCalendar(
             @RequestParam(required = false) Integer year,
             @RequestParam(required = false) Integer month
     ) {
-        Long userId = getCurrentUserId();
-        if (userId == null) return Result.error(401, "未登录");
+        Long userId = requireCurrentUserId();
         return Result.success(userGrowthService.getSignInCalendar(userId, year, month));
     }
 
@@ -61,9 +54,8 @@ public class UserGrowthController {
      * 执行今日签到。重复签到由 service 抛出 BusinessException("今日已签到")。
      */
     @PostMapping("/signin")
-    public Result<UserGrowthDTO.SignInResultVO> signIn() {
-        Long userId = getCurrentUserId();
-        if (userId == null) return Result.error(401, "未登录");
+    public Result<GrowthViews.SignInResultVO> signIn() {
+        Long userId = requireCurrentUserId();
         return Result.success(userGrowthService.performSignIn(userId));
     }
 
@@ -71,9 +63,8 @@ public class UserGrowthController {
      * 用户成长中心聚合数据。
      */
     @GetMapping("/stats")
-    public Result<UserGrowthDTO.UserGrowthStatsVO> getUserGrowthStats() {
-        Long userId = getCurrentUserId();
-        if (userId == null) return Result.error(401, "未登录");
+    public Result<GrowthViews.UserGrowthStatsVO> getUserGrowthStats() {
+        Long userId = requireCurrentUserId();
         return Result.success(userGrowthService.getUserGrowthStats(userId));
     }
 

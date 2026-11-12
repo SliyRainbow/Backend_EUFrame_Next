@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
 import com.eypasoft.euframe.content.application.query.ContentFeatures;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -62,16 +63,25 @@ public class RecommendationPipeline {
      */
     public List<RecommendedArticle> recommend(UserSignals signals, ContentRating rating, long seed,
                                               Set<Long> recentlyExposed, int limit, Instant now, RankingWeights weights) {
-        return rank(candidates(signals, rating, now), seed, recentlyExposed, limit, weights);
+        return recommend(signals, rating, seed, recentlyExposed, limit, now, weights, ContentScope.ALL);
+    }
+
+    public List<RecommendedArticle> recommend(UserSignals signals, ContentRating rating, long seed,
+                                              Set<Long> recentlyExposed, int limit, Instant now, RankingWeights weights, ContentScope scope) {
+        return rank(candidates(signals, rating, now, scope), seed, recentlyExposed, limit, weights);
     }
 
     public Candidates candidates(UserSignals signals, ContentRating rating, Instant now) {
+        return candidates(signals, rating, now, ContentScope.ALL);
+    }
+
+    public Candidates candidates(UserSignals signals, ContentRating rating, Instant now, ContentScope scope) {
         Map<Long, ContentFeatures> engaged = contentFeatures.features(signals.touchedArticleIds(), rating);
         InterestProfile profile = profiles.build(signals, engaged, contentFeatures.tagStatistics(), now);
-        CandidatePool pool = recall.recall(signals, profile, rating, now);
+        CandidatePool pool = recall.recall(signals, profile, rating, now, scope);
         if (pool.isEmpty()) return new Candidates(profile, pool, Map.of());
 
-        Map<Long, ContentFeatures> features = new HashMap<>(contentFeatures.features(pool.articleIds(), rating));
+        Map<Long, ContentFeatures> features = new HashMap<>(contentFeatures.features(pool.articleIds(), rating, scope));
         // 自己发的作品不推给自己；说过不想看的作者，他的作品整部不推
         features.values().removeIf(work -> work.authorId() == signals.userId()
                 || signals.feedback().mutedAuthorIds().contains(work.authorId()));

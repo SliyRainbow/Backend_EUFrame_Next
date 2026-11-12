@@ -25,7 +25,7 @@ class DatabaseStartupLoggerTest {
 
     @Test
     void reportsActualConnectionDefaultsAndPoolSettingsWithoutExposingUrlParameters(CapturedOutput output) throws Exception {
-        PGSimpleDataSource postgres = (PGSimpleDataSource) PostgresIntegrationDatabase.dataSource();
+        PGSimpleDataSource postgres = PostgresIntegrationDatabase.dataSource().unwrap(PGSimpleDataSource.class);
         String jdbcUrl = postgres.getURL().split("\\?", 2)[0];
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(jdbcUrl + "?ApplicationName=private-connection-marker&password=" + postgres.getPassword());

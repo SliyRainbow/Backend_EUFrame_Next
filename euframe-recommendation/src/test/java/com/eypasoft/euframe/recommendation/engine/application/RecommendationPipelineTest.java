@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
 import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
 import com.eypasoft.euframe.content.application.query.ContentFeatures;
@@ -61,6 +62,16 @@ class RecommendationPipelineTest {
         assertThat(teen).contains(20L, 21L).doesNotContain(30L, 10L);
         // 兴趣与协同过滤都指向 20 号：它排在只靠热度的作品前面
         assertThat(general.indexOf(20L)).isLessThan(general.indexOf(40L));
+    }
+
+    @Test
+    void sectionRecommendationsFilterCollaborativeCandidatesAndKeepGlobalFeedback() {
+        catalogue.type(21, ArticleType.LITERATURE).type(40, ArticleType.MUSIC);
+        UserSignals signals = new UserSignals(USER, List.of(Interaction.of(10, InteractionKind.LIKE, NOW)), Set.of(),
+                Set.of(), new NegativeFeedback(Set.of(), Set.of(104L), Set.of()));
+        List<Long> picks = ids(pipeline.recommend(signals, ContentRating.TEEN, 1, Set.of(), 50, NOW,
+                RankingWeights.DEFAULT, new ContentScope(ArticleType.VIDEO, null)));
+        assertThat(picks).contains(20L, 50L).doesNotContain(21L, 40L, 41L, 30L, 10L);
     }
 
     @Test
@@ -130,8 +141,21 @@ class RecommendationPipelineTest {
             return this;
         }
 
+        Catalogue type(long id, ArticleType type) {
+            ContentFeatures work = works.get(id);
+            works.put(id, new ContentFeatures(id, work.authorId(), type, work.publishedAt(), work.tagIds()));
+            return this;
+        }
+
         private boolean visible(long id, ContentRating viewerRating) {
             return works.containsKey(id) && viewerRating.allows(ratings.get(id));
+        }
+
+        @Override
+        public Map<Long, ContentFeatures> features(Collection<Long> ids, ContentRating rating, ContentScope scope) {
+            Map<Long, ContentFeatures> found = features(ids, rating);
+            if (scope.type() != null) found.values().removeIf(work -> work.type() != scope.type());
+            return found;
         }
 
         @Override
@@ -154,7 +178,7 @@ class RecommendationPipelineTest {
         /** 50 号的标题与 10 号相近（同一系列的新一话） */
         @Override
         public List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
-                                              Collection<Long> excludedIds, int perSeedLimit) {
+                                              Collection<Long> excludedIds, int perSeedLimit, ContentScope scope) {
             return seedArticleIds.contains(10L) && visible(50, viewerRating) && !excludedIds.contains(50L)
                     ? List.of(new TitleMatch(10, 50, 0.8))
                     : List.of();
@@ -162,7 +186,7 @@ class RecommendationPipelineTest {
 
         @Override
         public List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
-                                                Collection<Long> excludedIds, int limit) {
+                                                Collection<Long> excludedIds, int limit, ContentScope scope) {
             return works.values().stream()
                     .filter(work -> visible(work.articleId(), viewerRating) && !excludedIds.contains(work.articleId()))
                     .filter(work -> work.tagIds().stream().anyMatch(tagWeights::containsKey))
@@ -171,19 +195,19 @@ class RecommendationPipelineTest {
         }
 
         @Override
-        public List<ScoredContent> trending(ContentRating viewerRating, int limit) {
+        public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
             return List.of(new ScoredContent(40, 9), new ScoredContent(41, 8), new ScoredContent(10, 7),
                     new ScoredContent(20, 6));
         }
 
         @Override
-        public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
+        public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope) {
             return List.of();
         }
 
         @Override
         public List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
-                                                           ContentRating viewerRating, int limit) {
+                                                           ContentRating viewerRating, int limit, ContentScope scope) {
             return List.of();
         }
 

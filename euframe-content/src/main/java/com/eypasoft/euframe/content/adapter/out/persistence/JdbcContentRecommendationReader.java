@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
 import com.eypasoft.euframe.content.application.query.ContentFeatures;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
@@ -42,7 +43,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             LEFT JOIN content.article_tag at ON at.article_id = a.id
             WHERE a.id IN (:articleIds) AND %s
             GROUP BY a.id
-            """.formatted(ContentVisibilitySql.VISIBLE_TO_VIEWER);
+            """;
 
     private static final String CORPUS_SIZE =
             "SELECT count(*) FROM content.article a WHERE " + ContentVisibilitySql.PUBLIC;
@@ -85,7 +86,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             WHERE %s
             ORDER BY score DESC, a.id DESC
             LIMIT :limit
-            """.formatted(ContentEngagementSql.TRENDING_KEY, ContentVisibilitySql.VISIBLE_TO_VIEWER);
+            """;
 
     private static final String PUBLISHED_SINCE = """
             SELECT a.id, extract(epoch FROM a.published_at)::float8 AS score
@@ -93,7 +94,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             WHERE %s AND a.published_at >= :since
             ORDER BY a.published_at DESC, a.id DESC
             LIMIT :limit
-            """.formatted(ContentVisibilitySql.VISIBLE_TO_VIEWER);
+            """;
 
     /** 逐作者沿 idx_article_author_public_published 取最新的 limit 篇再归并（理由同关注动态，见 JdbcContentFeedReader）。 */
     private static final String PUBLISHED_BY_AUTHORS_SINCE = """
@@ -108,7 +109,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             ) picked
             ORDER BY picked.published_at DESC, picked.id DESC
             LIMIT :limit
-            """.formatted(ContentVisibilitySql.VISIBLE_TO_VIEWER);
+            """;
 
     /**
      * 每部种子各做一次近邻查询：沿 idx_article_title_similarity（标题键上的 GiST 三元组索引）按距离取前几部，
@@ -144,9 +145,10 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     }
 
     @Override
-    public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating) {
+    public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating, ContentScope scope) {
         Map<Long, ContentFeatures> features = new HashMap<>();
-        jdbc.query(FEATURES, viewer(viewerRating).addValue("articleIds", articleIds), rs -> {
+        MapSqlParameterSource parameters = viewer(viewerRating).addValue("articleIds", articleIds);
+        jdbc.query(FEATURES.formatted(visibility(scope, parameters)), parameters, rs -> {
             long id = rs.getLong("id");
             features.put(id, new ContentFeatures(
                     id, rs.getLong("author_id"), ArticleType.valueOf(rs.getString("article_type")),
@@ -167,7 +169,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
 
     @Override
     public List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
-                                            Collection<Long> excludedIds, int limit) {
+                                            Collection<Long> excludedIds, int limit, ContentScope scope) {
         List<Long> tagIds = new ArrayList<>(tagWeights.keySet());
         MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("tagIds", tagIds)
@@ -178,35 +180,38 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             exclusion = " AND a.id NOT IN (:excludedIds)";
             parameters.addValue("excludedIds", excludedIds);
         }
-        return jdbc.query(MATCHING_TAGS.formatted(ContentVisibilitySql.VISIBLE_TO_VIEWER, exclusion), parameters, SCORED);
+        return jdbc.query(MATCHING_TAGS.formatted(visibility(scope, parameters), exclusion), parameters, SCORED);
     }
 
     @Override
-    public List<ScoredContent> trending(ContentRating viewerRating, int limit) {
-        return jdbc.query(TRENDING, viewer(viewerRating)
+    public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
+        MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND)
-                .addValue("limit", limit), SCORED);
+                .addValue("limit", limit);
+        return jdbc.query(TRENDING.formatted(ContentEngagementSql.TRENDING_KEY, visibility(scope, parameters)), parameters, SCORED);
     }
 
     @Override
-    public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
-        return jdbc.query(PUBLISHED_SINCE, viewer(viewerRating)
+    public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope) {
+        MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("since", utc(since))
-                .addValue("limit", limit), SCORED);
+                .addValue("limit", limit);
+        return jdbc.query(PUBLISHED_SINCE.formatted(visibility(scope, parameters)), parameters, SCORED);
     }
 
     @Override
     public List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
-                                                       ContentRating viewerRating, int limit) {
-        return jdbc.query(PUBLISHED_BY_AUTHORS_SINCE, viewer(viewerRating)
+                                                       ContentRating viewerRating, int limit, ContentScope scope) {
+        MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("authorIds", authorIds)
                 .addValue("since", utc(since))
-                .addValue("limit", limit), SCORED);
+                .addValue("limit", limit);
+        return jdbc.query(PUBLISHED_BY_AUTHORS_SINCE.formatted(visibility(scope, parameters)), parameters, SCORED);
     }
 
     @Override
     public List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
-                                          Collection<Long> excludedIds, int perSeedLimit, double minSimilarity) {
+                                          Collection<Long> excludedIds, int perSeedLimit, double minSimilarity, ContentScope scope) {
         MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("seedIds", seedArticleIds)
                 .addValue("perSeedLimit", perSeedLimit)
@@ -216,7 +221,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             exclusion = " AND a.id NOT IN (:excludedIds)";
             parameters.addValue("excludedIds", excludedIds);
         }
-        return jdbc.query(SIMILAR_TITLES.formatted(ContentVisibilitySql.VISIBLE_TO_VIEWER, exclusion), parameters,
+        return jdbc.query(SIMILAR_TITLES.formatted(visibility(scope, parameters), exclusion), parameters,
                 (rs, rowNumber) -> new TitleMatch(rs.getLong("seed_id"), rs.getLong("article_id"), rs.getDouble("similarity")));
     }
 
@@ -226,6 +231,22 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
         jdbc.query(BARE_TITLES, viewer(viewerRating).addValue("articleIds", articleIds),
                 rs -> { titles.put(rs.getLong("id"), rs.getString("title")); });
         return titles;
+    }
+
+    /** 范围条件在排序和 LIMIT 之前执行，避免小分区被全站候选截断。 */
+    private static String visibility(ContentScope scope, MapSqlParameterSource parameters) {
+        if (scope.type() == null) return ContentVisibilitySql.VISIBLE_TO_VIEWER;
+        parameters.addValue("scopeType", scope.type().name());
+        String filter = " AND a.article_type = :scopeType";
+        if (scope.category() != null) {
+            parameters.addValue("scopeCategory", scope.category());
+            filter += " AND EXISTS (SELECT 1 FROM content.article_taxonomy tx"
+                    + " JOIN content.taxonomy_term tt ON tt.id = tx.term_id"
+                    + " JOIN content.taxonomy_dimension td ON td.id = tt.dimension_id"
+                    + " WHERE tx.article_id = a.id AND td.article_type = :scopeType"
+                    + " AND tt.term_key = :scopeCategory AND tt.active AND td.active)";
+        }
+        return ContentVisibilitySql.VISIBLE_TO_VIEWER + filter;
     }
 
     /** 分级上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧。 */

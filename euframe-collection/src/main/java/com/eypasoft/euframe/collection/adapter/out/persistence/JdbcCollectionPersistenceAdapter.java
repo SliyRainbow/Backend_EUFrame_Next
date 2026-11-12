@@ -2,6 +2,7 @@ package com.eypasoft.euframe.collection.adapter.out.persistence;
 
 import com.eypasoft.euframe.collection.application.port.in.CollectedArticleQuery.CollectedArticle;
 import com.eypasoft.euframe.collection.application.port.out.CollectionPersistencePort;
+import com.eypasoft.euframe.collection.domain.CollectionVisibility;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,33 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
 
     public JdbcCollectionPersistenceAdapter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public CollectionVisibility defaultVisibility(long ownerId) {
+        return jdbc.query("""
+                SELECT visibility FROM collection.user_collection
+                WHERE owner_id = :ownerId AND is_default
+                """, Map.of("ownerId", ownerId),
+                (rs, rowNumber) -> "PUBLIC".equals(rs.getString("visibility"))
+                        ? CollectionVisibility.PUBLIC : CollectionVisibility.PRIVATE)
+                .stream().findFirst().orElse(CollectionVisibility.PRIVATE);
+    }
+
+    @Override
+    public void setDefaultVisibility(long ownerId, CollectionVisibility visibility) {
+        jdbc.update("""
+                INSERT INTO collection.user_collection (owner_id, name, description, visibility, is_default)
+                VALUES (:ownerId,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM collection.user_collection
+                        WHERE owner_id = :ownerId AND lower(name) = lower('默认收藏夹')
+                    ) THEN '默认收藏夹 #' || :ownerId ELSE '默认收藏夹' END,
+                    '系统默认收藏夹', :visibility, TRUE)
+                ON CONFLICT (owner_id) WHERE is_default
+                DO UPDATE SET visibility = EXCLUDED.visibility, updated_at = CURRENT_TIMESTAMP,
+                              version = collection.user_collection.version + 1
+                """, Map.of("ownerId", ownerId, "visibility", visibility.name()));
     }
 
     @Override

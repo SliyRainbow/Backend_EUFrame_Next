@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.chat.adapter.in.web.dto;
 
-import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 
 import java.time.Instant;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -16,20 +16,16 @@ public record ChatMessageDTO(
         Instant createdAt,
         String clientId
 ) {
-    public static ChatMessageDTO from(ChatMessage entity) {
-        return from(entity, null);
-    }
-
-    public static ChatMessageDTO from(ChatMessage entity, String clientId) {
+    public static ChatMessageDTO from(ChatMessageView message) {
         return new ChatMessageDTO(
-                entity.getId(),
-                entity.getSenderId(),
-                entity.getReceiverId(),
-                entity.getContent(),
-                entity.getType(),
-                entity.getStatus(),
-                entity.getCreatedAt(),
-                clientId
+                message.id(),
+                message.senderId(),
+                message.receiverId(),
+                message.content(),
+                message.type(),
+                message.status(),
+                message.createdAt(),
+                null
         );
     }
 }

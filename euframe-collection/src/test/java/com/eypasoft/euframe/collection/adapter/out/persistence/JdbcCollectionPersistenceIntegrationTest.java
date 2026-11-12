@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.collection.adapter.out.persistence;
 
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.eypasoft.euframe.collection.domain.CollectionVisibility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,23 @@ class JdbcCollectionPersistenceIntegrationTest {
     @AfterEach
     void tearDown() {
         cleanup();
+    }
+
+    @Test
+    void visibilityIsPrivateByDefaultAndChangingItPreservesFavoritesAndOtherOwners() {
+        assertThat(persistence.defaultVisibility(USER_ID)).isEqualTo(CollectionVisibility.PRIVATE);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM collection.user_collection WHERE owner_id = ?", Integer.class, USER_ID)).isZero();
+        persistence.setDefaultVisibility(USER_ID, CollectionVisibility.PUBLIC);
+        persistence.addToDefaultCollection(ARTICLE_ID, USER_ID);
+        persistence.addToDefaultCollection(OTHER_ARTICLE_ID, OTHER_USER_ID);
+        assertThat(persistence.defaultVisibility(USER_ID)).isEqualTo(CollectionVisibility.PUBLIC);
+        assertThat(persistence.defaultVisibility(OTHER_USER_ID)).isEqualTo(CollectionVisibility.PRIVATE);
+        persistence.setDefaultVisibility(USER_ID, CollectionVisibility.PRIVATE);
+        assertThat(persistence.defaultVisibility(USER_ID)).isEqualTo(CollectionVisibility.PRIVATE);
+        assertThat(persistence.isInDefaultCollection(ARTICLE_ID, USER_ID)).isTrue();
+        assertThat(favoriteCount()).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM collection.user_collection WHERE owner_id = ? AND is_default",
+                Integer.class, USER_ID)).isEqualTo(1);
     }
 
     @Test

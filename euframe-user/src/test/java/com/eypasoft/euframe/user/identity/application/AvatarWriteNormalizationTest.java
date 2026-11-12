@@ -10,10 +10,10 @@ import com.eypasoft.euframe.user.theme.application.ThemeService;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollowRepository;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
+import com.eypasoft.euframe.user.identity.application.port.out.ExternalAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowQueryPort;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
 class AvatarWriteNormalizationTest {
     @Test
     void registrationNormalizesConfiguredDefaultAvatarBeforeSave() {
-        UserRepository users = mock(UserRepository.class);
+        IdentityAccountPersistencePort users = mock(IdentityAccountPersistencePort.class);
         PasswordEncoder passwords = mock(PasswordEncoder.class);
         RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
         UserGrowthService growth = mock(UserGrowthService.class);
@@ -42,8 +42,8 @@ class AvatarWriteNormalizationTest {
         when(settings.allowRegistration()).thenReturn(true);
         when(settings.defaultAvatarUrl()).thenReturn("http://q.qlogo.cn/g?b=qq&nk=1&s=100");
         when(passwords.encode("Password1")).thenReturn("encoded");
-        when(users.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
-            User user = invocation.getArgument(0);
+        when(users.save(any(IdentityAccount.class))).thenAnswer(invocation -> {
+            IdentityAccount user = invocation.getArgument(0);
             user.setId(1L);
             return user;
         });
@@ -52,9 +52,9 @@ class AvatarWriteNormalizationTest {
         request.setUsername("tester");
         request.setEmail("tester@example.com");
         request.setPassword("Password1");
-        service.register(request);
+        service.register(request.toCommand());
 
-        verify(users).saveAndFlush(org.mockito.ArgumentMatchers.argThat(user ->
+        verify(users).save(org.mockito.ArgumentMatchers.argThat(user ->
                 "https://q.qlogo.cn/g?b=qq&nk=1&s=100".equals(user.getAvatar())));
         verify(wallet).initializeAccount(1L);
         verify(growth).initializeAccount(1L);
@@ -62,29 +62,30 @@ class AvatarWriteNormalizationTest {
 
     @Test
     void profileUpdateRejectsGenericExternalHttpBeforeSave() {
-        UserRepository users = mock(UserRepository.class);
+        IdentityAccountPersistencePort users = mock(IdentityAccountPersistencePort.class);
         UserService service = new UserService(
                 users,
-                mock(UserFollowRepository.class),
+                mock(FollowQueryPort.class),
                 mock(UserWalletService.class),
                 mock(UserGrowthService.class),
                 noDecorations(),
                 mock(ThemeService.class),
-                mock(ExternalAccountRepository.class),
+                mock(ExternalAccountPersistencePort.class),
                 mock(PasswordEncoder.class),
                 mock(TokenBlacklistService.class),
                 604_800_000L,
                 Optional.empty(),
                 Optional.empty(),
-                Optional.empty()
+                Optional.empty(),
+                mock(com.eypasoft.euframe.user.identity.application.port.in.ManageUserPrivacyUseCase.class)
         );
-        User user = new User();
+        IdentityAccount user = new IdentityAccount();
         user.setId(7L);
-        when(users.findById(7L)).thenReturn(Optional.of(user));
+        when(users.lockById(7L)).thenReturn(Optional.of(user));
         UserUpdateDTO request = new UserUpdateDTO();
         request.setAvatar("http://images.example.com/avatar.png");
 
-        BusinessException error = assertThrows(BusinessException.class, () -> service.updateProfile(7L, request));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.updateProfile(7L, request.toCommand()));
         assertEquals("头像 URL 不安全或格式不正确", error.getMessage());
     }
 

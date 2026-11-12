@@ -3,6 +3,8 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
 import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.application.query.TitleMatch;
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
 import com.eypasoft.euframe.content.application.query.TagStatistics;
@@ -90,6 +92,51 @@ class ContentRecommendationSourceIntegrationTest {
     @AfterEach
     void tearDown() {
         cleanup();
+    }
+
+    @Test
+    void scopeFiltersEveryCandidateChannelBeforeItsLimitAndStillEnforcesVisibility() {
+        long dimension = 9_750_801L;
+        long term = 9_750_802L;
+        jdbc.update("""
+                INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en)
+                VALUES (?, 'LITERATURE', 'recommendation-test', 'Test', 'Test')
+                """, dimension);
+        jdbc.update("""
+                INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en)
+                VALUES (?, ?, 'recommendation-test', 'Test', 'Test')
+                """, term, dimension);
+        for (long id : List.of(W2, TEEN, UNLISTED, DELETED)) {
+            jdbc.update("""
+                    INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id)
+                    VALUES (?, 'LITERATURE', ?, ?)
+                    """, id, dimension, term);
+        }
+        jdbc.update("UPDATE content.article SET article_type = 'VIDEO' WHERE id = ?", W1);
+        ContentScope scope = new ContentScope(ArticleType.LITERATURE, "recommendation-test");
+        Instant since = T0.minusSeconds(40 * 86_400L);
+
+        assertThat(recommendation.trending(ContentRating.GENERAL, 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.matchingTags(Map.of(PONY, 1.0), ContentRating.GENERAL, List.of(), 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.publishedSince(since, ContentRating.GENERAL, 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.publishedByAuthorsSince(List.of(AUTHOR_A, AUTHOR_B), since, ContentRating.GENERAL, 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.similarTitles(List.of(W3), ContentRating.GENERAL, List.of(), 1, scope))
+                .extracting(TitleMatch::articleId).containsExactly(W2);
+        assertThat(recommendation.features(List.of(W1, W2, W3, TEEN, UNLISTED, DELETED), ContentRating.GENERAL, scope))
+                .containsOnlyKeys(W2);
+        assertThat(recommendation.trending(ContentRating.GENERAL, 10, new ContentScope(ArticleType.VIDEO, null)))
+                .extracting(ScoredContent::articleId).containsExactly(W1);
+        assertThat(recommendation.trending(ContentRating.GENERAL, 10, new ContentScope(ArticleType.LITERATURE, "missing")))
+                .isEmpty();
+        jdbc.update("UPDATE content.taxonomy_term SET active = false WHERE id = ?", term);
+        assertThat(recommendation.trending(ContentRating.GENERAL, 10, scope)).isEmpty();
+        jdbc.update("UPDATE content.taxonomy_term SET active = true WHERE id = ?", term);
+        jdbc.update("UPDATE content.taxonomy_dimension SET active = false WHERE id = ?", dimension);
+        assertThat(recommendation.features(List.of(W2), ContentRating.GENERAL, scope)).isEmpty();
     }
 
     @Test
@@ -189,6 +236,8 @@ class ContentRecommendationSourceIntegrationTest {
     private void cleanup() {
         if (jdbc == null) return;
         jdbc.update("DELETE FROM content.article WHERE author_id IN (?, ?)", AUTHOR_A, AUTHOR_B);
+        jdbc.update("DELETE FROM content.taxonomy_term WHERE id = 9750802");
+        jdbc.update("DELETE FROM content.taxonomy_dimension WHERE id = 9750801");
         jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?, ?, ?)", PONY, FUNNY, REPOST, RARE);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_A, AUTHOR_B);
     }

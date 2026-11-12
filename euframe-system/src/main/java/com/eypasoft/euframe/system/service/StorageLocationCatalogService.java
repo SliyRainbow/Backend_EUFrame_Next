@@ -43,9 +43,13 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<StorageLocationDefinition> defaultUploadLocation() {
-        return repository.findFirstByEnabledTrueAndDefaultUploadTrue().map(this::definition);
+        repository.lockConfiguration();
+        return repository.findFirstByEnabledTrueAndDefaultUploadTrue().map(location -> {
+            location.lockBinding(java.time.Instant.now());
+            return definition(location);
+        });
     }
 
     @Override

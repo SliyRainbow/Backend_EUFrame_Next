@@ -6,11 +6,12 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.MessageHistoryPageDTO;
-import com.eypasoft.euframe.message.chat.application.MessageService;
+import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
+import com.eypasoft.euframe.common.model.PageResult;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
-import org.springframework.data.domain.Page;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,9 +31,9 @@ import java.util.Map;
 @Validated
 public class MessageController {
 
-    private final MessageService messageService;
+    private final ChatMessageUseCase messageService;
 
-    public MessageController(MessageService messageService) {
+    public MessageController(ChatMessageUseCase messageService) {
         this.messageService = messageService;
     }
 
@@ -40,7 +41,7 @@ public class MessageController {
     public Result<List<ConversationDTO>> getConversations(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
-        return Result.success(messageService.listConversations(currentUserId(), page, size));
+        return Result.success(messageService.listConversations(currentUserId(), page, size).stream().map(ConversationDTO::from).toList());
     }
 
     @GetMapping("/unread-total")
@@ -55,15 +56,15 @@ public class MessageController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        Page<ChatMessageDTO> result = messageService.historyWithUser(currentUserId(), withUserId, page, size, beforeId);
-        List<ChatMessageDTO> ordered = new ArrayList<>(result.getContent());
+        PageResult<ChatMessageView> result = messageService.historyWithUser(currentUserId(), withUserId, page, size, beforeId);
+        List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(ChatMessageDTO::from).toList());
         Collections.reverse(ordered);
         return Result.success(new MessageHistoryPageDTO(
                 ordered,
-                result.getNumber(),
-                result.getSize(),
-                result.getTotalElements(),
-                !result.isLast()
+                result.number(),
+                result.size(),
+                result.totalElements(),
+                !result.last()
         ));
     }
 

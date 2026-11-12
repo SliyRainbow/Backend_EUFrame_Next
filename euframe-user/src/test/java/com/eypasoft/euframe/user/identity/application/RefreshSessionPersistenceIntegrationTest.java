@@ -1,10 +1,15 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSession;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.AuthSessionRepository;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.JdbcAccessSessionVerifier;
+import com.eypasoft.euframe.user.identity.adapter.out.persistence.JpaRefreshSessionAdapter;
+import com.eypasoft.euframe.user.identity.adapter.out.persistence.JpaIdentityAccountAdapter;
+import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +45,7 @@ class RefreshSessionPersistenceIntegrationTest {
 
     private AuthSessionRepository repository;
     private TransactionTemplate tx;
-    private RefreshSessionService service;
+    private RefreshSessionUseCase service;
     private EntityManagerFactory entityManagerFactory;
 
     @BeforeEach
@@ -67,12 +72,13 @@ class RefreshSessionPersistenceIntegrationTest {
         // UserProfileTransactionIntegrationTest 相同的代理装配方式）。
         var users = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
                 .getRepository(com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository.class);
-        RefreshSessionService raw = new RefreshSessionService(repository, users,
+        RefreshSessionService raw = new RefreshSessionService(new JpaRefreshSessionAdapter(repository),
+                new JpaIdentityAccountAdapter(users),
                 (taskName, lease, task) -> false, 30);
         ProxyFactory proxyFactory = new ProxyFactory(raw);
         proxyFactory.addAdvice(new TransactionInterceptor(transactions,
                 new AnnotationTransactionAttributeSource()));
-        service = (RefreshSessionService) proxyFactory.getProxy();
+        service = (RefreshSessionUseCase) proxyFactory.getProxy();
         executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                 + " updated_at, username, version, token_version)"
                 + " VALUES (" + PROBE_USER_ID + ", 'x', 'USER', 1, now(), now(),"
@@ -118,7 +124,7 @@ class RefreshSessionPersistenceIntegrationTest {
         assertThatThrownBy(() -> service.rotate(rotatedOnce))
                 .isInstanceOfSatisfying(BusinessException.class, error ->
                         assertThat(error.getCode())
-                                .isEqualTo(RefreshSessionService.REFRESH_REJECTED_CODE));
+                                .isEqualTo(ApiBusinessCode.REFRESH_REJECTED));
 
         Long openRows = executeQuery(
                 "SELECT count(*) FROM identity.auth_session WHERE family_id = " + familyId

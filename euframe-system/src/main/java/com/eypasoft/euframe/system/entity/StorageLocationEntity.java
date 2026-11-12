@@ -58,6 +58,16 @@ public class StorageLocationEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** First upload selection; binding protection survives failed or later-deleted uploads. */
+    @Column(name = "binding_locked_at")
+    private Instant bindingLockedAt;
+
+    public Instant getBindingLockedAt() { return bindingLockedAt; }
+
+    public void lockBinding(Instant at) {
+        if (bindingLockedAt == null) bindingLockedAt = at;
+    }
+
     /** The settings as text, the way adapters and delivery read them. */
     public Map<String, String> settingValues() {
         Map<String, String> values = new LinkedHashMap<>();

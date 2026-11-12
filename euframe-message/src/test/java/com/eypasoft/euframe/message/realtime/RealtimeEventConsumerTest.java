@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.realtime;
 
-import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuView;
+import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuView;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;

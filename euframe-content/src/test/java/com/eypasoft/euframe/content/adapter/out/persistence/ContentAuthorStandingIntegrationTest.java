@@ -146,6 +146,18 @@ class ContentAuthorStandingIntegrationTest {
     }
 
     @Test
+    void privateCollectionsHideTheirItemsFromVisitorsUntilTheOwnerPublishesThem() {
+        jdbc.update("UPDATE collection.user_collection SET visibility = 'PRIVATE' WHERE id = ?", COLLECTION);
+        assertThat(favoriteIds(OTHER_AUTHOR)).isEmpty();
+        assertThat(search.findFavorites(COLLECTOR, null, new PageWindow(0, 20), ContentRating.GENERAL).totalElements()).isZero();
+        assertThat(favoriteIds(COLLECTOR)).containsExactlyInAnyOrder(ARTICLE, UNLISTED_ARTICLE, OTHER_ARTICLE);
+        jdbc.update("UPDATE collection.user_collection SET visibility = 'PUBLIC' WHERE id = ?", COLLECTION);
+        assertThat(favoriteIds(OTHER_AUTHOR)).containsExactlyInAnyOrder(ARTICLE, OTHER_ARTICLE);
+        jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", OTHER_ARTICLE);
+        assertThat(favoriteIds(OTHER_AUTHOR)).containsExactly(ARTICLE);
+    }
+
+    @Test
     void banningAdvancesTheArticleAndFeedCacheRevisionsInTheSameTransaction() {
         long article = revision("content-article");
         long feedRevision = revision("content-feed");

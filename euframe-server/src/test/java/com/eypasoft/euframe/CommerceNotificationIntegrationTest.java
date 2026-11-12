@@ -23,7 +23,7 @@ class CommerceNotificationIntegrationTest extends ApplicationHttpTestSupport {
         registration.setUsername("notificationcontract");
         registration.setEmail("notificationcontract@example.test");
         registration.setPassword("Password1234");
-        long userId = auth.register(registration).id();
+        long userId = auth.register(registration.toCommand()).id();
         for (Event event : Event.values()) {
             var notice = new OrderNotice(userId, 7L, "fixture", event, Map.of(), "type-contract:" + event.name());
             long before = notifications.unreadCount(userId);

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application.port.out;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 
 import java.util.Collection;
@@ -12,7 +13,11 @@ import java.util.Set;
  */
 public interface RecommendationSessionStore {
 
-    Optional<RecommendationSession> find(long userId);
+    default Optional<RecommendationSession> find(long userId) {
+        return find(userId, ContentScope.ALL);
+    }
+
+    Optional<RecommendationSession> find(long userId, ContentScope scope);
 
     void save(long userId, RecommendationSession session);
 

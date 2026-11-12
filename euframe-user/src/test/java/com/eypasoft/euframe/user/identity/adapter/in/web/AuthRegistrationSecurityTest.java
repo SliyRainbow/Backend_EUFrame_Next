@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
+import com.eypasoft.euframe.user.identity.application.query.AccountSummary;
+
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.JwtUtil;
@@ -41,10 +43,10 @@ class AuthRegistrationSecurityTest {
                 false
         );
 
-        AuthService.RegisteredAccount user = new AuthService.RegisteredAccount(
+        AccountSummary user = new AccountSummary(
                 7L, "new_user", "New User", "/uploads/avatar.png"
         );
-        when(authService.register(any(RegisterRequest.class))).thenReturn(user);
+        when(authService.register(any(com.eypasoft.euframe.user.identity.application.command.RegisterAccountCommand.class))).thenReturn(user);
         when(rateLimiter.tryAcquire(any(String.class), anyInt(), anyLong())).thenReturn(true);
         when(clientIpResolver.resolve(any())).thenReturn("127.0.0.1");
 

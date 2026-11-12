@@ -9,7 +9,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
 import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
 import com.eypasoft.euframe.user.identity.application.FollowRelationService;
-import com.eypasoft.euframe.user.identity.application.UserService;
+import com.eypasoft.euframe.user.identity.application.port.in.UserProfileUseCase;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,11 +34,11 @@ import java.util.Map;
 @Validated
 public class UserController {
 
-    private final UserService userService;
+    private final UserProfileUseCase userService;
     private final FollowRelationService followRelations;
     private final RateLimiter rateLimiter;
 
-    public UserController(UserService userService, FollowRelationService followRelations, RateLimiter rateLimiter) {
+    public UserController(UserProfileUseCase userService, FollowRelationService followRelations, RateLimiter rateLimiter) {
         this.userService = userService;
         this.followRelations = followRelations;
         this.rateLimiter = rateLimiter;
@@ -56,7 +56,7 @@ public class UserController {
     public Result<UserProfileResponse> getMyInfo() {
         Long userId = getCurrentUserId();
         if (userId == null) return Result.error(401, "未登录");
-        return Result.success(userService.getMyProfile(userId));
+        return Result.success(UserProfileResponse.from(userService.getMyProfile(userId)));
     }
 
     @PostMapping("/me/update")
@@ -68,33 +68,31 @@ public class UserController {
                 && !rateLimiter.tryAcquire("auth:change-pwd:user:" + userId, 5, 3600)) {
             throw new BusinessException(429, "修改密码过于频繁，请稍后再试");
         }
-        return Result.success(userService.updateProfile(userId, dto));
+        return Result.success(UserProfileResponse.from(userService.updateProfile(userId, dto.toCommand())));
     }
 
     @GetMapping("/{id}")
     public Result<UserProfileResponse> getUserProfile(@PathVariable @Positive Long id) {
         Long currentUserId = getCurrentUserId();
-        UserProfileResponse profile = userService.getUserProfile(id, currentUserId);
+        UserProfileResponse profile = UserProfileResponse.from(userService.getUserProfile(id, currentUserId));
         if (profile == null) return Result.error(404, "用户不存在");
         return Result.success(profile);
     }
 
-    // 【修改点】返回 Page<UserProfileResponse>
     @GetMapping("/{id}/followers")
     public Result<PageResult<UserProfileResponse>> getUserFollowers(
             @PathVariable @Positive Long id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return Result.success(userService.getFollowers(id, page, size));
+        return Result.success(userService.getFollowers(id, getCurrentUserId(), page, size).map(UserProfileResponse::from));
     }
 
-    // 【修改点】返回 Page<UserProfileResponse>
     @GetMapping("/{id}/following")
     public Result<PageResult<UserProfileResponse>> getUserFollowing(
             @PathVariable @Positive Long id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return Result.success(userService.getFollowing(id, page, size));
+        return Result.success(userService.getFollowing(id, getCurrentUserId(), page, size).map(UserProfileResponse::from));
     }
 
     /**

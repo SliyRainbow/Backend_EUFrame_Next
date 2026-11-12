@@ -3,8 +3,8 @@ package com.eypasoft.euframe.message.danmaku.adapter.in.web;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
-import com.eypasoft.euframe.message.danmaku.adapter.in.web.dto.VideoEpisodeDanmakuPage;
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeDanmakuService;
+import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuPage;
+import com.eypasoft.euframe.message.danmaku.application.port.in.VideoEpisodeDanmakuUseCase;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.validation.annotation.Validated;
@@ -20,10 +20,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/content/video-episodes")
 public class VideoEpisodeDanmakuRestController {
 
-    private final VideoEpisodeDanmakuService danmaku;
+    private final VideoEpisodeDanmakuUseCase danmaku;
     private final VideoEpisodeAccessGuard access;
 
-    public VideoEpisodeDanmakuRestController(VideoEpisodeDanmakuService danmaku, VideoEpisodeAccessGuard access) {
+    public VideoEpisodeDanmakuRestController(VideoEpisodeDanmakuUseCase danmaku, VideoEpisodeAccessGuard access) {
         this.danmaku = danmaku;
         this.access = access;
     }
@@ -33,7 +33,7 @@ public class VideoEpisodeDanmakuRestController {
             @PathVariable long episodeId,
             @AuthenticationPrincipal AuthenticatedUser viewer,
             @RequestParam(defaultValue = "") String cursor,
-            @RequestParam(defaultValue = "200") @Min(1) @Max(VideoEpisodeDanmakuService.MAX_HISTORY_PAGE_SIZE) int limit,
+            @RequestParam(defaultValue = "200") @Min(1) @Max(VideoEpisodeDanmakuUseCase.MAX_HISTORY_PAGE_SIZE) int limit,
             @RequestParam(required = false) @Min(0) Long fromMs,
             @RequestParam(required = false) @Min(1) @Max(Integer.MAX_VALUE) Long toMs
     ) {

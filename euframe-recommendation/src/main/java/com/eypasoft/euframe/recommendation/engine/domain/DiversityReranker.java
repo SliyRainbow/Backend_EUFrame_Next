@@ -23,29 +23,34 @@ public final class DiversityReranker {
     public List<RankedCandidate> rerank(List<RankedCandidate> ranked, int limit) {
         List<RankedCandidate> remaining = new ArrayList<>(ranked);
         List<RankedCandidate> placed = new ArrayList<>(Math.min(limit, ranked.size()));
+        boolean diversifyTypes = ranked.stream().map(RankedCandidate::type).distinct().limit(2).count() > 1;
         while (placed.size() < limit && !remaining.isEmpty()) {
             boolean explorationSlot = placed.size() % EXPLORATION_EVERY == EXPLORATION_EVERY - 1;
-            int index = explorationSlot ? firstFitting(remaining, placed, true) : -1;
-            if (index < 0) index = firstFitting(remaining, placed, false);
+            int index = explorationSlot ? firstFitting(remaining, placed, true, diversifyTypes) : -1;
+            if (index < 0) index = firstFitting(remaining, placed, false, diversifyTypes);
+            // 类型候选不足时先放宽类型限制，保留作者多样性。
+            if (index < 0 && diversifyTypes) index = firstFitting(remaining, placed, false, false);
             placed.add(remaining.remove(Math.max(index, 0)));
         }
         return List.copyOf(placed);
     }
 
-    private static int firstFitting(List<RankedCandidate> remaining, List<RankedCandidate> placed, boolean explorationOnly) {
+    private static int firstFitting(List<RankedCandidate> remaining, List<RankedCandidate> placed,
+                                    boolean explorationOnly, boolean diversifyTypes) {
         for (int index = 0; index < remaining.size(); index++) {
             RankedCandidate candidate = remaining.get(index);
             if (explorationOnly && !candidate.exploration()) continue;
-            if (fits(candidate, placed)) return index;
+            if (fits(candidate, placed, diversifyTypes)) return index;
         }
         return -1;
     }
 
-    private static boolean fits(RankedCandidate candidate, List<RankedCandidate> placed) {
+    private static boolean fits(RankedCandidate candidate, List<RankedCandidate> placed, boolean diversifyTypes) {
         int end = placed.size();
         for (int index = Math.max(0, end - (AUTHOR_WINDOW - 1)); index < end; index++) {
             if (placed.get(index).authorId() == candidate.authorId()) return false;
         }
+        if (!diversifyTypes) return true;
         int sameType = 0;
         for (int index = Math.max(0, end - (TYPE_WINDOW - 1)); index < end; index++) {
             if (placed.get(index).type() == candidate.type()) sameType++;

@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.testsupport;
 
 import org.postgresql.ds.PGSimpleDataSource;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -36,7 +38,15 @@ public final class PostgresIntegrationDatabase {
                 configured.setUrl(POSTGRES.getJdbcUrl());
                 configured.setUser(POSTGRES.getUsername());
                 configured.setPassword(POSTGRES.getPassword());
-                dataSource = configured;
+                HikariConfig poolConfig = new HikariConfig();
+                poolConfig.setDataSource(configured);
+                poolConfig.setPoolName("euframe-integration");
+                poolConfig.setMaximumPoolSize(16);
+                poolConfig.setMinimumIdle(2);
+                poolConfig.setConnectionTimeout(10_000);
+                HikariDataSource pool = new HikariDataSource(poolConfig);
+                Runtime.getRuntime().addShutdownHook(new Thread(pool::close, "euframe-integration-pool-close"));
+                dataSource = pool;
             }
             return dataSource;
         }

@@ -77,12 +77,6 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     @Query("SELECT COUNT(m.id) FROM ChatMessage m WHERE m.receiverId = :currentUserId AND m.status < 2")
     long countUnreadTotal(@Param("currentUserId") Long currentUserId);
 
-    /**
-     * 单会话未读数（保留给 ack / 单点查询用）。
-     */
-    @Query("SELECT COUNT(m) FROM ChatMessage m WHERE m.senderId = :senderId AND m.receiverId = :receiverId AND m.status < 2")
-    long countUnread(@Param("senderId") Long senderId, @Param("receiverId") Long receiverId);
-
     @Modifying
     @Query("UPDATE ChatMessage m SET m.status = 2 WHERE m.id = :messageId AND m.receiverId = :receiverId AND m.status < 2")
     int markMessageAsRead(@Param("messageId") Long messageId, @Param("receiverId") Long receiverId);

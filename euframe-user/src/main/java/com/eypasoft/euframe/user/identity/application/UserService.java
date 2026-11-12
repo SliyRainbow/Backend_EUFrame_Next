@@ -1,52 +1,49 @@
 package com.eypasoft.euframe.user.identity.application;
 
-import com.eypasoft.euframe.user.api.AccountStatus;
-import com.eypasoft.euframe.user.ledger.application.UserWalletService;
-import com.eypasoft.euframe.user.growth.application.UserGrowthService;
-import com.eypasoft.euframe.user.decoration.application.WardrobeService;
-import com.eypasoft.euframe.user.theme.application.ThemeService;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
+import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider;
 import com.eypasoft.euframe.user.api.UserContentStatisticsProvider;
 import com.eypasoft.euframe.user.api.UserForumStatisticsProvider;
-import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
-import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
-import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
-import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollow;
+import com.eypasoft.euframe.user.decoration.application.WardrobeService;
+import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
+import com.eypasoft.euframe.user.identity.application.command.UpdateProfileCommand;
+import com.eypasoft.euframe.user.identity.application.port.in.ManageUserPrivacyUseCase;
+import com.eypasoft.euframe.user.identity.application.port.in.UserProfileUseCase;
+import com.eypasoft.euframe.user.identity.application.port.out.ExternalAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowQueryPort;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.application.query.UserProfileView;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.ExternalAccountRepository;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserFollowRepository;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.annotation.Isolation;
-
-import java.util.List;
+import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
+import com.eypasoft.euframe.user.theme.application.ThemeService;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class UserService {
+public class UserService implements UserProfileUseCase {
 
-    private final UserRepository userRepository;
-    private final UserFollowRepository followRepository;
+    private final IdentityAccountPersistencePort accounts;
+    private final FollowQueryPort follows;
     private final UserWalletService walletService;
-    private final UserGrowthService growthService;
+    private final UserGrowthUseCase growthService;
     private final WardrobeService wardrobeService;
     private final ThemeService themeService;
-    private final ExternalAccountRepository externalAccountRepository;
+    private final ExternalAccountPersistencePort externalAccounts;
     private final PasswordEncoder passwordEncoder;
     private final TokenBlacklistService tokenBlacklist;
 
@@ -55,59 +52,51 @@ public class UserService {
     private final Optional<UserContentStatisticsProvider> contentStatisticsProvider;
     private final Optional<UserForumStatisticsProvider> forumStatisticsProvider;
     private final Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider;
+    private final ManageUserPrivacyUseCase privacySettings;
 
     public UserService(
-            UserRepository userRepository,
-            UserFollowRepository followRepository,
+            IdentityAccountPersistencePort accounts,
+            FollowQueryPort follows,
             UserWalletService walletService,
-            UserGrowthService growthService,
+            UserGrowthUseCase growthService,
             WardrobeService wardrobeService,
             ThemeService themeService,
-            ExternalAccountRepository externalAccountRepository,
+            ExternalAccountPersistencePort externalAccounts,
             PasswordEncoder passwordEncoder,
             TokenBlacklistService tokenBlacklist,
             @Value("${jwt.expiration}") long jwtMaxLifeMs,
             Optional<UserContentStatisticsProvider> contentStatisticsProvider,
             Optional<UserForumStatisticsProvider> forumStatisticsProvider,
-            Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider
+            Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider,
+            ManageUserPrivacyUseCase privacySettings
     ) {
-        this.userRepository = userRepository;
-        this.followRepository = followRepository;
+        this.accounts = accounts;
+        this.follows = follows;
         this.walletService = walletService;
         this.growthService = growthService;
         this.wardrobeService = wardrobeService;
         this.themeService = themeService;
-        this.externalAccountRepository = externalAccountRepository;
+        this.externalAccounts = externalAccounts;
         this.passwordEncoder = passwordEncoder;
         this.tokenBlacklist = tokenBlacklist;
         this.jwtMaxLifeMs = jwtMaxLifeMs;
         this.contentStatisticsProvider = contentStatisticsProvider;
         this.forumStatisticsProvider = forumStatisticsProvider;
         this.commerceStatisticsProvider = commerceStatisticsProvider;
+        this.privacySettings = privacySettings;
     }
 
 
-    @Transactional(readOnly = true)
-    public User findByUsername(String username) {
-        return userRepository.findByUsername(username).orElse(null);
-    }
-
-    @Transactional(readOnly = true)
-    public User getById(Long id) {
-        return userRepository.findById(id).orElse(null);
-    }
-
-    @Transactional(readOnly = true)
-    public boolean isFollowing(Long followerId, Long followingId) {
-        if (followerId == null || followingId == null) return false;
-        return followRepository.existsByFollowerIdAndFollowingId(followerId, followingId);
+    private IdentityAccount getById(Long id) {
+        return accounts.findById(id).orElse(null);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public UserProfileResponse getMyProfile(Long userId) {
-        User user = getById(userId);
+    @Override
+    public UserProfileView getMyProfile(Long userId) {
+        IdentityAccount user = getById(userId);
         if (user == null) return null;
-        UserProfileResponse resp = this.getUserProfile(userId, userId);
+        UserProfileView resp = profileOf(user, userId);
         resp.setUsername(user.getUsername());
         resp.setEmail(user.getEmail());
         resp.setPhone(user.getPhone());
@@ -122,26 +111,24 @@ public class UserService {
         resp.setPrivacy(user.getPrivacy());
         resp.setLocation(user.getLocation());
         // 三方绑定状态
-        resp.setQqBound(externalAccountRepository.existsByUserIdAndProvider(userId, "QQ"));
-        resp.setWxBound(externalAccountRepository.existsByUserIdAndProvider(userId, "WECHAT"));
+        resp.setQqBound(externalAccounts.isBound(userId, "QQ"));
+        resp.setWxBound(externalAccounts.isBound(userId, "WECHAT"));
         return resp;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public UserProfileResponse getUserProfile(Long targetUserId, Long currentUserId) {
-        User user = getById(targetUserId);
+    @Override
+    public UserProfileView getUserProfile(Long targetUserId, Long currentUserId) {
+        IdentityAccount user = getById(targetUserId);
         if (user == null) return null;
+        return profileOf(user, currentUserId);
+    }
 
-        UserProfileResponse resp = toPublicProfile(user, growthService.getAccountSnapshot(targetUserId));
+    private UserProfileView profileOf(IdentityAccount user, Long currentUserId) {
+        Long targetUserId = user.getId();
+        UserProfileView resp = toPublicProfile(user, growthService.getAccountSnapshot(targetUserId));
         AccountStatus status = AccountStatus.of(user.getStatus());
-        resp.setStanding(status.name());
-        // 封禁账号与系统占位账号没有公开主页：只留名字和头像（它们还挂在评论、楼层上，要认得出是谁），
-        // 简介与横幅不下发——封禁账号自己写的东西本来就要屏蔽，占位账号不对应真人；资料卡、计数、关注也就无从谈起
-        if (status != AccountStatus.ACTIVE) {
-            resp.setBio(null);
-            resp.setBanner(null);
-            return resp;
-        }
+        if (status != AccountStatus.ACTIVE) return resp;
 
         // 隐私三档：
         //   PUBLIC   —— 资料卡字段全部对登录/匿名用户可见
@@ -149,6 +136,12 @@ public class UserService {
         //   PRIVATE  —— 仅本人可见，其他人一律隐藏
         String privacy = user.getPrivacy() == null ? "PUBLIC" : user.getPrivacy();
         boolean isSelf = currentUserId != null && currentUserId.equals(targetUserId);
+        var disclosure = privacySettings.get(targetUserId);
+        resp.setFollowingListVisible(isSelf || disclosure.followingListPublic());
+        resp.setFollowerListVisible(isSelf || disclosure.followerListPublic());
+        if (user.getBirthday() != null && (isSelf || disclosure.birthdayPublic())) {
+            resp.setBirthdayMonthDay(user.getBirthday().format(java.time.format.DateTimeFormatter.ofPattern("MM-dd")));
+        }
         boolean profileVisible;
         if ("PUBLIC".equals(privacy) || isSelf) {
             profileVisible = true;
@@ -168,15 +161,14 @@ public class UserService {
         if (isSelf) resp.setTheme(themeService.activeThemeOf(targetUserId).orElse(null));
 
         // 基础计数
-        long fCount = followRepository.countByFollowingId(targetUserId);
-        long fingCount = followRepository.countByFollowerId(targetUserId);
+        long fCount = follows.followerCount(targetUserId);
+        long fingCount = follows.followingCount(targetUserId);
         resp.setFollowerCount(fCount);
         resp.setFollowingCount(fingCount);
 
-        // 重点：计算关注状态
         boolean isFollowing = false;
         if (currentUserId != null && !currentUserId.equals(targetUserId)) {
-            isFollowing = followRepository.existsByFollowerIdAndFollowingId(currentUserId, targetUserId);
+            isFollowing = follows.isFollowing(currentUserId, targetUserId);
         }
         resp.setFollowed(isFollowing);
 
@@ -192,83 +184,58 @@ public class UserService {
             resp.setPostCount(stats.postCount());
             resp.setLikeCount(stats.receivedLikeCount());
             resp.setCommentCount(stats.commentCount());
-            resp.setFavoriteCount(stats.favoriteCount());
+            if (isSelf) resp.setFavoriteCount(stats.favoriteCount());
         }
         // 帖子数以论坛域为准（content 的 POST 类型是历史遗留，个人主页帖子 tab 已接论坛）
         forumStatisticsProvider.ifPresent(provider -> {
             resp.setPostCount(provider.publishedTopicCount(targetUserId));
-            resp.setFavoriteTopicCount(provider.favoriteTopicCount(targetUserId));
+            if (isSelf) resp.setFavoriteTopicCount(provider.favoriteTopicCount(targetUserId));
         });
         // 商城可以整个不部署（Optional），此时收藏商品数保持 0 而不是让资料接口挂掉
-        commerceStatisticsProvider.ifPresent(provider ->
+        if (isSelf) commerceStatisticsProvider.ifPresent(provider ->
                 resp.setFavoriteProductCount(provider.favoriteProductCount(targetUserId)));
         return resp;
     }
 
-    // 【修改点】改为返回 Page
-    @Transactional(readOnly = true)
-    public PageResult<UserProfileResponse> getFollowers(Long userId, int page, int size) {
-        Pageable pageable = PageRequest.of(
-                Math.max(0, page - 1),
-                Math.max(1, Math.min(size, 100)),
-                Sort.Direction.DESC,
-                "id"
-        );
-        Page<UserFollow> follows = followRepository.findByFollowingId(userId, pageable);
-
-        if (follows.isEmpty()) return PageResult.empty(pageable.getPageNumber(), pageable.getPageSize());
-
-        List<Long> followerIds = follows.getContent().stream()
-                .map(UserFollow::getFollowerId)
-                .collect(Collectors.toList());
-
-        Map<Long, User> userMap = userRepository.findAllById(followerIds).stream()
-                .collect(Collectors.toMap(User::getId, u -> u));
-        // 成长信息按整页一次性取，避免每行一次 findById（一页 100 人曾产生 101 次查询）
-        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthMap =
-                growthService.getAccountSnapshots(followerIds);
-
-        Page<UserProfileResponse> profiles = follows.map(f -> {
-            User u = userMap.get(f.getFollowerId());
-            return u != null ? mapUserToSimpleProfile(u, growthOf(growthMap, u)) : null;
-        });
-        return toPageResult(profiles);
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Override
+    public PageResult<UserProfileView> getFollowers(Long userId, Long viewerId, int page, int size) {
+        return socialProfiles(userId, viewerId, page, size, false);
     }
 
-    // 【修改点】改为返回 Page
-    @Transactional(readOnly = true)
-    public PageResult<UserProfileResponse> getFollowing(Long userId, int page, int size) {
-        Pageable pageable = PageRequest.of(
-                Math.max(0, page - 1),
-                Math.max(1, Math.min(size, 100)),
-                Sort.Direction.DESC,
-                "id"
-        );
-        Page<UserFollow> follows = followRepository.findByFollowerId(userId, pageable);
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Override
+    public PageResult<UserProfileView> getFollowing(Long userId, Long viewerId, int page, int size) {
+        return socialProfiles(userId, viewerId, page, size, true);
+    }
 
-        if (follows.isEmpty()) return PageResult.empty(pageable.getPageNumber(), pageable.getPageSize());
-
-        List<Long> followingIds = follows.getContent().stream()
-                .map(UserFollow::getFollowingId)
-                .collect(Collectors.toList());
-
-        Map<Long, User> userMap = userRepository.findAllById(followingIds).stream()
-                .collect(Collectors.toMap(User::getId, u -> u));
-        // 同 getFollowers：成长信息整页批量取，不要逐行查
-        Map<Long, UserGrowthService.GrowthAccountSnapshot> growthMap =
-                growthService.getAccountSnapshots(followingIds);
-
-        Page<UserProfileResponse> profiles = follows.map(f -> {
-            User u = userMap.get(f.getFollowingId());
-            return u != null ? mapUserToSimpleProfile(u, growthOf(growthMap, u)) : null;
-        });
-        return toPageResult(profiles);
+    private PageResult<UserProfileView> socialProfiles(Long userId, Long viewerId, int page, int size, boolean following) {
+        requireSocialListAccess(userId, viewerId, following);
+        PageWindow window = new PageWindow(Math.max(0, page - 1), Math.max(1, Math.min(size, 100)));
+        PageResult<Long> relations = follows.accountIds(userId, following, window);
+        if (relations.empty()) return PageResult.of(java.util.List.of(), window, relations.totalElements());
+        Map<Long, IdentityAccount> userMap = accounts.findAllById(relations.content()).stream()
+                .collect(Collectors.toMap(IdentityAccount::getId, user -> user));
+        Map<Long, GrowthAccountSnapshot> growthMap = growthService.getAccountSnapshots(relations.content());
+        return relations.map(id -> toPublicProfile(userMap.get(id), growthOf(growthMap, userMap.get(id))));
     }
 
     /** 成长账户缺失（历史遗留账号）时退回等级 1 / 经验 0，与单查路径的兜底一致。 */
-    private static UserGrowthService.GrowthAccountSnapshot growthOf(
-            Map<Long, UserGrowthService.GrowthAccountSnapshot> snapshots, User user) {
-        return snapshots.getOrDefault(user.getId(), UserGrowthService.GrowthAccountSnapshot.empty());
+    private static GrowthAccountSnapshot growthOf(
+            Map<Long, GrowthAccountSnapshot> snapshots, IdentityAccount user) {
+        return snapshots.getOrDefault(user.getId(), GrowthAccountSnapshot.empty());
+    }
+
+    private void requireSocialListAccess(Long userId, Long viewerId, boolean following) {
+        IdentityAccount target = getById(userId);
+        if (target == null || AccountStatus.of(target.getStatus()) != AccountStatus.ACTIVE) {
+            throw new BusinessException(404, "用户不存在");
+        }
+        if (userId.equals(viewerId)) return;
+        var settings = privacySettings.get(userId);
+        if (!(following ? settings.followingListPublic() : settings.followerListPublic())) {
+            throw new BusinessException(403, following ? "该用户未公开关注列表" : "该用户未公开粉丝列表");
+        }
     }
 
     /**
@@ -276,13 +243,17 @@ public class UserService {
      * 一律不下发：username、email、phone、qqId、balance、points、birthday、privacy、ipLocation
      * （按 IP 推算的归属地，比 location 更敏感）与三方绑定状态；gender/race/location 由调用方按隐私档位补。
      */
-    private static UserProfileResponse toPublicProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
-        UserProfileResponse resp = new UserProfileResponse();
+    private static UserProfileView toPublicProfile(IdentityAccount user, GrowthAccountSnapshot growth) {
+        UserProfileView resp = new UserProfileView();
         resp.setId(user.getId());
         resp.setNickname(user.getNickname());
         resp.setAvatar(AvatarUrlNormalizer.normalizeForResponse(user.getAvatar()));
-        resp.setBanner(user.getBanner());
-        resp.setBio(user.getBio());
+        AccountStatus status = AccountStatus.of(user.getStatus());
+        resp.setStanding(status.name());
+        if (status == AccountStatus.ACTIVE) {
+            resp.setBanner(user.getBanner());
+            resp.setBio(user.getBio());
+        }
         resp.setRole(user.getRole());
         resp.setCreatedAt(user.getCreatedAt());
         resp.setLevel(growth.level());
@@ -290,31 +261,28 @@ public class UserService {
         return resp;
     }
 
-    private UserProfileResponse mapUserToSimpleProfile(User user, UserGrowthService.GrowthAccountSnapshot growth) {
-        return toPublicProfile(user, growth);
-    }
-
     @Transactional
-    public UserProfileResponse updateProfile(Long userId, UserUpdateDTO dto) {
-        User user = getById(userId);
+    @Override
+    public UserProfileView updateProfile(Long userId, UpdateProfileCommand dto) {
+        IdentityAccount user = accounts.lockById(userId).orElse(null);
         if (user == null) throw new BusinessException("用户不存在");
-        if (dto.getNickname() != null) user.setNickname(dto.getNickname());
-        if (dto.getAvatar() != null) user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(dto.getAvatar()));
-        if (dto.getBanner() != null) user.setBanner(dto.getBanner());
-        if (dto.getBio() != null) user.setBio(dto.getBio());
-        if (dto.getQqId() != null) user.setQqId(dto.getQqId());
+        if (dto.nickname() != null) user.setNickname(dto.nickname());
+        if (dto.avatar() != null) user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(dto.avatar()));
+        if (dto.banner() != null) user.setBanner(dto.banner());
+        if (dto.bio() != null) user.setBio(dto.bio());
+        if (dto.qqId() != null) user.setQqId(dto.qqId());
         // 邮箱不在这里改：它能用来找回密码，换邮箱要验证新地址并输当前密码（AccountEmailService）
-        if (dto.getBirthday() != null) user.setBirthday(dto.getBirthday());
-        if (dto.getGender() != null) user.setGender(dto.getGender());
-        if (dto.getRace() != null) user.setRace(dto.getRace());
-        if (dto.getPrivacy() != null) user.setPrivacy(dto.getPrivacy());
-        if (dto.getLocation() != null) user.setLocation(dto.getLocation());
-        if (dto.getNewPassword() != null && !dto.getNewPassword().isEmpty()) {
-            if (dto.getOldPassword() == null || !passwordEncoder.matches(dto.getOldPassword(), user.getPassword())) {
+        if (dto.birthday() != null) user.setBirthday(dto.birthday());
+        if (dto.gender() != null) user.setGender(dto.gender());
+        if (dto.race() != null) user.setRace(dto.race());
+        if (dto.privacy() != null) user.setPrivacy(dto.privacy());
+        if (dto.location() != null) user.setLocation(dto.location());
+        if (dto.newPassword() != null && !dto.newPassword().isEmpty()) {
+            if (dto.oldPassword() == null || !passwordEncoder.matches(dto.oldPassword(), user.getPassword())) {
                 throw new BusinessException("原密码错误");
             }
-            PasswordPolicy.requireAcceptable(dto.getNewPassword(), user.getUsername());
-            user.setPassword(passwordEncoder.encode(dto.getNewPassword()));
+            PasswordPolicy.requireAcceptable(dto.newPassword(), user.getUsername());
+            user.setPassword(passwordEncoder.encode(dto.newPassword()));
             user.bumpTokenVersion();
             // 写一条 user-level cutoff，filter 会拒绝该用户在改密前签发的所有 token：
             // 包含其它端正在使用的旧 cookie / 移动端缓存 token / 之前导出的 ws ticket。
@@ -322,7 +290,7 @@ public class UserService {
             tokenBlacklist.revokeUserBefore(userId, jwtMaxLifeMs);
         }
         try {
-            userRepository.saveAndFlush(user);
+            accounts.save(user);
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(409, "用户名或邮箱已被占用");
         }
@@ -331,25 +299,19 @@ public class UserService {
         return getMyProfile(userId);
     }
 
+    @Override
     public PageResult<WalletHistoryEntry> getWalletHistory(Long userId, String type, int page, int size) {
         return walletService.getHistory(userId, type, page, size);
     }
 
-    private static <T> PageResult<T> toPageResult(Page<T> page) {
-        return new PageResult<>(
-                page.getContent(), page.getTotalElements(), page.getTotalPages(), page.getNumber(),
-                page.getSize(), page.isFirst(), page.isLast(), page.isEmpty(), page.getNumberOfElements()
-        );
-    }
-
     /**
      * 双向关注判定：A 关注 B 且 B 关注 A 才算"互关"。FRIENDS 隐私级别专用。
-     * 用两次 exists 查询而不是 join，因为 followRepository 已有这个索引覆盖的方法、
+     * 用两次 exists 查询而不是 join，因为 follows 已有这个索引覆盖的方法、
      * 且 FRIENDS 隐私是相对低频路径，没必要新增 join 查询方法。
      */
     private boolean areMutualFollowers(Long a, Long b) {
         if (a == null || b == null || a.equals(b)) return false;
-        return followRepository.existsByFollowerIdAndFollowingId(a, b)
-                && followRepository.existsByFollowerIdAndFollowingId(b, a);
+        return follows.isFollowing(a, b)
+                && follows.isFollowing(b, a);
     }
 }

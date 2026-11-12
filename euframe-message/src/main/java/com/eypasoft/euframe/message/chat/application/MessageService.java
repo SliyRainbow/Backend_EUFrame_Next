@@ -1,180 +1,135 @@
 package com.eypasoft.euframe.message.chat.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.HtmlEscapeUtil;
-import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
-import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
-import com.eypasoft.euframe.message.chat.adapter.in.web.dto.SendChatMessageRequest;
-import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
-import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
-import com.eypasoft.euframe.message.realtime.RealtimeEventPayloads;
-import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
-import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessageRepository;
-import com.eypasoft.euframe.message.chat.adapter.out.persistence.ConversationReadRepository;
+import com.eypasoft.euframe.message.chat.application.command.SendPrivateMessage;
+import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
+import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageEventPort;
+import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
+import com.eypasoft.euframe.message.chat.application.query.ConversationView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.eypasoft.euframe.user.api.IdentityAccountView;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
-public class MessageService {
-
+public class MessageService implements ChatMessageUseCase {
     private static final int DEFAULT_HISTORY_PAGE_SIZE = 30;
     private static final int MAX_HISTORY_PAGE_SIZE = 100;
     private static final int MAX_MESSAGE_LENGTH = 2000;
+    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9:_-]{0,64}");
 
-    private final ChatMessageRepository chatMessageRepository;
+    private final ChatMessagePersistencePort messages;
     private final IdentityAccountDirectory accounts;
-    private final RealtimeOutboxService outbox;
-    private final ConversationReadRepository conversationReads;
+    private final ChatMessageEventPort events;
 
-    public MessageService(
-            ChatMessageRepository chatMessageRepository,
-            IdentityAccountDirectory accounts,
-            RealtimeOutboxService outbox, ConversationReadRepository conversationReads
-    ) {
-        this.chatMessageRepository = chatMessageRepository;
+    public MessageService(ChatMessagePersistencePort messages, IdentityAccountDirectory accounts, ChatMessageEventPort events) {
+        this.messages = messages;
         this.accounts = accounts;
-        this.outbox = outbox;
-        this.conversationReads = conversationReads;
+        this.events = events;
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public List<ConversationDTO> listConversations(Long currentUserId) {
-        return listConversations(currentUserId, 0, 100);
-    }
+    public List<ConversationView> listConversations(Long currentUserId) { return listConversations(currentUserId, 0, 100); }
 
+    @Override
     @Transactional(readOnly = true)
-    public List<ConversationDTO> listConversations(Long currentUserId, int page, int size) {
-        int boundedSize = Math.max(1, Math.min(size, 100));
-        List<ChatMessage> latest = chatMessageRepository.findRecentConversations(currentUserId,
-                (long) Math.max(0, page) * boundedSize, boundedSize);
+    public List<ConversationView> listConversations(Long currentUserId, int page, int size) {
+        requireActor(currentUserId);
+        List<ChatMessageView> latest = messages.recentConversations(currentUserId,
+                new PageWindow(Math.max(0, page), Math.max(1, Math.min(size, 100))));
         if (latest.isEmpty()) return List.of();
-
         Set<Long> otherIds = new LinkedHashSet<>();
-        for (ChatMessage message : latest) {
-            otherIds.add(message.getSenderId().equals(currentUserId)
-                    ? message.getReceiverId()
-                    : message.getSenderId());
-        }
-
-        Map<Long, IdentityAccountView> users = accounts.findByIds(otherIds);
-        Map<Long, Long> unreadCounts = new HashMap<>();
-        for (Object[] row : chatMessageRepository.countUnreadGroupedBySender(currentUserId, new ArrayList<>(otherIds))) {
-            unreadCounts.put((Long) row[0], (Long) row[1]);
-        }
-
-        List<ConversationDTO> result = new ArrayList<>(latest.size());
-        for (ChatMessage message : latest) {
-            Long otherId = message.getSenderId().equals(currentUserId)
-                    ? message.getReceiverId()
-                    : message.getSenderId();
-            ConversationDTO dto = new ConversationDTO();
-            dto.setOtherUserId(otherId);
-            dto.setLastMessage(message.getContent());
-            dto.setTime(message.getCreatedAt());
-
-            IdentityAccountView other = users.get(otherId);
-            if (other == null) {
-                dto.setOtherUserName("用户 " + otherId);
-                dto.setOtherUserAvatar("");
-            } else {
-                dto.setOtherUserName(other.nickname() != null && !other.nickname().isBlank()
-                        ? other.nickname()
-                        : other.username());
-                dto.setOtherUserAvatar(other.avatar());
-            }
-            dto.setUnreadCount(unreadCounts.getOrDefault(otherId, 0L).intValue());
-            result.add(dto);
+        for (ChatMessageView message : latest) otherIds.add(otherId(message, currentUserId));
+        var users = accounts.findByIds(otherIds);
+        var unreadCounts = messages.unreadBySender(currentUserId, otherIds);
+        List<ConversationView> result = new ArrayList<>(latest.size());
+        for (ChatMessageView message : latest) {
+            Long otherId = otherId(message, currentUserId);
+            var other = users.get(otherId);
+            result.add(new ConversationView(otherId, other == null ? "用户 " + otherId : other.displayName(),
+                    other == null ? "" : other.avatar(), message.content(), message.createdAt(),
+                    unreadCounts.getOrDefault(otherId, 0L).intValue()));
         }
         return result;
     }
 
+    @Override
     @Transactional(readOnly = true)
     public long countUnreadTotal(Long currentUserId) {
-        return chatMessageRepository.countUnreadTotal(currentUserId);
+        requireActor(currentUserId);
+        return messages.unreadTotal(currentUserId);
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public Page<ChatMessageDTO> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId) {
-        int safePage = Math.max(0, page);
-        int safeSize = size <= 0 ? DEFAULT_HISTORY_PAGE_SIZE : Math.min(size, MAX_HISTORY_PAGE_SIZE);
-        return chatMessageRepository.findHistoryPage(
-                currentUserId,
-                otherUserId,
-                beforeId,
-                PageRequest.of(safePage, safeSize)
-        ).map(ChatMessageDTO::from);
+    public PageResult<ChatMessageView> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId) {
+        requireActor(currentUserId);
+        requireTarget(otherUserId);
+        return messages.history(currentUserId, otherUserId, beforeId,
+                new PageWindow(Math.max(0, page), size <= 0 ? DEFAULT_HISTORY_PAGE_SIZE : Math.min(size, MAX_HISTORY_PAGE_SIZE)));
     }
 
+    @Override
     @Transactional
-    public void sendPrivateMessage(Long senderId, SendChatMessageRequest request) {
-        String content = request.content() == null ? "" : request.content().trim();
+    public void sendPrivateMessage(Long senderId, SendPrivateMessage command) {
+        requireActor(senderId);
+        if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
+        requireTarget(command.receiverId());
+        String content = command.content() == null ? "" : command.content().trim();
         if (content.isEmpty() || content.length() > MAX_MESSAGE_LENGTH) {
             throw new BusinessException(400, "消息内容长度必须为 1 到 2000 个字符");
         }
-        if (senderId.equals(request.receiverId())) {
-            throw new BusinessException(400, "不能向自己发送私信");
+        if (command.clientId() != null && !CLIENT_ID.matcher(command.clientId()).matches()) {
+            throw new BusinessException(400, "api.invalid_request", "clientId 格式不合法");
         }
-        if (!accounts.exists(request.receiverId())) {
-            throw new BusinessException(404, "接收用户不存在");
-        }
-
-        conversationReads.lockConversation(senderId, request.receiverId());
-        ChatMessage message = new ChatMessage();
-        message.setSenderId(senderId);
-        message.setReceiverId(request.receiverId());
-        message.setContent(HtmlEscapeUtil.escape(content));
-        message.setType(1);
-        message.setStatus(1);
-        ChatMessage saved = chatMessageRepository.save(message);
-
-        outbox.enqueue(
-                "CHAT_MESSAGE",
-                String.valueOf(saved.getId()),
-                RealtimeEventConsumer.PRIVATE_MESSAGE_CREATED,
-                new RealtimeEventPayloads.PrivateMessageCreated(
-                        ChatMessageDTO.from(saved), senderId, request.clientId())
-        );
+        if (senderId.equals(command.receiverId())) throw new BusinessException(400, "不能向自己发送私信");
+        if (!accounts.exists(command.receiverId())) throw new BusinessException(404, "接收用户不存在");
+        // The shared conversation lock precedes ID allocation and is also acquired by read transitions.
+        messages.lockConversation(senderId, command.receiverId());
+        ChatMessageView saved = messages.append(senderId, command.receiverId(), HtmlEscapeUtil.escape(content));
+        events.created(saved, senderId, command.clientId());
     }
 
+    @Override
     @Transactional
     public void markMessageAsRead(Long currentUserId, Long messageId) {
-        int updated = chatMessageRepository.markMessageAsRead(messageId, currentUserId);
+        requireActor(currentUserId);
+        if (messageId == null || messageId <= 0) return;
+        int updated = messages.markRead(messageId, currentUserId);
         if (updated == 0) return;
-
-        ChatMessage message = chatMessageRepository.findById(messageId).orElse(null);
-        if (message == null) return;
-        outbox.enqueue(
-                "CHAT_MESSAGE",
-                String.valueOf(message.getId()),
-                RealtimeEventConsumer.PRIVATE_MESSAGE_READ,
-                new RealtimeEventPayloads.MessageRead(message.getSenderId(), message.getId())
-        );
+        messages.find(messageId).ifPresent(message -> events.read(message.senderId(), message.id()));
     }
 
+    @Override
     @Transactional
     public int markConversationAsRead(Long currentUserId, Long otherUserId) {
-        conversationReads.lockConversation(currentUserId, otherUserId);
-        var result = conversationReads.markRead(otherUserId, currentUserId);
-        if (result.affected() > 0) {
-            outbox.enqueue(
-                    "CHAT_CONVERSATION",
-                    otherUserId + ":" + currentUserId,
-                    RealtimeEventConsumer.PRIVATE_CONVERSATION_READ,
-                    new RealtimeEventPayloads.ConversationRead(otherUserId, List.of(), currentUserId, result.readThroughId())
-            );
-        }
+        requireActor(currentUserId);
+        requireTarget(otherUserId);
+        messages.lockConversation(currentUserId, otherUserId);
+        var result = messages.markConversationRead(otherUserId, currentUserId);
+        if (result.affected() > 0) events.conversationRead(otherUserId, currentUserId, result.readThroughId());
         return result.affected();
     }
 
+    private static Long otherId(ChatMessageView message, Long viewerId) {
+        return message.senderId().equals(viewerId) ? message.receiverId() : message.senderId();
+    }
+
+    private static void requireActor(Long id) {
+        if (id == null || id <= 0) throw new BusinessException(401, "api.authentication_required", "请先登录");
+    }
+
+    private static void requireTarget(Long id) {
+        if (id == null || id <= 0) throw new BusinessException(400, "api.invalid_request", "用户 ID 无效");
+    }
 }

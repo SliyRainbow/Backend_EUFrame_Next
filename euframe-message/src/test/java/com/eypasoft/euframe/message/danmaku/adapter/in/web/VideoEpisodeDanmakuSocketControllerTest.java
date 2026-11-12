@@ -27,7 +27,7 @@ class VideoEpisodeDanmakuSocketControllerTest {
 
         controller.send(11L, payload, () -> "9");
 
-        verify(service).save(11L, 9L, payload);
+        verify(service).save(11L, 9L, payload.toCommand());
     }
 
     @Test

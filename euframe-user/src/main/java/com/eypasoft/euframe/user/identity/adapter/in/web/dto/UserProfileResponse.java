@@ -49,6 +49,8 @@ public class UserProfileResponse {
 
     // 资料卡字段
     private LocalDate birthday;
+    /** Birthday month/day permitted for this viewer; birth year is never part of the public projection. */
+    private String birthdayMonthDay;
     private String gender;
     private String race;
     private String privacy;
@@ -63,6 +65,8 @@ public class UserProfileResponse {
 
     private long followerCount;
     private long followingCount;
+    private boolean followerListVisible;
+    private boolean followingListVisible;
     private long likeCount;
 
     private long contentCount;
@@ -86,4 +90,54 @@ public class UserProfileResponse {
     private long galleryCount;
     private long gameCount;
     private long literatureCount;
+
+    public static UserProfileResponse from(com.eypasoft.euframe.user.identity.application.query.UserProfileView view) {
+        if (view == null) return null;
+        UserProfileResponse response = new UserProfileResponse();
+        response.setId(view.getId());
+        response.setStanding(view.getStanding());
+        response.setNickname(view.getNickname());
+        response.setAvatar(view.getAvatar());
+        response.setBanner(view.getBanner());
+        response.setBio(view.getBio());
+        response.setIpLocation(view.getIpLocation());
+        response.setRole(view.getRole());
+        response.setCreatedAt(view.getCreatedAt());
+        response.setLevel(view.getLevel());
+        response.setExperience(view.getExperience());
+        response.setDecorations(view.getDecorations());
+        response.setTheme(view.getTheme());
+        response.setUsername(view.getUsername());
+        response.setEmail(view.getEmail());
+        response.setPhone(view.getPhone());
+        response.setQqId(view.getQqId());
+        response.setBalance(view.getBalance());
+        response.setPoints(view.getPoints());
+        response.setBirthday(view.getBirthday());
+        response.setBirthdayMonthDay(view.getBirthdayMonthDay());
+        response.setGender(view.getGender());
+        response.setRace(view.getRace());
+        response.setPrivacy(view.getPrivacy());
+        response.setLocation(view.getLocation());
+        response.setQqBound(view.isQqBound());
+        response.setWxBound(view.isWxBound());
+        response.setFollowed(view.isFollowed());
+        response.setFollowerCount(view.getFollowerCount());
+        response.setFollowingCount(view.getFollowingCount());
+        response.setFollowerListVisible(view.isFollowerListVisible());
+        response.setFollowingListVisible(view.isFollowingListVisible());
+        response.setLikeCount(view.getLikeCount());
+        response.setContentCount(view.getContentCount());
+        response.setPostCount(view.getPostCount());
+        response.setCommentCount(view.getCommentCount());
+        response.setFavoriteCount(view.getFavoriteCount());
+        response.setFavoriteTopicCount(view.getFavoriteTopicCount());
+        response.setFavoriteProductCount(view.getFavoriteProductCount());
+        response.setVideoCount(view.getVideoCount());
+        response.setMusicCount(view.getMusicCount());
+        response.setGalleryCount(view.getGalleryCount());
+        response.setGameCount(view.getGameCount());
+        response.setLiteratureCount(view.getLiteratureCount());
+        return response;
+    }
 }

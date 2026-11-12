@@ -94,6 +94,7 @@ public class StorageLocationAdminService {
         if (command.defaultUpload() && adapter.readOnly()) {
             throw new BusinessException("只读的存储位置不能作为默认上传位置");
         }
+        repository.lockConfiguration();
         StorageLocationEntity entity = repository.findByLocationCode(code).orElseGet(StorageLocationEntity::new);
         boolean existing = entity.getId() != null;
         if (existing && !entity.getProviderKind().equals(kind)) {
@@ -110,7 +111,9 @@ public class StorageLocationAdminService {
         accepted(command.secrets(), fields).forEach((key, value) -> {
             if (!value.isBlank()) secrets.put(key, value);
         });
-        if (existing && isReferenced(code)) protectBindingFields(adapter, entity, settingValues, secrets, code);
+        if (existing && (entity.getBindingLockedAt() != null || isReferenced(code))) {
+            protectBindingFields(adapter, entity, settingValues, secrets, code);
+        }
         requireValues(fields, settingValues, secrets);
         requireDeliveryAddress(delivery, command.deliveryBaseUrl());
 
@@ -150,7 +153,7 @@ public class StorageLocationAdminService {
         return new LocationView(entity.getLocationCode(), entity.getDisplayName(), entity.getProviderKind(),
                 entity.isEnabled(), entity.isDefaultUpload(), entity.getDeliveryMode().code(),
                 entity.getDeliveryBaseUrl(), entity.settingValues(), configuredSecretKeys,
-                isReferenced(entity.getLocationCode()), entity.getUpdatedAt());
+                entity.getBindingLockedAt() != null || isReferenced(entity.getLocationCode()), entity.getUpdatedAt());
     }
 
     /**

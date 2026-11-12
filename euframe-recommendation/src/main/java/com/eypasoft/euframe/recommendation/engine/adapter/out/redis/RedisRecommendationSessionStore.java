@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
+import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationSessionStore;
@@ -17,6 +18,7 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisZSetCommands;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -33,7 +35,7 @@ import java.util.Set;
  * Redis 里的推荐会话，与近期的曝光、点击。
  *
  * <pre>
- *   euframe:cache:v1:recommendation:session:{userId}   → JSON（种子、分级、每部的 id 与推荐理由）  TTL 30 分钟
+ *   euframe:cache:v1:recommendation:scoped-session:{userId}   → HASH(范围 → JSON 会话)  每份会话有效 30 分钟
  *   euframe:cache:v1:recommendation:exposure:{userId}  → ZSET(作品 id → 曝光时刻毫秒)        TTL 3 天，最多留最近 1000 部
  *   euframe:cache:v1:recommendation:click:{userId}     → ZSET(作品 id → 第一次点开的时刻毫秒)  同上
  * </pre>
@@ -59,9 +61,18 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     static final Duration SESSION_TTL = Duration.ofMinutes(30);
     static final Duration EXPOSURE_WINDOW = Duration.ofDays(3);
     static final int MAX_EXPOSED = 1000;
-    static final String SESSION_KEY = "euframe:cache:v1:recommendation:session:";
+    static final String SESSION_KEY = "euframe:cache:v1:recommendation:scoped-session:";
     static final String EXPOSURE_KEY = "euframe:cache:v1:recommendation:exposure:";
     static final String CLICK_KEY = "euframe:cache:v1:recommendation:click:";
+    static final int MAX_SCOPES = 64;
+    private static final DefaultRedisScript<Long> SAVE_SESSION = new DefaultRedisScript<>("""
+            if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[4]) then
+                return 0
+            end
+            redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+            redis.call('EXPIRE', KEYS[1], ARGV[3])
+            return 1
+            """, Long.class);
 
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
@@ -74,9 +85,9 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     }
 
     @Override
-    public Optional<RecommendationSession> find(long userId) {
+    public Optional<RecommendationSession> find(long userId, ContentScope scope) {
         try {
-            return Optional.ofNullable(redis.opsForValue().get(SESSION_KEY + userId)).flatMap(this::parse);
+            return Optional.ofNullable((String) redis.opsForHash().get(SESSION_KEY + userId, scope.key())).flatMap(this::parse);
         } catch (DataAccessException exception) {
             warn("read session", exception);
             return Optional.empty();
@@ -87,12 +98,14 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     public void save(long userId, RecommendationSession session) {
         String value;
         try {
-            value = json.writeValueAsString(StoredSession.of(session));
+            value = json.writeValueAsString(StoredSession.of(session, clock.now().plus(SESSION_TTL).toEpochMilli()));
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Recommendation session is not serializable", exception);
         }
         try {
-            redis.opsForValue().set(SESSION_KEY + userId, value, SESSION_TTL);
+            // 原子限制每个账号的缓存范围数，达到上限时保留已有会话。
+            redis.execute(SAVE_SESSION, List.of(SESSION_KEY + userId), session.scope().key(), value,
+                    Long.toString(SESSION_TTL.toSeconds()), Integer.toString(MAX_SCOPES));
         } catch (DataAccessException exception) {
             warn("write session", exception);
         }
@@ -189,7 +202,10 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
 
     Optional<RecommendationSession> parse(String value) {
         try {
-            return json.readValue(value, StoredSession.class).toSession();
+            StoredSession stored = json.readValue(value, StoredSession.class);
+            // 哈希续期不能延长其他分区会话的有效期。
+            if (stored == null || stored.expiresAt() <= clock.now().toEpochMilli()) return Optional.empty();
+            return stored.toSession();
         } catch (JsonProcessingException exception) {
             return Optional.empty();
         }
@@ -215,13 +231,13 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     }
 
     /** 会话在 Redis 里的样子。佐证只存 id，名字出页时现查（见 RecommendationReasons）。 */
-    record StoredSession(long seed, ContentRating rating, List<StoredArticle> articles) {
+    record StoredSession(long seed, ContentRating rating, List<StoredArticle> articles, ContentScope scope, long expiresAt) {
 
-        static StoredSession of(RecommendationSession session) {
+        static StoredSession of(RecommendationSession session, long expiresAt) {
             return new StoredSession(session.seed(), session.rating(), session.articles().stream()
                     .map(article -> new StoredArticle(article.articleId(), article.reason().channel(),
                             article.reason().evidenceId()))
-                    .toList());
+                    .toList(), session.scope(), expiresAt);
         }
 
         Optional<RecommendationSession> toSession() {
@@ -232,7 +248,7 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
             return Optional.of(new RecommendationSession(seed, rating, articles.stream()
                     .map(article -> new RecommendedArticle(article.id(),
                             new RecommendationReason(article.channel(), article.evidence())))
-                    .toList()));
+                    .toList(), scope == null ? ContentScope.ALL : scope));
         }
     }
 

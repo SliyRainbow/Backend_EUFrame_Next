@@ -5,8 +5,8 @@ import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.User;
-import com.eypasoft.euframe.user.identity.adapter.out.persistence.UserRepository;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.growth.application.UserGrowthService;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +26,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class IdentityAdministrationServiceTest {
-    @Mock private UserRepository users;
+    @Mock private IdentityAccountPersistencePort users;
     @Mock private UserWalletService walletService;
     @Mock private UserGrowthService growthService;
     @Mock private TokenBlacklistService tokenBlacklist;
@@ -44,8 +44,8 @@ class IdentityAdministrationServiceTest {
     @Test
     void editorCannotPromoteUserOrResetPassword() {
         IdentityAccountView operator = operator(1L, "EDITOR");
-        User target = user(2L, "USER");
-        when(users.findById(2L)).thenReturn(Optional.of(target));
+        IdentityAccount target = user(2L, "USER");
+        when(users.lockById(2L)).thenReturn(Optional.of(target));
 
         var roleChange = new IdentityAdministration.AccountUpdateCommand(null, null, "ADMIN", null);
         assertThatThrownBy(() -> service.updateAccount(2L, roleChange, operator))
@@ -59,56 +59,56 @@ class IdentityAdministrationServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo(403));
 
-        verify(users, never()).saveAndFlush(target);
+        verify(users, never()).save(target);
     }
 
     @Test
     void editorCanBanOrdinaryUserWhenRoleIsUnchanged() {
         IdentityAccountView operator = operator(1L, "EDITOR");
-        User target = user(2L, "USER");
-        when(users.findById(2L)).thenReturn(Optional.of(target));
+        IdentityAccount target = user(2L, "USER");
+        when(users.lockById(2L)).thenReturn(Optional.of(target));
 
         service.updateAccount(2L,
                 new IdentityAdministration.AccountUpdateCommand(null, null, "USER", "BANNED"), operator);
 
         assertThat(target.getStatus()).isZero();
-        verify(users).saveAndFlush(target);
+        verify(users).save(target);
         verify(tokenBlacklist).revokeUserBefore(2L, 604800000L);
     }
 
     @Test
     void editorCannotModifyAnotherBackofficeAccount() {
         IdentityAccountView operator = operator(1L, "EDITOR");
-        User target = user(2L, "ADMIN");
-        when(users.findById(2L)).thenReturn(Optional.of(target));
+        IdentityAccount target = user(2L, "ADMIN");
+        when(users.lockById(2L)).thenReturn(Optional.of(target));
 
         var command = new IdentityAdministration.AccountUpdateCommand(null, null, "ADMIN", "BANNED");
         assertThatThrownBy(() -> service.updateAccount(2L, command, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo(403));
-        verify(users, never()).saveAndFlush(target);
+        verify(users, never()).save(target);
     }
 
     @Test
     void administratorCanPromoteOrdinaryUser() {
         IdentityAccountView operator = operator(1L, "ADMIN");
-        User target = user(2L, "USER");
-        when(users.findById(2L)).thenReturn(Optional.of(target));
+        IdentityAccount target = user(2L, "USER");
+        when(users.lockById(2L)).thenReturn(Optional.of(target));
 
         service.updateAccount(2L,
                 new IdentityAdministration.AccountUpdateCommand(null, null, "ADMIN", null), operator);
 
         assertThat(target.getRole()).isEqualTo("ADMIN");
-        verify(users).saveAndFlush(target);
+        verify(users).save(target);
     }
 
     /** 系统占位账号不对应真人：改密码、改状态会让它变成能登录的冒名账号，后台对它只读，钱包也不能动。 */
     @Test
     void systemAccountsAreReadOnlyEvenForAdministrators() {
         IdentityAccountView operator = operator(1L, "ADMIN");
-        User placeholder = user(3L, "USER");
+        IdentityAccount placeholder = user(3L, "USER");
         placeholder.setStatus(AccountStatus.SYSTEM.code());
-        when(users.findById(3L)).thenReturn(Optional.of(placeholder));
+        when(users.lockById(3L)).thenReturn(Optional.of(placeholder));
 
         for (var command : java.util.List.of(
                 new IdentityAdministration.AccountUpdateCommand(null, null, "USER", "ACTIVE"),
@@ -117,20 +117,21 @@ class IdentityAdministrationServiceTest {
                     .isInstanceOfSatisfying(BusinessException.class,
                             exception -> assertThat(exception.getCode()).isEqualTo(409));
         }
+        when(users.findById(3L)).thenReturn(Optional.of(placeholder));
         var adjustment = new IdentityAdministration.WalletAdjustment(java.math.BigDecimal.TEN, null, "补偿", "key-1");
         assertThatThrownBy(() -> service.adjustWallet(3L, adjustment, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo(409));
         assertThat(placeholder.getStatus()).isEqualTo(AccountStatus.SYSTEM.code());
-        verify(users, never()).saveAndFlush(placeholder);
+        verify(users, never()).save(placeholder);
     }
 
     private IdentityAccountView operator(Long id, String role) {
         return new IdentityAccountView(id, "operator", "Operator", "", "", role, 1, 0L, 1);
     }
 
-    private User user(Long id, String role) {
-        User user = new User();
+    private IdentityAccount user(Long id, String role) {
+        IdentityAccount user = new IdentityAccount();
         user.setId(id);
         user.setRole(role);
         user.setStatus(1);

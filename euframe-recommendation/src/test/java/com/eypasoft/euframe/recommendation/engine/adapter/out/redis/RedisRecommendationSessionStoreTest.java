@@ -34,7 +34,7 @@ class RedisRecommendationSessionStoreTest {
     void anUnavailableRedisDegradesToMissesInsteadOfFailingTheRequest() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         RedisConnectionFailureException down = new RedisConnectionFailureException("connection refused");
-        when(redis.opsForValue()).thenThrow(down);
+        when(redis.opsForHash()).thenThrow(down);
         when(redis.opsForZSet()).thenThrow(down);
         when(redis.executePipelined(any(RedisCallback.class))).thenThrow(down);
         RedisRecommendationSessionStore store = new RedisRecommendationSessionStore(redis, JSON, clock());
@@ -50,7 +50,8 @@ class RedisRecommendationSessionStoreTest {
     void readsBackOnlyWhatItWrote() throws JsonProcessingException {
         RedisRecommendationSessionStore store = new RedisRecommendationSessionStore(mock(StringRedisTemplate.class), JSON, clock());
 
-        assertThat(store.parse(JSON.writeValueAsString(RedisRecommendationSessionStore.StoredSession.of(SESSION))))
+        assertThat(store.parse(JSON.writeValueAsString(RedisRecommendationSessionStore.StoredSession.of(
+                SESSION, clock().now().plusSeconds(1800).toEpochMilli()))))
                 .contains(SESSION);
         // 改版前的纯文本会话、坏值、认不出的理由、缺了理由：都当作没有，重排一份
         assertThat(store.parse("42|TEEN|3,1,2")).isEmpty();

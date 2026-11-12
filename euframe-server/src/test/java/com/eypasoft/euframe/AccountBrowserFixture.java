@@ -23,7 +23,7 @@ final class AccountBrowserFixture {
                 request.setUsername(username);
                 request.setEmail(username + "@example.test");
                 request.setPassword("FixturePassword1234");
-                long id = auth.register(request).id();
+                long id = auth.register(request.toCommand()).id();
                 if (role.equals("staff")) jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE id=?", id);
                 else {
                     wallets.creditBalance(id, new BigDecimal("100.00"), "TEST", username, "Account acceptance opening funds");

@@ -1,0 +1,82 @@
+package com.eypasoft.euframe.message.chat.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Repository;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+@Repository
+public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistencePort {
+    private final ChatMessageRepository messages;
+    private final ConversationReadRepository reads;
+
+    public JpaChatMessagePersistenceAdapter(ChatMessageRepository messages, ConversationReadRepository reads) {
+        this.messages = messages;
+        this.reads = reads;
+    }
+
+    @Override
+    public List<ChatMessageView> recentConversations(long userId, PageWindow page) {
+        return messages.findRecentConversations(userId, page.offset(), page.size()).stream().map(this::view).toList();
+    }
+
+    @Override
+    public Map<Long, Long> unreadBySender(long userId, Collection<Long> senderIds) {
+        if (senderIds.isEmpty()) return Map.of();
+        Map<Long, Long> counts = new HashMap<>();
+        for (Object[] row : messages.countUnreadGroupedBySender(userId, new ArrayList<>(senderIds))) {
+            counts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+        }
+        return Map.copyOf(counts);
+    }
+
+    @Override
+    public long unreadTotal(long userId) { return messages.countUnreadTotal(userId); }
+
+    @Override
+    public PageResult<ChatMessageView> history(long userId, long otherUserId, Long beforeId, PageWindow page) {
+        page.offset();
+        var result = messages.findHistoryPage(userId, otherUserId, beforeId, PageRequest.of(page.number(), page.size()));
+        return PageResult.of(result.getContent().stream().map(this::view).toList(), page, result.getTotalElements());
+    }
+
+    @Override
+    public ChatMessageView append(long senderId, long receiverId, String encodedContent) {
+        ChatMessage message = new ChatMessage();
+        message.setSenderId(senderId);
+        message.setReceiverId(receiverId);
+        message.setContent(encodedContent);
+        message.setType(1);
+        message.setStatus(1);
+        return view(messages.save(message));
+    }
+
+    @Override
+    public Optional<ChatMessageView> find(long messageId) { return messages.findById(messageId).map(this::view); }
+
+    @Override
+    public int markRead(long messageId, long receiverId) { return messages.markMessageAsRead(messageId, receiverId); }
+
+    @Override
+    public void lockConversation(long firstUserId, long secondUserId) { reads.lockConversation(firstUserId, secondUserId); }
+
+    @Override
+    public ReadReceipt markConversationRead(long senderId, long receiverId) {
+        var result = reads.markRead(senderId, receiverId);
+        return new ReadReceipt(result.affected(), result.readThroughId());
+    }
+
+    private ChatMessageView view(ChatMessage message) {
+        return new ChatMessageView(message.getId(), message.getSenderId(), message.getReceiverId(), message.getContent(),
+                message.getType(), message.getStatus(), message.getCreatedAt());
+    }
+}

@@ -31,8 +31,14 @@ public class ContentRecommendationQueryService implements ContentFeatureQuery, C
     @Override
     @Transactional(readOnly = true)
     public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating) {
+        return features(articleIds, viewerRating, ContentScope.ALL);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating, ContentScope scope) {
         List<Long> ids = distinct(articleIds, ContentFeatureQuery.MAX_IDS);
-        return ids.isEmpty() ? Map.of() : reader.features(ids, viewerRating);
+        return ids.isEmpty() ? Map.of() : reader.features(ids, viewerRating, scope);
     }
 
     @Override
@@ -44,47 +50,47 @@ public class ContentRecommendationQueryService implements ContentFeatureQuery, C
     @Override
     @Transactional(readOnly = true)
     public List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
-                                            Collection<Long> excludedIds, int limit) {
+                                            Collection<Long> excludedIds, int limit, ContentScope scope) {
         if (tagWeights == null || tagWeights.isEmpty() || limit <= 0) return List.of();
         Map<Long, Double> positive = new LinkedHashMap<>();
         tagWeights.forEach((tagId, weight) -> {
             if (tagId != null && weight != null && weight > 0 && Double.isFinite(weight)) positive.put(tagId, weight);
         });
         if (positive.isEmpty()) return List.of();
-        return reader.matchingTags(positive, viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS), bounded(limit));
+        return reader.matchingTags(positive, viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS), bounded(limit), scope);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<ScoredContent> trending(ContentRating viewerRating, int limit) {
-        return limit <= 0 ? List.of() : reader.trending(viewerRating, bounded(limit));
+    public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
+        return limit <= 0 ? List.of() : reader.trending(viewerRating, bounded(limit), scope);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
+    public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope) {
         Objects.requireNonNull(since, "since");
-        return limit <= 0 ? List.of() : reader.publishedSince(since, viewerRating, bounded(limit));
+        return limit <= 0 ? List.of() : reader.publishedSince(since, viewerRating, bounded(limit), scope);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<ScoredContent> publishedByAuthorsSince(Collection<Long> authorIds, Instant since,
-                                                       ContentRating viewerRating, int limit) {
+                                                       ContentRating viewerRating, int limit, ContentScope scope) {
         Objects.requireNonNull(since, "since");
         List<Long> authors = distinct(authorIds, ContentCandidateQuery.MAX_IDS);
         if (authors.isEmpty() || limit <= 0) return List.of();
-        return reader.publishedByAuthorsSince(authors, since, viewerRating, bounded(limit));
+        return reader.publishedByAuthorsSince(authors, since, viewerRating, bounded(limit), scope);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
-                                          Collection<Long> excludedIds, int perSeedLimit) {
+                                          Collection<Long> excludedIds, int perSeedLimit, ContentScope scope) {
         List<Long> seeds = distinct(seedArticleIds, ContentCandidateQuery.MAX_TITLE_SEEDS);
         if (seeds.isEmpty() || perSeedLimit <= 0) return List.of();
         return reader.similarTitles(seeds, viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS),
-                bounded(perSeedLimit), ContentCandidateQuery.MIN_TITLE_SIMILARITY);
+                bounded(perSeedLimit), ContentCandidateQuery.MIN_TITLE_SIMILARITY, scope);
     }
 
     @Override

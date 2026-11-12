@@ -6,10 +6,11 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface RewardFactRepository extends JpaRepository<RewardFact, Long> {
     long countByUserIdAndTaskCodeAndCreatedAtAfter(Long userId, String taskCode, Instant time);
-    boolean existsByUserIdAndBusinessKey(Long userId, String businessKey);
+    Optional<RewardFact> findByUserIdAndBusinessKey(Long userId, String businessKey);
 
     /**
      * 统计页的批量完成度（B15）：一条语句按 taskCode 分组返回窗口内完成数，
