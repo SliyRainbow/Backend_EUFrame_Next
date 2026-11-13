@@ -18,6 +18,9 @@ import com.eypasoft.euframe.content.domain.model.VideoContent;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.objectstorage.InitiatedUpload;
+import com.eypasoft.euframe.objectstorage.StorageConstraints;
+import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +29,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.util.List;
@@ -159,8 +164,7 @@ class JdbcContentIntegrationTest {
                 MediaKind.IMAGE, "image/png", 8, Instant.now().plusSeconds(300)
         ), new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
 
-        var claimed = uploads.claim(uploadSessionId, TEST_USER_ID);
-        uploadedAssetId = uploads.complete(uploadSessionId, TEST_USER_ID, new MediaUploadSessionPort.StoredMediaObject(
+        uploadedAssetId = registerUploadedAsset(uploads, new MediaUploadSessionPort.StoredMediaObject(
                 null, "image/png", 8, "e".repeat(64), 1, 1, null, Map.of("probe", "integration")
         ));
 
@@ -171,7 +175,6 @@ class JdbcContentIntegrationTest {
         assertEquals("COMPLETED", jdbc.queryForObject(
                 "SELECT status FROM content.media_upload_session WHERE session_id = ?", String.class, uploadSessionId
         ));
-        assertEquals("UPLOADING", claimed.status().name());
         // 作品素材随作品发布才可见，不是公开素材
         assertEquals(false, jdbc.queryForObject(
                 "SELECT publicly_readable FROM content.media_asset WHERE id = ?", Boolean.class, uploadedAssetId));
@@ -189,8 +192,7 @@ class JdbcContentIntegrationTest {
         ), new MediaUploadSessionPort.UploadLimits(3, 20L * 1024 * 1024 * 1024));
         assertEquals(UploadPurpose.PUBLIC_IMAGE, created.session().purpose());
 
-        uploads.claim(uploadSessionId, TEST_USER_ID);
-        uploadedAssetId = uploads.complete(uploadSessionId, TEST_USER_ID, new MediaUploadSessionPort.StoredMediaObject(
+        uploadedAssetId = registerUploadedAsset(uploads, new MediaUploadSessionPort.StoredMediaObject(
                 null, "image/png", 8, "f".repeat(64), 64, 64, null, Map.of()
         ));
 
@@ -198,6 +200,16 @@ class JdbcContentIntegrationTest {
         assertEquals(true, jdbc.queryForObject(
                 "SELECT publicly_readable FROM content.media_asset WHERE id = ?", Boolean.class, uploadedAssetId));
         assertEquals(UploadPurpose.PUBLIC_IMAGE, uploads.get(uploadSessionId, TEST_USER_ID).purpose());
+    }
+
+    private long registerUploadedAsset(MediaUploadSessionPort uploads, MediaUploadSessionPort.StoredMediaObject object) {
+        var dataSource = jdbc.getDataSource();
+        var work = new JdbcMediaUploadWorkAdapter(new NamedParameterJdbcTemplate(dataSource), uploads);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        transactions.executeWithoutResult(status -> uploads.markUploading(uploadSessionId, TEST_USER_ID, UploadStrategy.PROXY_MULTIPART,
+                new InitiatedUpload(uploadSessionId.toString(), new StorageConstraints.PartLayout(object.byteSize(), 1))));
+        var claim = transactions.execute(status -> work.beginCompletion(uploadSessionId, TEST_USER_ID).orElseThrow());
+        return transactions.execute(status -> work.registerAsset(claim, object));
     }
 
     @Test

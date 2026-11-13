@@ -81,16 +81,10 @@ public class PaymentService {
     }
 
     /**
-     * 发起现金支付：开一个新的支付链接（新的 out_trade_no），返回跳转 URL。
+     * 核对既有现金支付尝试后，创建新的通道订单号与支付链接。
      *
-     * <p>每次都换单号：易支付的下单接口同一个 out_trade_no 只收一次，复用旧单号，买家第二次点
-     * 「去支付」就会被通道拒绝。旧链接不作废——买家可能扫了旧码还没付完（扫码、返回、又点一次支付，
-     * 最后在第一个码上付了款），那笔钱照样结清订单；先到的那笔胜出，其余随即关闭。</p>
-     *
-     * <p>开新链接之前先向通道核实旧链接：付了、只是通知还没到，就照通知同样落账，不再开新链接——
-     * 否则买家会为同一张单付两次钱。通道查不到（502）同样不开。</p>
-     *
-     * <p>方法本身不开事务：查单是网络请求，不能占着数据库连接；开链接那一步另开事务、先锁订单。</p>
+     * <p>旧链接收到的付款仍经统一落账流程处理；确认已支付或通道核对失败时不创建新链接。
+     * 通道查询在事务外执行，新尝试在锁定订单的独立事务内保存。</p>
      */
     public CashPaymentInitiation initiateCash(long buyerId, long orderId) {
         requireCashPayable(findOwned(buyerId, orderId));
@@ -110,17 +104,10 @@ public class PaymentService {
     }
 
     /**
-     * 异步通知。返回值是给渠道的应答：{@code success} 停止重发，{@code fail} 让它继续。
+     * 校验并分发支付通道通知，使用纯文本 success 或 fail 应答。
      *
-     * <p>验签失败、尝试不存在、金额不符都不结算并回 fail——这些都不是「已收到但暂不结算」，
-     * 而是「这条通知不可信」。</p>
-     *
-     * <p>同一个 notify 入口服务两种单：按 out_trade_no 先查订单支付尝试，
-     * 查不到再路由给余额充值（{@link WalletRechargeService}）——两边共用验签，
-     * 充值分支收到的必然是验签通过的报文。</p>
-     *
-     * <p>方法本身不开事务：落账要先锁订单、再重新读尝试（见 {@link CashPaymentSettlement}），
-     * 在这里先开了事务，读到的尝试就会一直是锁之前的那一份。</p>
+     * <p>验签、支付尝试和金额校验通过后，按商户单号路由到订单落账或 {@link WalletRechargeService}。
+     * 本入口不打开事务，订单落账由 {@link CashPaymentSettlement} 锁定订单并重新读取支付尝试后执行。</p>
      */
     public String handleNotify(Map<String, String> params) {
         EpaySettings settings = runtimeSettings.epay();

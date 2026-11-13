@@ -13,7 +13,7 @@ import lombok.Setter;
 import java.time.Instant;
 
 /**
- * 刷新令牌会话注册表（V41，B6）。
+ * 刷新令牌会话注册表（V41）。
  *
  * <p>每次登录开一个 family；refresh 轮换一次并经 {@code replacedById} 指向后继；
  * 旧令牌再次出现视为盗用信号，撤销整个 family；logout 撤销 family。

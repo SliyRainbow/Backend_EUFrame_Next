@@ -11,6 +11,7 @@ import org.jsoup.safety.Safelist;
 import org.springframework.stereotype.Component;
 
 import java.util.Set;
+import java.util.Locale;
 
 /**
  * 论坛富文本白名单。比 content 域更窄：只保留讨论所需的基础排版。
@@ -51,7 +52,7 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
         }
         // div 只允许作为隐藏块容器存在；类型非法或缺失的 div 摊平为普通内容
         for (Element div : document.select("div")) {
-            String type = div.attr("data-hide").trim().toLowerCase();
+            String type = div.attr("data-hide").trim().toLowerCase(Locale.ROOT);
             if (div.hasAttr("data-details-body")) continue;
             if (HIDE_TYPES.contains(type)) {
                 div.attr("data-hide", type);

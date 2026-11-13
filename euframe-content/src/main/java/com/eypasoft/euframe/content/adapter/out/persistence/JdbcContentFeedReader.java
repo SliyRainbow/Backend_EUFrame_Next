@@ -17,26 +17,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 内容 feed 的读取适配器。
+ * 内容信息流的 JDBC 读取适配器。
  *
- * <p><b>为什么 SQL 要按类型拼</b>：五种文章类型的预览数据来自五套不同的扩展表/子表，
- * 早先的实现用一条固定 SQL 无条件 join 全部（4 个扩展表 + 3 个 LATERAL + 1 个 stat = 8 个 join）。
- * 频道页按 {@code article_type} 筛选时，其中 6 个 join 对该类型恒为 NULL 却照样要付代价——
- * 而付的是**规划**成本，不是执行成本，也就是说数据量再小也省不掉：</p>
- *
- * <pre>
- *   8-join（筛 VIDEO）  规划 29ms / 执行 0.3ms
- *   2-join（仅 VIDEO）  规划 13ms / 执行 0.2ms
- *   1-join（纯基线）    规划 11ms / 执行 0.13ms
- * </pre>
- *
- * <p>所以这里按类型只拼该类型需要的 join。混合 feed（{@code type == null}，即首页）
- * 无法裁剪，仍走全量形态。</p>
- *
- * <p><b>与 {@link #mapRow} 的契约</b>：{@code mapRow} 按行的 {@code article_type} 分支读取
- * 预览列，所以类型筛选下的结果集只会走到对应那一个分支、只读该分支的列。新增类型时
- * 必须同时在 {@link Projection#of} 里登记投影，否则运行期会因缺列抛 SQLException——
- * 这是有意的：缺列会立刻炸，而不是静默返回空预览。</p>
+ * <p>按作品类型选择预览投影和关联表，混合信息流加载全部类型所需的列。
+ * {@link Projection#of} 与 {@link #mapRow} 必须同步覆盖各类型，避免结果集中缺少对应预览字段。</p>
  */
 @Repository
 public class JdbcContentFeedReader implements ContentFeedReader {

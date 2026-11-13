@@ -32,30 +32,14 @@ public interface MediaUploadSessionPort {
 
     List<StoredPart> listRecordedParts(UUID sessionId, long ownerId);
 
-    SessionView markUploaded(UUID sessionId, long ownerId);
-
-    SessionView abort(UUID sessionId, long ownerId);
-
+    /** 将会话标记为失败，并与终态变更一同持久化清理任务。 */
     SessionView fail(UUID sessionId, long ownerId, String code, String reason);
 
+    /** 释放所有者已超时的活跃会话并安排清理；正在完成的会话由持久任务恢复。 */
     int expireTimedOut(long ownerId);
 
-    /** Claim-free, idempotent cleanup queue for provider-side multipart uploads already marked EXPIRED. */
-    List<SessionView> findExpiredRemoteUploads(int limit);
-
-    void markRemoteCleanupComplete(UUID sessionId);
-
-    /** @deprecated 旧的整文件代理上传兼容入口；新流程使用 {@link #markUploading}. */
-    @Deprecated(forRemoval = false)
-    ClaimedSession claim(UUID sessionId, long ownerId);
-
+    /** 在完成任务持有会话锁和有效租约时登记资产；已完成的会话返回原资产标识。 */
     long complete(UUID sessionId, long ownerId, StoredMediaObject object);
-
-    /** @deprecated 旧 service 兼容入口；新流程应提供稳定的失败代码。 */
-    @Deprecated(forRemoval = false)
-    default void fail(UUID sessionId, long ownerId, String reason) {
-        fail(sessionId, ownerId, "UPLOAD_FAILED", reason);
-    }
 
     record NewSession(
             UUID sessionId,
@@ -166,21 +150,6 @@ public interface MediaUploadSessionPort {
                     storageKey, providerUploadId, expectedSize, expectedMimeType, partSize, totalParts);
         }
     }
-
-    record ClaimedSession(
-            UUID sessionId,
-            long ownerId,
-            String storageLocationCode,
-            String bucketName,
-            String storageKey,
-            String originalFilename,
-            MediaKind mediaKind,
-            String expectedMimeType,
-            long expectedSize,
-            Instant expiresAt,
-            MediaUploadStatus status,
-            Long assetId
-    ) { }
 
     record StoredMediaObject(
             String providerObjectId,

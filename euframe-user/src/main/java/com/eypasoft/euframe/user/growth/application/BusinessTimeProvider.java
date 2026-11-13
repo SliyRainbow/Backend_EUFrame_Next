@@ -12,15 +12,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
- * Provides absolute instants while retaining an explicit zone for calendar-based business rules.
+ * 提供业务时区下的日期、日界线和成长记录展示时间。
  *
- * <p>实现 {@link BusinessClock}：内容、论坛、存储模块通过该接口取「今天」，不必为此在编译期
- * 依赖用户模块。本类额外提供 {@link #formatMinute(Instant)} 供成长模块展示用，
- * 属于用户域的展示细节，不进共享契约。</p>
- *
- * <p>类的物理位置（{@code user.growth.application}）是历史遗留——业务时钟其实是站点级能力，
- * 更合适的归属是系统模块。迁移会牵动 {@code UserGrowthService} 与其测试，为避免把
- * 「行为变更」和「模块搬迁」混在同一次提交里，暂留原处。</p>
+ * <p>跨模块调用通过 {@link BusinessClock} 获取日历语义；{@link #formatMinute(Instant)}
+ * 仅供成长记录展示。时区由 {@code app.business-time-zone} 配置，绝对时间使用 UTC 时钟。</p>
  */
 @Component
 public class BusinessTimeProvider implements BusinessClock {

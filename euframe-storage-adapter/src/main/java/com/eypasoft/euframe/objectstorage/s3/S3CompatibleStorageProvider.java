@@ -67,17 +67,10 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * S3 兼容对象存储 provider（Cloudflare R2 / AWS S3 / MinIO / OSS / COS…）。
+ * S3 兼容对象存储适配器。
  *
- * <p>安全设计（来自 R2 试验程序验证过的方案）：</p>
- * <ul>
- *   <li>分片预签名把 Content-Length 纳入签名，实际 PUT 大小与申报不一致
- *       会被存储服务直接拒签，防止绕过配额；</li>
- *   <li>completeUpload 前用 ListParts 全量核对分片编号、单片大小与总大小，
- *       不信任客户端提交的任何 ETag 列表；</li>
- *   <li>complete/abort 幂等：上传上下文已不存在但对象已存在且大小一致时
- *       视为已完成。</li>
- * </ul>
+ * <p>分片授权绑定内容长度，完成前通过存储服务核对分片编号及大小。
+ * 完成与取消支持重试；上传上下文已消失时，须核对已存在对象后判断结果。</p>
  */
 public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoCloseable {
 

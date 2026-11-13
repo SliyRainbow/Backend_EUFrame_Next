@@ -43,16 +43,10 @@ public class ObjectStorageConfiguration {
     }
 
     /**
-     * Provider 缓存 + 配置热更新（B30 生命周期修复）：
+     * 存储客户端缓存及配置更新后的资源回收。
      *
-     * <ul>
-     *   <li>工厂创建（含网络初始化）在 map 锁之外执行——同 locationCode 的并发请求
-     *       不再互相阻塞在桶锁上；写入用 {@code replace} 语义收敛竞态：两个线程同时
-     *       创建时，只有时间戳匹配的实例能入驻，输家丢弃自己的实例并复用赢家。</li>
-     *   <li>配置更新后旧 provider 不立即关闭：在途请求可能正持有旧客户端。进入
-     *       宽限期（默认 5 分钟）后由单线程调度器延迟关闭，期间到期的引用全部放行。</li>
-     *   <li>进程关闭时同步关闭全部活跃 provider 与已排队的延迟关闭任务。</li>
-     * </ul>
+     * <p>厂商初始化在映射锁外执行，按配置版本决定保留的实例。
+     * 替换后的客户端延迟关闭以保护在途请求；应用关闭时统一释放活跃和待回收实例。</p>
      */
     static final class LocationAwareRegistry implements ObjectStorageProviderRegistry, AutoCloseable {
         private static final Logger log = LoggerFactory.getLogger(LocationAwareRegistry.class);

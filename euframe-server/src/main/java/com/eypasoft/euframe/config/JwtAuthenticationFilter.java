@@ -31,7 +31,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String AUTH_COOKIE_NAME = "euframe_token";
 
     /**
-     * 请求携带「签名有效但已过期」的 access 令牌时由本过滤器设置（B6）。
+     * 请求携带「签名有效但已过期」的 access 令牌时由本过滤器设置。
      * 入口点据此对受保护 URL 返回 401 + 业务码 40101，客户端走静默刷新；
      * 公开 URL 不受影响——过期令牌的请求仍按游客放行。
      */
@@ -79,7 +79,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         } catch (io.jsonwebtoken.ExpiredJwtException expired) {
             // jjwt 先验签后检查 exp——ExpiredJwtException 意味着签名有效、只是过期。
             // 请求保持游客（公开 URL 可继续浏览），但给入口点留下信号：
-            // 受保护 URL 会以 40101 拒绝，客户端据此单飞刷新（B6）。
+            // 受保护 URL 会以 40101 拒绝，客户端据此单飞刷新。
             request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
             log.debug("JWT expired; request continues anonymous");
             return;

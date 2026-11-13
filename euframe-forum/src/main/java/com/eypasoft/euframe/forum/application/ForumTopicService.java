@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 @Service
 public class ForumTopicService implements ForumTopicUseCase {
@@ -516,7 +517,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     private static Set<String> normalizeMineStatus(String status) {
         if (status == null || status.isBlank()) return MINE_STATUSES;
-        String normalized = status.trim().toUpperCase();
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
         if (!MINE_STATUSES.contains(normalized)) {
             throw new BusinessException(400, "无效的状态筛选");
         }
@@ -556,7 +557,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     private static PollDraft normalizePoll(PollSpec spec) {
         if (spec == null || spec.options().isEmpty()) return null;
-        String kind = switch (spec.kind() == null ? "" : spec.kind().toUpperCase()) {
+        String kind = switch (spec.kind() == null ? "" : spec.kind().toUpperCase(Locale.ROOT)) {
             case "MULTIPLE" -> "MULTIPLE";
             case "PK" -> "PK";
             default -> "SINGLE";
@@ -582,7 +583,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     private static String normalizeViewAccess(String viewAccess) {
         if (viewAccess == null || viewAccess.isBlank()) return "PUBLIC";
-        String normalized = viewAccess.trim().toUpperCase();
+        String normalized = viewAccess.trim().toUpperCase(Locale.ROOT);
         if (!VIEW_ACCESS_VALUES.contains(normalized)) {
             throw new BusinessException(400, "阅读权限设置无效");
         }
@@ -693,6 +694,6 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private static String normalizeSlug(String slug) {
-        return slug == null ? "" : slug.trim().toLowerCase();
+        return slug == null ? "" : slug.trim().toLowerCase(Locale.ROOT);
     }
 }

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 /**
  * 版主的前台治理动作：先按目标所属版块判权，再复用管理端已有的处置实现
@@ -241,6 +242,6 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
 
     private static String normalizeSlug(String slug) {
         if (slug == null || slug.isBlank()) throw new BusinessException(400, "版块标识不能为空");
-        return slug.trim().toLowerCase();
+        return slug.trim().toLowerCase(Locale.ROOT);
     }
 }

@@ -10,8 +10,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 
 /**
- * 聚合到只读投影的转换。与 product 子域的 ProductViews 同理：
- * 买家/商户/平台后台都会要同一份订单视图，各写一遍迟早分叉。
+ * 订单聚合到买家、商户和平台共用查询投影的转换。
  */
 public final class OrderViews {
 

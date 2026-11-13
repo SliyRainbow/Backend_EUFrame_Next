@@ -8,13 +8,10 @@ import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 
 /**
- * 聚合到只读投影的转换。
+ * 商品聚合到查询投影的统一转换。
  *
- * <p>抽出来放在一处，是因为商户侧与管理侧两个服务都要做同一件事——各写一遍迟早分叉，
- * 出现某一侧忘了带上新字段。</p>
- *
- * <p>商户与管理侧看原价（{@link #of(Product)}）——拿折后价当原价存回去，折扣一结束商品就永久降价了；
- * 店面看此刻的有效价（{@link #of(Product, FlashSale)}）。</p>
+ * <p>商户及管理员编辑使用原价投影 {@link #of(Product)}；
+ * 店面通过 {@link #of(Product, FlashSale)} 计算当前有效售价。</p>
  */
 final class ProductViews {
 

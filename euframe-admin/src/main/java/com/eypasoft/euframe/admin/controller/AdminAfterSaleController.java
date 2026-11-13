@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /**
  * 售后裁定台：买家申请平台介入的售后由这里裁定，退款失败的由这里重新发起。
@@ -86,7 +87,7 @@ public class AdminAfterSaleController {
     private static AfterSaleStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return AfterSaleStatus.valueOf(status.trim().toUpperCase());
+            return AfterSaleStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
         }

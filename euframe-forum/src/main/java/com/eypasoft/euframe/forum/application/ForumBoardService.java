@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.Locale;
 
 @Service
 public class ForumBoardService implements ForumBoardUseCase {
@@ -61,7 +62,7 @@ public class ForumBoardService implements ForumBoardUseCase {
     }
 
     private BoardRecord requireBoard(String slug) {
-        String normalized = slug == null ? "" : slug.trim().toLowerCase();
+        String normalized = slug == null ? "" : slug.trim().toLowerCase(Locale.ROOT);
         return boards.findActiveBySlug(normalized)
                 .orElseThrow(() -> new BusinessException(404, "版块不存在"));
     }

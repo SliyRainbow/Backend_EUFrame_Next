@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 /**
  * 店主的收款账户与提现。结算到手的钱在这里申请提现，由平台人工打款。
@@ -86,7 +87,7 @@ public class MerchantPayoutController {
 
     private static PayoutMethod parseMethod(String method) {
         try {
-            return PayoutMethod.valueOf(method.trim().toUpperCase());
+            return PayoutMethod.valueOf(method.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.payout.invalid_method", "收款方式无效");
         }

@@ -23,32 +23,12 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 /**
- * Redis 缓存管理器。
+ * Redis 缓存配置，仅在 {@code app.cache.enabled=true} 时启用。
  *
- * 仅在 app.cache.enabled=true 时生效，与 EuframeApplication.CachingConfig 同步。
+ * <p>缓存名称与 TTL 在本类集中登记，禁止隐式创建缓存。过期时间加入随机抖动，
+ * 写入与失效操作随数据库事务提交。键使用字符串，值使用受限的 JSON 序列化。</p>
  *
- * 设计：
- *   - TTL 带随机抖动，避免同一批热点 key 同时过期造成缓存击穿
- *   - 只允许显式登记的 cacheName，拼写错误不会悄悄创建新缓存空间
- *   - 缓存写入/失效与数据库事务同步，回滚事务不会错误清缓存
- *   - value 用 Jackson JSON 序列化，可读性好；jdk 原生序列化兼容性差不可取
- *   - key 用 String 序列化，避免乱码
- *
- * 已登记的 cacheName（必须与下方 custom 映射逐一对应）：
- *   content-article          —— 公开文章详情快照（仅缓存与用户身份无关的数据）
- *   content-feed             —— 首页 / 频道列表（键含 type+sort+size+分级+分类）
- *   content-creator-ranking  —— 创作者热度榜（键含条数+分级；只靠 TTL 过期，不走 revision）
- *   recommendation-related   —— 详情页相关推荐的候选 id（键含作品+分级；只靠 TTL 过期，不走 revision）
- *   system-config            —— 站点配置
- *
- * 新增缓存必须同时在下方 custom 里登记：disableCreateOnMissingCache() 会让未登记的
- * cacheName 在运行期直接抛异常，而不是悄悄按默认 TTL 建一个新缓存空间。
- *
- * 使用方式：
- *   @Cacheable(cacheNames = "content-article", key = "#articleId")
- *   public ContentArticleDetailView getArticle(long articleId) { ... }
- *
- *   @CacheEvict(cacheNames = "content-article", key = "#articleId")
+ * <p>共享缓存仅保存与查看者身份无关的数据；分级、分类等查询条件必须纳入缓存键。</p>
  */
 @Configuration
 public class RedisCacheConfig {
@@ -120,9 +100,7 @@ public class RedisCacheConfig {
                         .allowIfSubType("java.util.")
                         .allowIfSubType("java.time.")
                         .allowIfSubType("java.math.")
-                        // 装箱数值里只有 Integer / Double 是 Jackson 的「自然类型」，其余（如 DTO 里可空的
-                        // Long durationMs）写出时带类型标注。不逐个放行就读不回来——而读失败只会被
-                        // 缓存错误处理器记一条告警然后回源，缓存就悄悄失效了。见 RedisCacheSerializationTest。
+                        // 显式允许可空数值字段的序列化类型，保持缓存写入与读取兼容。
                         .allowIfSubType(Long.class)
                         .allowIfSubType(Short.class)
                         .allowIfSubType(Byte.class)

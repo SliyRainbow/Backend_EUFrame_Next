@@ -23,16 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 自己的「不感兴趣」。路径里没有用户 id：只能管自己的。整组路由在 SecurityConfig 里要求登录。
+ * 管理当前用户对作品、作者和标签的不感兴趣反馈。
  *
- * <pre>
- *   PUT/DELETE /api/recommendations/feedback/articles/{articleId}   不想看这部 / 恢复
- *   DELETE     /api/recommendations/feedback/articles               全部恢复
- *   PUT/DELETE /api/recommendations/feedback/authors/{authorId}     不想看这位作者 / 恢复
- *   PUT/DELETE /api/recommendations/feedback/tags/{tagId}           不想看这个标签 / 恢复
- *   GET        …/articles?page&amp;size、…/authors、…/tags            推荐设置里「不想看的内容」页的列表
- * </pre>
- * PUT 与 DELETE 都是幂等的：重复标记只刷新时间，恢复没标过的什么也不做。
+ * <p>全部操作要求登录，仅处理当前用户数据。PUT 和 DELETE 支持幂等重试，列表用于推荐偏好设置。</p>
  */
 @RestController
 @RequestMapping("/api/recommendations/feedback")

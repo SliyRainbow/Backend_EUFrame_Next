@@ -8,12 +8,9 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 公开可见的一条评价：店面与商户后台下发的是同一份。
+ * 店面和商户工作台使用的公开评价响应。
  *
- * <p>刻意<strong>没有</strong>的字段：作者 id 在匿名时不下发（{@code author} 整体为 null）、
- * 订单行 id 不下发（它能被拿去关联订单）、屏蔽信息不下发（被屏蔽的评价根本不在公开列表里）。
- * 与平台视图分成两个类型而不是一个类型里挑字段填 null——
- * 同一个类型迟早有一个字段在错误的场合被下发出去。</p>
+ * <p>匿名评价及系统默认好评不披露作者；响应不包含订单行标识和平台屏蔽信息。</p>
  *
  * @param productTitle 商户后台列表用来标注"评的是哪件"；店面上为 null
  * @param sentiment    POSITIVE / NEUTRAL / NEGATIVE，由服务端按星数算好——分档规则只在后端定义

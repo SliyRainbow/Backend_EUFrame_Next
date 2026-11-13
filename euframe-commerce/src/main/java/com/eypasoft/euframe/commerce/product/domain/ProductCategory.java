@@ -5,18 +5,9 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import java.util.regex.Pattern;
 
 /**
- * 商品分类。
+ * 商品分类聚合，校验分类自身的标识及状态变更。
  *
- * <p>后台分类管理落地后，它从纯读 record 长成了聚合：「停用还有启用中子分类的分类」
- * 「删除还有子分类的分类」这类不变量出现了，需要有一个地方集中看守——
- * 散落在编排层就等于每个调用方都要自觉检查。</p>
- *
- * <p>层级由 {@code parentId} 表达，且只到两级（父分类必须是顶层，这条跨行规则在应用层）。
- * 「自己是自己的父亲」由 {@link #moveTo} 与数据库 CHECK 双保险；
- * 更长的环不会出现——两级层级下，环只可能是自环。</p>
- *
- * <p>与数据库约束是双保险：这里给出可翻译的业务错误，{@code ck_product_category_slug}
- * 等约束兜住绕过领域层的写入路径。</p>
+ * <p>分类最多两级，父分类资格及子分类限制由应用层核验；{@link #moveTo} 禁止自身作为父分类。</p>
  */
 public final class ProductCategory {
 

@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /** 举报中心（跨域）。SecurityConfig 已限 EDITOR。 */
 @RestController
@@ -61,7 +62,7 @@ public class AdminReportController {
         if (operator == null || operator.getId() == null) {
             throw new BusinessException(401, "请先登录");
         }
-        ManageReportsUseCase.Resolution resolution = switch (request.action().trim().toLowerCase()) {
+        ManageReportsUseCase.Resolution resolution = switch (request.action().trim().toLowerCase(Locale.ROOT)) {
             case "resolve", "resolved" -> ManageReportsUseCase.Resolution.RESOLVED;
             case "dismiss", "dismissed" -> ManageReportsUseCase.Resolution.DISMISSED;
             default -> throw new BusinessException(400, "处置动作无效");

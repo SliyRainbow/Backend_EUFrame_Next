@@ -10,11 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 易支付跳转链接与通知金额比对的共享辅助。
- *
- * <p>订单支付（{@link PaymentService}）与余额充值（{@link WalletRechargeService}）
- * 走的是同一个网关、同一套签名协议——各写一遍迟早分叉，
- * 出现某一侧签名参数拼法不一致而另一边能过。</p>
+ * {@link PaymentService} 与 {@link WalletRechargeService} 共用的通道链接构造和金额校验工具。
  */
 final class EpayPayUrls {
 

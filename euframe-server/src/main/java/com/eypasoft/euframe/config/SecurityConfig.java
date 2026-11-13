@@ -31,17 +31,9 @@ public class SecurityConfig {
     }
 
     /**
-     * 后台角色层级：管理员包含审核员权限，审核员包含普通用户权限。
+     * 后台角色层级，统一作用于 URL 规则与方法级授权。
      *
-     * 这样 @PreAuthorize("hasRole('EDITOR')") / requestMatchers().hasRole('EDITOR') 会自动放行
-     * ADMIN，避免每个审核接口都重复写 hasAnyRole('ADMIN','EDITOR')。
-     *
-     * 角色定义（写在 User.role 字段，纯字符串）：
-     *   ADMIN       —— 管理员：系统配置、存储、用户高风险操作及全部审核能力
-     *   EDITOR      —— 审核员：内容层面的日常管理——内容审核、评论、论坛帖子与版块、举报、用户封禁与禁言、
-     *                  分类与标签、推荐效果、商品评价、公告
-     *   MERCHANT    —— 商户：只继承普通用户权限，不进入管理后台
-     *   USER        —— 普通用户
+     * <p>管理员继承审核员及普通用户权限；商户角色仅继承普通用户权限，店铺操作仍须核验所有权。</p>
      */
     @Bean
     public RoleHierarchy roleHierarchy() {
@@ -74,10 +66,10 @@ public class SecurityConfig {
                         // Springdoc / Swagger 端点放行；生产环境可在 application.yml 关掉 springdoc 自身。
                         .requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // ws-ticket 必须已登录（短期票据换取）。
-                        // logout 匿名可达（B6）：access 过期时请求没有认证态，撤销会话 family
+                        // logout 匿名可达：access 过期时请求没有认证态，撤销会话 family
                         // 依赖刷新 cookie 而非认证——否则过期会话无法真正登出（family 残活 30 天）。
                         .requestMatchers("/api/auth/ws-ticket").authenticated()
-                        // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie（B6）
+                        // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie
                         .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout",
                                 "/api/auth/qq/start", "/api/auth/qq/callback", "/api/auth/qq/bind", "/api/auth/qq/complete").permitAll()
                         // 注册前的邮箱验证码与找回密码：都是还没登录的人用，靠验证码与限流把关

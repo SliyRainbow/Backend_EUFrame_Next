@@ -3,16 +3,10 @@ package com.eypasoft.euframe.commerce.order.domain;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * 收货人信息：东西送给谁、送到哪、怎么联系。
+ * 收货人、联系方式和省市区地址的共享值对象。
  *
- * <p>地址簿条目（{@link ShippingAddress}）与订单的发货记录（{@link OrderShipment}）
- * 装的是同一份数据，差别只在前者可改、后者是成交时刻的快照。抽成值对象是为了
- * 让「怎样算一份有效的收货信息」只有一处定义——两边各写一遍校验，迟早分叉成
- * 「地址簿存得下、下单时却被拒」这种自相矛盾。</p>
- *
- * <p>行政区划拆成省/市/区三项而不是一整串：前端本就是三级联动分别采集的，
- * 拆开不增加采集成本，却让「按省看销量」「对接快递面单」不必回头改表。
- * {@code district} 可空——直辖市与部分地区确实只有两级。</p>
+ * <p>{@link ShippingAddress} 使用可修改的地址簿信息，{@link OrderShipment} 保存成交快照，
+ * 两者复用相同校验。区县字段可空，以支持仅有两级行政区划的地址。</p>
  */
 public record Consignee(
         String name,

@@ -22,13 +22,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * STOMP 入站安全策略（B33）：CONNECT 鉴权、SUBSCRIBE 目的地白名单、SEND 鉴权与限流。
+ * STOMP 入站认证、目的地校验及消息发送限流。
  *
- * <p>从 WebSocketConfig 拆出——配置类只负责端点注册、broker relay 与拦截器装配；
- * 本类是全部入站规则的唯一归属，可直接单测（不再需要经由配置类或反射）。</p>
- *
- * <p>拒绝语义：返回 null 即丢弃该帧。CONNECT 不拒绝（允许匿名连接，弹幕/看剧
- * 统计对游客开放），但匿名者拿不到 Principal，后续 SUBSCRIBE/SEND 的鉴权自然拦截。</p>
+ * <p>允许匿名连接以支持公开弹幕和在看统计；敏感订阅和发送操作分别校验身份与权限。
+ * 被拒绝的帧返回 null，不进入业务处理。</p>
  */
 @Component
 public class StompInboundSecurity implements ChannelInterceptor {
@@ -99,7 +96,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
     }
 
     /**
-     * CONNECT 鉴权：Authorization 头的短期 WS 票据验签一次（B8/B35 契约），
+     * CONNECT 鉴权：Authorization 头的短期 WS 票据验签一次，
      * 通过后写入 Principal（name = userId）与 session attributes（user-id/user-role）。
      * 未登录允许连接——弹幕订阅/看剧统计对游客开放，敏感操作在 SUBSCRIBE/SEND 层拦截。
      */

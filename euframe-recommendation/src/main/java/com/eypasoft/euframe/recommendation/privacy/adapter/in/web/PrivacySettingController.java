@@ -29,7 +29,9 @@ public class PrivacySettingController {
         return Result.success(settings.settingOf(userIdOf(viewer)));
     }
 
-    /** 两项都要给：整份替换，前端不必先读再合并，也不会因为漏传一项被悄悄打开或关掉。 */
+    /**
+ * 两项隐私开关均为必填，按完整配置替换。
+ */
     @PutMapping
     public Result<PrivacySetting> update(@Valid @RequestBody UpdateRequest request,
                                          @AuthenticationPrincipal AuthenticatedAccount viewer) {

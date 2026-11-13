@@ -8,16 +8,10 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 彩虹易支付（EPay）的签名器。纯函数，无状态。
+ * 易支付 V1 协议的无状态签名工具。
  *
- * <p>协议规定（以网关官方 V1 SDK 的 {@code getSign} 与旧版文档为准）：除
- * {@code sign}/{@code sign_type} 外所有非空参数按 key 字典序拼成
- * {@code k1=v1&k2=v2}，<strong>参数值不做 URL 编码</strong>——编码只发生在最终
- * 组装跳转 URL 时（SDK 里是 {@code http_build_query}），签名串里必须是原始值，
- * 否则网关按原始值重算永远对不上。末尾直接拼接商户密钥（无分隔符）后取 MD5 小写。
- *
- * <p>MD5 在密码学上早已不安全，但它是该协议唯一规定的算法——这不是我们的选择，
- * 能做的是验签时用常量时间比较，不让逐字节的前缀匹配时长泄露信息。</p>
+ * <p>排除 sign、sign_type 及空值后，参数按键排序，以原始值组成查询串并直接拼接商户密钥，
+ * 计算小写 MD5。URL 编码仅用于请求地址，验签使用常量时间比较。</p>
  */
 public final class EpaySigner {
 

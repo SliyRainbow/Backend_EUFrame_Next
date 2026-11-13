@@ -10,20 +10,10 @@ import org.jsoup.safety.Safelist;
 import java.util.List;
 
 /**
- * 富文本净化的公共外壳。
+ * 富文本净化与序列化的共享工具，标签和属性白名单由各业务域提供。
  *
- * 白名单是各域自己的策略（论坛正文要放行内联隐藏块，评论不需要），所以不在这里收口；
- * 这里只负责每个调用方都要做、而且都踩过坑的两件机械活：
- *
- * <ol>
- *   <li>用**保留相对地址**的 {@code Jsoup.clean(html, safelist)} 重载。带 OutputSettings 的
- *       四参重载会把站内相对地址（如 {@code /api/content/media-assets/…}）判掉，{@code preserveRelativeLinks} 也救不回来。</li>
- *   <li>清掉排版换行。clean 的默认输出会在块级标签之间和 {@code <br>} 之后插换行，
- *       而展示层把源码换行当 {@code <br>} 渲染，留着就是每段之间凭空多一行空行。</li>
- * </ol>
- *
- * 用法是「先 {@link #parseClean} 拿到可继续加工的文档，加工完再 {@link #render}」，
- * 中间那段留给各域做自己的语义收紧（论坛的 div[data-hide]、span[data-mention] 就在那里）。
+ * <p>{@link #parseClean} 使用保留相对地址的净化入口，返回文档供业务规则继续处理。
+ * {@link #render} 禁用排版并清理额外换行，保留行内分词空格和预格式文本。</p>
  */
 public final class SafeHtml {
 

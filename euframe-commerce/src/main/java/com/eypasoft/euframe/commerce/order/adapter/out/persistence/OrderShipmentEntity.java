@@ -11,18 +11,10 @@ import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 
 /**
- * {@code commerce.order_shipment} 的持久化映射。
+ * 订单收货快照与承运信息的持久化映射，以订单标识为共享主键。
  *
- * <p>主键就是 {@code order_id}：与订单 1:1，不另发一个代理键——多一列自增 id
- * 需要额外的唯一约束，直接共享主键即可表达这份 1:1 从属关系。</p>
- *
- * <p>代价是 Spring Data 无法靠「id 为空」判断新旧，{@code save()} 会退化成
- * merge（先 SELECT 再 INSERT）。实现 {@link Persistable} 显式回答这个问题，
- * 这是 Spring Data 对「主键由调用方指定」的标准解法。</p>
- *
- * <p>收货字段是成交时刻的快照，落库后只有承运信息会被补写（见
- * {@code ck_order_shipment_shipped}），因此 receiver/地区几列都标了
- * {@code updatable = false}——快照被改写就不再是快照。</p>
+ * <p>{@link Persistable} 显式区分新建与加载的实体。收货字段创建后不可更新，
+ * 发货时仅补充承运信息，并与订单状态同事务保存。</p>
  */
 @Entity
 @Table(name = "order_shipment", schema = "commerce")

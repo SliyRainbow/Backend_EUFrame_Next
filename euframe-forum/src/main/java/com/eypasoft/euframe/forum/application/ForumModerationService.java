@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 /**
  * 论坛管理端用例实现。处置动作与状态变更同事务写 forum.moderation_event 审计；
@@ -114,7 +115,7 @@ public class ForumModerationService implements ManageForumUseCase {
     @Override
     @Transactional
     public long createBoardCategory(String slug, String name, int sort, long operatorId) {
-        String normalizedSlug = slug == null ? "" : slug.trim().toLowerCase();
+        String normalizedSlug = slug == null ? "" : slug.trim().toLowerCase(Locale.ROOT);
         if (!normalizedSlug.matches("^[a-z][a-z0-9-]{1,62}$")) {
             throw new BusinessException(400, "分类标识需为 2-63 位小写字母/数字/连字符，且以字母开头");
         }
@@ -202,7 +203,7 @@ public class ForumModerationService implements ManageForumUseCase {
     @Transactional
     public void moderateTopic(long topicId, TopicModeration command, long operatorId) {
         TopicRecord topic = requireTopic(topicId);
-        String pinnedScope = command.pinnedScope() == null ? null : command.pinnedScope().trim().toUpperCase();
+        String pinnedScope = command.pinnedScope() == null ? null : command.pinnedScope().trim().toUpperCase(Locale.ROOT);
         if (pinnedScope != null && !PINNED_SCOPES.contains(pinnedScope)) {
             throw new BusinessException(400, "置顶范围无效");
         }
@@ -296,7 +297,7 @@ public class ForumModerationService implements ManageForumUseCase {
     }
 
     private static BoardUpsert normalizeBoard(BoardUpsert command, boolean creating) {
-        String slug = command.slug() == null ? "" : command.slug().trim().toLowerCase();
+        String slug = command.slug() == null ? "" : command.slug().trim().toLowerCase(Locale.ROOT);
         if (creating && !slug.matches("^[a-z][a-z0-9-]{1,62}$")) {
             throw new BusinessException(400, "版块标识需为 2-63 位小写字母/数字/连字符，且以字母开头");
         }
@@ -313,7 +314,7 @@ public class ForumModerationService implements ManageForumUseCase {
             throw new BusinessException(400, "版块图标最长 128 字符");
         }
         String status = command.status() == null || command.status().isBlank()
-                ? "ACTIVE" : command.status().trim().toUpperCase();
+                ? "ACTIVE" : command.status().trim().toUpperCase(Locale.ROOT);
         if (!BOARD_STATUSES.contains(status)) {
             throw new BusinessException(400, "版块状态无效");
         }
@@ -325,7 +326,7 @@ public class ForumModerationService implements ManageForumUseCase {
 
     private static String normalizeEnum(String value, Set<String> allowed, String fallback, String message) {
         if (value == null || value.isBlank()) return fallback;
-        String normalized = value.trim().toUpperCase();
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
         if (!allowed.contains(normalized)) throw new BusinessException(400, message);
         return normalized;
     }
@@ -339,7 +340,7 @@ public class ForumModerationService implements ManageForumUseCase {
 
     private static String normalizeTopicStatus(String status) {
         if (status == null || status.isBlank()) return null;
-        String normalized = status.trim().toUpperCase();
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
         if (!TOPIC_STATUSES.contains(normalized)) {
             throw new BusinessException(400, "无效的状态筛选");
         }

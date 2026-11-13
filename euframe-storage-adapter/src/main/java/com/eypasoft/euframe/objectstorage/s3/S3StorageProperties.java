@@ -4,11 +4,9 @@ import java.net.URI;
 import java.time.Duration;
 
 /**
- * S3 兼容存储的连接配置。适用于 Cloudflare R2、AWS S3、MinIO、
- * 阿里云 OSS（S3 端点）、腾讯云 COS（S3 端点）等——接入新厂商只需
- * 提供不同的 endpoint/region/bucket/凭据，零代码改动。
+ * S3 兼容对象存储的连接与授权有效期配置。
  *
- * <p>凭据由装配层从环境变量注入，绝不落数据库、不进日志。</p>
+ * <p>配置由存储位置装配层提供，长期凭据不得进入日志或浏览器响应。</p>
  *
  * @param endpoint        S3 API 端点（R2 为 https://{accountId}.r2.cloudflarestorage.com）
  * @param region          区域（R2 固定为 "auto"）

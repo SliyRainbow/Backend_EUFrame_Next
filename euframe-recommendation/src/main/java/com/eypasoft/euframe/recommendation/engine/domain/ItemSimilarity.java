@@ -4,18 +4,10 @@ import java.util.Collection;
 import java.util.Map;
 
 /**
- * 物品协同过滤（item-based CF）：「和你喜欢的作品被同一批人喜欢过的作品」。
+ * 基于共同互动的作品协同相似度。
  *
- * <pre>
- *   相似度 sim(i, j) = 共同人数 / √(n_i × n_j) × 共同人数 / (共同人数 + λ)
- *   候选分   score(j) = Σ 种子权重(i) × sim(i, j)
- * </pre>
- *
- * <p>前半是二值互动向量的余弦；后半是按共同人数收缩：只有一个人同时互动过两部冷门作品时，余弦会是 1，
- * 等于让一个人说了算。λ = 3 时共同 3 人打五折，人越多越接近原值。候选分是 Sarwar 等（2001）的加权和。</p>
- *
- * <p>互动与浏览各记一份，浏览是更弱的信号，按 signalWeight 打折（见 CandidateRecall）。
- * 按种子分开累计：贡献最多的种子是推荐理由里提到的那部（{@link SeedContributions}）。</p>
+ * <p>相似度为二值互动余弦乘以共同人数收缩系数，候选分为各种子加权贡献之和。
+ * 互动与浏览分别计算，浏览按 signalWeight 降权；{@link SeedContributions} 记录主要种子贡献。</p>
  */
 public final class ItemSimilarity {
     static final double SHRINKAGE = 3.0;

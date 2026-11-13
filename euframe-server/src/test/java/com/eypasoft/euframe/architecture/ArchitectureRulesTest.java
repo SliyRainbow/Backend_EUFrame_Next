@@ -3,6 +3,7 @@ package com.eypasoft.euframe.architecture;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.core.importer.ImportOption;
 
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +18,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
-@AnalyzeClasses(packages = "com.eypasoft.euframe")
+@AnalyzeClasses(packages = "com.eypasoft.euframe", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureRulesTest {
     @ArchTest
     static final ArchRule presenceUseCaseUsesPortsForRedisAndWebSockets = noClasses()
@@ -50,6 +51,13 @@ class ArchitectureRulesTest {
             .that().areDeclaredInClassesThat().resideInAPackage("com.eypasoft.euframe..")
             .should().notBeAnnotatedWith(Autowired.class)
             .because("dependencies must be explicit constructor parameters");
+
+    @ArchTest
+    static final ArchRule protocolCaseNormalizationMustUseAnExplicitLocale = noClasses()
+            .that().resideInAPackage("com.eypasoft.euframe..")
+            .should().callMethod(String.class, "toLowerCase")
+            .orShould().callMethod(String.class, "toUpperCase")
+            .because("protocol identifiers must not change with the server's default language");
 
     @ArchTest
     static final ArchRule controllersMustNotAccessRepositoriesDirectly = noClasses()

@@ -5,18 +5,10 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
 /**
- * 管理后台处置商品的入站端口。
+ * 商品平台管理用例的公开契约。
  *
- * <p>放在契约模块，让 admin（BFF）不必依赖 commerce 的实现。</p>
- *
- * <p><strong>本接口的每个方法都与上架审核开关无关。</strong>
- * {@code mall_policy.requireProductReview} 只决定商户提交后落到 IN_REVIEW 还是直接 LISTED；
- * 关掉它之后 {@link #suspend}、{@link #edit}、{@link #delete} 一样可用。
- * 把二者耦合起来，等于运营关掉审核的同时也交出了事后处置权——那是把一个便利开关
- * 变成了一个权限开关。</p>
- *
- * <p>操作人身份由调用方传入而不是在这里读 SecurityContext：这样用例可以脱离 Web 上下文
- * 被测试。是否具备管理员权限由 Web 层的方法级鉴权把关。</p>
+ * <p>管理员的 {@link #suspend}、{@link #edit} 和 {@link #delete} 始终按管理权限执行，
+ * 不受商户上架审核开关影响。调用方提供已验证的操作人身份，Web 入口负责方法级授权。</p>
  */
 public interface AdministerProductUseCase {
 

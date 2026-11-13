@@ -82,10 +82,7 @@ public class ShippingAddressController {
     }
 
     /**
-     * 地址表单。
-     *
-     * <p>注解只做格式层的事；「电话里得有数字」「裁掉空白后不能为空」这类规则
-     * 留在 {@link Consignee} 里，两处各写一遍迟早分叉。</p>
+     * 收货地址请求的结构与格式校验；地址业务规则由 {@link Consignee} 负责。
      */
     record AddressRequest(
             @NotBlank @Size(max = Consignee.NAME_MAX_LENGTH) String receiverName,

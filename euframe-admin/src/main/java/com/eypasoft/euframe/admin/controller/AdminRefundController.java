@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /**
  * 退款核对台：没退成的、不知道退没退成的退款在这里处理，没能入账的现金也在这里手动退回。
@@ -78,7 +79,7 @@ public class AdminRefundController {
 
     private static RefundStatus parseStatus(String status) {
         try {
-            return RefundStatus.valueOf(status.trim().toUpperCase());
+            return RefundStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.refund.invalid_status", "退款状态无效");
         }

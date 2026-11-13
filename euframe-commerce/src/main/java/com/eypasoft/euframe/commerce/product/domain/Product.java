@@ -10,21 +10,12 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 商品聚合：一件商品连同它的全部规格。
+ * 商品与规格的聚合，集中校验内容、价格、库存及上架状态。
  *
- * <p>聚合边界划在这里，是因为"能不能上架"这条不变量同时依赖商品与规格——
- * 没有任何在售规格的商品上架后买家点进来无从下单。把 SKU 拆成独立聚合，
- * 这个判断就只能靠调用方每次自觉去查。</p>
+ * <p>上架须存在可售规格。商户提交时按审核开关进入 {@link ProductStatus#IN_REVIEW} 或
+ * {@link ProductStatus#LISTED}；管理员的 {@link #suspend} 和 {@link #editByAdmin} 不受该开关限制。</p>
  *
- * <h2>审核开关与管理员处置权是两件事</h2>
- * <p>{@code mall_policy.requireProductReview} 只决定<em>商户提交后落到哪个状态</em>：
- * 打开走 {@link ProductStatus#IN_REVIEW}，关闭直接 {@link ProductStatus#LISTED}。
- * 它<strong>不</strong>参与管理员方法的任何判断——{@link #suspend} 与 {@link #editByAdmin}
- * 无论开关如何都成立。所以本类里没有任何一处管理员路径读取 {@code reviewRequired}；
- * 这不是疏漏，是刻意的：把二者耦合起来，等于运营关掉审核的同时也交出了事后处置权。</p>
- *
- * <p>与数据库约束是双保险：这里给出可翻译的业务错误，{@code ck_product_reviewed}
- * 等约束兜住绕过领域层的写入路径。</p>
+ * <p>领域规则返回业务错误，数据库约束保护持久化不变量。</p>
  */
 public final class Product {
 
@@ -230,11 +221,9 @@ public final class Product {
     }
 
     /**
-     * 管理员改商品描述。权威操作，不改变状态、不触发重新审核。
+     * 管理员修改商品描述，保留商品状态且不触发商户提交审核。
      *
-     * <p>刻意<strong>不</strong>接收图册与参数：管理员对违规图的处置手段是
-     * {@link #suspend}（强制下架，商户不能自行恢复），而不是悄悄替商户改掉图册——
-     * 后者会让商户看到一份自己没改过的商品，也让处置失去留痕。</p>
+     * <p>图册和参数不属于此入口的修改范围；违规内容可通过 {@link #suspend} 处置并记录。</p>
      */
     public void editByAdmin(ProductListing newListing) {
         this.listing = Objects.requireNonNull(newListing, "listing");

@@ -15,16 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * {@code commerce.merchant_application} 的持久化映射。
+ * 商户入驻申请的持久化映射。
  *
- * <p>只在适配器层出现，绝不外泄到应用层或契约模块——聚合与它之间靠
- * {@link JpaMerchantApplicationStorageAdapter} 显式互转，避免把 JPA 生命周期
- * 混进领域不变量里。</p>
- *
- * <p>{@code extraFields} 用 Hibernate 原生的 {@link SqlTypes#JSON} 映射到 jsonb，
- * 不写自定义 AttributeConverter：转换器只能映射到字符串列，绑到 jsonb 会被
- * PostgreSQL 以类型不符拒绝，除非在 JDBC 连接上全局放宽 stringtype——
- * 为一个字段牺牲全局类型安全并不划算。</p>
+ * <p>通过 {@link JpaMerchantApplicationStorageAdapter} 与领域聚合转换。
+ * 扩展字段使用 Hibernate 的 {@link SqlTypes#JSON} 映射 PostgreSQL jsonb。</p>
  */
 @Entity
 @Table(name = "merchant_application", schema = "commerce")

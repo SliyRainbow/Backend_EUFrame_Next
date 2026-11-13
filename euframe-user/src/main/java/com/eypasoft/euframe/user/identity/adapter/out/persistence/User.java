@@ -16,25 +16,10 @@ import java.time.LocalDate;
 import java.time.Instant;
 
 /**
- * Identity account and profile data.
+ * 身份账号与公开资料的持久化映射。
  *
- * Mutable financial, growth and external-login state deliberately lives in
- * ledger.user_wallet, growth.user_growth_account and identity.external_account.
- * Keeping those aggregates out of this entity prevents unrelated profile writes
- * from racing with rewards or balance changes.
- *
- * <p><b>不要改回 {@code @Data}</b>（其余 12 个 JPA 实体同理）。三个理由：</p>
- * <ol>
- *   <li>{@code @Data} 生成的 {@code toString()} 会把**全部字段**打印出来，本实体含
- *       {@code password}（BCrypt 哈希）与 {@code email}。任何一句
- *       {@code log.info("{}", user)} 都会把它们写进日志。</li>
- *   <li>{@code equals}/{@code hashCode} 覆盖包括 {@code @Id} 在内的所有可变字段：
- *       实体在 persist 前后 hashCode 会变，放进 {@code HashSet} 后就再也找不到。</li>
- *   <li>逐字段比较会触发关联的延迟加载，脱离 session 时抛
- *       {@code LazyInitializationException}。</li>
- * </ol>
- * <p>只用 {@code @Getter}/{@code @Setter}，相等性回退到对象标识 —— 这正是 JPA 托管实体
- * 应有的语义。需要值相等时请在 DTO 层做。</p>
+ * <p>钱包、成长账户和外部登录关系分别持久化，资料更新不参与这些聚合的写入。
+ * 本实体仅生成访问器，避免自动生成的日志表示暴露密码或邮箱，以及可变字段参与相等性计算。</p>
  */
 @Getter
 @Setter

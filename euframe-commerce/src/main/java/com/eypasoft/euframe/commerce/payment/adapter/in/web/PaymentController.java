@@ -29,16 +29,10 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * 支付通道入口：易支付的服务端异步通知 + 余额充值的发起与补单。
+ * 支付通道通知及买家余额充值入口。
  *
- * <p>notify（{@code /epay/notify}）permitAll（SecurityConfig 里单独开口）：
- * 渠道服务端调用不带任何登录态，安全性由报文签名保证，不由会话保证。
- * 此通知路径单独豁免浏览器 CSRF 请求头，由 PaymentService 校验商户、签名和金额后落账。
- * GET 与 POST 都收：协议两种都允许。应答是纯文本 {@code success}/{@code fail}——
- * 渠道只认这两个字，回别的它会一直重发。</p>
- *
- * <p>充值端点（{@code /wallet-recharge/**}）是买家操作，走 {@code /api/commerce/**}
- * 的既有登录覆盖，不需要额外开口。</p>
+ * <p>易支付通知支持 GET 与 POST，不要求登录及浏览器 CSRF 头；由支付服务校验商户、签名和金额，
+ * 以纯文本 success 或 fail 应答。充值操作继续使用买家会话授权。</p>
  */
 @RestController
 @RequestMapping("/api/commerce/payments")

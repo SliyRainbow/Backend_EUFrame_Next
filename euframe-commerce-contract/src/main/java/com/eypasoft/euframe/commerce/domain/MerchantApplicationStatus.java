@@ -1,13 +1,9 @@
 package com.eypasoft.euframe.commerce.domain;
 
 /**
- * 入驻申请的生命周期。
+ * 商户入驻申请的生命周期，供申请用例和管理查询共用。
  *
- * <p>放在契约模块：管理后台（BFF）要按状态筛选审核队列，必须能引用同一套取值，
- * 否则两边各写一份字符串常量迟早对不上。</p>
- *
- * <p>取值与 {@code commerce.merchant_application.status} 的 CHECK 约束一一对应，
- * 增删务必同步迁移，否则写入会在数据库层报约束冲突而不是业务异常。</p>
+ * <p>取值须与数据库状态约束保持一致，增删状态需配套迁移。</p>
  */
 public enum MerchantApplicationStatus {
 

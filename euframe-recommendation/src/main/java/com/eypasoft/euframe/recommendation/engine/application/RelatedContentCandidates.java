@@ -24,14 +24,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 一部作品的相关作品（与查看者无关的那部分），按「作品 + 分级」整份缓存。
+ * 按作品和内容分级缓存相关推荐候选，使用 TTL 管理统计更新延迟。
  *
- * <p>只靠 TTL 过期、不走 revision：它读的是互动、浏览这类时刻在变的统计，按写入作废等于没有缓存；
- * 相关作品晚几分钟更新不影响用途。键里必须有分级，道理同 content-feed：否则高分级的结果会被预热给游客。
- * 因人而异的过滤（不感兴趣）由调用方在取出之后做。</p>
- *
- * <p>返回可变的 ArrayList：缓存值按类型标注做 JSON 序列化，List.of() 这类不可变实现读不回来
- * （读失败只会被记成告警然后回源，缓存就悄悄失效了，见 RedisCacheSerializationTest）。</p>
+ * <p>个性化过滤由调用方执行。列表使用受缓存序列化支持的 ArrayList，
+ * 避免不可变集合类型造成读取失败。</p>
  */
 @Component
 public class RelatedContentCandidates {

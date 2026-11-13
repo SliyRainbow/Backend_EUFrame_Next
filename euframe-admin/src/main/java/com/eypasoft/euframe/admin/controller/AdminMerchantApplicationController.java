@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /**
  * 商户入驻审核台。
@@ -82,7 +83,7 @@ public class AdminMerchantApplicationController {
 
     private static MerchantApplicationStatus parseStatus(String status) {
         try {
-            return MerchantApplicationStatus.valueOf(status.trim().toUpperCase());
+            return MerchantApplicationStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.merchant.invalid_status", "入驻申请状态无效");
         }

@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 店铺处置台：查看店铺与它的钱、暂停、恢复、关店、调整抽成分级。
@@ -116,7 +117,7 @@ public class AdminMerchantController {
     private static MerchantStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return MerchantStatus.valueOf(status.trim().toUpperCase());
+            return MerchantStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.merchant.invalid_status", "店铺状态无效");
         }

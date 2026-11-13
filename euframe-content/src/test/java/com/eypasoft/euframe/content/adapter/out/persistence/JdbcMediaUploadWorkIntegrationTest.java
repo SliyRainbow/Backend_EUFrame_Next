@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
@@ -18,6 +19,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +31,7 @@ class JdbcMediaUploadWorkIntegrationTest {
     private JdbcTemplate jdbc;
     private MediaUploadSessionPort sessions;
     private MediaUploadWorkPort work;
+    private TransactionTemplate transactions;
     private UUID id;
 
     @BeforeEach void setup() {
@@ -36,6 +39,7 @@ class JdbcMediaUploadWorkIntegrationTest {
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         var manager = new DataSourceTransactionManager(source);
+        transactions = new TransactionTemplate(manager);
         sessions = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
         work = proxy(new JdbcMediaUploadWorkAdapter(named, sessions), manager, MediaUploadWorkPort.class);
         jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
@@ -118,10 +122,99 @@ class JdbcMediaUploadWorkIntegrationTest {
                 .isEqualTo("REMOTE_UNAVAILABLE");
     }
 
-    @Test void knownCompletedAssetCannotBeCancelledAndCleanupSurvivesExpiry() {
+    @Test void completedAssetCannotBeCancelled() {
         var claim = work.beginCompletion(id, OWNER).orElseThrow();
         work.registerAsset(claim, object());
         assertThatThrownBy(() -> work.requestCleanup(id, OWNER, true, "ABORT")).isInstanceOf(BusinessException.class);
+    }
+
+    @Test void replacingAnExpiredSessionKeepsItsRemoteCleanupDurable() {
+        expireSession();
+        UUID replacement = UUID.randomUUID();
+
+        sessions.create(new MediaUploadSessionPort.NewSession(replacement, OWNER, "local", "", "content/" + replacement,
+                        "replacement.mp4", MediaKind.VIDEO, "video/mp4", 12, Instant.now().plusSeconds(300), UUID.randomUUID()),
+                new MediaUploadSessionPort.UploadLimits(1, 12));
+
+        assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.EXPIRED);
+        assertCleanupQueued(id);
+        assertThat(work.claim(1)).isEmpty();
+        assertThat(sessions.get(replacement, OWNER).status()).isEqualTo(MediaUploadStatus.CREATED);
+    }
+
+    @Test void requestDrivenExpiryQueuesTheSameCleanupAsTheBackgroundWorker() {
+        expireSession();
+
+        assertThat(sessions.expireTimedOut(OWNER)).isEqualTo(1);
+        assertCleanupQueued(id);
+        assertThat(sessions.expireTimedOut(OWNER)).isZero();
+        assertThat(work.enqueueExpired(50)).isZero();
+        assertCleanupQueued(id);
+    }
+
+    @Test void failedProviderInitializationQueuesCleanupWithoutAnUploadContext() {
+        UUID uninitialized = UUID.randomUUID();
+        sessions.create(new MediaUploadSessionPort.NewSession(uninitialized, OWNER, "local", "", "content/" + uninitialized,
+                        "uninitialized.mp4", MediaKind.VIDEO, "video/mp4", 12, Instant.now().plusSeconds(300), UUID.randomUUID()),
+                new MediaUploadSessionPort.UploadLimits(3, 100));
+
+        sessions.fail(uninitialized, OWNER, "PROVIDER_UNAVAILABLE", "上传初始化失败");
+
+        assertThat(sessions.get(uninitialized, OWNER).status()).isEqualTo(MediaUploadStatus.FAILED);
+        assertThat(sessions.get(uninitialized, OWNER).providerUploadId()).isNull();
+        assertCleanupQueued(uninitialized);
+    }
+
+    @Test void repeatedCancellationPreservesTheActiveCleanupLeaseAndAbortTime() {
+        work.requestCleanup(id, OWNER, true, "USER_ABORTED");
+        Instant abortedAt = sessions.get(id, OWNER).abortedAt();
+        jdbc.update("UPDATE content.media_upload_work SET available_at=now()-interval '1 second' WHERE session_id=?", id);
+        var cleanup = work.claim(1).getFirst();
+
+        work.requestCleanup(id, OWNER, true, "USER_ABORTED");
+
+        assertThat(sessions.get(id, OWNER).abortedAt()).isEqualTo(abortedAt);
+        assertThat(jdbc.queryForObject("SELECT token FROM content.media_upload_work WHERE session_id=?", UUID.class, id))
+                .isEqualTo(cleanup.token());
+    }
+
+    @Test void uninitializedLegacySessionCannotBypassTheCompletionWorkflow() {
+        jdbc.update("UPDATE content.media_upload_session SET upload_strategy=NULL, provider_upload_id=NULL, part_size=NULL, total_parts=NULL "
+                + "WHERE session_id=?", id);
+
+        assertThatThrownBy(() -> sessions.complete(id, OWNER, object())).isInstanceOf(BusinessException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM content.media_asset WHERE owner_id=?", Long.class, OWNER)).isZero();
+    }
+
+    private void assertCleanupQueued(UUID sessionId) {
+        assertThat(jdbc.queryForList("SELECT action FROM content.media_upload_work WHERE session_id=?", String.class, sessionId))
+                .containsExactly("CLEANUP");
+    }
+
+    @Test void cancellationAndCleanupRollBackTogether() {
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+            work.requestCleanup(id, OWNER, true, "USER_ABORTED");
+            assertCleanupQueued(id);
+            throw new IllegalStateException("rollback-probe");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("rollback-probe");
+
+        assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.UPLOADING);
+        assertThat(jdbc.queryForList("SELECT action FROM content.media_upload_work WHERE session_id=?", String.class, id)).isEmpty();
+    }
+
+    @Test void expiryPreservesACompletionAlreadyClaimedBeforeItsDeadline() {
+        var completing = work.beginCompletion(id, OWNER).orElseThrow();
+        expireSession();
+
+        assertThat(sessions.expireTimedOut(OWNER)).isZero();
+        assertThat(work.enqueueExpired(50)).isZero();
+        assertThat(work.registerAsset(completing, object())).isPositive();
+        assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.COMPLETED);
+    }
+
+    private void expireSession() {
+        jdbc.update("UPDATE content.media_upload_session SET created_at=now()-interval '2 minutes', "
+                + "expires_at=now()-interval '1 second' WHERE session_id=?", id);
     }
 
     private MediaUploadSessionPort.StoredMediaObject object() {

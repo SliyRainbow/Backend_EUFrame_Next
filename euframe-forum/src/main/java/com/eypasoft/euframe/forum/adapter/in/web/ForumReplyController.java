@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/forum/topics/{topicId}/replies")
@@ -37,7 +38,7 @@ public class ForumReplyController {
             @RequestParam(defaultValue = "false") boolean authorOnly,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        ForumReplyUseCase.ReplySort sortMode = switch (sort.toLowerCase()) {
+        ForumReplyUseCase.ReplySort sortMode = switch (sort.toLowerCase(Locale.ROOT)) {
             case "desc" -> ForumReplyUseCase.ReplySort.NEWEST;
             case "hot" -> ForumReplyUseCase.ReplySort.HOT;
             default -> ForumReplyUseCase.ReplySort.OLDEST;

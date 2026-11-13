@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /**
  * 店铺提现的打款台：看排队与打款中的提现、认领并取收款账户去人工打款、登记打款流水号，或驳回。
@@ -88,7 +89,7 @@ public class AdminWithdrawalController {
 
     private static WithdrawalStatus parseStatus(String status) {
         try {
-            return WithdrawalStatus.valueOf(status.trim().toUpperCase());
+            return WithdrawalStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.withdrawal.invalid_status", "提现状态无效");
         }

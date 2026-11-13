@@ -11,18 +11,12 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import java.io.IOException;
 
 /**
- * 没登录的请求碰上要登录的接口：HTTP 401，响应体是标准 Result 信封。
+ * 未认证请求的统一 HTTP 401 响应入口。
  *
- * <ul>
- *   <li>带着签名有效但已过期的访问令牌（过滤器设了 {@link JwtAuthenticationFilter#EXPIRED_TOKEN_ATTRIBUTE}），
- *       或者浏览器还留着会话提示 cookie（访问令牌的 cookie 先到期、被浏览器丢了）→ 业务码 40101，
- *       客户端单飞刷新后重放原请求（B6）。提示 cookie 只决定要不要试着恢复，不给任何身份。</li>
- *   <li>其余（没带令牌、令牌无效或已撤销）→ 业务码 401「请先登录」。</li>
- * </ul>
+ * <p>签名有效但过期的令牌（{@link JwtAuthenticationFilter#EXPIRED_TOKEN_ATTRIBUTE}）或会话提示 Cookie
+ * 触发业务码 40101，供客户端尝试刷新。提示 Cookie 不授予身份；其他未认证情况返回业务码 401。</p>
  *
- * <p>登录了但权限不够是另一回事，回 403，见 {@link ApiAccessDeniedHandler}。该走哪一边由 Spring Security 的
- * ExceptionTranslationFilter 按「这个请求有没有登录」决定；方法上的 {@code @PreAuthorize} 拒绝也交回给它
- * （见 GlobalExceptionHandler#handleAccessDenied），和 URL 规则的拒绝结果一致。</p>
+ * <p>已认证但权限不足的请求由 {@link ApiAccessDeniedHandler} 返回 403。</p>
  */
 public class ApiAuthenticationEntryPoint implements AuthenticationEntryPoint {
 

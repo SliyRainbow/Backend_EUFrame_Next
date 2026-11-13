@@ -13,10 +13,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * 上传完成与清理任务的持久化适配器。
+ *
+ * <p>终态变更通过 {@code media_upload_cleanup_work} 数据库触发器创建清理任务，
+ * 与会话状态同事务提交；应用层负责租约、认领和重试。</p>
+ */
 @Repository
 public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
     private static final int LEASE_SECONDS = 90;
-    private static final int CLEANUP_QUIET_SECONDS = 180;
     private final NamedParameterJdbcTemplate jdbc;
     private final MediaUploadSessionPort sessions;
 
@@ -46,23 +51,14 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
         lockSession(id, owner);
         var session = sessions.get(id, owner);
         if (session.status() == MediaUploadStatus.COMPLETED) throw new BusinessException(409, "已登记资产不能通过取消上传删除");
+        MediaUploadStatus target = abort ? MediaUploadStatus.ABORTED : MediaUploadStatus.FAILED;
+        if (session.status() == target) return;
         jdbc.update("""
-                UPDATE content.media_upload_session SET status=:status, aborted_at=CASE WHEN :abort THEN CURRENT_TIMESTAMP ELSE aborted_at END,
+                UPDATE content.media_upload_session SET status=:status,
+                    aborted_at=CASE WHEN :abort THEN COALESCE(aborted_at,CURRENT_TIMESTAMP) ELSE aborted_at END,
                     failure_code=:error, failure_reason=CASE WHEN :abort THEN NULL ELSE '媒体处理失败' END, version=version+1
                 WHERE session_id=:id
-                """, Map.of("id", id, "status", abort ? "ABORTED" : "FAILED", "abort", abort, "error", error));
-        enqueueCleanup(id);
-    }
-
-    private void enqueueCleanup(UUID id) {
-        jdbc.update("""
-                INSERT INTO content.media_upload_work(session_id,action,available_at,cleanup_until)
-                VALUES(:id,'CLEANUP',CURRENT_TIMESTAMP + make_interval(secs => :quiet),CURRENT_TIMESTAMP + interval '1 day')
-                ON CONFLICT(session_id) DO UPDATE SET action='CLEANUP', token=NULL, lease_until=NULL,
-                    cleanup_until=COALESCE(content.media_upload_work.cleanup_until,EXCLUDED.cleanup_until),
-                    available_at=GREATEST(CURRENT_TIMESTAMP + make_interval(secs => :quiet),
-                        COALESCE(content.media_upload_work.lease_until,CURRENT_TIMESTAMP)),updated_at=CURRENT_TIMESTAMP
-                """, Map.of("id", id, "quiet", CLEANUP_QUIET_SECONDS));
+                """, Map.of("id", id, "status", target.name(), "abort", abort, "error", error));
     }
 
     @Override @Transactional
@@ -204,7 +200,6 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
                 """, Map.of("limit", Math.max(1, Math.min(limit, 100))), UUID.class);
         for (UUID id:ids) {
             jdbc.update("UPDATE content.media_upload_session SET status='EXPIRED',version=version+1 WHERE session_id=:id", Map.of("id", id));
-            enqueueCleanup(id);
         }
         jdbc.update("DELETE FROM content.media_upload_part_lease WHERE lease_until<CURRENT_TIMESTAMP AND session_id IN (:ids)",
                 Map.of("ids", ids.isEmpty() ? List.of(new UUID(0, 0)) : ids));

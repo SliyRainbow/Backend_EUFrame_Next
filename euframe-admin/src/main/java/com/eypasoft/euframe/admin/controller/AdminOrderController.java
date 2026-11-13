@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 订单总览：全站订单、单张订单的状态变迁、现金支付、售后与退款，以及收到了钱却没入账、等着退回的款项。
@@ -88,7 +89,7 @@ public class AdminOrderController {
     private static OrderStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return OrderStatus.valueOf(status.trim().toUpperCase());
+            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.order.invalid_status", "订单状态无效");
         }

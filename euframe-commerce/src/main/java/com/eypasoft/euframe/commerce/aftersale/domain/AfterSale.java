@@ -21,18 +21,13 @@ import static com.eypasoft.euframe.commerce.domain.AfterSaleStatus.RETURN_SHIPPE
 import static com.eypasoft.euframe.commerce.domain.AfterSaleStatus.WITHDRAWN;
 
 /**
- * 一张售后单：买家对一张已付款订单的整单退款请求，状态机见 {@link AfterSaleStatus}。
+ * 已付款订单的整单售后请求，状态转换遵循 {@link AfterSaleStatus}。
  *
- * <p>等人处理的每一步都有期限（{@link #dueAt()}），过了由系统按规则推进（{@link #expire}）：
- * 店主不答复视为同意、买家被拒后不申请介入就关闭、买家不寄回就关闭、店主不确认收到退货视为收到。
- * 这样没有哪一步会因为某一方不理睬而永远悬着——尤其是买家的钱。</p>
+ * <p>待处理步骤通过 {@link #dueAt()} 和 {@link #expire} 管理期限；进入
+ * {@link AfterSaleStatus#REFUNDING} 后由应用层退款，成功后调用 {@link #refunded}。</p>
  *
- * <p>退款本身不在这里：进入 {@link AfterSaleStatus#REFUNDING} 之后，由应用层发起退款，
- * 钱退回了再调 {@link #refunded}。</p>
- *
- * <p>同意退货退款要告诉买家寄到哪（{@link ReturnDestination}，店铺退货地址的快照）。店铺没有退货地址时，
- * 逾期视为同意与平台裁定支持都直接退款、不必寄回——不能让买家的钱卡在一个没有地址可寄的退货上；
- * 店主自己点同意时则必须先填好地址，由应用层把关。</p>
+ * <p>退货目的地使用 {@link ReturnDestination} 快照。自动或平台同意时缺少退货地址则直接退款；
+ * 商户主动同意退货时须先提供有效地址。</p>
  */
 public final class AfterSale {
 

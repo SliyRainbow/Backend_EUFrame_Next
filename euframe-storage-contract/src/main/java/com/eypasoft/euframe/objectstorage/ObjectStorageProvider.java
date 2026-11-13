@@ -6,20 +6,12 @@ import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
- * 供应商无关的对象存储 SPI（Service Provider Interface）。
+ * 供应商无关的对象存储端口，统一分片上传、读取授权及资源回收。
  *
- * <p>设计目标：业务层（如 euframe-content 的媒体上传编排）只面向本接口编程，
- * 不出现任何 {@code if (R2) / if (OSS)} 之类的厂商分支。接入新厂商时只需要
- * 在 euframe-storage-adapter 中新增一个实现并注册到 registry，业务逻辑零改动。</p>
+ * <p>小文件按单分片处理，继续执行初始化、上传、完成及取消流程。厂商协议与 SDK
+ * 封装在存储适配器中，业务层根据能力描述选择操作。</p>
  *
- * <p>统一上传模型：<b>一切上传皆分片（multipart）</b>。小文件表现为
- * {@code totalParts == 1} 的单片上传，仍然走 initiate → part → complete 的
- * 同一状态机，从而获得统一的取消回收、断点续传与配额核算语义。</p>
- *
- * <p>安全约束：任何返回给上层（并可能转发给浏览器）的授权对象
- * （{@link PartUploadGrant}、{@link ReadGrant}）只允许包含短期 URL、HTTP 方法、
- * 必要请求头与过期时间，绝不允许包含 AccessKey、Secret、平台 Token 或
- * 其他长期凭据。</p>
+ * <p>{@link PartUploadGrant} 和 {@link ReadGrant} 仅承载短期授权信息，不得包含长期访问密钥或平台凭据。</p>
  */
 public interface ObjectStorageProvider {
 

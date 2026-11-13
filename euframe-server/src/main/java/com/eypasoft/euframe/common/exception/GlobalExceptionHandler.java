@@ -119,9 +119,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * IAE 兜底只回固定文案（B39）：库代码/工具类的 IAE 消息可能含内部类名、
-     * 路径与实现细节，不能直接透传给客户端；原始消息仅保留在服务端日志。
-     * 业务校验应抛 BusinessException（携带面向用户的文案），system 模块已迁移。
+     * 将未分类的参数异常转换为固定响应，避免向客户端披露内部类名和路径。
+     * 业务校验通过 BusinessException 提供面向用户的错误信息。
      */
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -180,10 +179,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * ResponseStatusException 必须先于 Exception 兜底匹配（B38）：控制器用它表达
-     * 400/404 等精确语义（如媒体 disposition 参数非法、legacy URL 不可用），
-     * 落进兜底会变成 500 + 错误文案，契约语义被改写并制造告警噪音。
-     * 响应体统一为 Result 信封，保留原始状态码与 reason。
+     * 保留 ResponseStatusException 的 HTTP 状态和公开原因，以统一 Result 结构返回。
      */
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
     public ResponseEntity<Result<?>> handleResponseStatus(org.springframework.web.server.ResponseStatusException e) {

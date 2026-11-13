@@ -126,7 +126,7 @@ public class QqOAuthService implements QqOAuthUseCase {
 
     private LoginResult login(IdentityAccount user) {
         long tokenVersion = user.getTokenVersion() == null ? 0L : user.getTokenVersion();
-        // QQ 登录/绑定与密码登录同样打开刷新会话（B6）。
+        // QQ 登录/绑定与密码登录同样打开刷新会话。
         var refresh = refreshSessions.openSession(user.getId(), tokenVersion);
         return new LoginResult(jwt.generateToken(user.getId(), tokenVersion, refresh.sessionId()), AccountSummary.from(user), refresh);
     }

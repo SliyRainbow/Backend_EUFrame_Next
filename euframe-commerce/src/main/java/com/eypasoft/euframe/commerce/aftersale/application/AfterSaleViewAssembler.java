@@ -27,10 +27,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 售后与退款到只读投影的组装。买家、店主、平台看的是同一份投影，各写一遍迟早分叉。
+ * 组装买家、商户和平台共用的售后、退款投影。
  *
- * <p>售后单不重复存订单号、店铺、付款方式与金额（订单里有，且不会变），组装时去订单取；
- * 列表页一次取齐本页涉及的订单、店铺与收款，不逐条查。</p>
+ * <p>订单号、商户和支付信息从各自事实来源读取；列表按当前页批量加载，避免逐条查询。</p>
  */
 @Component
 class AfterSaleViewAssembler {

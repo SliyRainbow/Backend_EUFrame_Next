@@ -24,17 +24,10 @@ import java.math.BigDecimal;
 import java.time.Clock;
 
 /**
- * 商户经营自家商品的编排层。
+ * 商户商品用例编排，负责事务、归属校验及审核策略传递。
  *
- * <p>业务规则在 {@link Product} 里，这里只负责三件事：事务边界、<strong>归属鉴权</strong>、
- * 把站点的上架审核开关喂给聚合。</p>
- *
- * <h2>归属鉴权看店主，不看角色</h2>
- * <p>每个方法都先回答"这件商品所属的店，店主是不是当前用户"（{@link MerchantWorkspaceService}）。
- * 用全局角色（比如某个 MERCHANT 角色）代替，隔离不了商户 A 与商户 B——角色是单值的，说明不了归属。
- * 这与 {@code docs/BUSINESS_MODULE_FIT.md} 第 7 节的结论一致。</p>
- *
- * <p>改动类用例要求店铺可经营；查看类用例不要求——被平台停用的店仍能看自己的商品。</p>
+ * <p>通过 {@link MerchantWorkspaceService} 核验当前用户拥有店铺，由 {@link Product} 执行业务规则。
+ * 写操作要求店铺可经营；暂停经营后仍可读取本店商品。</p>
  */
 @Service
 public class MerchantProductService {

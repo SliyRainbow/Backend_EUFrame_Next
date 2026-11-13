@@ -3,10 +3,7 @@ package com.eypasoft.euframe.user.ledger.domain;
 import java.math.BigDecimal;
 
 /**
- * 一次余额变更的完整结果：变更前后、差额，以及变更后的钱包状态。
- *
- * <p>流水的 before/amount/after 由聚合一次算出，应用层只负责落库——
- * 之前这三个值在 {@code creditPoints} 与 {@code adjustTo} 里各算一遍，是对账错误的温床。</p>
+ * 钱包聚合计算的一次资产变更及其结果，用于持久化余额和流水。
  *
  * @param asset  变更的资产类型
  * @param before 变更前余额

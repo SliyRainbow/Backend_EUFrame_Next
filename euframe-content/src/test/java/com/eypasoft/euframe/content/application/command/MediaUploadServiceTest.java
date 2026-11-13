@@ -259,12 +259,6 @@ class MediaUploadServiceTest {
         when(storage.completeUpload(uploading.uploadContext())).thenReturn(
                 new CompletedObject(new StorageObjectRef(uploading.storageKey(), "object-55"), MP4.length, "etag"));
         when(storage.openObjectForInspection(any())).thenReturn(new ByteArrayInputStream(MP4));
-        when(sessions.markUploaded(id, 9)).thenReturn(new MediaUploadSessionPort.SessionView(
-                id, 9, uploading.storageLocationCode(), uploading.bucketName(), uploading.storageKey(),
-                uploading.originalFilename(), uploading.mediaKind(), uploading.expectedMimeType(), uploading.expectedSize(),
-                uploading.expiresAt(), uploading.uploadStrategy(), uploading.partSize(), uploading.totalParts(),
-                uploading.providerUploadId(), uploading.idempotencyKey(), NOW, MediaUploadStatus.UPLOADED,
-                null, null, null, null));
         when(sessions.complete(eq(id), eq(9L), any())).thenReturn(55L);
 
         MediaUploadService service = service(sessions, registry(storage));

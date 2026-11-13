@@ -29,17 +29,10 @@ interface ShippingAddressRepository extends JpaRepository<ShippingAddressEntity,
     int deleteByIdAndUserId(Long id, Long userId);
 
     /**
-     * 清掉这个人除 {@code keepId} 外的默认标记。
+     * 批量清除指定地址以外的默认标记。
      *
-     * <p>一条 UPDATE 而不是读出来逐条改：并发下的读-改-写会互相覆盖，
-     * 地址多的账号也不该为了换默认把整本地址簿载进内存。</p>
-     *
-     * <p>必须先清旧的、再写新的：{@code uk_shipping_address_default} 是部分唯一索引，
-     * 反过来做会在写入新默认的那一刻就撞上它。</p>
-     *
-     * <p>{@code flushAutomatically} 保证批量 UPDATE 之前的待写入先落库（否则
-     * Hibernate 可能把 INSERT 排到 UPDATE 之后，正好踩上面那颗雷）；
-     * {@code clearAutomatically} 让本事务后续的读不会拿到绕过一级缓存的陈旧标记。</p>
+     * <p>须在设置新默认地址之前执行，以满足部分唯一索引。
+     * 自动刷新后清除持久化上下文，避免批量更新与实体缓存中的默认标记不一致。</p>
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional

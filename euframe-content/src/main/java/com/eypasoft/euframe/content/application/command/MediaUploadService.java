@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiateUploadCommand;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
@@ -51,7 +52,7 @@ public class MediaUploadService implements MediaUploadUseCase {
     private final Duration sessionTtl;
     private final Clock clock;
     private final MediaUploadSessionPort.UploadLimits uploadLimits;
-    private final com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work;
+    private final MediaUploadWorkPort work;
     private final MediaUploadWorker worker;
     private final MediaUploadLeaseGuard leases;
     private final MediaUploadPolicyValidator uploadPolicy;
@@ -60,7 +61,7 @@ public class MediaUploadService implements MediaUploadUseCase {
     public MediaUploadService(
             MediaUploadSessionPort sessions,
             ObjectStorageProviderRegistry storageProviders,
-            com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work,
+            MediaUploadWorkPort work,
             MediaUploadWorker worker, MediaUploadLeaseGuard leases,
             MediaUploadPolicyValidator uploadPolicy,
             @Value("${app.content.media-upload.session-ttl:PT30M}") Duration sessionTtl,
@@ -74,7 +75,7 @@ public class MediaUploadService implements MediaUploadUseCase {
     MediaUploadService(
             MediaUploadSessionPort sessions,
             ObjectStorageProviderRegistry storageProviders,
-            com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort work,
+            MediaUploadWorkPort work,
             MediaUploadWorker worker, MediaUploadLeaseGuard leases,
             MediaUploadPolicyValidator uploadPolicy,
             Duration sessionTtl,

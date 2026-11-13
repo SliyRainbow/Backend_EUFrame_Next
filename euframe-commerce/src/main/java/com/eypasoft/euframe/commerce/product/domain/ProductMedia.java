@@ -9,19 +9,10 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 商品的图册与参数表：详情页上"看清楚这件东西"所需的那部分内容。
+ * 商品图册与参数列表，按输入顺序规范化连续序号。
  *
- * <p>与 {@link ProductListing} 分成两个值对象只是为了各自的校验规则清爽，
- * <strong>不代表两者的审核待遇不同</strong>：图册和参数同样是买家看到的内容，
- * 图片更是违规内容最常出现的地方。所以它跟标题描述走同一个入口
- * （{@code Product.editByMerchant}）、同一条审核规则——否则"先上架干净的图、
- * 过审后再换掉"就是一条绕过审核的通路，正是描述那条规则要堵的东西。</p>
- *
- * <p>两者都是<strong>有序</strong>列表，顺序即买家看到的顺序。构造时按入参顺序重排序号
- * （0、1、2…），不接受调用方自带的序号：外部传进来的序号可能有空洞或重复，
- * 而 {@code uk_product_image_order} 不接受重复，让它走到数据库才失败毫无意义。</p>
- *
- * <p>参数名在同一件商品内唯一。重复的名字在表格里就是两行"尺寸"，买家无从判断哪行作数。</p>
+ * <p>与 {@link ProductListing} 采用相同的商户编辑和审核规则。
+ * 参数名在商品内唯一，图片和参数均保持有序。</p>
  */
 public record ProductMedia(List<String> imageUrls, List<ProductAttribute> attributes) {
 

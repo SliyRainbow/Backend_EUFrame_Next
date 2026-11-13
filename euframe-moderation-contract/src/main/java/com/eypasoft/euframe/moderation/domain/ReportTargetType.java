@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.moderation.domain;
 
 import java.util.Optional;
+import java.util.Locale;
 
 /**
  * 可被举报的目标类型。
@@ -23,7 +24,7 @@ public enum ReportTargetType {
     public static Optional<ReportTargetType> parse(String raw) {
         if (raw == null || raw.isBlank()) return Optional.empty();
         try {
-            return Optional.of(valueOf(raw.trim().toUpperCase()));
+            return Optional.of(valueOf(raw.trim().toUpperCase(Locale.ROOT)));
         } catch (IllegalArgumentException unknown) {
             return Optional.empty();
         }

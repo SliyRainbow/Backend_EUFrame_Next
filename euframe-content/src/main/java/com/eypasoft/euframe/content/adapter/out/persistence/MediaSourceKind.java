@@ -1,17 +1,9 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 /**
- * {@code content.article_media.source_kind} 的取值：一条资产引用物理上存在哪张表。
+ * 作品资产引用来源，与 {@code content.article_media.source_kind} 约束保持一致。
  *
- * <p>存在的意义是让「替换某个资产」能定向更新那一行。此前 {@code replaceReviewAsset}
- * 对 10 张表各发一条盲目 UPDATE（哪怕是一篇文学作品也照跑 10 条），
- * 而且加内容类型时要记得往那串 UPDATE 里补一条——漏了不会报错，只会静默替换不全。</p>
- *
- * <p>现在改成：先从注册表查出这个资产在这篇文章里的**实际**引用，再按 {@code source_kind}
- * 定向更新。配合 {@link #updateStatement} 里**不带 default 分支**的 switch，
- * 新增枚举值会直接编译失败，而不是运行期静默漏改。</p>
- *
- * <p>枚举值必须与 V34 的 {@code ck_article_media_source_kind} 约束保持一致。</p>
+ * <p>{@link #updateStatement} 按来源和角色提供定向更新语句，新增来源须同时覆盖数据库约束与枚举分支。</p>
  */
 enum MediaSourceKind {
     /** content.article.cover_asset_id —— 唯一一个来源不是子表行的引用（source_id 恒为 0）。 */
@@ -39,14 +31,9 @@ enum MediaSourceKind {
     }
 
     /**
-     * 定向替换该引用的 UPDATE 语句。
+     * 返回按来源行及角色定向替换资产的 SQL。
      *
-     * <p>命名参数：{@code :newAssetId}、{@code :oldAssetId}、{@code :sourceId}、{@code :articleId}。
-     * 语句一律带 {@code AND <列> = :oldAssetId} 作为乐观校验——注册表理论上不会过期
-     * （触发器同事务维护），但真要过期了我们宁可少改一行，也不要改错一行。</p>
-     *
-     * <p>同一张表的多个列靠 {@code role} 区分：一个分集同时有视频和封面，
-     * 它们是注册表里的两行、两个角色，替换时各自只动自己那一列。</p>
+     * <p>命名参数为 newAssetId、oldAssetId、sourceId 和 articleId；更新仍核对旧资产标识，避免覆盖已变化的引用。</p>
      *
      * @param role {@code content.article_media.role}
      * @throws IllegalStateException 该来源不认识这个角色（意味着注册表数据与代码不一致）

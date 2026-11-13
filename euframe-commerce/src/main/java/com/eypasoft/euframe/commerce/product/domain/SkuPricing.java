@@ -6,22 +6,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 /**
- * 一条 SKU 的报价。
+ * SKU 的现金价、积分价及划线价。
  *
- * <p><strong>不设"支付方式"枚举</strong>：一条 SKU 支持哪些支付方式，恰好等于它哪些价格非空。
- * 多一个枚举列就多一种自相矛盾的可能（声明支持积分、积分价却为空）。站点级的
- * {@code mall_policy.allowPointsPayment} 再对这个集合做一次收窄，那是策略层的事。</p>
- *
- * <p>金额一律 {@code numeric(19,2)}，与 {@code ledger.user_wallet.balance} 同精度。
- * 老 WordPress 商城用 {@code double(10,2)} 存金额，浮点累加会产生分位误差，不沿用。</p>
- *
- * <p>价格必须大于 0：0 元的订单无法支付（现金通道不收 0 元单），「免费」不是一种报价。
- * 这是报价本身的不变量，构造时就校验，库里的 CHECK 是同一条规则的兜底。</p>
- *
- * <p>单价上限则是上架规则，由聚合在新增规格、改价时调用 {@link #requireWithinLimits()}：
- * 它挡的是手误与恶意填值（多打几个 0），同时让订单总额的算术永远落在安全范围内——
- * 单价上限 × 数量上限 × 行数上限仍远小于 long 与 numeric(19,2) 的容量。
- * 不放进构造器，是因为从库里读出来的报价只还原事实，不该因为上限调过而读不出来。</p>
+ * <p>非空价格表示支持对应支付方式，站点策略可进一步限制可用方式。现金金额保持两位小数，
+ * 有效价格必须大于零。{@link #requireWithinLimits()} 在报价写入时校验单价上限，历史报价读取不受新上限影响。</p>
  *
  * @param amount         现金价，为 null 表示不支持现金购买
  * @param points         积分价，为 null 表示不支持积分购买
@@ -89,10 +77,7 @@ public record SkuPricing(BigDecimal amount, Long points, BigDecimal originalAmou
     }
 
     /**
-     * 统一小数位到 2。
-     *
-     * <p>用 {@link RoundingMode#UNNECESSARY} 而不是 HALF_UP：把 19.9 补成 19.90 是无损归一，
-     * 应当接受；把 19.999 悄悄变成 20.00 则是替商户改价，必须报错让他自己决定。</p>
+     * 使用 {@link RoundingMode#UNNECESSARY} 规范化两位小数，拒绝需要舍入的报价。
      */
     private static BigDecimal normalizeMoney(BigDecimal value, String messageKey, String message) {
         if (value == null) return null;

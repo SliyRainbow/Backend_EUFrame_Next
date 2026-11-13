@@ -13,7 +13,7 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 /**
  * WebSocket 传输装配：端点注册、broker relay、心跳与入站拦截器接线。
  * 入站安全规则（CONNECT 鉴权 / SUBSCRIBE 白名单 / SEND 限流）见
- * {@link StompInboundSecurity}——本类不承载业务或安全规则（B33）。
+ * {@link StompInboundSecurity}——本类不承载业务或安全规则。
  */
 @Configuration
 @EnableWebSocketMessageBroker

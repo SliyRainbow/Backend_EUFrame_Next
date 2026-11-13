@@ -6,28 +6,17 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 按账号状态过滤的 SQL 判定，其它模块拼进自己的查询：
- * <ul>
- *   <li>{@link #inGoodStanding}「没被封禁」：屏蔽封禁账号发的内容（作品、论坛帖子与楼层、作品评论、弹幕）；</li>
- *   <li>{@link #isPerson}「对应一个真人」：按人数的统计（推荐的协同过滤）不数系统占位账号。</li>
- * </ul>
+ * 供跨模块查询复用的账号状态 SQL 条件。
  *
- * <p>「良好状态」只看有没有被封禁：正常账号与系统占位账号都算（后者不能登录，但名下内容照常展示，
- * 见 {@link AccountStatus#SYSTEM}）；封禁与库里认不出的取值都不算，失败方向是收紧。
- * 这和「能不能登录」（{@link IdentityAccountView#active()}，只有正常账号）是两件事。
- * 账号状态归用户模块，判定只写在这里；别的模块拼进自己的 SQL，不各写一份 status 条件。
- * 这是登记过的跨模块只读依赖（docs/DATABASE_CHANGE_GUIDE.md「跨限界上下文的共享表」）。</p>
+ * <p>{@link #inGoodStanding} 允许正常和 {@link AccountStatus#SYSTEM} 账号的内容，排除封禁及未知状态；
+ * {@link #isPerson} 排除系统占位账号的统计贡献。登录资格仍由 {@link IdentityAccountView#active()} 判断。</p>
  *
- * <p>两个判定都写成「不存在那一小类的这个账号」而不是「存在正常的这个账号」：被封禁的、系统占位的
- * 都只是极少数，各有一个只收这些行的部分索引（idx_user_account_banned、idx_user_account_system），
- * 反连接查的是一个很小的集合，不随全站账号数增长。账号行不存在时（论坛的作者列没有外键，
- * 老站迁来的数据可能对不上）按良好、按真人处理：只排除确实是那一类的，不误伤历史数据。</p>
+ * <p>查询使用受限账号集合的部分索引。为兼容缺少账号关联的历史内容，账号行不存在时不排除该内容。</p>
  */
 public final class AccountStandingSql {
 
     /**
-     * 只接受写死在代码里、带表别名的列（如 {@code t.author_id}）。不带别名的列名在子查询里会先按
-     * identity.user_account 的列解析，哪天那张表加了同名列，条件就悄悄变成跟自己比。
+     * 仅接受代码中声明的带表别名列名，例如 {@code t.author_id}，避免子查询列名解析歧义。
      */
     private static final Pattern QUALIFIED_COLUMN = Pattern.compile("[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*");
 

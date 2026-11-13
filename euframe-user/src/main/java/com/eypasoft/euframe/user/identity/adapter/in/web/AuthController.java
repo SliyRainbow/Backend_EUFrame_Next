@@ -42,6 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 import jakarta.validation.constraints.Pattern;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -51,10 +52,10 @@ public class AuthController {
      * Cookie 名要跟 euframe-server 里 JwtAuthenticationFilter#AUTH_COOKIE_NAME 保持一致。
      */
     public static final String AUTH_COOKIE_NAME = "euframe_token";
-    /** 刷新令牌 cookie（B6）：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
+    /** 刷新令牌 cookie：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
     public static final String REFRESH_COOKIE_NAME = "euframe_refresh";
     /**
-     * 会话存在性提示 cookie（B6）：非 HttpOnly、无任何敏感值，仅标记"浏览器里有刷新会话"。
+     * 会话存在性提示 cookie：非 HttpOnly、无任何敏感值，仅标记"浏览器里有刷新会话"。
      * SSR 渲染为匿名（access 过期）时，客户端据此先静默刷新再取会话，恢复登录态展示。
      */
     public static final String SESSION_HINT_COOKIE_NAME = "euframe_session_hint";
@@ -149,7 +150,7 @@ public class AuthController {
         }
         String account = request.getAccount();
         if (account != null && !account.isBlank()
-                && !rateLimiter.tryAcquire("auth:login:acc:" + account.toLowerCase(), 5, 60)) {
+                && !rateLimiter.tryAcquire("auth:login:acc:" + account.trim().toLowerCase(Locale.ROOT), 5, 60)) {
             throw new BusinessException(429, "登录过于频繁，请稍后再试");
         }
         LoginResult login = authService.login(request.toCommand());
@@ -158,13 +159,10 @@ public class AuthController {
     }
 
     /**
-     * 刷新访问令牌（B6）：用 HttpOnly 刷新 cookie 换新 access + 轮换后的刷新令牌。
+     * 使用 HttpOnly 刷新 Cookie 轮换会话并签发新的访问令牌。
      *
-     * 端点匿名可达（access 已过期时拿不到认证态）；CSRF 由 CookieCsrfFilter 的
-     * X-EUFrame-CSRF 头防线覆盖——刷新 cookie 也是 cookie 认证面。
-     * 旧令牌重用会被 RefreshSessionUseCase 撤销整个 family 并返回 40102，
-     * 客户端据此丢弃会话重新登录；拒绝响应同时清除提示 cookie，
-     * 避免客户端 boot 恢复反复撞无效刷新。
+     * <p>该入口不要求有效访问令牌，但受浏览器 CSRF 请求头校验保护。
+     * 刷新令牌重用导致整族撤销并返回 40102；拒绝时清除会话提示 Cookie。</p>
      */
     @PostMapping("/refresh")
     public Result<Map<String, Object>> refresh(HttpServletRequest httpRequest, HttpServletResponse response) {
@@ -199,12 +197,9 @@ public class AuthController {
     }
 
     /**
-     * 登出：清掉两个会话 cookie + 撤销整个刷新会话 family + 把当前 access jti 加黑名单。
+     * 撤销刷新会话族及当前访问令牌，成功后清除认证、刷新和会话提示 Cookie。
      *
-     * 安全意义：仅删 cookie 不够——攻击者如果之前已经偷过这条 cookie（XSS 偷不到 HttpOnly
-     * 但 server log / 中间代理日志可能泄漏），即便用户 logout 也能继续用最长 7 天。B6 起
-     * logout 撤销的是整个 family：同族已轮换出的所有历史令牌与派生会话一并失效，
-     * 比单 jti 黑名单覆盖面更完整。
+     * <p>撤销依赖不可用时返回 503，保留客户端重试机会。</p>
      */
     @PostMapping("/logout")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
@@ -326,7 +321,7 @@ public class AuthController {
     public Result<LoginResponse> qqBind(@Valid @RequestBody QqBindRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
         String ip = clientIpResolver.resolve(httpRequest);
         if (!rateLimiter.tryAcquire("auth:qq:bind:ip:" + ip, 10, 300)
-                || !rateLimiter.tryAcquire("auth:qq:bind:acc:" + request.getAccount().toLowerCase(), 5, 300)) {
+                || !rateLimiter.tryAcquire("auth:qq:bind:acc:" + request.getAccount().trim().toLowerCase(Locale.ROOT), 5, 300)) {
             throw new BusinessException(429, "操作过于频繁，请稍后再试");
         }
         LoginResult login = qqOAuthService.bind(request.getTicket(), readCookie(httpRequest, QQ_STATE_COOKIE_NAME),
@@ -396,7 +391,7 @@ public class AuthController {
     }
 
     /**
-     * 刷新令牌 cookie（B6）。与 access cookie 的差异：
+     * 刷新令牌 cookie。与 access cookie 的差异：
      * - path 限定 /api/auth——只有认证端点会携带，缩小刷新令牌的传输面；
      *   access cookie 必须保持 path=/（SSR 页面请求需要登录态，见上），两者不能混用。
      * - maxAge 与服务端 auth_session.expires_at 对齐，过期后浏览器自行删除。

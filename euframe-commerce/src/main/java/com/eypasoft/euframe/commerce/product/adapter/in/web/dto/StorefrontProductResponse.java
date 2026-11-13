@@ -11,12 +11,9 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 店面商品的 HTTP 响应体。
+ * 面向买家的商品响应，仅包含在售规格、卖家资料和展示派生值。
  *
- * <p>与商户/后台的 {@link ProductResponse} 分开，不是重复：买家看到的字段集合本来就不同——
- * 没有任何审核痕迹（谁处置的、为什么、什么时候），停用规格不下发，
- * 另外多了卖家名与"起售价"这种纯展示派生值。把三种视角挤进一个 DTO，
- * 迟早有一个字段在错误的场合被下发出去。</p>
+ * <p>审核信息由 {@link ProductResponse} 按商户或管理员视角提供，不进入店面响应。</p>
  *
  * @param merchantName  卖家展示名，商户查不到时为 null
  * @param merchantAvatarUrl 店铺头像（店铺自己设的，否则店主头像）；都没有时为 null，由展示层画首字头像
@@ -116,19 +113,10 @@ public record StorefrontProductResponse(
     }
 
     /**
-     * 划线价：取<strong>起售价那一档</strong>的原价，而不是所有规格原价的最大值。
+     * 返回最低现金价格对应规格的有效划线价。
      *
-     * <p>卡片上现价显示的是 {@link #minAmount}，划线价必须与它同属一档，
-     * 否则「¥20 划掉 ¥88」可能是拿最便宜规格的现价配最贵规格的原价，凑出一个
-     * 谁也买不到的折扣——那是虚假标价，不是展示技巧。</p>
-     *
-     * <p>同价的规格可能不止一条（两款都卖 ¥39，只有一款是从 ¥49 降下来的），
-     * 这时取其中最高的原价：口径与 {@code minPriceAmount} 的"起"一致——
-     * 确实存在一条能以 ¥39 买到、且原价 ¥49 的规格。按列表顺序取第一条则更糟，
-     * 那会让角标取决于商户怎么排规格，同样的价目能出两种结果。</p>
-     *
-     * <p>原价不高于现价时返回 null：等价或更低的划线价没有信息量，
-     * 画出来只会让人以为在打折。</p>
+     * <p>与 {@link #minAmount} 使用相同的价格档位；多条规格同价时取其最高原价，
+     * 保证展示的折扣对应可购买的规格。原价不高于现价时返回 null。</p>
      */
     private static BigDecimal originalOfCheapest(List<ProductSkuView> skus) {
         BigDecimal lowest = minAmount(skus);

@@ -29,11 +29,9 @@ interface ProductEvaluationRepository extends JpaRepository<ProductEvaluationEnt
     String HAS_IMAGES = " AND EXISTS (SELECT 1 FROM ProductEvaluationImageEntity i WHERE i.evaluationId = e.id)";
 
     /**
-     * 商户范围：本店商品上的公开评价。
+     * 查询本店商品的公开评价。
      *
-     * <p>按 {@code product.merchant_id} 现取而不是在评价上冗余一列 merchant_id——
-     * 商品归属若被运营调整（老站迁移时就发生过），冗余列会悄悄过期。
-     * 这里按实体名引用商品实体：JPQL 在启动时就会校验，改名会让应用起不来，而不是线上才报错。</p>
+     * <p>按商品当前的 merchant_id 限定店铺，避免在评价中维护重复的商户归属。</p>
      */
     String VISIBLE_OF_MERCHANT = " WHERE e.hiddenAt IS NULL AND e.productId IN"
             + " (SELECT p.id FROM ProductEntity p WHERE p.merchantId = :merchantId)";

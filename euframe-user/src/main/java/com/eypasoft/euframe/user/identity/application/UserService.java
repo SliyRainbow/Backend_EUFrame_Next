@@ -239,9 +239,8 @@ public class UserService implements UserProfileUseCase {
     }
 
     /**
-     * 公开资料的显式投影（B22）：只映射对他人可见的字段，实体与 DTO 以后同增字段也不会被缺省复制。
-     * 一律不下发：username、email、phone、qqId、balance、points、birthday、privacy、ipLocation
-     * （按 IP 推算的归属地，比 location 更敏感）与三方绑定状态；gender/race/location 由调用方按隐私档位补。
+     * 显式构造公开资料的基础投影，不复制账号凭据、财务信息或完整生日。
+     * 社交资料与生日月日由调用方按隐私设置补充；非正常账号不展示简介和横幅。
      */
     private static UserProfileView toPublicProfile(IdentityAccount user, GrowthAccountSnapshot growth) {
         UserProfileView resp = new UserProfileView();

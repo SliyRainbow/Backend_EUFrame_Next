@@ -22,16 +22,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 刷新令牌会话生命周期（B6）：签发、轮换、重用检测与家族撤销。
+ * 刷新会话的签发、单次轮换、重用检测及会话族撤销。
  *
- * <p>刷新令牌形态为「selector.verifier」两段 base64url：
- * selector 是数据库查询键（可用普通索引定位），verifier 只以 SHA-256 落库，
- * 整库泄露也无法重放刷新请求（selector 查到行、verifier 对不上哈希即拒绝）。</p>
- *
- * <p>轮换语义：每个 refresh token 只能用一次。轮换时本行标记 rotatedAt/replacedById
- * 并写入后继行；若已被轮换的令牌再次出现，说明令牌被复制（合法客户端与盗用者各持一份），
- * 此刻撤销整个 family——两条链最终都失效，用户被引导重新登录。这是有状态的
- * refresh-token rotation 标准盗用响应。</p>
+ * <p>令牌由 selector 与 verifier 组成，数据库仅保存 verifier 的摘要。
+ * 已轮换令牌再次使用时撤销整个会话族；账号锁先于会话锁，撤销结果必须提交。</p>
  */
 @Slf4j
 @Service

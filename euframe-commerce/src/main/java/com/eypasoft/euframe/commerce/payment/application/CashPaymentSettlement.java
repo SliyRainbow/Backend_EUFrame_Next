@@ -29,20 +29,13 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 现金通道收款的落账，以及订单这一侧对通道的核对（{@link CashPaymentPort}）。
+ * 现金支付落账与订单支付状态核对，实现 {@link CashPaymentPort}。
  *
- * <p>「通道说收到钱了」只有一条落账路径（{@link #recordReceived}）：异步通知、买家点「我已支付」、
- * 发起新链接与关单前的核对，进的都是它，所以各处的结算语义一字不差。</p>
+ * <p>通知、主动核对及关单前检查统一通过 {@link #recordReceived} 落账。
+ * 写入先通过 {@link OrderStoragePort#findByIdForUpdate} 锁定订单，再读取支付尝试；
+ * 订单已无法结清时将收款登记为待退款，避免与取消或其他支付方式冲突。</p>
  *
- * <h2>先锁订单、再读尝试</h2>
- * <p>凡是改支付尝试的事务，第一步都是锁住订单行（{@link OrderStoragePort#findByIdForUpdate}），
- * 然后才重新读取尝试。发起支付、取消、积分/余额付款也都先锁订单，于是这几件事在同一张单上排队：
- * 通知与取消同时到达时，要么先结清、取消看到「已支付」而放弃，要么先取消、通知看到「已取消」
- * 而把钱记成待退款——不会出现两边都以为自己赢了，也不会有谁拿着锁之前读到的旧状态把别人的写入盖掉。</p>
- *
- * <h2>查单不占数据库连接</h2>
- * <p>向通道查单是一次最长 10 秒的网络请求，它总在事务外进行，查完才开事务落账。
- * 否则买家连点几次「我已支付」就能占满连接池。</p>
+ * <p>通道网络查询在数据库事务外执行，取得结果后以短事务落账。</p>
  */
 @Component
 class CashPaymentSettlement implements CashPaymentPort {

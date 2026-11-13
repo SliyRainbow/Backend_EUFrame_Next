@@ -195,43 +195,6 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
     @Override
     @Transactional
-    public SessionView markUploaded(UUID sessionId, long ownerId) {
-        expireSessionIfTimedOut(sessionId, ownerId);
-        List<SessionView> updated = jdbc.query("""
-                UPDATE content.media_upload_session
-                SET status = 'UPLOADED', uploaded_at = COALESCE(uploaded_at, CURRENT_TIMESTAMP),
-                    last_activity_at = CURRENT_TIMESTAMP, version = version + 1
-                WHERE session_id = :sessionId AND owner_id = :ownerId AND status = 'UPLOADING'
-                  AND expires_at > CURRENT_TIMESTAMP
-                RETURNING
-                """ + SESSION_COLUMNS, ownerSessionParameters(sessionId, ownerId), this::mapSession);
-        if (!updated.isEmpty()) return updated.getFirst();
-
-        SessionView current = requireOwned(sessionId, ownerId, false);
-        if (current.status() == MediaUploadStatus.UPLOADED) return current;
-        throw stateConflict(current);
-    }
-
-    @Override
-    @Transactional
-    public SessionView abort(UUID sessionId, long ownerId) {
-        List<SessionView> updated = jdbc.query("""
-                UPDATE content.media_upload_session
-                SET status = 'ABORTED', aborted_at = CURRENT_TIMESTAMP, last_activity_at = CURRENT_TIMESTAMP,
-                    version = version + 1
-                WHERE session_id = :sessionId AND owner_id = :ownerId
-                  AND status IN ('CREATED', 'UPLOADING', 'UPLOADED')
-                RETURNING
-                """ + SESSION_COLUMNS, ownerSessionParameters(sessionId, ownerId), this::mapSession);
-        if (!updated.isEmpty()) return updated.getFirst();
-
-        SessionView current = requireOwned(sessionId, ownerId, false);
-        if (current.status() == MediaUploadStatus.ABORTED) return current;
-        throw stateConflict(current);
-    }
-
-    @Override
-    @Transactional
     public SessionView fail(UUID sessionId, long ownerId, String code, String reason) {
         String safeCode = requiredText(code, 64, "失败代码不能为空或超过 64 个字符");
         String safeReason = requiredText(reason, 500, "失败原因不能为空或超过 500 个字符");
@@ -263,61 +226,12 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
 
     @Override
     @Transactional
-    public List<SessionView> findExpiredRemoteUploads(int limit) {
-        int batchSize = Math.max(1, Math.min(limit, 100));
-        // Reconcile globally as well as on owner-driven requests. Existing cleanup candidates remain
-        // retriable until aborted_at is written after a successful provider abort.
-        jdbc.update("""
-                UPDATE content.media_upload_session
-                SET status='EXPIRED', last_activity_at=CURRENT_TIMESTAMP, version=version+1
-                WHERE status IN ('CREATED','UPLOADING','UPLOADED') AND expires_at<=CURRENT_TIMESTAMP
-                """, Map.of());
-        return jdbc.query("""
-                SELECT 
-                """ + SESSION_COLUMNS + """
-                FROM content.media_upload_session
-                WHERE status='EXPIRED' AND provider_upload_id IS NOT NULL AND aborted_at IS NULL
-                ORDER BY expires_at, session_id LIMIT :limit
-                """, Map.of("limit", batchSize), this::mapSession);
-    }
-
-    @Override
-    @Transactional
-    public void markRemoteCleanupComplete(UUID sessionId) {
-        jdbc.update("""
-                UPDATE content.media_upload_session
-                SET aborted_at=COALESCE(aborted_at,CURRENT_TIMESTAMP), last_activity_at=CURRENT_TIMESTAMP, version=version+1
-                WHERE session_id=:sessionId AND status='EXPIRED'
-                """, Map.of("sessionId", sessionId));
-    }
-
-    @Override
-    @Transactional
-    public ClaimedSession claim(UUID sessionId, long ownerId) {
-        expireSessionIfTimedOut(sessionId, ownerId);
-        List<SessionView> claimed = jdbc.query("""
-                UPDATE content.media_upload_session
-                SET status = 'UPLOADING', last_activity_at = CURRENT_TIMESTAMP,
-                    failure_code = NULL, failure_reason = NULL, version = version + 1
-                WHERE session_id = :sessionId AND owner_id = :ownerId AND status = 'CREATED'
-                  AND expires_at > CURRENT_TIMESTAMP
-                RETURNING
-                """ + SESSION_COLUMNS, ownerSessionParameters(sessionId, ownerId), this::mapSession);
-        if (!claimed.isEmpty()) return toClaimedSession(claimed.getFirst());
-        throw stateConflict(requireOwned(sessionId, ownerId, false));
-    }
-
-    @Override
-    @Transactional
     public long complete(UUID sessionId, long ownerId, StoredMediaObject object) {
         if (object == null) throw new BusinessException("缺少已存储媒体对象信息");
         expireSessionIfTimedOut(sessionId, ownerId);
         SessionView session = requireOwned(sessionId, ownerId, true);
         if (session.status() == MediaUploadStatus.COMPLETED) return session.assetId();
-        boolean legacyUploading = session.status() == MediaUploadStatus.UPLOADING
-                && session.uploadStrategy() == null;
-        if (session.status() != MediaUploadStatus.UPLOADED && session.status() != MediaUploadStatus.COMPLETING
-                && !legacyUploading) {
+        if (session.status() != MediaUploadStatus.COMPLETING) {
             throw stateConflict(session);
         }
 
@@ -357,7 +271,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                         uploaded_at = COALESCE(uploaded_at, CURRENT_TIMESTAMP), completed_at = CURRENT_TIMESTAMP,
                         last_activity_at = CURRENT_TIMESTAMP, version = version + 1
                     WHERE session_id = :sessionId AND owner_id = :ownerId
-                      AND (status IN ('UPLOADED','COMPLETING') OR (status = 'UPLOADING' AND upload_strategy IS NULL))
+                      AND status = 'COMPLETING'
                     """, Map.of("assetId", assetId, "sessionId", sessionId, "ownerId", ownerId));
             if (updated != 1) throw new BusinessException(409, "上传会话完成状态冲突");
             return assetId;
@@ -534,13 +448,6 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         return new StoredPart(
                 rs.getInt("part_number"), rs.getLong("byte_size"), rs.getString("etag"),
                 instant(rs, "uploaded_at"));
-    }
-
-    private ClaimedSession toClaimedSession(SessionView session) {
-        return new ClaimedSession(
-                session.sessionId(), session.ownerId(), session.storageLocationCode(), session.bucketName(),
-                session.storageKey(), session.originalFilename(), session.mediaKind(), session.expectedMimeType(),
-                session.expectedSize(), session.expiresAt(), session.status(), session.assetId());
     }
 
     private String metadataJson(StoredMediaObject object) {

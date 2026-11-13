@@ -9,18 +9,10 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 商品的 HTTP 响应体。
+ * 商户和管理员的商品响应，通过独立工厂控制审核信息的披露范围。
  *
- * <p>两个工厂而不是一个：商户与管理员看到的<strong>不是同一份</strong>内容。
- * 这与入驻申请的 {@code MerchantApplicationResponse} 是同一条约定——
- * {@code reviewerUserId} 只给后台，透给商户等于把内部处置变成可针对个人的对象；
- * 处置理由则商户必须拿到，否则只能反复盲目重交。</p>
- *
- * <p>买家视角不在这里，见 {@link StorefrontProductResponse}：它的字段集合本就不同
- * （无审核痕迹、带卖家名与起售价），挤进同一个 DTO 迟早会有字段在错误的场合被下发。</p>
- *
- * <p>图册与参数必须带上：编辑接口对它们是整体替换，编辑表单要把现有的原样带回来——
- * 这里少了它们，商户「只改个标题」就会把图册和参数一并清空。</p>
+ * <p>商户可见处置理由，审核人标识仅向管理员提供；买家视图使用 {@link StorefrontProductResponse}。
+ * 编辑响应包含完整图册与参数，供整体替换的写入接口回传。</p>
  */
 public record ProductResponse(
         long id,

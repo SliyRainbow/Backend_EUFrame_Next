@@ -19,18 +19,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
- * 店面：买家（含游客）浏览商品的入口。
+ * 店面商品的公开只读入口。
  *
- * <p>路径单独用 {@code /storefront/} 一段而不是直接挂 {@code /api/commerce/products}：
- * 这一整段在 SecurityConfig 里是 GET permitAll，段名独立就不会和商户侧
- * {@code /api/commerce/merchant/products} 的鉴权规则在前缀上纠缠——
- * 安全规则的边界应当一眼看得出来，而不是靠推演 ant 匹配的优先级。</p>
- *
- * <p>没有任何方法接受身份参数：能看到什么只取决于商品状态，与登录与否无关。
- * 「只返回在售商品」由 {@link StorefrontService} 保证，不在这里过滤——
- * 展示层过滤意味着每多一个入口就多一次忘记过滤的机会。</p>
+ * <p>{@link StorefrontService} 按商品和店铺状态过滤可见内容。
+ * 商户写入使用独立路径与所有权校验。</p>
  */
 @RestController
 @RequestMapping("/api/commerce/storefront")
@@ -91,7 +86,7 @@ public class StorefrontController {
 
     private static StorefrontSort parseSort(String sort) {
         try {
-            return StorefrontSort.valueOf(sort.trim().toUpperCase());
+            return StorefrontSort.valueOf(sort.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.storefront.invalid_sort", "排序方式无效");
         }

@@ -3,11 +3,8 @@ package com.eypasoft.euframe.commerce.evaluation.domain;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * 评价的好 / 中 / 差三档。
- *
- * <p>五星制下的划分：4–5 星好评、3 星中评、1–2 星差评——对称，也与主流平台的口径一致。
- * 划分<strong>只在这里定义一次</strong>：店面的筛选、汇总里的好评数、商户后台看到的统计
- * 都从这里取。各处各写一遍"≥4 算好评"，迟早有一处写成"≥3"。</p>
+ * 评价分档的统一规则：4 至 5 星为好评，3 星为中评，1 至 2 星为差评。
+ * 店面筛选、评价汇总和商户统计复用本定义。
  */
 public enum EvaluationSentiment {
 

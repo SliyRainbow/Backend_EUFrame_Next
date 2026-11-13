@@ -3,13 +3,9 @@ package com.eypasoft.euframe.commerce.product.domain;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * 商品的描述性内容：商户填写、买家看到的那部分。
+ * 商品标题、描述及分类等展示内容。
  *
- * <p>与状态、库存、价格分开成值对象，是因为它们的变更含义不同——改标题要重新过审，
- * 改库存不用。把它们混在一个可变对象里，"这次改动要不要重新审核"就只能靠调用方自觉。</p>
- *
- * <p>长度上限与 {@code commerce.product} 的列宽一致：在这里报可读的业务错误，
- * 而不是让超长值一路走到数据库抛截断异常。</p>
+ * <p>内容变更须执行商品审核规则；长度校验与数据库列约束一致。</p>
  *
  * @param title       商品标题
  * @param subtitle    副标题／卖点，可空

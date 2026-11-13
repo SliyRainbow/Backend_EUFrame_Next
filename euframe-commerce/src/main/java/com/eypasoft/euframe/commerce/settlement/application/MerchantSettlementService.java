@@ -37,16 +37,12 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 把完成的订单结算给店铺，以及店主看自己的结算。
+ * 在售后期限结束后将已完成订单结算给商户。
  *
- * <p>什么时候结算：买家确认收货（或超时系统代为确认）之后过了售后期限（{@link AfterSale#AFTER_RECEIPT_WINDOW}），
- * 再留一点余量（{@link #SAFETY_MARGIN}），且这张单没有进行中的售后。退了款的单不会走到这里（状态已是 REFUNDED），
- * 所以结算之后不需要倒扣；结算过的单也不能再退款（{@code ck_shop_order_settled}）。</p>
+ * <p>结算须满足 {@link AfterSale#AFTER_RECEIPT_WINDOW} 和 {@link #SAFETY_MARGIN}，且没有进行中的售后。
+ * 积分全额记入店主账户；现金或余额仅对商品金额计提佣金，运费归店铺。</p>
  *
- * <p>结算什么：积分付的单，积分全额记给店主；余额与现金付的单，按结算时店铺分级的抽成比例扣抽成（只抽商品金额，
- * 运费原样归店铺），余下的是店铺可提现的收入（提现另有流程）。</p>
- *
- * <p>与售后、退款同一个锁顺序：先锁订单行，再看售后、再记账。售后申请也先锁订单，二者在同一张单上排队。</p>
+ * <p>写入先锁订单，再核验售后与记账；已结算订单不可退款。</p>
  */
 @Service
 public class MerchantSettlementService {
@@ -97,10 +93,9 @@ public class MerchantSettlementService {
     }
 
     /**
-     * 结算一张单（由 {@link MerchantSettlementJob} 逐单调用），每单独立事务。
-     * 扫描与处理之间情况可能变了（刚有人申请了售后、另一个实例已经结算），条件不满足就跳过。
+     * 由 {@link MerchantSettlementJob} 逐单调用，以独立事务结算订单。
      *
-     * @return 这次结算了
+     * @return 满足条件且本次完成结算时为 true；订单已结算或存在售后等情况时为 false
      */
     public boolean settle(long orderId) {
         return Boolean.TRUE.equals(transactions.execute(status -> {

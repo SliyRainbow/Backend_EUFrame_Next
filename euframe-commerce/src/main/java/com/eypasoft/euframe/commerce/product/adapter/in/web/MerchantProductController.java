@@ -32,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 商户经营自家商品的入口。
@@ -134,7 +135,7 @@ public class MerchantProductController {
     private static ProductStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return ProductStatus.valueOf(status.trim().toUpperCase());
+            return ProductStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
         }
@@ -182,10 +183,7 @@ public class MerchantProductController {
     }
 
     /**
-     * 规格表单。
-     *
-     * <p>校验只做"格式层"的事（长度、非负）。"至少要有一个价格""划线价不能低于实售价"
-     * 这类业务规则留在 {@code SkuPricing} 里——注解写一遍、领域再写一遍，两处迟早分叉。</p>
+     * 规格请求的结构与格式校验；价格组合和金额精度由 {@code SkuPricing} 负责。
      */
     record SkuRequest(
             Long skuId,

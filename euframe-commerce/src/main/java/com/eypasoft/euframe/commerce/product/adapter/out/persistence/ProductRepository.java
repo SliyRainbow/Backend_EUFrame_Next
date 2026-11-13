@@ -36,10 +36,9 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     String ACTIVE_SHOP = " AND EXISTS (SELECT 1 FROM MerchantEntity m WHERE m.id = p.merchantId AND m.status = 'ACTIVE')";
 
     /**
-     * 店面三个排序方法共享的过滤条件。抽成常量拼进各 {@code @Query}，而不是三个方法
-     * 各写一遍——各写一遍迟早分叉，出现某一种排序忘了带同一个过滤。
+     * 店面各排序查询共用的可见性过滤条件。
      *
-     * <p>keyword 入参已含 {@code %} 通配符（适配器拼好并转义过），这里只负责执行。</p>
+     * <p>keyword 已由适配器转义并加入匹配通配符。</p>
      */
     String STOREFRONT_WHERE = " WHERE p.status = :status" + ACTIVE_SHOP
             + " AND (:categoryIds IS NULL OR p.categoryId IN :categoryIds)"

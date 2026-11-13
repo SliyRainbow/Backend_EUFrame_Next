@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 店主处理本店的售后：同意、拒绝、确认收到退货，以及查看；还有本店的退货地址（同意退货时买家照着它寄回）。
@@ -108,7 +109,7 @@ public class MerchantAfterSaleController {
     private static AfterSaleStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return AfterSaleStatus.valueOf(status.trim().toUpperCase());
+            return AfterSaleStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
         }

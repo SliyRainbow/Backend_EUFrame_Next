@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 /** 版主任免（管理员专用）。任免同样写审计流水，便于回溯"谁给谁发的权"。 */
 @Service
@@ -136,7 +137,7 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
 
     private static String normalizeStatus(String status) {
         if (status == null || status.isBlank()) return null;
-        String normalized = status.trim().toUpperCase();
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
         if (!Set.of("PENDING", "APPROVED", "REJECTED").contains(normalized)) {
             throw new BusinessException(400, "无效的申请状态");
         }

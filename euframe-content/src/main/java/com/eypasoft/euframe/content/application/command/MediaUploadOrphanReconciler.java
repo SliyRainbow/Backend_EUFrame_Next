@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.port.out.MediaObjectRegistrationQuery;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
@@ -9,15 +8,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Provider-neutral reconciler for remote multipart uploads left behind by expired sessions. */
+/** 根据资产登记与会话状态核对存储提供方的恢复日志，回收进程中断遗留的对象。 */
 @Slf4j
 @Component
-public class ExpiredMediaUploadReconciler {
+public class MediaUploadOrphanReconciler {
     private final ObjectStorageProviderRegistry providers;
     private final ScheduledTaskRunner taskLock;
     private final MediaObjectRegistrationQuery registrations;
 
-    public ExpiredMediaUploadReconciler(MediaUploadSessionPort sessions, ObjectStorageProviderRegistry providers,
+    public MediaUploadOrphanReconciler(ObjectStorageProviderRegistry providers,
                                         ScheduledTaskRunner taskLock, MediaObjectRegistrationQuery registrations) {
         this.providers = providers;
         this.taskLock = taskLock;
@@ -26,16 +25,10 @@ public class ExpiredMediaUploadReconciler {
 
     @Scheduled(cron = "${app.content.media-upload.orphan-cleanup-cron:0 */5 * * * *}")
     public void reconcile() {
-        taskLock.tryRun("content:expired-upload-reconcile", java.time.Duration.ofMinutes(10), () -> reconcileBatch());
+        taskLock.tryRun("content:expired-upload-reconcile", java.time.Duration.ofMinutes(10), this::recoverProviderLocalOrphans);
     }
 
-    private void reconcileBatch() {
-        // Session cleanup belongs exclusively to durable work. Provider journals
-        // are reconciled only after the owning database confirms they are abandoned.
-        recoverProviderLocalOrphans();
-    }
-
-    /** 进程崩溃遗留的本地恢复状态（如 123pan 孤儿日志）不体现在数据库会话里，按 provider 逐个兜底。 */
+    /** 按存储位置处理恢复日志；单个位置失败保留重试机会，并继续处理其他位置。 */
     private void recoverProviderLocalOrphans() {
         for (String location : providers.recoveryLocationCodes()) {
             try {

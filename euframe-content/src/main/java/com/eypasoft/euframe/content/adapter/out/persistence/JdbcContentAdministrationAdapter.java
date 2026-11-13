@@ -277,26 +277,10 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     /**
-     * 审核修订里的媒体替换：把这篇文章对 {@code oldAssetId} 的**每一处**引用改指到 {@code newAssetId}。
+     * 替换作品对指定资产的全部结构化引用。
      *
-     * <p>原本是对 10 张表各发一条盲目 UPDATE——一篇文学作品的一次封面替换也照跑 10 条，
-     * 其中 9 条必然 0 行；而新增内容类型时要记得往这串 UPDATE 里补一条，漏了不报错，
-     * 只是静默替换不全。</p>
-     *
-     * <p>现在先从注册表查出这个资产在这篇文章里的**实际**引用（通常 1 条），
-     * 再按 {@code source_kind} + {@code role} 定向更新那一行。覆盖性由
-     * {@link MediaSourceKind#updateStatement} 里不带 default 分支的 switch 在编译期保证。</p>
-     *
-     * <p>同一资产被多处引用（实测有 62 对同时是 article 封面与 episode 海报）时会更新全部引用，
-     * 与旧行为一致。一处都没引用时静默无操作——调用方
-     * {@code ContentAdministrationService} 已先用
-     * {@link #isCompatibleReviewReplacement} 校验过，且它之前执行的
-     * {@code replaceReviewAttachments} 可能刚把某条附件引用删掉。</p>
-     *
-     * <p>注册表由触发器在同一事务内维护，所以这里读到的一定是本次修订前面几步之后的最新状态
-     * （附件重建会换掉 {@code article_asset.id}，读注册表正好拿到新的行号）。</p>
-     *
-     * <p>同一资产若还作为正文插图被引用，那一处保持不动（见 {@link #isCompatibleReviewReplacement}）。</p>
+     * <p>从事务内维护的引用注册表读取实际来源，再由 {@link MediaSourceKind#updateStatement} 定向更新。
+     * 无引用时不执行更新；正文插图不属于此操作的替换范围，兼容性由 {@link #isCompatibleReviewReplacement} 校验。</p>
      */
     @Override
     public void replaceReviewAsset(long articleId, long oldAssetId, long newAssetId) {

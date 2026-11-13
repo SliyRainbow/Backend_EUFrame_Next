@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
@@ -13,9 +14,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -37,16 +41,19 @@ class JdbcMediaUploadQuotaIntegrationTest {
     private static final long DAILY_LIMIT = 20L * 1024 * 1024 * 1024;
 
     private JdbcTemplate jdbc;
-    private JdbcMediaUploadSessionAdapter uploads;
+    private MediaUploadSessionPort uploads;
+    private MediaUploadWorkPort work;
     private TransactionTemplate transactions;
 
     @BeforeEach
     void setUp() {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
-        uploads = new JdbcMediaUploadSessionAdapter(
-                new NamedParameterJdbcTemplate(dataSource), new ObjectMapper());
-        transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        var named = new NamedParameterJdbcTemplate(dataSource);
+        var manager = new DataSourceTransactionManager(dataSource);
+        uploads = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
+        work = proxy(new JdbcMediaUploadWorkAdapter(named, uploads), manager, MediaUploadWorkPort.class);
+        transactions = new TransactionTemplate(manager);
         cleanup();
         jdbc.update("""
                 INSERT INTO identity.user_account (
@@ -102,7 +109,7 @@ class JdbcMediaUploadQuotaIntegrationTest {
         insertTerminalSession(UUID.randomUUID(), "EXPIRED", 1024);
         UUID abortedId = UUID.randomUUID();
         var aborted = uploads.create(newSession(abortedId, null, 1024), limits);
-        uploads.abort(aborted.sessionId(), USER_ID);
+        work.requestCleanup(aborted.sessionId(), USER_ID, true, "USER_ABORTED");
 
         var replacement = uploads.create(newSession(UUID.randomUUID(), null, 1024), limits);
 
@@ -156,25 +163,27 @@ class JdbcMediaUploadQuotaIntegrationTest {
                 () -> uploads.get(id, OTHER_USER_ID));
         assertEquals(404, hidden.getCode());
 
-        var first = uploads.abort(id, USER_ID);
-        var replay = uploads.abort(id, USER_ID);
+        work.requestCleanup(id, USER_ID, true, "USER_ABORTED");
+        var first = uploads.get(id, USER_ID);
+        work.requestCleanup(id, USER_ID, true, "USER_ABORTED");
+        var replay = uploads.get(id, USER_ID);
         assertEquals(MediaUploadStatus.ABORTED, first.status());
         assertEquals(first.abortedAt(), replay.abortedAt());
         assertNotNull(first.abortedAt());
     }
 
     @Test
-    void completesUploadedSessionIdempotently() {
+    void completesClaimedSessionIdempotently() {
         UUID id = UUID.randomUUID();
         uploads.create(newSession(id, UUID.randomUUID(), 10), limits());
         uploads.markUploading(id, USER_ID, UploadStrategy.PROXY_MULTIPART,
                 new InitiatedUpload("provider-upload-2", new StorageConstraints.PartLayout(10, 1)));
         uploads.recordPart(id, USER_ID, new StoredPart(1, 10, "etag", null));
-        uploads.markUploaded(id, USER_ID);
+        var claim = work.beginCompletion(id, USER_ID).orElseThrow();
         var stored = new MediaUploadSessionPort.StoredMediaObject(
                 "object-" + id, "video/mp4", 10, "a".repeat(64), null, null, 100L, Map.of());
 
-        long first = uploads.complete(id, USER_ID, stored);
+        long first = work.registerAsset(claim, stored);
         long replay = uploads.complete(id, USER_ID, stored);
 
         assertEquals(first, replay);
@@ -263,5 +272,11 @@ class JdbcMediaUploadQuotaIntegrationTest {
         jdbc.update("DELETE FROM content.media_upload_session WHERE owner_id IN (?, ?)", USER_ID, OTHER_USER_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE owner_id IN (?, ?)", USER_ID, OTHER_USER_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", USER_ID, OTHER_USER_ID);
+    }
+
+    private static <T> T proxy(Object target, DataSourceTransactionManager manager, Class<T> type) {
+        var factory = new ProxyFactory(target);
+        factory.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        return type.cast(factory.getProxy());
     }
 }

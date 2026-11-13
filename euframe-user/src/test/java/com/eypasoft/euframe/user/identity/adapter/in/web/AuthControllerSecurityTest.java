@@ -10,6 +10,7 @@ import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.common.security.ClientIpResolver;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
+import com.eypasoft.euframe.user.identity.adapter.in.web.dto.QqBindRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.LoginResult;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
@@ -18,6 +19,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -41,6 +44,50 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AuthControllerSecurityTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {" ReviewUser", "reviewuser ", "\tReviewUser\t"})
+    void accountPaddingCannotBypassThePasswordLoginThrottle(String account) {
+        var auth = mock(AuthService.class);
+        var limiter = mock(RateLimiter.class);
+        var controller = new AuthController(auth, mock(JwtUtil.class), mock(TokenBlacklistService.class), limiter,
+                mock(QqOAuthService.class), mock(ClientIpResolver.class), mock(RefreshSessionService.class), false);
+        when(limiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
+        when(limiter.tryAcquire("auth:login:acc:reviewuser", 5, 60)).thenReturn(false);
+        when(auth.login(any())).thenThrow(new BusinessException(401, "credential-probe"));
+        var request = new LoginRequest();
+        request.setAccount(account);
+        request.setPassword("Password1234");
+
+        var failure = assertThrows(BusinessException.class,
+                () -> controller.login(request, new MockHttpServletRequest(), new MockHttpServletResponse()));
+
+        assertEquals(429, failure.getCode());
+        verify(auth, never()).login(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" ReviewUser", "reviewuser ", "\tReviewUser\t"})
+    void accountPaddingCannotBypassTheQqBindingThrottle(String account) {
+        var oauth = mock(QqOAuthService.class);
+        var limiter = mock(RateLimiter.class);
+        var controller = new AuthController(mock(AuthService.class), mock(JwtUtil.class), mock(TokenBlacklistService.class), limiter,
+                oauth, mock(ClientIpResolver.class), mock(RefreshSessionService.class), false);
+        when(limiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
+        when(limiter.tryAcquire("auth:qq:bind:acc:reviewuser", 5, 300)).thenReturn(false);
+        when(oauth.bind(anyString(), anyString(), anyString(), anyString())).thenThrow(new BusinessException(401, "credential-probe"));
+        var request = new QqBindRequest();
+        request.setTicket("ticket");
+        request.setAccount(account);
+        request.setPassword("Password1234");
+        var http = new MockHttpServletRequest();
+        http.setCookies(new Cookie("euframe_qq_state", "state"));
+
+        var failure = assertThrows(BusinessException.class, () -> controller.qqBind(request, http, new MockHttpServletResponse()));
+
+        assertEquals(429, failure.getCode());
+        verify(oauth, never()).bind(anyString(), anyString(), anyString(), anyString());
+    }
 
     @Test
     void oauthCallbackRequiresTheBrowserThatStartedTheLogin() {

@@ -32,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Set;
 import jakarta.validation.constraints.NotEmpty;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/forum/topics")
@@ -222,7 +223,7 @@ public class ForumTopicController {
 
 
     private static TopicSort parseSort(String sort) {
-        return switch (sort == null ? "" : sort.toLowerCase()) {
+        return switch (sort == null ? "" : sort.toLowerCase(Locale.ROOT)) {
             case "newest" -> TopicSort.NEWEST;
             case "hot" -> TopicSort.HOT;
             case "score" -> TopicSort.SCORE;
@@ -232,7 +233,7 @@ public class ForumTopicController {
 
     /** 无法识别的 filter 退化为 ALL，不报错——列表接口对脏参数要宽容。 */
     private static TopicFilter parseFilter(String filter) {
-        return switch (filter == null ? "" : filter.toLowerCase()) {
+        return switch (filter == null ? "" : filter.toLowerCase(Locale.ROOT)) {
             case "featured", "essence" -> TopicFilter.FEATURED;
             case "question" -> TopicFilter.QUESTION;
             case "solved" -> TopicFilter.SOLVED;

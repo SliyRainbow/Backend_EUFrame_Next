@@ -32,28 +32,13 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Redis 里的推荐会话，与近期的曝光、点击。
+ * 推荐会话及曝光、点击记录的 Redis 适配器。
  *
- * <pre>
- *   euframe:cache:v1:recommendation:scoped-session:{userId}   → HASH(范围 → JSON 会话)  每份会话有效 30 分钟
- *   euframe:cache:v1:recommendation:exposure:{userId}  → ZSET(作品 id → 曝光时刻毫秒)        TTL 3 天，最多留最近 1000 部
- *   euframe:cache:v1:recommendation:click:{userId}     → ZSET(作品 id → 第一次点开的时刻毫秒)  同上
- * </pre>
+ * <p>会话按用户与内容范围存入哈希，使用有界的数量和独立有效期；曝光与点击存入有序集合，
+ * 用于近期降权和指标去重。缓存均位于 {@code euframe:cache:v1:recommendation:} 命名空间。</p>
  *
- * <p>放在 {@code euframe:cache:v1:} 命名空间下：都是丢了就重排（或少记几次指标）的缓存，而运维手册要求生产 Redis ACL
- * 放行的正是这个前缀（任务租约同理）。除 GET/SET 外还要用到有序集合命令，见 docs/OPERATIONS_RUNBOOK.md。</p>
- *
- * <p>会话值是 JSON：每部都带着推荐理由（哪一路、佐证 id），纯文本拼不下了。只用本类的两个记录类型读写，
- * 不带类型信息，也就没有反序列化白名单的问题。读到坏值（包括改版前的纯文本会话）当作没有，重排一份。</p>
- *
- * <p>曝光有两个用处：排序时给近期看过的降权，线上指标的曝光按人去重（第一次才算）。点击只为指标去重，
- * 而且只认近期曝光过的作品，所以条数不会超过曝光。</p>
- *
- * <p>他的输入（历史、不感兴趣、选的兴趣、点赞收藏关注）一变就删掉会话（{@link RecommendationCachePort}），
- * 曝光与点击留着：那是「最近给他看过、他点过什么」，与输入无关。</p>
- *
- * <p>与全站缓存同一个取向（见 EuframeApplication.CachingConfig）：Redis 出错只记告警、按「没有」处理——
- * 推荐退化为每次现排，首页照常能用，而不是整页报错。</p>
+ * <p>JSON 仅反序列化为本类声明的记录类型。缓存缺失、格式无效或 Redis 不可用时重新计算推荐。
+ * {@link RecommendationCachePort} 失效会话时保留曝光和点击记录。</p>
  */
 @Component
 public class RedisRecommendationSessionStore implements RecommendationSessionStore, RecommendationCachePort {

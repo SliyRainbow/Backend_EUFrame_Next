@@ -7,8 +7,8 @@ public interface RuntimeSettingsProvider {
     boolean allowRegistration();
 
     /**
-     * 注册要不要先验证邮箱（{@code user_policy.requireEmailVerification}），缺省关闭。
-     * 开着时邮件发不出去，注册就走不通——这是有意的：反垃圾注册的开关不能因为邮件坏了就悄悄失效。
+     * 是否要求注册前验证邮箱，默认关闭。
+     * 启用后邮件发送失败须保留验证要求，不得降级为无验证注册。
      */
     boolean requireEmailVerification();
 

@@ -1,15 +1,9 @@
 package com.eypasoft.euframe.commerce.order.domain;
 
 /**
- * 地址簿条目：买家保存下来、下单时可反复选用的一份收货信息。
+ * 不可变的收货地址簿条目，用于生成订单的 {@link Consignee} 快照。
  *
- * <p>不可变：改地址在应用层是「取出 → 造一份新的 → 存回」，而不是就地改字段。
- * 这让「已下单的订单引用的是哪份地址」不可能被后续编辑悄悄改写——
- * 订单拿走的是 {@link Consignee} 的快照，与本条目此后的变化无关。</p>
- *
- * <p>默认地址的唯一性不在这里保证：一人至多一个默认地址是跨行规则，
- * 由 {@code uk_shipping_address_default} 部分唯一索引兜住。
- * 放在聚合里判就要先把这个人的全部地址读出来，还挡不住并发。</p>
+ * <p>默认地址唯一性属于跨行规则，由数据库部分唯一索引保证。</p>
  */
 public record ShippingAddress(long id, long userId, Consignee consignee, boolean defaultAddress) {
 

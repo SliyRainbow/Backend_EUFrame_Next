@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.Locale;
 
 /**
  * 商品的平台处置台：审核、驳回、强制下架、修改、删除。
@@ -111,7 +112,7 @@ public class AdminProductController {
 
     private static ProductStatus parseStatus(String status) {
         try {
-            return ProductStatus.valueOf(status.trim().toUpperCase());
+            return ProductStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
         }

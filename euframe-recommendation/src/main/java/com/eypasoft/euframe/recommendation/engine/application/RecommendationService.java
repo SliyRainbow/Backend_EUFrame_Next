@@ -31,16 +31,10 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * 首页与分区共用的推荐分页服务。
  *
- * <ul>
- *   <li>游客、关掉个性化的人：热度排序（与首页热度同一口径、同一份第一页缓存），不碰任何个人数据；</li>
- *   <li>其他人：按种子排一次会话（{@value #SESSION_SIZE} 部），翻页就是在里面往后切。第一页不带种子时
- *       生成新的——每次进首页都是新鲜的一批；换一换就是换一个种子。每张卡片带推荐理由
- *       （{@link RecommendationReasons}），第一次给他看的按理由记曝光（{@link HomeFeedMetricsService}）。</li>
- * </ul>
+ * <p>游客及关闭个性化的用户读取热门内容；个性化推荐按用户、范围和种子生成会话。
+ * 卡片理由由 {@link RecommendationReasons} 提供，曝光由 {@link HomeFeedMetricsService} 记录。</p>
  *
- * <p>会话过期或被作废以后接着翻，用同一个种子重排一份、从头给：刚才看过的已记为曝光，会被降权挪到后面，
- * 前端再按 id 去重，不会一页页重复。他的点赞、收藏、关注一变，会话就被作废（见 RecommendationCachePort），
- * 接着翻到的就是按新输入排的。</p>
+ * <p>会话失效后使用原种子重算并从头返回，客户端按作品标识去重；近期曝光继续参与降权。</p>
  */
 @Service
 public class RecommendationService implements GetRecommendationsUseCase {

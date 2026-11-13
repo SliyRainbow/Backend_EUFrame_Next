@@ -17,14 +17,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 店铺名片的唯一出处：店面、购物车、订单要标「由谁售出」都从这里取。
+ * 为店面、购物车和订单批量提供店铺名片。
  *
- * <p>「店铺头像是哪张」是一条业务规则——店铺自己设了用自己的，没设就用店主的个人头像——
- * 只在这里定义一次；各处各自拼一遍，迟早有一处忘了兜底。</p>
- *
- * <p>店主头像按读取时取而不是开店时抄进店铺表：店主换了头像，没设店铺头像的店跟着换，
- * 抄进去的副本只会过期。地址按与用户头像同一口径过滤（{@link AvatarUrlNormalizer}），
- * 不安全的当作没设。</p>
+ * <p>优先使用店铺头像，否则读取店主当前头像；地址通过 {@link AvatarUrlNormalizer} 校验。</p>
  */
 @Service
 public class MerchantDirectory {

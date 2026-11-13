@@ -5,9 +5,10 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.Locale;
 
 /**
- * 123 云盘 OpenAPI 连接配置。凭据由装配层从环境变量注入。
+ * 123 云盘 OpenAPI 连接配置，由存储位置装配层提供。
  *
  * @param clientId                 开放平台 client ID
  * @param clientSecret             开放平台 client secret
@@ -42,7 +43,7 @@ public record Pan123StorageProperties(
         }
         return Arrays.stream(value.split(","))
                 .map(String::trim)
-                .map(String::toLowerCase)
+                .map(hostSuffix -> hostSuffix.toLowerCase(Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -52,7 +53,7 @@ public record Pan123StorageProperties(
         }
         Set<String> normalized = suffixes.stream()
                 .map(String::trim)
-                .map(String::toLowerCase)
+                .map(hostSuffix -> hostSuffix.toLowerCase(Locale.ROOT))
                 .filter(item -> item.matches("\\.[a-z0-9.-]+"))
                 .collect(Collectors.toUnmodifiableSet());
         if (normalized.isEmpty()) throw new IllegalArgumentException("123Pan upload host allowlist is invalid");

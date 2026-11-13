@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Locale;
 
 /**
  * 商户经营自家订单的入口：查单、发货。
@@ -92,7 +93,7 @@ public class MerchantOrderController {
     private static OrderStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
-            return OrderStatus.valueOf(status.trim().toUpperCase());
+            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.order.invalid_status", "订单状态无效");
         }
@@ -106,10 +107,7 @@ public class MerchantOrderController {
     }
 
     /**
-     * 发货表单。
-     *
-     * <p>注解只做格式层的事（非空、长度）；「已发过货的单不能再发」这类业务规则
-     * 留在 {@link OrderShipment} 里——注解写一遍、领域再写一遍，两处迟早分叉。</p>
+     * 发货请求的结构与格式校验；发货状态规则由 {@link OrderShipment} 负责。
      */
     record ShipRequest(
             @NotBlank @Size(max = OrderShipment.CARRIER_MAX_LENGTH) String carrier,

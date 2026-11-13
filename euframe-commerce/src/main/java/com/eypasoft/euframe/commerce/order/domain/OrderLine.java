@@ -5,16 +5,10 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import java.math.BigDecimal;
 
 /**
- * 订单行：一件商品某个规格的成交快照。
+ * 商品规格的成交快照。
  *
- * <p>快照是刻意的：成交之后商品改价、改名、下架甚至删除，都不能改写这张凭证。
- * {@code productId} / {@code skuId} 只作溯源引用（DB 侧 SET NULL），
- * 买家看到什么、付了多少钱，以行上的快照为准。</p>
- *
- * <p>两种价格（现金/积分）各自独立：未计价的货币其单价与行总额都为「空/0」，
- * 行总额恒等于单价×数量——与 {@code ck_order_line_total_*} 是双保险。
- * 积分行总额用精确乘法：数量与单价都有上限，正常情况下远不会溢出；
- * 真溢出了就该失败，而不是绕回一个很小的数，让人用几个积分买走整单。</p>
+ * <p>商品和规格标识仅用于溯源，其后续变更不影响快照。现金和积分分别计价，
+ * 行总额由单价与数量精确计算，并与数据库金额约束一致。</p>
  */
 public record OrderLine(
         long id,

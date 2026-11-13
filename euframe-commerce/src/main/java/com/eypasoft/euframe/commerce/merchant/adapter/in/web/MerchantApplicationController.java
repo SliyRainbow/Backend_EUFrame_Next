@@ -68,7 +68,7 @@ public class MerchantApplicationController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         long applicantId = requireLogin(user);
-        // 「只能撤回自己的」由聚合判定，这里不重复判：两处各写一遍迟早分叉。
+        // 申请聚合校验撤回操作的所有权。
         return Result.success(MerchantApplicationResponse.ofOwner(
                 onboarding.withdraw(applicationId, applicantId)));
     }

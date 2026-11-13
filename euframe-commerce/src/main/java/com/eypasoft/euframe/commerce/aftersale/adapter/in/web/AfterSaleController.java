@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 买家的售后：申请、撤回、申请平台介入、寄回退货，以及查看。
@@ -97,7 +98,7 @@ public class AfterSaleController {
 
     private static AfterSaleType parseType(String type) {
         try {
-            return AfterSaleType.valueOf(type.trim().toUpperCase());
+            return AfterSaleType.valueOf(type.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.after_sale.invalid_type", "售后类型无效");
         }

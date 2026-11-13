@@ -50,24 +50,10 @@ public class MediaAssetContentController {
     private static final int COPY_BUFFER_SIZE = 64 * 1024;
 
     /**
-     * 媒体字节的缓存策略。
+     * 媒体响应的私有缓存策略。
      *
-     * <p>此前是 {@code no-store}：浏览器完全不缓存，于是每次翻页、每次滚回去都要重新拉，
-     * 每一拉都要跑一遍资产鉴权查询。图集平均 30 张图、最多 101 张，这个代价是成倍的。</p>
-     *
-     * <p>现在改为 {@code private, no-cache, must-revalidate} + 基于 sha256 的强 ETag：</p>
-     * <ul>
-     *   <li>{@code private} —— 只允许浏览器自己缓存，禁止 CDN / 反向代理留存。
-     *       媒体的可见性依赖文章状态，共享缓存持有它等于绕过鉴权。</li>
-     *   <li>{@code no-cache} requires the browser to revalidate with the current authentication cookie before reuse.
-     *       This prevents a revoked pass or a logout from reusing a previously authorized browser cache entry;
-     *       the ETag still avoids retransmitting unchanged media bytes.</li>
-     *   <li>ETag 用 sha256 —— 内容寻址，天然是强验证器。附带 disposition，
-     *       因为 inline / attachment 会改变 Content-Type 与 Content-Disposition，
-     *       属于同一资源的两个不同表示。</li>
-     * </ul>
-     *
-     * <p>注意 304 只可能在 {@link #readableAsset} 通过之后返回，鉴权不会被 ETag 短路。</p>
+     * <p>浏览器复用缓存前必须重新验证，共享缓存不得保存媒体字节。ETag 包含内容身份与下载方式，
+     * 减少内容未变化时的传输；返回 304 前仍须通过 {@link #readableAsset} 的当前权限校验。</p>
      */
     private static final CacheControl MEDIA_CACHE =
             CacheControl.noCache().cachePrivate().mustRevalidate();
@@ -375,21 +361,10 @@ public class MediaAssetContentController {
     private static final String PLACEHOLDER_SHA256 = "0".repeat(64);
 
     /**
-     * 强 ETag：内容身份 + 生效的 disposition。
+     * 生成包含内容身份和下载方式的强 ETag。
      *
-     * <p>内容身份分两种来源：</p>
-     * <ul>
-     *   <li>真实 sha256（新上传管线是内容寻址的）—— 直接用，天然稳定</li>
-     *   <li>{@link #PLACEHOLDER_SHA256} —— 回退到 {@code id + updated_at}。
-     *       {@code updated_at} 在资产行任何变动（含 storage_key、status）时都会前进，
-     *       而 legacy 资产的跳转目标就是 storage_key，所以这个组合能覆盖住表示的变化。</li>
-     * </ul>
-     *
-     * <p>disposition 必须进 ETag：它决定 Content-Type 与 Content-Disposition，
-     * 属同一资源的两个不同表示。否则先请求 inline 再请求 attachment 会拿到带错 header 的副本。</p>
-     *
-     * <p>两种来源都用固定前缀区分，避免"某个资产的真实 sha256 恰好等于另一个的 id-时间戳串"
-     * 这种理论碰撞。</p>
+     * <p>使用实际 SHA-256；摘要为 {@link #PLACEHOLDER_SHA256} 时使用资产标识及更新时间。
+     * 两类来源使用不同前缀，并纳入 disposition，避免复用其他下载方式的响应表示。</p>
      */
     private static String entityTag(MediaAsset asset, MediaDeliveryPort.Disposition disposition) {
         String identity;

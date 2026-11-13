@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 全站统一的富文本 URL 安全策略（B10）。作品正文、论坛、评论三个净化器共用这一套规则，
+ * 全站统一的富文本 URL 安全策略。作品正文、论坛、评论三个净化器共用这一套规则，
  * 各域只保留自己的标签/属性白名单（论坛的 div[data-hide]、评论的窄标签集等）。
  *
  * <ul>

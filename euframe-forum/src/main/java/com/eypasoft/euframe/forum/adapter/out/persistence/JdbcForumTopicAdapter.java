@@ -634,21 +634,10 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     /**
-     * 热度排序值 = 静态互动分 + 随时间衰减的新帖加成，对齐老站（子比）的
-     * recommend_score / dynamic_score（inc/functions/bbs/inc/posts.php）：
+     * 更新论坛热度投影，供索引排序和游标分页使用。
      *
-     *   静态分 = 浏览×1 + 收藏×10 + 回复×5 + 点赞×3 + 评分×10
-     *            （点赞那项是我们加的：老站论坛没有点赞，只有评分）
-     *   加成   = 以 M = max(静态分)+10 为起点分三段线性衰减
-     *              ≤24 小时     M → 0.9M（按小时）
-     *              24 小时~7 天 0.9M → 0.45M（按天）
-     *              7 天~3 个月  0.45M → 0（按月，30 天算一个月）
-     *              更久         0
-     *   新帖的加成必然大于任何静态分，所以新帖一定排在最前，然后几个月内平滑退场。
-     *
-     * 结果落在 forum.topic.hot_score 上（有索引、能做游标分页），而不是查询时现算：
-     * 加成是 now() 的函数，现算就用不上索引，翻页时排序键还会在两次请求之间漂移。
-     * 老站同样是把排序结果缓存 10 分钟，语义一致。
+     * <p>静态互动分由浏览、收藏、回复、点赞和评分构成；新帖加成在一天、一周和三个月三个区间衰减。
+     * 结果持久化到 {@code forum.topic.hot_score}，避免每次列表查询重新计算时间相关排序键。</p>
      */
     private static final String HOT_SCORE_UPDATE = """
             WITH scored AS (

@@ -25,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Locale;
 
 /**
  * 跨域举报中心。
@@ -198,7 +199,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
     // ---------- 输入规整 ----------
 
     private static String normalizeReason(String reason) {
-        String normalized = reason == null ? "" : reason.trim().toUpperCase();
+        String normalized = reason == null ? "" : reason.trim().toUpperCase(Locale.ROOT);
         if (!SubmitReportUseCase.REASONS.contains(normalized)) {
             throw new BusinessException(400, "举报原因无效");
         }
@@ -216,7 +217,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
 
     private static String normalizeFilter(String raw, Set<String> allowed, String message) {
         if (raw == null || raw.isBlank()) return null;
-        String normalized = raw.trim().toUpperCase();
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
         if (!allowed.contains(normalized)) throw new BusinessException(400, message);
         return normalized;
     }

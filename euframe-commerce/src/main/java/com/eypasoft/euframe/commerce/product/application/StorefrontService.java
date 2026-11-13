@@ -20,12 +20,7 @@ import java.util.Objects;
 import java.util.stream.Stream;
 
 /**
- * 店面的只读查询：买家看到的那一面。
- *
- * <p>这里<strong>只返回在售商品</strong>。草稿、待审、被驳回、已下架的商品对买家一律不存在——
- * 不是"看得到但点不了"，是查不到。把可见性判断留给展示层，迟早有一个入口忘了判。</p>
- *
- * <p>整个类没有写操作，也不接受任何身份参数：店面对游客开放，取到什么只取决于商品状态。</p>
+ * 面向游客和买家的店面只读查询，仅返回当前可公开销售的商品。
  */
 @Service
 public class StorefrontService {
@@ -105,11 +100,7 @@ public class StorefrontService {
     public static final int SUGGESTION_LIMIT = 8;
 
     /**
-     * 顶栏搜索的商品联想。
-     *
-     * <p>与内容侧的 {@code /api/search/suggest} 是两个端点而不是一个：
-     * 让搜索模块去认识商品，等于把商城的可见性规则（只有在售商品存在）
-     * 复制到另一个模块里，两边迟早对不上。买家在商城里搜，就打商城的联想。</p>
+     * 商城商品搜索联想，复用店面可见性规则。
      */
     @Transactional(readOnly = true)
     public List<String> suggest(String keyword) {

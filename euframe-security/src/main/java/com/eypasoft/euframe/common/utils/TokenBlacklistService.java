@@ -53,14 +53,9 @@ public class TokenBlacklistService {
     }
 
     /**
-     * 吊销某用户在指定时间点之前签发的全部 token。
+     * 吊销用户在截止时间之前签发的访问令牌。
      *
-     * 用于改密 / 强制踢下线场景：单条 jti 加黑名单只能干掉当前会话，多端登录的旧 token 仍有效；
-     * 写一个 user-level cutoff，filter 校验时把所有 iat &lt; cutoff 的 token 一律拒绝，等价于
-     * "把这个用户在改密前发出的全部凭证一次性失效"。
-     *
-     * TTL 设为 token 最长寿命（默认 7 天，与 JwtUtil.expirationTime 对齐）；
-     * cutoff 自己过期后，所有早于它的 token 也都自然过期了，不再需要这条记录。
+     * <p>按用户保存签发时间截止值，覆盖多端旧令牌；记录有效期使用调用方提供的令牌最长寿命。</p>
      *
      * @param userId          要吊销 token 的用户
      * @param maxTokenLifeMs  token 最长有效期（毫秒），用来设 TTL

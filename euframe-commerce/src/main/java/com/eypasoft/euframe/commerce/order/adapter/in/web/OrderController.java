@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 买家的订单：结算、支付、取消、查询。
@@ -127,7 +128,7 @@ public class OrderController {
                                    @Valid @RequestBody PayRequest request,
                                    @AuthenticationPrincipal AuthenticatedUser user) {
         long buyerId = requireLogin(user);
-        return switch (request.method() == null ? "" : request.method().trim().toUpperCase()) {
+        return switch (request.method() == null ? "" : request.method().trim().toUpperCase(Locale.ROOT)) {
             // 积分与余额支付没有跳转 URL：扣款在站内即时完成
             case "POINTS" -> Result.success(new PayResponse(paymentService.payWithPoints(buyerId, orderId), null));
             case "BALANCE" -> Result.success(new PayResponse(paymentService.payWithBalance(buyerId, orderId), null));
