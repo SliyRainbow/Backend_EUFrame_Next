@@ -1,6 +1,6 @@
 # 私有 R2 媒体网关（file.eqmemory.cn）
 
-媒体域名 → Cloudflare Worker → 私有 R2 对象。授权绑定浏览器媒体会话、有效期与用途，
+媒体域名 → Cloudflare Worker → 私有 R2 对象。常规授权绑定浏览器媒体会话、有效期与用途，
 同时检查请求来源；单独复制地址不会获得对应浏览器的会话 Cookie。
 
 仓库 `wrangler.toml` 声明 Worker `euframenextfileauthentication`、桶 `eypabucket` 与
@@ -92,6 +92,8 @@
 | `MEDIA_GATEWAY_TOKEN_KID` | `k1` | 当前密钥编号，与后端 `workerGatewayKeyId` 一致 |
 | `MEDIA_KEY_PREFIXES` | `uploads/,content/` | 只交付旧站文件与新直传文件，不论后端签了什么 |
 | `MEDIA_ALLOWED_ORIGINS` | `https://eqmemory.cn,https://next.eqmemory.cn,https://nextdev.eqmemory.cn` | 允许带 cookie 读取文件的站点（字幕、歌词），也是旧浏览器的来源核对 |
+| `MEDIA_DEVELOPMENT_ORIGIN` | `http://localhost:3600` | 开发例外的精确 HTTP localhost origin；不加入常规来源白名单 |
+| `MEDIA_DEVELOPMENT_ENABLED` | `true` | 开发期间持续启用，设为字符串 `false` 并部署后关闭；不自动到期 |
 | `MEDIA_SESSION_COOKIE` | `euframe_media` | 会话 cookie 名 |
 | `MEDIA_INLINE_MAX_TTL_SECONDS` / `MEDIA_DOWNLOAD_MAX_TTL_SECONDS` | 28800 / 3600 | 有效期上限 |
 | `MEDIA_CACHE_MAX_BYTES` | 16777216 | 边缘缓存的对象大小上限 |
@@ -127,7 +129,8 @@ R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn`
   `file.eqmemory.cn` 必须先绑定 R2，再由 `file.eqmemory.cn/*` 的 fail-closed Route 全域保护；不能重新部署成 Worker Custom Domain。
   `cdn.eqmemory.cn/v2/o/*` 仅兼容临时 CDN 阶段签发的链接，仍由同一 Next Worker 处理；新链接与缓存原点均使用 file。
   WordPress 的 v3、会话、下载及原始路径保护仍走原有 Worker。更换入口需同步修改后台网关地址与 Audience。
-  本地开发通过受信任的 HTTPS 子域名访问（本部署为 `nextdev.eqmemory.cn`），与生产使用相同的网关域名与会话规则。
+  本地开发通过受信任的 HTTPS 子域名访问（本部署为 `nextdev.eqmemory.cn`）时，与生产使用相同的网关域名与会话规则。
+  需要直接使用 `http://localhost:3600` 时，使用下文的开发开关。
   前端不再提供媒体字节转发入口，网关地址不接受站内路径；开发与生产均由浏览器直连 Cloudflare。
 - V101 移除历史 `r2-binding` 类型：没有凭据且没有任何引用的占位配置会删除；其余原位置保留位置代码、
   资产引用与加密凭据，改用 `s3`。若此前没有配置 S3 连接，可在后台补齐 Endpoint 与访问凭据；已有的桶名不能直接替换。
@@ -136,7 +139,7 @@ R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn`
   到 `file.eqmemory.cn`，不代理文件字节。这样旧浏览器缓存的跳转地址也不会使文件流量绕回家中服务器或 FRP。
   文件中是固定域名 `eqmemory.cn`，部署到其他域名时必须同步调整；它只处理媒体 Cookie，不修改登录 Cookie。
 - 会话 cookie 的域不用配：由站点设置里的站点地址和网关地址推出。保存网关位置时，地址若是独立主机，必须和站点
-  地址同属一个上级域名，否则后台直接拒绝；开发站同样需要符合这个条件的 HTTPS 域名。
+  地址同属一个上级域名，否则后台直接拒绝；沿用媒体会话鉴权的开发站同样需要符合这个条件的 HTTPS 域名。
 - 后端「站点基本设置」的 `siteUrl` 也必须是真实线上地址（当前 `https://next.eqmemory.cn`）；只配置 Nuxt 的站点地址
   不够。旧 host-only cookie 会保留原会话值，改为共享域并删除 host-only 副本，避免双 cookie 导致网关拒绝。
 - 前端不用配：字幕和歌词用 fetch 读取，跳到网关后受 CSP 的 connect-src 管。前端服务端每分钟向后端要一次浏览器
@@ -148,6 +151,45 @@ R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn`
 签发绑定资产与媒体会话、有效五分钟的 Redis 单次票据；直接修改 content 的 disposition 不能绕过下载治理。
 以后新增的 `provider-presign` 位置采用提供商的 bearer URL，不具备本媒体网关的会话绑定和单次核销保证；需要这些限制的
 资源应使用受控交付方式。
+
+## 允许 localhost 开发，结束时手动关闭
+
+适用于只运行 Nuxt、连接现有后端的开发者。`localhost` 无法接收 `eqmemory.cn` 域的媒体 Cookie，
+仅增加 CORS 来源不能解决会话绑定失败。开发例外限定精确来源，并由显式开关控制，
+仅豁免匹配请求的媒体 Cookie 绑定及 same-site 嵌入限制。后端仍负责签发前的资源权限检查；Worker
+继续校验签名、对象范围、有效期、用途及下载核销。持有有效签名链接的开发请求可以不带原媒体 Cookie。
+
+`MEDIA_DEVELOPMENT_ENABLED` 必须为字符串 `true`，并配置有效的 `MEDIA_DEVELOPMENT_ORIGIN`；
+关闭开关、配置无效或来源冲突均不启用例外。开关不会自动到期，但每条资源链接仍按其签名有效期到期。
+来源必须是精确的 HTTP localhost origin，例如 `http://localhost:3600`；不自动包括 `127.0.0.1`、其他端口或域名。
+请求有 Origin 时必须精确匹配；Referer 同时存在时也须属于该来源。没有 Origin 的图片请求通过 Referer 校验，
+缺少两者及 `Origin: null` 均不匹配。不绑定出口 IP，以支持开发网络的动态地址。
+
+来源头不代表开发者身份，非浏览器客户端可以伪造。例外生效期间，持有有效签名链接且能构造该来源的请求
+无需原媒体 Cookie；该例外不区分具体开发者。开发结束时按以下步骤关闭。
+
+启用步骤：
+
+1. 备份线上 Worker 代码、设置和媒体 WAF 规则。
+2. 设置 `MEDIA_DEVELOPMENT_ENABLED="true"`、`MEDIA_DEVELOPMENT_ORIGIN="http://localhost:3600"`，
+   保留所有现有绑定、密钥、配置和 Durable Object 状态。旧的 `MEDIA_DEVELOPMENT_EXPIRES_AT` 已退役，应移除。
+3. 为现有媒体 WAF 规则增加同范围的例外。保留原表达式，仅追加 `and not (<开发条件>)`；开发条件须同时包含
+   `file.eqmemory.cn`、`GET/HEAD/OPTIONS`、`/v2/o/` 路径前缀和精确来源匹配。Origin 与 Referer 同时存在时不能冲突；
+   没有 Origin 时须由 Referer 匹配。原有 localhost 例外里的时间条件应移除，不能关闭整条规则或跳过全部 WAF。
+4. 验证图片、视频、字幕、Range 和下载，以及来源不匹配、关闭开关、无效签名及生产访问。
+
+**关闭方法：**在 Cloudflare Worker 的变量设置中将 `MEDIA_DEVELOPMENT_ENABLED` 改为字符串 `false`，保存并部署；
+同步将仓库 `wrangler.toml` 的开关改为 `false`，避免以后部署重新开启。随后移除媒体 WAF 规则中
+`and not (<localhost 开发条件>)` 这一段，保留原有阻止规则。关闭 Worker 开关即可恢复常规校验，
+不需要修改后端或重建下载状态。
+
+开发响应为 `private, no-store`，仅匹配请求使用 `Cross-Origin-Resource-Policy: cross-origin`，其 CORS 预检不缓存。
+
+该例外只处理文件网关。现有 Nuxt 同源 `/api` 代理可以保留媒体 307 跳转，由浏览器直连 Worker；浏览器若直接跨域
+访问线上 API，仍受后端 CORS 和媒体入口策略约束。后端拒绝 `localhost` 的 API 请求时，单改 Worker 无法解决。
+R2 S3 直传上传也有独立的 CORS 配置，不属于本例外。
+
+本地启动与检查步骤见前端项目的 `infrastructure/local-development/LOCALHOST.md`。
 
 ## 本地验证与发布
 

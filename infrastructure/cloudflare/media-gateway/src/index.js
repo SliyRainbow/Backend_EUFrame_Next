@@ -1,3 +1,12 @@
+/**
+ * @preserve
+ * localhost 开发访问：MEDIA_DEVELOPMENT_ENABLED="true" 时持续生效，不自动到期。
+ * MEDIA_DEVELOPMENT_ORIGIN 指定精确来源，当前为 http://localhost:3600。
+ * 仅豁免匹配请求的媒体 Cookie 绑定与 same-site 嵌入限制；签名、资源范围及下载核销仍须通过。
+ * Origin/Referer 可被非浏览器客户端伪造，本例外不用于识别具体开发者。
+ * 结束开发时将线上 MEDIA_DEVELOPMENT_ENABLED 改为 "false" 并保存部署；同步修改 wrangler.toml，
+ * 再移除媒体 WAF 规则中的 localhost 例外。关闭开关即可立即恢复 Worker 的常规校验。
+ */
 import { MediaTokenError, sessionBinding, verifyMediaToken } from './token.js';
 import { allowedOrigins, embeddingAllowed, sameValue, sessionCookie } from './policy.js';
 import { errorResponse, objectHeaders, preflightResponse } from './headers.js';
@@ -5,6 +14,7 @@ import { MediaRangeError, parseMediaRange, shouldHonorRange } from './range.js';
 import { cacheable, cachedObject, edgeCache, edgeCacheUrl, storeObject } from './cache.js';
 import { nativeCachedRead } from './native-cache.js';
 import { consumeDownload } from './downloads.js';
+import { allowedDevelopmentOrigin } from './development-access.js';
 export { MediaDownload } from './downloads.js';
 
 const MAX_URL_LENGTH = 4096;
@@ -126,10 +136,14 @@ async function serve(request, env, ctx, grant, origin) {
 export default {
   async fetch(request, env, ctx) {
     const origins = allowedOrigins(env);
+    const developmentOrigin = allowedDevelopmentOrigin(request, env);
+    if (developmentOrigin) origins.add(developmentOrigin);
     const origin = request.headers.get('Origin');
     if (origin && !origins.has(origin)) return errorResponse(403, 'origin', null);
     if (request.method === 'OPTIONS') {
-      return origin ? preflightResponse(request, origin) : errorResponse(403, 'origin', null);
+      const response = origin ? preflightResponse(request, origin) : errorResponse(403, 'origin', null);
+      if (developmentOrigin && response.status === 204) response.headers.set('Access-Control-Max-Age', '0');
+      return response;
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return errorResponse(405, 'method', origin, { Allow: 'GET, HEAD, OPTIONS' });
@@ -144,9 +158,13 @@ export default {
       return errorResponse(500, null, origin);
     }
     if (!keyAllowed(env, grant.key)) return errorResponse(403, 'scope', origin);
-    const session = sessionCookie(request, env.MEDIA_SESSION_COOKIE || 'euframe_media');
-    if (!session || !sameValue(await sessionBinding(session), grant.binding)) return errorResponse(403, 'session', origin);
-    if (!embeddingAllowed(request, origins, grant.disposition)) return errorResponse(403, 'embedding', origin);
+    if (!developmentOrigin) {
+      const session = sessionCookie(request, env.MEDIA_SESSION_COOKIE || 'euframe_media');
+      if (!session || !sameValue(await sessionBinding(session), grant.binding)) return errorResponse(403, 'session', origin);
+    }
+    if (!embeddingAllowed(request, origins, grant.disposition, { allowCrossSite: developmentOrigin != null })) {
+      return errorResponse(403, 'embedding', origin);
+    }
 
     try {
       const response = env.MEDIA_NATIVE_CACHE_HOST
@@ -164,6 +182,10 @@ export default {
           await response.body?.cancel();
           return refusal;
         }
+      }
+      if (developmentOrigin) {
+        response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        response.headers.set('Cache-Control', 'private, no-store');
       }
       return response;
     } catch {

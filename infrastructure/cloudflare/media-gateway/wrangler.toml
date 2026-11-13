@@ -29,6 +29,10 @@ MEDIA_GATEWAY_TOKEN_KID = "k1"
 MEDIA_KEY_PREFIXES = "uploads/,content/"
 # Site pages allowed to fetch() files with credentials, and the referrer check for browsers without Fetch Metadata.
 MEDIA_ALLOWED_ORIGINS = "https://eqmemory.cn,https://next.eqmemory.cn,https://nextdev.eqmemory.cn"
+# Development access stays enabled until this switch is set to "false".
+# Keep the deployed variables and the media WAF exception in sync when closing development access.
+MEDIA_DEVELOPMENT_ENABLED = "true"
+MEDIA_DEVELOPMENT_ORIGIN = "http://localhost:3600"
 MEDIA_SESSION_COOKIE = "euframe_media"
 MEDIA_INLINE_MAX_TTL_SECONDS = "28800"
 MEDIA_DOWNLOAD_MAX_TTL_SECONDS = "3600"

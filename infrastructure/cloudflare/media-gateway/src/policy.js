@@ -44,14 +44,14 @@ export function sameValue(left, right) {
   return difference === 0;
 }
 
-export function embeddingAllowed(request, origins, disposition) {
+export function embeddingAllowed(request, origins, disposition, { allowCrossSite = false } = {}) {
   const site = request.headers.get('Sec-Fetch-Site');
   if (site == null) {
     // Browsers without Fetch Metadata still say which page asked; tools usually say nothing.
     const origin = requestOrigin(request);
     return origin != null && origins.has(origin);
   }
-  if (!SAME_SITE.has(site)) return false;
+  if (!SAME_SITE.has(site) && !(allowCrossSite && site === 'cross-site')) return false;
   const destination = request.headers.get('Sec-Fetch-Dest');
   if (disposition === 'attachment') return destination === 'document';
   return EMBED_DESTINATIONS.has(destination);
