@@ -30,5 +30,21 @@ final class ContentEngagementSql {
     static final String TRENDING_KEY = "(ln((1 + " + ENGAGEMENT + ")::float8)"
             + " + :decayPerSecond * extract(epoch FROM a.published_at)::float8)";
 
+    /** 最近三十个业务日的有效浏览，七天半衰期；只读取聚合行，不扫描浏览者去重明细。 */
+    static final String RECENT_VIEWS_JOIN = """
+             LEFT JOIN (
+                 SELECT article_id, sum(view_count * power(0.5, (:rankingDay - viewed_on)::float8 / 7)) AS views
+                 FROM content.article_view_daily
+                 WHERE viewed_on BETWEEN :rankingDay - 29 AND :rankingDay
+                 GROUP BY article_id
+             ) recent_views ON recent_views.article_id = a.id
+            """;
+
+    /** 有近期浏览的范围优先使用近期信号；新部署且尚无近期样本时沿用历史热度。 */
+    static final String CURRENT_TRENDING_KEY = "CASE WHEN sum(COALESCE(recent_views.views, 0)) OVER () > 0"
+            + " THEN ln(1 + COALESCE(recent_views.views, 0))"
+            + " + 0.2 * ln((1 + " + ENGAGEMENT + ")::float8) / (1 + ln((1 + " + ENGAGEMENT + ")::float8))"
+            + " ELSE " + TRENDING_KEY + " END";
+
     private ContentEngagementSql() { }
 }

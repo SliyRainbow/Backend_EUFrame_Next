@@ -80,10 +80,14 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
      * 老站 plate 的 allow_view 就是后者的语义。
      */
     // 前导换行必须显式写：文本块会剥掉整块的公共缩进，靠首行空格拼接会拼出 `TRUEAND`
-    private static final String BOARD_ACCESS_CLAUSE = "\n" + """
-            AND (b.view_access = 'PUBLIC'
-                 OR (b.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
-                 OR (b.view_access = 'VIP' AND :viewerVip))""";
+    private static final String BOARD_ACCESS_CLAUSE = "\n AND " + ForumStreamVisibilitySql.BOARD_ACCESS;
+
+    private static String subjectClause(Long subjectId) {
+        return subjectId == null ? "" : """
+                \n AND EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag g ON g.id = tt.tag_id
+                               WHERE tt.topic_id = t.id AND g.id = :subjectId AND g.kind = 'TOPIC')
+                """;
+    }
 
     /** 需要 viewer 才有意义的筛选；未登录时应返回空而不是退化成全站流。 */
     private static boolean isViewerScoped(StreamFilter filter) {
@@ -112,6 +116,12 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     @Override
     public List<TopicRecord> listStream(Long boardId, StreamSort sort, StreamFilter filter, Long viewerId,
                                         boolean viewerVip, StreamCursor cursor, int limit) {
+        return listStream(boardId, sort, filter, viewerId, viewerVip, cursor, limit, null);
+    }
+
+    @Override
+    public List<TopicRecord> listStream(Long boardId, StreamSort sort, StreamFilter filter, Long viewerId,
+                                        boolean viewerVip, StreamCursor cursor, int limit, Long subjectId) {
         if (isViewerScoped(filter) && viewerId == null) return List.of();
         String sortExpr = switch (sort) {
             case NEWEST -> "t.created_at";
@@ -121,17 +131,23 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         };
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append(" WHERE ").append(LISTED);
         MapSqlParameterSource params = new MapSqlParameterSource("limit", limit)
+                .addValue("subjectId", subjectId)
                 .addValue("viewerId", viewerId)
                 .addValue("viewerVip", viewerVip);
 
-        if (boardId == null) {
+        if (subjectId != null) {
+            if (boardId != null) {
+                sql.append(" AND t.board_id = :boardId");
+                params.addValue("boardId", boardId);
+            }
+        } else if (boardId == null) {
             // 全站流只把全局置顶挪去置顶区；版块置顶帖仍按时间线出现
             sql.append(" AND t.pinned_scope <> 'GLOBAL'");
         } else {
             sql.append(" AND t.board_id = :boardId AND t.pinned_scope = 'NONE'");
             params.addValue("boardId", boardId);
         }
-        sql.append(filterClause(filter)).append(BOARD_ACCESS_CLAUSE);
+        sql.append(filterClause(filter)).append(BOARD_ACCESS_CLAUSE).append(subjectClause(subjectId));
         if (cursor != null) {
             sql.append(" AND (").append(sortExpr).append(", t.id) < (:cursorKey, :cursorId)");
             params.addValue("cursorKey", sort == StreamSort.HOT || sort == StreamSort.SCORE

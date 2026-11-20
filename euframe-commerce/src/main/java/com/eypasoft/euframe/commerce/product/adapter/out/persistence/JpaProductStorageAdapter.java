@@ -104,7 +104,7 @@ class JpaProductStorageAdapter implements ProductStoragePort {
     }
 
     @Override
-    public PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort,
+    public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
                                           PageWindow window) {
         PageRequest request = PageRequest.of(window.number(), window.size());
         String listed = ProductStatus.LISTED.name();
@@ -112,9 +112,9 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         List<Long> filter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
         String pattern = toLikePattern(keyword);
         Page<ProductEntity> page = switch (sort) {
-            case LATEST -> products.findListedLatest(listed, filter, pattern, request);
-            case PRICE_ASC -> products.findListedByPriceAsc(listed, filter, pattern, request);
-            case PRICE_DESC -> products.findListedByPriceDesc(listed, filter, pattern, request);
+            case LATEST -> products.findListedLatest(listed, merchantId, filter, pattern, request);
+            case PRICE_ASC -> products.findListedByPriceAsc(listed, merchantId, filter, pattern, request);
+            case PRICE_DESC -> products.findListedByPriceDesc(listed, merchantId, filter, pattern, request);
         };
         return toPage(page, window);
     }
@@ -145,6 +145,21 @@ class JpaProductStorageAdapter implements ProductStoragePort {
     public List<Product> findListedByIds(Collection<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return List.of();
         return toDomainBatch(products.findByIdInAndStatus(productIds, ProductStatus.LISTED.name()));
+    }
+
+    @Override
+    public List<Product> findAvailableLatest(int limit) {
+        return limit <= 0 ? List.of() : toDomainBatch(products.findAvailableLatest(PageRequest.of(0, limit)));
+    }
+
+    @Override
+    public List<CategoryPreview> findCategoryPreviews(int categoryLimit, int productsPerCategory) {
+        if (categoryLimit <= 0 || productsPerCategory <= 0) return List.of();
+        Map<Long, List<Long>> selected = new java.util.LinkedHashMap<>();
+        for (var row : products.findCategoryPreviews(categoryLimit, productsPerCategory)) {
+            selected.computeIfAbsent(row.getCategoryId(), ignored -> new ArrayList<>()).add(row.getProductId());
+        }
+        return selected.entrySet().stream().map(entry -> new CategoryPreview(entry.getKey(), entry.getValue())).toList();
     }
 
     /**

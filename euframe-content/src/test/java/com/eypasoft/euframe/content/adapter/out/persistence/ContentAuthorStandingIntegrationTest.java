@@ -63,15 +63,15 @@ class ContentAuthorStandingIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         var named = new NamedParameterJdbcTemplate(dataSource);
         feed = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-09-25T01:00:00Z"))),
                 new JdbcTaxonomyCatalogAdapter(named),
-                Optional.empty());
+                Optional.empty(), FeedTestClock.INSTANCE);
         search = new JdbcContentSearchReader(named);
         articles = new JdbcContentArticleReader(named);
-        recommendation = new JdbcContentRecommendationReader(named);
+        recommendation = new JdbcContentRecommendationReader(named, FeedTestClock.INSTANCE);
         ranking = new JdbcCreatorRankingReader(named);
         metrics = new JdbcContentMetricsReader(named);
         actions = new JdbcArticleActionPolicyQuery(named);

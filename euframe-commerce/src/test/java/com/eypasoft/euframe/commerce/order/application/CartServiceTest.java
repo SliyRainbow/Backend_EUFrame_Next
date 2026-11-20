@@ -3,9 +3,9 @@ package com.eypasoft.euframe.commerce.order.application;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
-import com.eypasoft.euframe.commerce.product.application.InMemoryFlashSales;
+import com.eypasoft.euframe.commerce.product.application.InMemoryProductDiscounts;
 import com.eypasoft.euframe.commerce.product.application.InMemoryProducts;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -34,7 +34,7 @@ class CartServiceTest {
     private InMemoryCarts carts;
     private InMemoryProducts products;
     private MerchantStorageStub merchants;
-    private InMemoryFlashSales flashSales;
+    private InMemoryProductDiscounts discounts;
     private CartService service;
 
     @BeforeEach
@@ -42,13 +42,13 @@ class CartServiceTest {
         carts = new InMemoryCarts();
         products = new InMemoryProducts();
         merchants = new MerchantStorageStub(MERCHANT, OWNER);
-        flashSales = new InMemoryFlashSales();
+        discounts = new InMemoryProductDiscounts();
         service = serviceFor(merchants);
     }
 
     private CartService serviceFor(MerchantStorageStub shops) {
         return new CartService(carts, products, shops.directory(), shops.salePolicy(),
-                flashSales.service(products, shops, Clock.fixed(NOW, ZoneOffset.UTC)));
+                discounts.service(products, shops, Clock.fixed(NOW, ZoneOffset.UTC)));
     }
 
     /** 落一件在售商品，返回其唯一规格的 id。 */
@@ -79,10 +79,10 @@ class CartServiceTest {
     }
 
     @Test
-    void theCartShowsTheFlashSalePriceWhileTheSaleRuns() {
+    void theCartShowsTheProductDiscountPriceWhileTheSaleRuns() {
         long skuId = listedSku("亚克力立牌", 100);
         long productId = service.add(BUYER, skuId, 1).productId();
-        flashSales.save(new FlashSale(productId, new BigDecimal("0.80"), NOW.minusSeconds(60), NOW.plusSeconds(3600)));
+        discounts.save(new ProductDiscount(productId, null, new BigDecimal("0.80"), NOW.minusSeconds(60), NOW.plusSeconds(3600)));
 
         // 购物车里显示的就是结算会收的：39.90 × 0.8
         assertThat(service.list(BUYER).getFirst().priceAmount()).isEqualByComparingTo("31.92");

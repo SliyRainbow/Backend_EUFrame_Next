@@ -68,6 +68,15 @@ public class ContentRecommendationQueryService implements ContentFeatureQuery, C
 
     @Override
     @Transactional(readOnly = true)
+    public List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
+                                        long seed, int limit, ContentScope scope) {
+        if (seed <= 0) throw new IllegalArgumentException("Discovery seed must be positive");
+        return limit <= 0 ? List.of()
+                : reader.discover(viewerRating, distinct(excludedIds, ContentCandidateQuery.MAX_IDS), seed, bounded(limit), scope);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope) {
         Objects.requireNonNull(since, "since");
         return limit <= 0 ? List.of() : reader.publishedSince(since, viewerRating, bounded(limit), scope);

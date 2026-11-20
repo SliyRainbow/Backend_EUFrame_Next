@@ -47,11 +47,11 @@ class ContentAuthorTimelineIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         var named = new NamedParameterJdbcTemplate(dataSource);
         feed = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant("https://cdn.example/" + asset.storageKey(), T)),
                 new JdbcTaxonomyCatalogAdapter(named),
-                Optional.empty());
+                Optional.empty(), FeedTestClock.INSTANCE);
         ranking = new JdbcCreatorRankingReader(named);
         cleanup();
         AUTHORS.forEach(this::seedUser);

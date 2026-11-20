@@ -13,6 +13,9 @@ public interface ForumTopicUseCase {
     /** viewer 参与版块级阅读权限过滤：受限版块的帖子不该出现在没资格的人的列表里。 */
     TopicPage listTopics(String boardSlug, TopicSort sort, TopicFilter filter, Viewer viewer,
                          String cursor, int size);
+    /** subjectId 限定跨帖话题，其他筛选与分页规则保持一致。 */
+    TopicPage listTopics(String boardSlug, TopicSort sort, TopicFilter filter, Viewer viewer,
+                         String cursor, int size, Long subjectId);
     /**
      * PENDING/REJECTED/DRAFT 仅作者可见；阅读门槛与内联隐藏块按 viewer 语境裁剪正文。
      * viewKey 非空时按 (viewer, 天) 去重计浏览；空则不计。

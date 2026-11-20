@@ -71,9 +71,10 @@ public final class InMemoryProducts implements ProductStoragePort {
     }
 
     @Override
-    public PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort,
+    public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
                                           PageWindow window) {
         return page(stored.values().stream()
+                .filter(p -> merchantId == null || p.merchantId() == merchantId)
                 .filter(p -> p.status() == ProductStatus.LISTED)
                 .filter(p -> categoryIds == null || categoryIds.isEmpty()
                         || categoryIds.contains(p.listing().categoryId()))
@@ -140,6 +141,24 @@ public final class InMemoryProducts implements ProductStoragePort {
                 .map(stored::get)
                 .filter(product -> product != null && product.status() == ProductStatus.LISTED)
                 .toList();
+    }
+
+    @Override
+    public List<Product> findAvailableLatest(int limit) {
+        return stored.values().stream().filter(product -> product.status() == ProductStatus.LISTED)
+                .filter(product -> product.skus().stream().anyMatch(sku -> sku.isActive() && (sku.stockQuantity() == null || sku.stockQuantity() > 0)))
+                .sorted(orderFor(StorefrontSort.LATEST)).limit(limit).toList();
+    }
+
+    @Override
+    public List<CategoryPreview> findCategoryPreviews(int categoryLimit, int productsPerCategory) {
+        Map<Long, List<Long>> selected = new java.util.TreeMap<>();
+        for (var product : findAvailableLatest(stored.size())) {
+            Long categoryId = product.listing().categoryId();
+            if (categoryId != null) selected.computeIfAbsent(categoryId, ignored -> new java.util.ArrayList<>()).add(product.id());
+        }
+        return selected.entrySet().stream().limit(categoryLimit)
+                .map(entry -> new CategoryPreview(entry.getKey(), entry.getValue().stream().limit(productsPerCategory).toList())).toList();
     }
 
     /** 直接塞入一件已落库的商品，省去测试里先 draft 再 save 的铺垫。 */

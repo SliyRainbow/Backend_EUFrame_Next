@@ -86,6 +86,23 @@ class GameAuthoringIntegrationTest {
     }
 
     @Test
+    void readsAuthoredPromotionalMediaInOrderAndRetainsItWhenTheAuthorEditsDownloads() {
+        create(ArticleStatus.DRAFT, List.of(release(null, "1.0", 0, List.of(pkg(null, 0, 0, "Game")), List.of())));
+        jdbc.update("UPDATE content.media_asset SET media_kind='IMAGE',mime_type='image/png' WHERE id=?", PACKAGE_ASSETS.get(1));
+        jdbc.update("UPDATE content.media_asset SET media_kind='VIDEO',mime_type='video/mp4' WHERE id=?", PACKAGE_ASSETS.get(2));
+        jdbc.update("INSERT INTO content.article_asset(article_id,asset_id,asset_role,position,caption) VALUES(?,?,'PROMOTION',1,'Trailer')",
+                articleId, PACKAGE_ASSETS.get(2));
+        jdbc.update("INSERT INTO content.article_asset(article_id,asset_id,asset_role,position,caption) VALUES(?,?,'PROMOTION',0,'Screenshot')",
+                articleId, PACKAGE_ASSETS.get(1));
+        jdbc.update("INSERT INTO content.article_asset(article_id,asset_id,asset_role,position) VALUES(?,?,'SOURCE',0)", articleId, PACKAGE_ASSETS.get(0));
+        assertEquals(List.of(PACKAGE_ASSETS.get(1), PACKAGE_ASSETS.get(2)), game().media().stream().map(GameContent.GameMedia::assetId).toList());
+        long releaseId = game().releases().getFirst().id();
+        update(0, List.of(release(releaseId, "1.1", 0, List.of(pkg(game().releases().getFirst().packages().getFirst().id(), 0, 0, "Game")), List.of())));
+        assertEquals(List.of("Screenshot", "Trailer"), game().media().stream().map(GameContent.GameMedia::label).toList());
+        assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE article_id=? AND role='PROMOTION'", Long.class, articleId));
+    }
+
+    @Test
     void keepsStableIdsWhileMovingFilesBetweenReleasesRenamingAndRemovingReleases() {
         create(ArticleStatus.DRAFT, List.of(
                 release(null, "1.0", 0, List.of(pkg(null, 0, 0, "本体")), List.of(link(null, 0))),

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.product.application;
 import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
@@ -36,8 +36,9 @@ class StorefrontServiceTest {
     private InMemoryProducts products;
     private InMemoryProductCategories categories;
     private RuntimeSettingsProvider settings;
-    private InMemoryFlashSales flashSales;
+    private InMemoryProductDiscounts discounts;
     private StorefrontService storefront;
+    private MerchantStorageStub merchants;
 
     @BeforeEach
     void setUp() {
@@ -46,15 +47,30 @@ class StorefrontServiceTest {
         categories.seed(ProductCategory.rehydrate(1L, null, "physical", "实物商品", null, 0, true));
         settings = mock(RuntimeSettingsProvider.class);
         when(settings.mallEnabled()).thenReturn(true);
-        flashSales = new InMemoryFlashSales();
-        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, OWNER);
+        discounts = new InMemoryProductDiscounts();
+        merchants = new MerchantStorageStub(MERCHANT, OWNER);
         storefront = new StorefrontService(products, categories, merchants.directory(), settings,
-                flashSales.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
+                discounts.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
     }
 
     private static ProductSku sku() {
         return ProductSku.create(null, "标准款",
                 new SkuPricing(new BigDecimal("39.90"), null, null), 100, 0, null);
+    }
+
+    @Test
+    void shopCatalogFiltersBeforePaginationAndHiddenShopsCannotBeOpened() {
+        seed(1L, "本店在售", ProductStatus.LISTED);
+        products.seed(Product.rehydrate(2L, 12L, new ProductListing("别店在售", null, null, null, null),
+                ProductMedia.empty(), ProductStatus.LISTED, null, null, null, NOW, List.of(sku())));
+        var page = storefront.list(MERCHANT, null, null, StorefrontSort.LATEST, new PageWindow(0, 1));
+        assertThat(page.totalElements()).isEqualTo(1);
+        assertThat(page.content()).singleElement().extracting(view -> view.product().title()).isEqualTo("本店在售");
+        merchants.withShop(MERCHANT, OWNER, com.eypasoft.euframe.commerce.domain.MerchantStatus.SUSPENDED);
+        assertThatThrownBy(() -> storefront.list(MERCHANT, null, null, StorefrontSort.LATEST, new PageWindow(0, 20)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> storefront.get(1L)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getCode()).isEqualTo(404));
     }
 
     private Product seed(long id, String title, ProductStatus status) {
@@ -247,16 +263,46 @@ class StorefrontServiceTest {
     }
 
     @Test
-    void aRunningFlashSaleShowsTheSalePriceWithTheRegularPriceStruckThrough() {
+    void promotionsUseTheCurrentPricesAndRespectTheMallSwitch() {
+        Product product = seed(1L, "活动商品", ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(product.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
+        assertThat(storefront.discovery().promotions()).singleElement().satisfies(view -> {
+            assertThat(view.product().id()).isEqualTo(product.id());
+            assertThat(view.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95");
+            assertThat(view.productDiscount().name()).isEqualTo("消费立减");
+        });
+        when(settings.mallEnabled()).thenReturn(false);
+        assertThatThrownBy(storefront::discovery).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void discoveryCombinesBoundedSectionsAndUsesTheSameDiscountedPrices() {
+        Product product = seed(1L, "上新", null, 1L, ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(product.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
+        var discovery = storefront.discovery();
+        assertThat(discovery.arrivals()).singleElement().satisfies(view ->
+                assertThat(view.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95"));
+        assertThat(discovery.promotions()).singleElement().satisfies(view -> assertThat(view.product().id()).isEqualTo(product.id()));
+        assertThat(discovery.departments()).singleElement().satisfies(department -> {
+            assertThat(department.category().id()).isEqualTo(1L);
+            assertThat(department.products().getFirst().product().id()).isEqualTo(product.id());
+        });
+        when(settings.mallEnabled()).thenReturn(false);
+        assertThatThrownBy(storefront::discovery).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void aRunningProductDiscountShowsTheSalePriceWithTheRegularPriceStruckThrough() {
         Product product = seed(1L, "亚克力立牌", ProductStatus.LISTED);
-        flashSales.save(new FlashSale(product.id(), new BigDecimal("0.80"), NOW.minusSeconds(3600),
+        discounts.save(new ProductDiscount(product.id(), null, new BigDecimal("0.80"), NOW.minusSeconds(3600),
                 NOW.plusSeconds(86400)));
 
         StorefrontProductView detail = storefront.get(product.id());
         ProductSkuView sku = detail.product().skus().getFirst();
         assertThat(sku.priceAmount()).isEqualByComparingTo("31.92");
         assertThat(sku.originalAmount()).isEqualByComparingTo("39.90");
-        assertThat(detail.flashSale().endsAt()).isEqualTo(NOW.plusSeconds(86400));
+        assertThat(sku.regularPriceAmount()).isEqualByComparingTo("39.90");
+        assertThat(detail.productDiscount().endsAt()).isEqualTo(NOW.plusSeconds(86400));
         assertThat(storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content().getFirst().product().skus()
                 .getFirst().priceAmount()).isEqualByComparingTo("31.92");
         // 店主改商品看到的仍是原价：拿折后价当原价存回去，折扣一结束商品就永久降价了

@@ -152,7 +152,7 @@ public class MerchantProductController {
     record ProductListingRequest(
             @NotBlank @Size(max = ProductListing.TITLE_MAX_LENGTH) String title,
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,
-            String description,
+            @Size(max = ProductListing.DESCRIPTION_MAX_LENGTH) String description,
             @Size(max = ProductListing.COVER_URL_MAX_LENGTH) String coverUrl,
             Long categoryId,
             /* 图册与参数：不传即清空，与整体替换的存储语义一致。局部增删由前端提交完整列表表达，

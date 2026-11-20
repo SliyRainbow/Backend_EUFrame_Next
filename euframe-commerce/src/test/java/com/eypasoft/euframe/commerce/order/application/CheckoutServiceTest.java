@@ -12,9 +12,9 @@ import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
-import com.eypasoft.euframe.commerce.product.application.InMemoryFlashSales;
+import com.eypasoft.euframe.commerce.product.application.InMemoryProductDiscounts;
 import com.eypasoft.euframe.commerce.product.application.InMemoryProducts;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -55,7 +55,7 @@ class CheckoutServiceTest {
     private InMemoryShippingAddresses addresses;
     private InMemoryShippingPolicies shippingPolicies;
     private InMemorySpendDiscounts spendDiscounts;
-    private InMemoryFlashSales flashSales;
+    private InMemoryProductDiscounts discounts;
     private RuntimeSettingsProvider settings;
     private CheckoutService service;
 
@@ -68,7 +68,7 @@ class CheckoutServiceTest {
         addresses = new InMemoryShippingAddresses();
         shippingPolicies = new InMemoryShippingPolicies();
         spendDiscounts = new InMemorySpendDiscounts();
-        flashSales = new InMemoryFlashSales();
+        discounts = new InMemoryProductDiscounts();
         // 本文件的商品都是实物，结算要用到默认地址；测「没有地址会怎样」的用例自己清掉它
         addresses.save(ShippingAddress.create(BUYER, OrderTestFixtures.consignee(), true));
         settings = mock(RuntimeSettingsProvider.class);
@@ -80,7 +80,7 @@ class CheckoutServiceTest {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         return new CheckoutService(carts, orders, products, stock, merchants.directory(), merchants.salePolicy(),
                 shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
-                flashSales.service(products, merchants, clock), addresses, settings, clock);
+                discounts.service(products, merchants, clock), addresses, settings, clock);
     }
 
     private long productOf(long skuId) {
@@ -91,8 +91,8 @@ class CheckoutServiceTest {
         return new SpendDiscount.Tier(new BigDecimal(threshold), new BigDecimal(discount));
     }
 
-    private static FlashSale flashSale(long productId, String rate, Instant startsAt, Instant endsAt) {
-        return new FlashSale(productId, new BigDecimal(rate), startsAt, endsAt);
+    private static ProductDiscount productDiscount(long productId, String rate, Instant startsAt, Instant endsAt) {
+        return new ProductDiscount(productId, null, new BigDecimal(rate), startsAt, endsAt);
     }
 
     /** 落一件在售商品，带一条指定价格与库存的规格。返回规格 id。 */
@@ -210,9 +210,28 @@ class CheckoutServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void aRunningFlashSalePricesTheLinesAndTheQuoteAlike() {
+    void ongoingPointsDiscountsRespectProductScopeAndPreservePastOrderPricesAfterCancellation() {
+        long discounted = listedSku(MERCHANT_A, "长期折扣钥匙扣", null, 998L, 100);
+        long regular = listedSku(MERCHANT_A, "其他商品", null, 1000L, 100);
+        long productId = productOf(discounted);
+        discounts.save(new ProductDiscount(productId, "消费立减", new BigDecimal("0.50"), NOW.minus(366, ChronoUnit.DAYS), null));
+        var items = List.of(new CheckoutService.Item(discounted, 2), new CheckoutService.Item(regular, 1));
+        var quote = service.quote(BUYER, items, null).getFirst();
+        assertThat(quote.totalPoints()).isEqualTo(1998L);
+        OrderView placed = service.checkout(BUYER, items, null, null, "ongoing-discount", null).getFirst();
+        assertThat(placed.totalPoints()).isEqualTo(quote.totalPoints());
+        assertThat(placed.lines()).filteredOn(line -> line.skuId() == discounted)
+                .singleElement().satisfies(line -> assertThat(line.unitPricePoints()).isEqualTo(499L));
+        discounts.deleteByProduct(productId);
+        assertThat(service.quote(BUYER, items, null).getFirst().totalPoints()).isEqualTo(2996L);
+        assertThat(placed.totalPoints()).isEqualTo(1998L);
+        assertThat(products.findBySkuId(discounted).orElseThrow().skus().getFirst().pricing().points()).isEqualTo(998L);
+    }
+
+    @Test
+    void aRunningProductDiscountPricesTheLinesAndTheQuoteAlike() {
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", 400L, 100);
-        flashSales.save(flashSale(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
+        discounts.save(productDiscount(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
         List<CheckoutService.Item> items = List.of(new CheckoutService.Item(skuId, 2));
 
         CheckoutService.OrderQuote quote = service.quote(BUYER, items, null).getFirst();
@@ -234,12 +253,12 @@ class CheckoutServiceTest {
     }
 
     @Test
-    void aFlashSaleOutsideItsWindowLeavesTheRegularPrice() {
+    void aProductDiscountOutsideItsWindowLeavesTheRegularPrice() {
         long upcoming = listedSku(MERCHANT_A, "还没开始的", "39.90", null, 100);
         long ended = listedSku(MERCHANT_A, "刚刚结束的", "20.00", null, 100);
-        flashSales.save(flashSale(productOf(upcoming), "0.50", NOW.plus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
+        discounts.save(productDiscount(productOf(upcoming), "0.50", NOW.plus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
         // 结束那一刻起就不算了：[开始, 结束)
-        flashSales.save(flashSale(productOf(ended), "0.50", NOW.minus(1, ChronoUnit.DAYS), NOW));
+        discounts.save(productDiscount(productOf(ended), "0.50", NOW.minus(1, ChronoUnit.DAYS), NOW));
 
         OrderView order = service.checkout(BUYER, List.of(new CheckoutService.Item(upcoming, 1),
                 new CheckoutService.Item(ended, 1)), null, null, "key-window", null).getFirst();
@@ -306,10 +325,10 @@ class CheckoutServiceTest {
     }
 
     @Test
-    void theSpendDiscountThresholdCountsTheFlashSalePrice() {
+    void theSpendDiscountThresholdCountsTheProductDiscountPrice() {
         spendDiscounts.save(MERCHANT_A, new SpendDiscount(List.of(tier("100", "10")), null, null));
         long skuId = listedSku(MERCHANT_A, "大号抱枕", "60.00", null, 100);
-        flashSales.save(flashSale(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
+        discounts.save(productDiscount(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
 
         OrderView order = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null,
                 "key-both", null).getFirst();
@@ -328,7 +347,7 @@ class CheckoutServiceTest {
                 seen.totalAmount(), seen.totalPoints()));
 
         // 买家看完报价，限时折扣开始了：按新价直接扣款就与买家确认过的不符
-        flashSales.save(flashSale(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
+        discounts.save(productDiscount(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
         assertThatThrownBy(() -> service.checkout(BUYER, items, null, null, "key-moved", confirmed))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(409);

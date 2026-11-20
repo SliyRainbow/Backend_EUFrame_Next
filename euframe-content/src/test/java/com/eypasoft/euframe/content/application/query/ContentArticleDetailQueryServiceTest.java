@@ -150,6 +150,27 @@ class ContentArticleDetailQueryServiceTest {
         assertEquals("qwer", editable.extractionCode());
     }
 
+    @Test
+    void exposesReadyPromotionalImagesAndTrailersWithoutTreatingDownloadsOrMissingAssetsAsPreviews() {
+        ContentArticle article = gameArticle(List.of(
+                new GameContent.GameMedia(301, 0, "Screenshot"),
+                new GameContent.GameMedia(302, 1, "Trailer"),
+                new GameContent.GameMedia(303, 2, "Unavailable"),
+                new GameContent.GameMedia(304, 3, "Not visual media")));
+        when(articleReader.findPubliclyReadable(2)).thenReturn(Optional.of(article));
+        when(assetReader.findAllById(any())).thenReturn(Map.of(
+                201L, archive(201, "game.zip", "game.zip", MediaAssetStatus.READY),
+                301L, asset(301, MediaKind.IMAGE, "screenshot.jpg"),
+                302L, asset(302, MediaKind.VIDEO, "trailer.mp4"),
+                304L, archive(304, "extras.zip", "extras.zip", MediaAssetStatus.READY)));
+
+        var game = (ContentArticleDetailView.GameContentView) service.getPublicDetail(2).orElseThrow().content();
+        assertEquals(List.of("301", "302"), game.media().stream().map(item -> item.source().id()).toList());
+        assertEquals(List.of("Screenshot", "Trailer"), game.media().stream().map(ContentArticleDetailView.GameMediaView::label).toList());
+        assertEquals("image/jpeg", game.media().getFirst().source().mimeType());
+        verify(assetReader).findAllById(java.util.Set.of(201L, 202L, 301L, 302L, 303L, 304L));
+    }
+
     /**
      * 有修订稿时编辑器拿到修订稿里的那一版：改过的章节带正文、字数按那一版算，
      * 没改过的沿用线上的字数与发布时间，新加的章节还没有 id；状态、版本仍是作品本身的。
@@ -206,6 +227,10 @@ class ContentArticleDetailQueryServiceTest {
     }
 
     private ContentArticle gameArticle() {
+        return gameArticle(List.of());
+    }
+
+    private ContentArticle gameArticle(List<GameContent.GameMedia> media) {
         Instant now = Instant.parse("2026-07-18T12:00:00Z");
         return new ContentArticle(
                 2, 9, ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "game", "Game", "Summary",
@@ -218,7 +243,7 @@ class ContentArticleDetailQueryServiceTest {
                                         new GameContent.GamePackage(42, 202, "", GamePlatform.LINUX, GameArchitecture.ANY, 1)
                                 ),
                                 List.of(new GameContent.GameDownloadLink(51, "百度网盘", "https://pan.baidu.com/s/1abc", "qwer", GamePlatform.OTHER, 0)))
-                )),
+                ), media),
                 null
         );
     }
@@ -251,7 +276,7 @@ class ContentArticleDetailQueryServiceTest {
         Instant now = Instant.parse("2026-07-18T12:00:00Z");
         return new MediaAsset(
                 id, 9, "S3", "content", key, null, key, kind,
-                kind == MediaKind.SUBTITLE ? "text/vtt" : "video/mp4", 100, "a".repeat(64),
+                kind == MediaKind.SUBTITLE ? "text/vtt" : kind == MediaKind.IMAGE ? "image/jpeg" : "video/mp4", 100, "a".repeat(64),
                 null, null, 1_000L, MediaAssetStatus.READY, Map.of(), now, now, 0
         );
     }

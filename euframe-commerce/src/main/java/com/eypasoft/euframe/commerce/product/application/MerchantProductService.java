@@ -37,25 +37,29 @@ public class MerchantProductService {
     private final ProductCategoryStoragePort categories;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
+    private final ProductDescriptionService descriptions;
 
     @Autowired
     public MerchantProductService(ProductStoragePort products,
                                   MerchantWorkspaceService workspace,
                                   ProductCategoryStoragePort categories,
-                                  RuntimeSettingsProvider runtimeSettings) {
-        this(products, workspace, categories, runtimeSettings, Clock.systemUTC());
+                                  RuntimeSettingsProvider runtimeSettings,
+                                  ProductDescriptionService descriptions) {
+        this(products, workspace, categories, runtimeSettings, descriptions, Clock.systemUTC());
     }
 
     MerchantProductService(ProductStoragePort products,
                            MerchantWorkspaceService workspace,
                            ProductCategoryStoragePort categories,
                            RuntimeSettingsProvider runtimeSettings,
+                           ProductDescriptionService descriptions,
                            Clock clock) {
         this.products = products;
         this.workspace = workspace;
         this.categories = categories;
         this.runtimeSettings = runtimeSettings;
         this.clock = clock;
+        this.descriptions = descriptions;
     }
 
     /** 新建草稿。商品归属由调用者的店铺决定，不接受前端传入 merchantId。 */
@@ -63,7 +67,10 @@ public class MerchantProductService {
     public ProductView createDraft(long actorUserId, ProductListing listing, ProductMedia media) {
         Merchant merchant = workspace.requireActiveMerchant(actorUserId);
         requireUsableCategory(listing.categoryId());
-        return ProductViews.of(products.save(Product.draft(merchant.id(), listing, media)));
+        var prepared = descriptions.prepare(actorUserId, listing, null);
+        Product saved = products.save(Product.draft(merchant.id(), prepared.listing(), media));
+        descriptions.sync(saved.id(), prepared);
+        return ProductViews.of(saved);
     }
 
     /** 商户改商品描述。在售商品改完会按开关退回审核队列。 */
@@ -71,8 +78,11 @@ public class MerchantProductService {
     public ProductView editListing(long productId, long actorUserId, ProductListing listing, ProductMedia media) {
         Product product = loadForEdit(productId, actorUserId);
         requireUsableCategory(listing.categoryId());
-        product.editByMerchant(listing, media, runtimeSettings.requireProductReview());
-        return ProductViews.of(products.save(product));
+        var prepared = descriptions.prepare(actorUserId, listing, product.listing());
+        product.editByMerchant(prepared.listing(), media, runtimeSettings.requireProductReview());
+        Product saved = products.save(product);
+        descriptions.sync(saved.id(), prepared);
+        return ProductViews.of(saved);
     }
 
     /**

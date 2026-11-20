@@ -32,6 +32,18 @@ public final class CandidateRanker {
      */
     public List<RankedCandidate> rank(CandidatePool pool, Map<Long, ContentFeatures> features, InterestProfile profile,
                                       Set<Long> recentlyExposed, long seed, RankingWeights weights) {
+        return rank(pool, features, profile, recentlyExposed, Map.of(), seed, weights);
+    }
+
+    public List<RankedCandidate> rank(CandidatePool pool, Map<Long, ContentFeatures> features, InterestProfile profile,
+                                      Set<Long> recentlyExposed, Map<Long, Double> recentViewMultipliers,
+                                      long seed, RankingWeights weights) {
+        return rank(pool, features, profile, recentlyExposed, recentViewMultipliers, Set.of(), seed, weights);
+    }
+
+    public List<RankedCandidate> rank(CandidatePool pool, Map<Long, ContentFeatures> features, InterestProfile profile,
+                                      Set<Long> recentlyExposed, Map<Long, Double> recentViewMultipliers,
+                                      Set<Long> familiarArticleIds, long seed, RankingWeights weights) {
         Map<RecallChannel, Map<Long, Double>> percentiles = percentiles(pool, features);
         double maxAuthorAffinity = max(profile.authorAffinity().values());
         double maxTypeShare = max(profile.typeShare().values());
@@ -57,9 +69,16 @@ public final class CandidateRanker {
                 score += weights.typeAffinity() * profile.typeShare().getOrDefault(work.type(), 0.0) / maxTypeShare;
             }
             if (recentlyExposed.contains(articleId)) score *= EXPOSURE_PENALTY;
+            score *= recentViewMultipliers.getOrDefault(articleId, 1.0);
             if (carriesAny(work, profile.mutedTagIds())) score *= MUTED_TAG_PENALTY;
             score *= 1 + JITTER * (2 * uniform(seed, articleId) - 1);
-            ranked.add(new RankedCandidate(articleId, work.authorId(), work.type(), score, exploration,
+            double discoveryPriority = pool.scoresOf(articleId).containsKey(RecallChannel.DISCOVERY)
+                    ? 0.01 + uniform(seed, articleId) : 0;
+            if (recentlyExposed.contains(articleId)) discoveryPriority *= EXPOSURE_PENALTY;
+            discoveryPriority *= recentViewMultipliers.getOrDefault(articleId, 1.0);
+            if (carriesAny(work, profile.mutedTagIds())) discoveryPriority *= MUTED_TAG_PENALTY;
+            ranked.add(new RankedCandidate(articleId, work.authorId(), work.type(), score, exploration, discoveryPriority,
+                    familiarArticleIds.contains(articleId),
                     reason(articleId, RecommendationReason.explainingChannel(contributions), pool, work, profile)));
         }
         ranked.sort(Comparator.comparingDouble(RankedCandidate::score).reversed()
@@ -85,7 +104,7 @@ public final class CandidateRanker {
         return new RecommendationReason(channel, switch (channel) {
             case SIMILAR, TITLE -> pool.anchorOf(articleId, channel);
             case INTEREST -> strongestInterest(work, profile.tagWeights());
-            case FOLLOWING, TRENDING, FRESH -> null;
+            case FOLLOWING, TRENDING, FRESH, DISCOVERY -> null;
         });
     }
 

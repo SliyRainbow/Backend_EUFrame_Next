@@ -69,6 +69,30 @@ class DiversityRerankerTest {
         assertThat(reranker.rerank(List.of(followed), 1)).containsExactly(followed);
     }
 
+    @Test
+    void aLowScoreCatalogueCandidateReceivesAnExplorationSlot() {
+        List<RankedCandidate> ranked = new ArrayList<>();
+        for (long id = 1; id <= 8; id++) ranked.add(video(id, 100 + id, 1 - id * 0.01));
+        ranked.add(new RankedCandidate(99, 999, ArticleType.VIDEO, 0.001, false, 0.9,
+                new RecommendationReason(RecallChannel.DISCOVERY, null)));
+        assertThat(rerank(ranked, 9).get(5)).isEqualTo(99L);
+        assertThat(rerank(ranked, 9)).doesNotHaveDuplicates().hasSize(9);
+    }
+
+    @Test
+    void familiarWorksDoNotFillTheFrontOfTheListAndRemainAvailableWhenNewCandidatesRunOut() {
+        var known = new RecommendationReason(RecallChannel.INTEREST, null);
+        List<RankedCandidate> ranked = new ArrayList<>();
+        ranked.add(new RankedCandidate(1, 101, ArticleType.GAME, 1, false, 0, true, known));
+        ranked.add(new RankedCandidate(2, 102, ArticleType.GAME, 0.9, false, 0, true, known));
+        for (long id = 3; id <= 8; id++) ranked.add(candidate(id, 100 + id, ArticleType.GAME, .8 - id * .01, false));
+        var result = reranker.rerank(ranked, 8);
+        assertThat(result.getFirst().articleId()).isEqualTo(1);
+        assertThat(result.subList(0, 6).stream().filter(RankedCandidate::familiar).count()).isEqualTo(1);
+        assertThat(result).extracting(RankedCandidate::articleId).containsExactlyInAnyOrder(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L);
+        assertThat(reranker.rerank(ranked.subList(0, 2), 20)).hasSize(2);
+    }
+
     private List<Long> rerank(List<RankedCandidate> ranked, int limit) {
         return reranker.rerank(ranked, limit).stream().map(RankedCandidate::articleId).toList();
     }

@@ -48,13 +48,13 @@ class JdbcContentFeedIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
         service = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z"))),
                 new JdbcTaxonomyCatalogAdapter(named),
-                Optional.empty()
+                Optional.empty(), FeedTestClock.INSTANCE
         );
         cleanup();
         seedUser();

@@ -39,7 +39,10 @@ class ProductAdministrationServiceTest {
     @BeforeEach
     void setUp() {
         products = new InMemoryProducts();
-        service = new ProductAdministrationService(products, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new ProductAdministrationService(products, new ProductDescriptionService(
+                new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     /** 直接落一件在售商品。id 显式给正数——rehydrate 只还原已落库的事实，不接受占位 id。 */
@@ -72,7 +75,10 @@ class ProductAdministrationServiceTest {
         MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, MERCHANT_OWNER);
         MerchantProductService merchantService = new MerchantProductService(
                 products, merchants.workspace(), new InMemoryProductCategories(),
-                settings, Clock.fixed(NOW, ZoneOffset.UTC));
+                settings, new ProductDescriptionService(new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)),
+                Clock.fixed(NOW, ZoneOffset.UTC));
 
         ProductView created = merchantService.createDraft(MERCHANT_OWNER,
                 new ProductListing("亚克力立牌", null, null, null, null), ProductMedia.empty());
@@ -82,7 +88,7 @@ class ProductAdministrationServiceTest {
         assertThat(listed.status()).isEqualTo(ProductStatus.LISTED);
 
         // 这三件事都不读 requireProductReview，开关关着也必须成立
-        assertThatCode(() -> service.edit(created.id(), "管理员改过的标题", null, null, null, null))
+        assertThatCode(() -> service.edit(created.id(), ADMIN, "管理员改过的标题", null, null, null, null))
                 .doesNotThrowAnyException();
         ProductView suspended = service.suspend(created.id(), ADMIN, "售假");
         assertThat(suspended.status()).isEqualTo(ProductStatus.SUSPENDED);
@@ -96,7 +102,7 @@ class ProductAdministrationServiceTest {
     void adminEditDoesNotPushTheProductBackIntoReview() {
         Product listed = seedListed();
 
-        ProductView edited = service.edit(listed.id(), "改过的标题", "副标题", "详情", null, null);
+        ProductView edited = service.edit(listed.id(), ADMIN, "改过的标题", "副标题", "详情", null, null);
 
         // 管理员改动是权威操作；退回审核等于把它降格成一次商户提交
         assertThat(edited.status()).isEqualTo(ProductStatus.LISTED);

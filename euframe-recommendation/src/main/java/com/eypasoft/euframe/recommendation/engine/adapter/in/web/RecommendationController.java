@@ -9,6 +9,7 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRecommendationsUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordHomeFeedClickUseCase;
+import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordRecommendationExposureUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import jakarta.validation.Valid;
@@ -25,6 +26,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
+import java.util.UUID;
 
 /**
  * 首页「推荐」。游客也能访问（热度排序）：SecurityConfig 对这一路 GET 放行，其余子路径都要登录。
@@ -41,13 +44,16 @@ public class RecommendationController {
     private final GetRecommendationsUseCase recommendations;
     private final RecordHomeFeedClickUseCase clicks;
     private final GetViewerContentRatingUseCase viewerRatings;
+    private final RecordRecommendationExposureUseCase exposures;
 
     public RecommendationController(GetRecommendationsUseCase recommendations,
                                     RecordHomeFeedClickUseCase clicks,
-                                    GetViewerContentRatingUseCase viewerRatings) {
+                                    GetViewerContentRatingUseCase viewerRatings,
+                                    RecordRecommendationExposureUseCase exposures) {
         this.recommendations = recommendations;
         this.clicks = clicks;
         this.viewerRatings = viewerRatings;
+        this.exposures = exposures;
     }
 
     /** @param seed 换一换的种子，只在第一页传 */
@@ -79,4 +85,17 @@ public class RecommendationController {
 
     /** @param reason 卡片上显示的推荐理由那一路，推荐接口给的原样带回 */
     record ClickRequest(@NotNull @Positive Long articleId, @NotNull RecallChannel reason) { }
+
+    @PostMapping("/exposures")
+    public Result<Void> exposure(@Valid @RequestBody ExposureRequest request,
+                                 @AuthenticationPrincipal AuthenticatedAccount viewer) {
+        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
+        exposures.record(RecommendationViewer.member(viewer.getId(), viewerRatings.viewerRating(viewer)),
+                request.batchId().toString(), ContentScope.parse(request.type(), request.category()),
+                request.articleIds(), request.clicked());
+        return Result.success(null);
+    }
+
+    record ExposureRequest(@NotNull UUID batchId, @Size(max = 16) String type, @Size(max = 64) String category,
+                           @NotNull @Size(min = 1, max = 50) List<@NotNull @Positive Long> articleIds, boolean clicked) { }
 }

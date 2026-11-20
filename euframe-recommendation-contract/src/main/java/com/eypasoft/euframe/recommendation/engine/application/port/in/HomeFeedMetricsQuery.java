@@ -10,4 +10,6 @@ public interface HomeFeedMetricsQuery {
 
     /** 最近 days 天（含今天，按业务时区）；不在 1 ~ {@link #MAX_DAYS} 之间的按边界取。 */
     HomeFeedMetricsView recentMetrics(int days);
+
+    HomeFeedMetricsView recentMetrics(int days, String scope);
 }

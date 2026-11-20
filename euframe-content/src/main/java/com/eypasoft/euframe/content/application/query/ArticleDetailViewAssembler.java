@@ -151,9 +151,22 @@ public class ArticleDetailViewAssembler {
             );
             case GameContent game -> new ContentArticleDetailView.GameContentView(
                     "GAME", nullToEmpty(game.developer()), nullToEmpty(game.engine()), game.releaseDate(),
-                    game.releases().stream().map(release -> gameRelease(release, assets, complete)).toList()
+                    game.releases().stream().map(release -> gameRelease(release, assets, complete)).toList(),
+                    game.media().stream().map(item -> gameMedia(item, assets, complete))
+                            .filter(Objects::nonNull).toList()
             );
         };
+    }
+
+    private ContentArticleDetailView.GameMediaView gameMedia(
+            GameContent.GameMedia item, Map<Long, MediaAsset> assets, boolean complete) {
+        MediaAsset asset = readyAsset(item.assetId(), assets);
+        if (asset == null) return complete
+                ? new ContentArticleDetailView.GameMediaView(item.position(), item.label(), mapping.referencedMedia(item.assetId(), assets))
+                : null;
+        if (asset.kind() != com.eypasoft.euframe.content.domain.model.MediaKind.IMAGE
+                && asset.kind() != com.eypasoft.euframe.content.domain.model.MediaKind.VIDEO) return null;
+        return new ContentArticleDetailView.GameMediaView(item.position(), item.label(), mapping.referencedMedia(item.assetId(), assets));
     }
 
     /**
@@ -205,8 +218,10 @@ public class ArticleDetailViewAssembler {
                 add(ids, image.imageAssetId());
                 add(ids, image.thumbnailAssetId());
             });
-            case GameContent game -> game.releases().forEach(release ->
-                    release.packages().forEach(item -> add(ids, item.assetId())));
+            case GameContent game -> {
+                game.releases().forEach(release -> release.packages().forEach(item -> add(ids, item.assetId())));
+                game.media().forEach(item -> add(ids, item.assetId()));
+            }
             case LiteratureContent ignored -> { }
         }
         return ids;

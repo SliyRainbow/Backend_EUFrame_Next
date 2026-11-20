@@ -14,8 +14,16 @@ public interface HomeFeedStatPort {
 
     void addClick(LocalDate day, RecallChannel reason);
 
+    /** 按分区记录真实可见曝光与点击；旧版接口产生的记录保留在 LEGACY 范围。 */
+    default void addObserved(LocalDate day, String scope, Map<RecallChannel, Integer> impressions, Map<RecallChannel, Integer> clicks) {
+        addImpressions(day, impressions);
+        clicks.forEach((reason, count) -> { for (int index = 0; index < count; index++) addClick(day, reason); });
+    }
+
     /** from ~ to（含两端）每天每个理由一行，按日期、理由排；没有计数的不列。 */
     List<DailyStat> find(LocalDate from, LocalDate to);
+
+    default List<DailyStat> find(LocalDate from, LocalDate to, String scope) { return find(from, to); }
 
     record DailyStat(LocalDate day, RecallChannel reason, long impressions, long clicks) { }
 }

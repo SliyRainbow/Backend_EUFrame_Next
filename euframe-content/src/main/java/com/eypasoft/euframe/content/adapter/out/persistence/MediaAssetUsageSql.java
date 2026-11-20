@@ -8,6 +8,7 @@ final class MediaAssetUsageSql {
             (EXISTS (SELECT 1 FROM content.article_media WHERE asset_id = asset.id)
              OR EXISTS (SELECT 1 FROM content.article_revision_media WHERE asset_id = asset.id)
              OR EXISTS (SELECT 1 FROM content.site_media_reference WHERE asset_id = asset.id)
+             OR EXISTS (SELECT 1 FROM commerce.product_description_image WHERE asset_id = asset.id)
              OR EXISTS (SELECT 1 FROM content.document_image WHERE asset_id = asset.id))
             """;
 }

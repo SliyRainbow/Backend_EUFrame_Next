@@ -99,8 +99,9 @@ public class AdminProductController {
     /** 管理员修改商品内容。权威操作：不改变状态、不触发重新审核。 */
     @PutMapping("/{productId}")
     public Result<ProductView> edit(@PathVariable long productId,
-                                    @Valid @RequestBody EditProductRequest request) {
-        return Result.success(products.edit(productId, request.title(), request.subtitle(),
+                                    @Valid @RequestBody EditProductRequest request,
+                                    @AuthenticationPrincipal AuthenticatedUser admin) {
+        return Result.success(products.edit(productId, requireAdmin(admin), request.title(), request.subtitle(),
                 request.description(), request.coverUrl(), request.categoryId()));
     }
 
@@ -132,7 +133,7 @@ public class AdminProductController {
     record EditProductRequest(
             @NotBlank @Size(max = 120) String title,
             @Size(max = 200) String subtitle,
-            String description,
+            @Size(max = 300000) String description,
             @Size(max = 500) String coverUrl,
             Long categoryId
     ) { }

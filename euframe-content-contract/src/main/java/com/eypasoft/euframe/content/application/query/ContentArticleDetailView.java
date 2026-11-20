@@ -134,8 +134,17 @@ public record ContentArticleDetailView(
             MediaSourceView source, MediaSourceView thumbnail
     ) { }
     public record GameContentView(
-            String kind, String developer, String engine, LocalDate releaseDate, List<GameReleaseView> releases
-    ) implements TypedContentView { }
+            String kind, String developer, String engine, LocalDate releaseDate, List<GameReleaseView> releases,
+            List<GameMediaView> media
+    ) implements TypedContentView {
+        public GameContentView(String kind, String developer, String engine, LocalDate releaseDate, List<GameReleaseView> releases) {
+            this(kind, developer, engine, releaseDate, releases, List.of());
+        }
+        public GameContentView {
+            media = media == null ? List.of() : List.copyOf(media);
+        }
+    }
+    public record GameMediaView(int position, String label, MediaSourceView source) { }
     /** @param versionName 空串表示未标注版本 */
     public record GameReleaseView(
             String id, String versionName, LocalDate releaseDate, String notes, int position,

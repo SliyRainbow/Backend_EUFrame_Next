@@ -12,4 +12,7 @@ public interface ArticleViewPersistencePort {
 
     /** 清理 cutoff 之前的去重标记，返回删除行数。 */
     int purgeViewMarksBefore(LocalDate day);
+
+    /** 清理保留期外的每日聚合，单批最多五千行。 */
+    int purgeDailyViewsBefore(LocalDate day);
 }

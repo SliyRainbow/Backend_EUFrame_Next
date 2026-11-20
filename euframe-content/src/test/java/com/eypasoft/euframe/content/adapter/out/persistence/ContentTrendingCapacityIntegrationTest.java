@@ -29,7 +29,7 @@ class ContentTrendingCapacityIntegrationTest {
     @Test
     void measureColdSqlAndWarmRunsAtRepresentativeSizes() throws Exception {
         var jdbc = new RecordingJdbc(PostgresIntegrationDatabase.dataSource());
-        var reader = new JdbcContentFeedReader(jdbc);
+        var reader = new JdbcContentFeedReader(jdbc, FeedTestClock.INSTANCE);
         var mapper = new ObjectMapper();
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("serverVersion", jdbc.getJdbcTemplate().queryForObject("SHOW server_version", String.class));
@@ -54,8 +54,15 @@ class ContentTrendingCapacityIntegrationTest {
                         INSERT INTO content.article_stat(article_id, view_count, like_count, comment_count, favorite_count)
                         SELECT :base + n, n % 100000, n % 1000, n % 300, n % 200 FROM generate_series(:first, :last) n
                         """, Map.of("base", FIRST_ARTICLE, "first", previous + 1, "last", size));
+                jdbc.update("""
+                        INSERT INTO content.article_view_daily(article_id, viewed_on, view_count)
+                        SELECT :base+n, CAST(:day AS date)-d, 1+n%50
+                        FROM generate_series(:first,:last) n CROSS JOIN generate_series(0,29) d
+                        WHERE n%10=0
+                        """, Map.of("base", FIRST_ARTICLE, "first", previous + 1, "last", size, "day", FeedTestClock.INSTANCE.today()));
                 jdbc.getJdbcTemplate().execute("ANALYZE content.article");
                 jdbc.getJdbcTemplate().execute("ANALYZE content.article_stat");
+                jdbc.getJdbcTemplate().execute("ANALYZE content.article_view_daily");
                 var request = new ContentFeedReader.FeedRequest(null, ContentFeedReader.FeedSort.TRENDING, null,
                         20, ContentRating.GENERAL, List.of(), List.of(), null);
                 var durations = new ArrayList<Long>();
@@ -67,7 +74,7 @@ class ContentTrendingCapacityIntegrationTest {
                 }
                 String plan = jdbc.queryForObject("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + jdbc.candidateSql,
                         jdbc.candidateParameters, String.class);
-                samples.add(Map.of("articles", size, "applicationCache", "bypassed", "sqlReadMillis", durations,
+                samples.add(Map.of("articles", size, "dailyViewRows", size * 3, "applicationCache", "bypassed", "sqlReadMillis", durations,
                         "plan", mapper.readTree(plan), "sql", jdbc.candidateSql));
                 previous = size;
             }

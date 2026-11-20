@@ -6,9 +6,9 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
-import com.eypasoft.euframe.commerce.product.application.FlashSaleService;
+import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
@@ -32,15 +32,15 @@ public class CartService {
     private final ProductStoragePort products;
     private final MerchantDirectory merchants;
     private final MerchantSalePolicy salePolicy;
-    private final FlashSaleService flashSales;
+    private final ProductDiscountService discounts;
 
     public CartService(CartStoragePort carts, ProductStoragePort products,
-                       MerchantDirectory merchants, MerchantSalePolicy salePolicy, FlashSaleService flashSales) {
+                       MerchantDirectory merchants, MerchantSalePolicy salePolicy, ProductDiscountService discounts) {
         this.carts = carts;
         this.products = products;
         this.merchants = merchants;
         this.salePolicy = salePolicy;
-        this.flashSales = flashSales;
+        this.discounts = discounts;
     }
 
     /** 我的购物车：每条联出商品/规格/商户的展示信息与可用性；单价是此刻的有效价（含限时折扣）。 */
@@ -54,7 +54,7 @@ public class CartService {
         List<Long> merchantIds = resolved.stream().filter(java.util.Objects::nonNull)
                 .map(Product::merchantId).distinct().toList();
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(merchantIds);
-        Map<Long, FlashSale> sales = flashSales.activeSalesOf(resolved.stream().filter(java.util.Objects::nonNull)
+        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(resolved.stream().filter(java.util.Objects::nonNull)
                 .map(Product::id).distinct().toList());
 
         List<CartItemView> views = new java.util.ArrayList<>();
@@ -82,7 +82,7 @@ public class CartService {
                 .map(existing -> existing.withQuantity(existing.quantity() + quantity))
                 .orElseGet(() -> CartItem.create(buyerId, skuId, quantity));
         return toView(carts.save(item), target, merchants.summariesOf(List.of(target.merchantId())),
-                flashSales.activeSalesOf(List.of(target.id())));
+                discounts.activeDiscountsOf(List.of(target.id())));
     }
 
     /** 改数量。条目必须是买家自己的——拿别人的条目改数量等于动别人的购物车。 */
@@ -97,7 +97,7 @@ public class CartService {
         Product product = products.findBySkuId(saved.skuId()).orElse(null);
         return toView(saved, product,
                 product == null ? Map.of() : merchants.summariesOf(List.of(product.merchantId())),
-                product == null ? Map.of() : flashSales.activeSalesOf(List.of(product.id())));
+                product == null ? Map.of() : discounts.activeDiscountsOf(List.of(product.id())));
     }
 
     /** 删除多条。条目归属由存储端口的 (userId, ids) 双条件保证。 */
@@ -107,7 +107,7 @@ public class CartService {
     }
 
     private CartItemView toView(CartItem item, Product product, Map<Long, MerchantSummary> sellers,
-                                Map<Long, FlashSale> sales) {
+                                Map<Long, ProductDiscount> sales) {
         if (product == null) {
             // 规格/商品已被删除（CASCADE 通常会带走条目，这里是防御）
             return CartItemView.unavailable(item, "商品已删除");
@@ -122,7 +122,7 @@ public class CartService {
         else if (!sku.isActive()) reason = "该规格已停售";
         else if (!sku.canFulfill(item.quantity())) reason = "库存不足";
         MerchantSummary seller = sellers.get(product.merchantId());
-        SkuPricing pricing = FlashSaleService.effectivePricing(sku, sales.get(product.id()));
+        SkuPricing pricing = ProductDiscountService.effectivePricing(sku, sales.get(product.id()));
         return new CartItemView(item.id(), item.skuId(), product.id(), product.listing().title(),
                 product.listing().coverUrl(), sku.displayName(), pricing.amount(),
                 pricing.points(), item.quantity(), product.merchantId(),

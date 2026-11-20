@@ -17,10 +17,12 @@ public enum RecallChannel {
     /** 全站热度前列 */
     TRENDING,
     /** 近期新发布的：给新作品曝光的机会（新品冷启动） */
-    FRESH;
+    FRESH,
+    /** 从完整可见目录轮换探索，覆盖尚未积累热度的作品。 */
+    DISCOVERY;
 
     /** 画像之外的两路：只被它们召回的作品是「探索」候选，重排时专门留位置给它们，防止越推越窄。 */
     public boolean isExploration() {
-        return this == TRENDING || this == FRESH;
+        return this == TRENDING || this == FRESH || this == DISCOVERY;
     }
 }

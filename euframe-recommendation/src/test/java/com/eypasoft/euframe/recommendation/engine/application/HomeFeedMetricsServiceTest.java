@@ -79,7 +79,7 @@ class HomeFeedMetricsServiceTest {
 
     @Test
     void theReportCoversTheRequestedDaysAndListsEveryReason() {
-        when(stats.find(TODAY.minusDays(6), TODAY)).thenReturn(List.of(
+        when(stats.find(TODAY.minusDays(6), TODAY, "ALL")).thenReturn(List.of(
                 new DailyStat(TODAY.minusDays(1), RecallChannel.SIMILAR, 40, 4),
                 new DailyStat(TODAY, RecallChannel.SIMILAR, 10, 3),
                 new DailyStat(TODAY, RecallChannel.TITLE, 5, 1)));
@@ -89,7 +89,7 @@ class HomeFeedMetricsServiceTest {
         assertThat(view.from()).isEqualTo(TODAY.minusDays(6));
         assertThat(view.to()).isEqualTo(TODAY);
         assertThat(view.totals()).extracting(ReasonTotal::reason)
-                .containsExactly("INTEREST", "SIMILAR", "TITLE", "FOLLOWING", "TRENDING", "FRESH");
+                .containsExactly("INTEREST", "SIMILAR", "TITLE", "FOLLOWING", "TRENDING", "FRESH", "DISCOVERY");
         assertThat(view.totals()).contains(new ReasonTotal("SIMILAR", 50, 7), new ReasonTotal("TITLE", 5, 1),
                 new ReasonTotal("FRESH", 0, 0));
         assertThat(view.days()).extracting(HomeFeedMetricsView.DailyStat::reason).containsExactly("SIMILAR", "SIMILAR", "TITLE");

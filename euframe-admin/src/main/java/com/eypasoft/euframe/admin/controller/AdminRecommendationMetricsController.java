@@ -31,7 +31,8 @@ public class AdminRecommendationMetricsController {
 
     @GetMapping
     public Result<HomeFeedMetricsView> recent(
-            @RequestParam(defaultValue = "14") @Min(1) @Max(HomeFeedMetricsQuery.MAX_DAYS) int days) {
-        return Result.success(metrics.recentMetrics(days));
+            @RequestParam(defaultValue = "14") @Min(1) @Max(HomeFeedMetricsQuery.MAX_DAYS) int days,
+            @RequestParam(defaultValue = "ALL") String scope) {
+        return Result.success(metrics.recentMetrics(days, scope));
     }
 }

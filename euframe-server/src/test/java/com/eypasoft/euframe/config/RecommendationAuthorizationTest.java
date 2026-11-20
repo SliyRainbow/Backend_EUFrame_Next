@@ -14,6 +14,7 @@ import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRecomme
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRelatedContentUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordHomeFeedClickUseCase;
+import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordRecommendationExposureUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.feedback.adapter.in.web.RecommendationFeedbackController;
@@ -236,6 +237,18 @@ class RecommendationAuthorizationTest {
         return request.contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
+    @Test
+    void exposureRequiresLoginAndAcceptsOnlyBoundedValidArticleIds() throws Exception {
+        String body = "{\"batchId\":\"11111111-1111-4111-8111-111111111111\",\"type\":\"game\",\"articleIds\":[5],\"clicked\":false}";
+        mvc.perform(as("ANONYMOUS", json(post("/api/recommendations/exposures"), body))).andExpect(status().isUnauthorized());
+        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body))).andExpect(status().isOk());
+        verify(context.getBean(RecordRecommendationExposureUseCase.class)).record(
+                eq(RecommendationViewer.member(42L, ContentRating.TEEN)), eq("11111111-1111-4111-8111-111111111111"),
+                eq(new ContentScope(com.eypasoft.euframe.content.domain.model.ArticleType.GAME, null)), eq(List.of(5L)), eq(false));
+        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body.replace("[5]", "[]")))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body.replace("[5]", "[-1]")))).andExpect(status().isBadRequest());
+    }
+
     private MockHttpServletRequestBuilder as(String role, MockHttpServletRequestBuilder request) {
         request.header(CookieCsrfFilter.HEADER_NAME, "1");
         if (!role.equals("ANONYMOUS")) {
@@ -272,6 +285,7 @@ class RecommendationAuthorizationTest {
             return useCase;
         }
         @Bean RecordHomeFeedClickUseCase clicks() { return mock(RecordHomeFeedClickUseCase.class); }
+        @Bean RecordRecommendationExposureUseCase exposures() { return mock(RecordRecommendationExposureUseCase.class); }
         @Bean ManageViewHistoryUseCase history() {
             var useCase = mock(ManageViewHistoryUseCase.class);
             when(useCase.page(anyLong(), any(), anyInt(), any())).thenReturn(new ViewHistoryView.Page(List.of(), null, false));

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.product.adapter.in.web.dto;
 import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.product.application.StorefrontProductView;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -20,11 +20,12 @@ import java.util.List;
  * @param minPriceAmount 最低现金价；没有任何规格支持现金时为 null
  * @param minPricePoints 最低积分价；没有任何规格支持积分时为 null
  * @param originalAmount 起售那条规格的原价（划线价）；没设或不高于现价时为 null
+ * @param originalPoints 最低积分价对应规格的活动前价；没有活动或未减价时为 null
  * @param skuCount       在售规格数，卡片用来提示"多规格可选"
  * @param soldOut        全部规格都没货
  * @param imageUrls      详情页图册，按商户设定的顺序；列表响应里恒为空
  * @param attributes     商品参数（尺寸/材质…），按顺序成表展示；列表响应里恒为空
- * @param flashSale      此刻生效的限时折扣（价格已按它算好）；没有为 null。卡片显示角标，详情页显示倒计时
+ * @param productDiscount 此刻生效的商品折扣，价格已计算；限时活动展示截止时间，长期活动的结束时间为空
  */
 public record StorefrontProductResponse(
         long id,
@@ -40,12 +41,13 @@ public record StorefrontProductResponse(
         BigDecimal minPriceAmount,
         Long minPricePoints,
         BigDecimal originalAmount,
+        Long originalPoints,
         int skuCount,
         boolean soldOut,
         List<ProductSkuResponse> skus,
         List<String> imageUrls,
         List<ProductAttributeResponse> attributes,
-        FlashSaleResponse flashSale
+        ProductDiscountResponse productDiscount
 ) {
 
     public static StorefrontProductResponse of(StorefrontProductView view) {
@@ -66,13 +68,14 @@ public record StorefrontProductResponse(
                 minAmount(sellable),
                 minPoints(sellable),
                 originalOfCheapest(sellable),
+                view.productDiscount() == null ? null : originalPointsOfCheapest(sellable),
                 sellable.size(),
                 sellable.stream().noneMatch(StorefrontProductResponse::inStock),
                 sellable.stream().map(ProductSkuResponse::of).toList(),
                 product.imageUrls(),
                 product.attributes().stream()
                         .map(a -> new ProductAttributeResponse(a.name(), a.value())).toList(),
-                FlashSaleResponse.of(view.flashSale()));
+                ProductDiscountResponse.of(view.productDiscount()));
     }
 
     /**
@@ -82,19 +85,19 @@ public record StorefrontProductResponse(
      * 而卡片上只显示封面与一个"起售价"。</p>
      */
     public StorefrontProductResponse withoutSkus() {
-        return new StorefrontProductResponse(id, categoryId, title, subtitle, description,
+        return new StorefrontProductResponse(id, categoryId, title, subtitle, null,
                 coverUrl, listedAt, merchantId, merchantName, merchantAvatarUrl, minPriceAmount, minPricePoints,
-                originalAmount, skuCount, soldOut, List.of(), List.of(), List.of(), flashSale);
+                originalAmount, originalPoints, skuCount, soldOut, List.of(), List.of(), List.of(), productDiscount);
     }
 
     /** 一行商品参数。 */
     public record ProductAttributeResponse(String name, String value) {
     }
 
-    /** 限时折扣：打几折（0.85 即 8.5 折）、到什么时候。 */
-    public record FlashSaleResponse(BigDecimal rate, Instant endsAt) {
-        static FlashSaleResponse of(FlashSale sale) {
-            return sale == null ? null : new FlashSaleResponse(sale.rate(), sale.endsAt());
+    /** 当前商品折扣；结束时间为空表示长期活动。 */
+    public record ProductDiscountResponse(String name, BigDecimal rate, Instant endsAt) {
+        static ProductDiscountResponse of(ProductDiscount sale) {
+            return sale == null ? null : new ProductDiscountResponse(sale.name(), sale.rate(), sale.endsAt());
         }
     }
 
@@ -110,6 +113,14 @@ public record StorefrontProductResponse(
     private static Long minPoints(List<ProductSkuView> skus) {
         return skus.stream().map(ProductSkuView::pricePoints).filter(java.util.Objects::nonNull)
                 .min(Comparator.naturalOrder()).orElse(null);
+    }
+
+    private static Long originalPointsOfCheapest(List<ProductSkuView> skus) {
+        Long lowest = minPoints(skus);
+        if (lowest == null) return null;
+        return skus.stream().filter(sku -> lowest.equals(sku.pricePoints()))
+                .map(ProductSkuView::regularPricePoints).filter(java.util.Objects::nonNull)
+                .filter(original -> original > lowest).max(Comparator.naturalOrder()).orElse(null);
     }
 
     /**

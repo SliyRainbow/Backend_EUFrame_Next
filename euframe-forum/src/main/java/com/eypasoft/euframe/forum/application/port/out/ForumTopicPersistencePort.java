@@ -14,6 +14,8 @@ public interface ForumTopicPersistencePort {
     List<TopicRecord> listPinned(Long boardId, StreamFilter filter, Long viewerId, boolean viewerVip);
     List<TopicRecord> listStream(Long boardId, StreamSort sort, StreamFilter filter, Long viewerId, boolean viewerVip,
                                  StreamCursor cursor, int limit);
+    List<TopicRecord> listStream(Long boardId, StreamSort sort, StreamFilter filter, Long viewerId, boolean viewerVip,
+                                 StreamCursor cursor, int limit, Long subjectId);
     /** 不过滤状态；可见性判断在应用层（PENDING/REJECTED/DRAFT 仅作者可见）。 */
     Optional<TopicRecord> findById(long topicId);
     /** Serialize editing, moving, publishing and moderation against the same topic row. */

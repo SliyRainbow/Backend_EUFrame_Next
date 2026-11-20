@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.merchant.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
@@ -47,6 +48,15 @@ public class MerchantDirectory {
     @Transactional(readOnly = true)
     public Optional<MerchantSummary> summaryOf(long merchantId) {
         return Optional.ofNullable(summariesOf(List.of(merchantId)).get(merchantId));
+    }
+
+    /** 公开店面仅允许访问营业中的店铺。 */
+    @Transactional(readOnly = true)
+    public Merchant requireActive(long merchantId) {
+        return merchants.findAllByIds(List.of(merchantId)).stream()
+                .filter(merchant -> merchant.id() == merchantId && merchant.isActive())
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(404, "commerce.merchant.not_found", "店铺不存在"));
     }
 
     /** 已经拿到商户的调用方（商户后台）直接出名片，不再回表查一次商户。 */

@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Set;
 import jakarta.validation.constraints.NotEmpty;
 import java.util.Locale;
 
@@ -54,12 +53,14 @@ public class ForumTopicController {
             @RequestParam(required = false) String filter,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Long subject,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
         // filter=following 需要 viewer；游客走到这里会拿到空列表而不是全站流
-        return Result.success(topics.listTopics(board, parseSort(sort), parseFilter(filter),
-                toViewer(user, authentication), cursor, size));
+        return Result.success(subject == null
+                ? topics.listTopics(board, parseSort(sort), parseFilter(filter), toViewer(user, authentication), cursor, size)
+                : topics.listTopics(board, parseSort(sort), parseFilter(filter), toViewer(user, authentication), cursor, size, subject));
     }
 
     /** 我的帖子（含草稿/待审/被驳回），status 可选过滤。字面量路径须先于 /{topicId} 声明习惯放前面。 */
@@ -255,17 +256,7 @@ public class ForumTopicController {
 
     /** 应用层不接触安全框架，请求方语境在这里解析成 Viewer。 */
     private static ForumTopicUseCase.Viewer toViewer(AuthenticatedUser user, Authentication authentication) {
-        Long id = user == null ? null : user.getId();
-        boolean vip = hasAnyRole(authentication, "ROLE_VIP");
-        boolean moderator = hasAnyRole(authentication, "ROLE_ADMIN", "ROLE_EDITOR");
-        return new ForumTopicUseCase.Viewer(id, vip, moderator);
-    }
-
-    private static boolean hasAnyRole(Authentication authentication, String... roles) {
-        if (authentication == null) return false;
-        Set<String> wanted = Set.of(roles);
-        return authentication.getAuthorities().stream()
-                .anyMatch(authority -> wanted.contains(authority.getAuthority()));
+        return ForumViewerResolver.resolve(user, authentication);
     }
 
     static long requireUserId(AuthenticatedUser user) {

@@ -32,7 +32,7 @@ class ContentQueryCapacityTest {
         var jdbc = new JdbcTemplate(source);
         var capturing = new CapturingJdbc(source);
         var search = new JdbcContentSearchReader(capturing);
-        var feed = new JdbcContentFeedReader(capturing);
+        var feed = new JdbcContentFeedReader(capturing, FeedTestClock.INSTANCE);
         long owner = 9799001;
         long base = 9799001000L;
         var report = new LinkedHashMap<String, Object>();

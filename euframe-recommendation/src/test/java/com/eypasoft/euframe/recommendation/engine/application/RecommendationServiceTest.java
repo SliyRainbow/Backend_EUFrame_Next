@@ -42,7 +42,6 @@ import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -79,7 +78,7 @@ class RecommendationServiceTest {
         when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(ranked(1, 45));
         BusinessClock clock = fixedClock();
         service = new RecommendationService(trending, cards, privacy, signals, pipeline, sessions,
-                new RecommendationReasons(features, tags), new HomeFeedMetricsService(stats, sessions, clock), clock, features);
+                new RecommendationReasons(features, tags), clock, features);
     }
 
     @Test
@@ -150,6 +149,14 @@ class RecommendationServiceTest {
     }
 
     @Test
+    void anonymousDiscoveryReceivesAStableDailySeedWithoutReadingPersonalSignals() {
+        var first = service.page(RecommendationViewer.guest(ContentRating.GENERAL), null, 20, null);
+        var again = service.page(RecommendationViewer.guest(ContentRating.GENERAL), null, 20, null);
+        assertThat(first.seed()).isPositive().isEqualTo(again.seed());
+        verifyNoInteractions(signals, pipeline);
+    }
+
+    @Test
     void membersWhoTurnedPersonalisationOffGetExactlyWhatGuestsGet() {
         privacy.setting = new PrivacySetting(true, false);
 
@@ -177,7 +184,9 @@ class RecommendationServiceTest {
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
         verify(pipeline, times(1)).recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any());
-        assertThat(sessions.exposed).containsExactlyElementsOf(range(1, 45));
+        assertThat(sessions.exposed).isEmpty();
+        assertThat(second.batchId()).isEqualTo(first.batchId());
+        assertThat(last.batchId()).isEqualTo(first.batchId());
     }
 
     @Test
@@ -210,6 +219,7 @@ class RecommendationServiceTest {
         RecommendationPage next = service.page(member(ContentRating.GENERAL), first.nextCursor(), 20, null);
 
         assertThat(ids(next)).containsExactlyElementsOf(range(100, 119));
+        assertThat(next.batchId()).isNotEqualTo(first.batchId());
         verify(pipeline, times(2)).recommend(any(), any(), eq(5L), any(), anyInt(), any(), any(), any());
     }
 
@@ -231,7 +241,7 @@ class RecommendationServiceTest {
         assertThat(ids(first)).containsExactly(1L, 2L, 4L, 5L, 6L);
         assertThat(first.reasons()).extracting(RecommendationPage.Reason::articleId).containsExactly(1L, 2L, 4L, 5L, 6L);
         assertThat(sessions.exposed).doesNotContain(3L);
-        assertThat(stats.impressions).containsExactly(entry(RecallChannel.INTEREST, 5));
+        assertThat(stats.impressions).isEmpty();
     }
 
     @Test
@@ -255,7 +265,7 @@ class RecommendationServiceTest {
     }
 
     @Test
-    void impressionsAreCountedByReasonOnlyTheFirstTimeSomeoneIsShownAWork() {
+    void fetchingAndRevalidatingRecommendationsDoNotCountUnseenCardsAsImpressions() {
         when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(List.of(
                 recommended(1, RecallChannel.INTEREST, null),
                 recommended(2, RecallChannel.INTEREST, null),
@@ -265,7 +275,8 @@ class RecommendationServiceTest {
         // 失焦回来重新验证第一页：还是那三部，不再算曝光
         service.page(member(ContentRating.GENERAL), null, 20, first.seed());
 
-        assertThat(stats.impressions).containsExactly(entry(RecallChannel.INTEREST, 2), entry(RecallChannel.TRENDING, 1));
+        assertThat(stats.impressions).isEmpty();
+        assertThat(sessions.exposed).isEmpty();
     }
 
     @Test

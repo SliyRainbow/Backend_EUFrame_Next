@@ -45,13 +45,12 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  * 价格排序的逐行子查询与 NULLS LAST 在 PG 上的行为、count 查询报出的总数——
  * 在 H2 上要么不支持要么行为不同，绿灯会是假的。</p>
  *
- * <p>集成库自带 V52 的种子分类（id=1 physical、id=2 decoration，都是顶层），
- * 本用例的子分类以 {@code it-} 前缀直插，tearDown 按前缀清理。</p>
+ * <p>测试自行建立父子分类，以 {@code it-} 前缀隔离并在结束后清理，不依赖默认业务数据。</p>
  */
 class StorefrontQueryIntegrationTest {
 
     private static final long OWNER_ID = 9951L;
-    private static final long ROOT_CATEGORY = 1L; // 种子分类 physical
+    private long rootCategoryId;
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
@@ -84,7 +83,8 @@ class StorefrontQueryIntegrationTest {
                 + " updated_at, username, version, token_version)"
                 + " VALUES (" + OWNER_ID + ", 'x', 'USER', 1, now(), now(), 'storefront_probe_" + OWNER_ID + "', 0, 1)");
         merchantId = insertMerchant();
-        childCategoryId = insertCategory(ROOT_CATEGORY, "it-charm", "挂件");
+        rootCategoryId = insertCategory(null, "it-root", "饰品");
+        childCategoryId = insertCategory(rootCategoryId, "it-charm", "挂件");
         otherCategoryId = insertCategory(null, "it-other", "别的货架");
     }
 
@@ -94,6 +94,7 @@ class StorefrontQueryIntegrationTest {
         executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
                 + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
         executeSql("DELETE FROM commerce.product WHERE merchant_id = " + merchantId);
+        executeSql("DELETE FROM commerce.product_category WHERE slug LIKE 'it-%' AND parent_id IS NOT NULL");
         executeSql("DELETE FROM commerce.product_category WHERE slug LIKE 'it-%'");
         executeSql("DELETE FROM commerce.merchant WHERE owner_user_id = " + OWNER_ID);
         executeSql("DELETE FROM identity.user_account WHERE id = " + OWNER_ID);
@@ -181,7 +182,7 @@ class StorefrontQueryIntegrationTest {
 
     @Test
     void aSuspendedShopsProductsLeaveTheShelfAndComeBackWithIt() {
-        listed("亚克力立牌", null, ROOT_CATEGORY, new BigDecimal("39.90"), null);
+        listed("亚克力立牌", null, rootCategoryId, new BigDecimal("39.90"), null);
 
         executeSql("UPDATE commerce.merchant SET status = 'SUSPENDED' WHERE id = " + merchantId);
         // 商品自己的状态不动，只是不再出现在货架与联想里
@@ -199,12 +200,12 @@ class StorefrontQueryIntegrationTest {
 
     @Test
     void aCategoryIdListMatchesProductsAcrossTheWholeSubtree() {
-        listed("直挂根分类的", null, ROOT_CATEGORY, new BigDecimal("39.90"), null);
+        listed("直挂根分类的", null, rootCategoryId, new BigDecimal("39.90"), null);
         listed("挂在子分类的", null, childCategoryId, new BigDecimal("19.90"), null);
         listed("别的分类的", null, otherCategoryId, new BigDecimal("9.90"), null);
 
         // 根分类展开成 [根, 子] 后，两个货架的商品都要在
-        assertThat(titles(storefrontPage(List.of(ROOT_CATEGORY, childCategoryId), null,
+        assertThat(titles(storefrontPage(List.of(rootCategoryId, childCategoryId), null,
                 StorefrontSort.LATEST, 0, 20)))
                 .containsExactlyInAnyOrder("直挂根分类的", "挂在子分类的");
         // 子分类精确匹配
@@ -236,7 +237,52 @@ class StorefrontQueryIntegrationTest {
                 .doesNotContainAnyElementsOf(second.content().stream().map(Product::id).toList());
     }
 
+    @Test
+    void merchantScopeAppliesToAllSortOrdersSearchAndPageTotals() {
+        listed("立牌 A", null, null, new BigDecimal("19.00"), null);
+        listed("立牌 B", null, null, new BigDecimal("29.00"), null);
+        for (StorefrontSort sort : StorefrontSort.values()) {
+            var first = storage.findListed(merchantId, null, "立牌", sort, new PageWindow(0, 1));
+            var second = storage.findListed(merchantId, null, "立牌", sort, new PageWindow(1, 1));
+            assertThat(first.totalElements()).isEqualTo(2);
+            assertThat(second.content()).hasSize(1);
+            assertThat(first.content().getFirst().id()).isNotEqualTo(second.content().getFirst().id());
+            assertThat(storage.findListed(Long.MAX_VALUE, null, null, sort, new PageWindow(0, 20)).content()).isEmpty();
+        }
+        executeSql("UPDATE commerce.merchant SET status = 'SUSPENDED' WHERE id = " + merchantId);
+        assertThat(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content()).isEmpty();
+    }
+
     // ------------------------------------------------------------------
+
+    @Test
+    void discoveryFiltersBeforeLimitingAndGroupsChildrenUnderTheirActiveRoot() {
+        long direct = listed("根类商品", null, rootCategoryId, BigDecimal.TEN, null);
+        long child = listed("子类商品", null, childCategoryId, BigDecimal.TEN, null);
+        long other = listed("其他类商品", null, otherCategoryId, BigDecimal.TEN, null);
+        long soldOut = listed("售罄", null, rootCategoryId, BigDecimal.TEN, null);
+        long disabled = listed("停用规格", null, rootCategoryId, BigDecimal.TEN, null);
+        long draft = listed("草稿", null, rootCategoryId, BigDecimal.TEN, null);
+        executeSql("UPDATE commerce.product_sku SET stock_quantity=0 WHERE product_id=" + soldOut);
+        executeSql("UPDATE commerce.product_sku SET is_active=false WHERE product_id=" + disabled);
+        executeSql("UPDATE commerce.product SET status='DRAFT' WHERE id=" + draft);
+        assertThat(storage.findAvailableLatest(2)).extracting(Product::id).containsExactly(other, child);
+        var previews = storage.findCategoryPreviews(2, 2);
+        assertThat(previews).hasSize(2);
+        assertThat(previews.getFirst().categoryId()).isEqualTo(rootCategoryId);
+        assertThat(previews.getFirst().productIds()).containsExactly(child, direct);
+        assertThat(previews.getLast().productIds()).containsExactly(other);
+        assertThat(storage.findCategoryPreviews(1, 1)).singleElement().satisfies(preview ->
+                assertThat(preview.productIds()).containsExactly(child));
+        executeSql("UPDATE commerce.product_category SET is_active=false WHERE id=" + childCategoryId);
+        assertThat(storage.findCategoryPreviews(2, 2).getFirst().productIds()).containsExactly(direct);
+        executeSql("UPDATE commerce.product_category SET is_active=false WHERE id=" + rootCategoryId);
+        assertThat(storage.findCategoryPreviews(2, 2)).singleElement().satisfies(preview ->
+                assertThat(preview.categoryId()).isEqualTo(otherCategoryId));
+        executeSql("UPDATE commerce.merchant SET status='SUSPENDED' WHERE id=" + merchantId);
+        assertThat(storage.findAvailableLatest(3)).isEmpty();
+        assertThat(storage.findCategoryPreviews(4, 2)).isEmpty();
+    }
 
     private PageResult<Product> storefrontPage(List<Long> categoryIds, String keyword,
                                                StorefrontSort sort, int page, int size) {

@@ -24,9 +24,15 @@ public final class ContentFeedView {
             StatisticsView stats,
             Instant publishedAt,
             List<String> tags,
-            PreviewView preview
+            PreviewView preview,
+            String editorRecommendation
     ) {
         public Item { tags = List.copyOf(tags); }
+        public Item(String id, String authorId, ArticleType type, String title, String summary,
+                    CoverView cover, AuthorView author, StatisticsView stats, Instant publishedAt,
+                    List<String> tags, PreviewView preview) {
+            this(id, authorId, type, title, summary, cover, author, stats, publishedAt, tags, preview, null);
+        }
     }
 
     public record CoverView(String id, String url, Integer width, Integer height) { }

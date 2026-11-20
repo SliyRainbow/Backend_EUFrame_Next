@@ -4,6 +4,7 @@ import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 
@@ -28,7 +29,7 @@ public interface ContentFeedReader {
      */
     record FeedRequest(
             ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
-            ContentRating viewerRating, List<Long> termIds, List<Long> authorIds, Long seed
+            ContentRating viewerRating, List<Long> termIds, List<Long> authorIds, Long seed, LocalDate rankingDay
     ) {
         public FeedRequest {
             termIds = termIds == null ? List.of() : List.copyOf(termIds);
@@ -39,6 +40,11 @@ public interface ContentFeedReader {
             if (seed != null && sort != FeedSort.TRENDING) {
                 throw new IllegalArgumentException("只有热度排序可以打乱");
             }
+        }
+
+        public FeedRequest(ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
+                           ContentRating viewerRating, List<Long> termIds, List<Long> authorIds, Long seed) {
+            this(type, sort, cursor, limit, viewerRating, termIds, authorIds, seed, null);
         }
 
         public FeedRequest(ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
@@ -72,9 +78,17 @@ public interface ContentFeedReader {
             List<String> tags,
             PreviewData preview,
             /** TRENDING 的排序键（下一页游标要用）；其他排序恒为 0 */
-            double rankKey
+            double rankKey,
+            String editorRecommendation
     ) {
         public FeedRow { tags = List.copyOf(tags); }
+        public FeedRow(long id, long authorId, ArticleType type, String title, String summary,
+                       Long coverAssetId, Instant publishedAt, long viewCount, long likeCount,
+                       long commentCount, long favoriteCount, List<String> tags, PreviewData preview,
+                       double rankKey) {
+            this(id, authorId, type, title, summary, coverAssetId, publishedAt, viewCount, likeCount,
+                    commentCount, favoriteCount, tags, preview, rankKey, null);
+        }
     }
 
     sealed interface PreviewData permits VideoData, MusicData, LiteratureData, GalleryData, GameData { }

@@ -216,24 +216,24 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     }
 
     /** 会话在 Redis 里的样子。佐证只存 id，名字出页时现查（见 RecommendationReasons）。 */
-    record StoredSession(long seed, ContentRating rating, List<StoredArticle> articles, ContentScope scope, long expiresAt) {
+    record StoredSession(long seed, ContentRating rating, List<StoredArticle> articles, ContentScope scope, long expiresAt, String batchId) {
 
         static StoredSession of(RecommendationSession session, long expiresAt) {
             return new StoredSession(session.seed(), session.rating(), session.articles().stream()
                     .map(article -> new StoredArticle(article.articleId(), article.reason().channel(),
                             article.reason().evidenceId()))
-                    .toList(), session.scope(), expiresAt);
+                    .toList(), session.scope(), expiresAt, session.batchId());
         }
 
         Optional<RecommendationSession> toSession() {
-            if (rating == null || articles == null
+            if (rating == null || articles == null || batchId == null
                     || articles.stream().anyMatch(article -> article == null || article.channel() == null)) {
                 return Optional.empty();
             }
             return Optional.of(new RecommendationSession(seed, rating, articles.stream()
                     .map(article -> new RecommendedArticle(article.id(),
                             new RecommendationReason(article.channel(), article.evidence())))
-                    .toList(), scope == null ? ContentScope.ALL : scope));
+                    .toList(), scope == null ? ContentScope.ALL : scope, batchId));
         }
     }
 

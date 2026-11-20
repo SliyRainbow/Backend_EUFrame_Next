@@ -105,6 +105,14 @@ public class ForumTopicService implements ForumTopicUseCase {
     @Transactional(readOnly = true)
     public TopicPage listTopics(String boardSlug, TopicSort sort, TopicFilter filter, Viewer viewer,
                                 String cursor, int size) {
+        return listTopics(boardSlug, sort, filter, viewer, cursor, size, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TopicPage listTopics(String boardSlug, TopicSort sort, TopicFilter filter, Viewer viewer,
+                                String cursor, int size, Long subjectId) {
+        if (subjectId != null && subjectId <= 0) throw new BusinessException(400, "forum.subject.invalid", "话题编号无效");
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         Long viewerId = safeViewer.present() ? safeViewer.id() : null;
         Long boardId = resolveBoardId(boardSlug);
@@ -112,11 +120,13 @@ public class ForumTopicService implements ForumTopicUseCase {
         StreamSort streamSort = toStreamSort(sort);
         StreamFilter streamFilter = toStreamFilter(filter);
 
-        List<TopicRecord> pinned = cursor == null || cursor.isBlank()
+        // 跨帖话题按所选顺序统一分页，置顶帖保留徽标，避免公告数量上限截断聚合结果。
+        List<TopicRecord> pinned = subjectId == null && (cursor == null || cursor.isBlank())
                 ? topics.listPinned(boardId, streamFilter, viewerId, safeViewer.vip())
                 : List.of();
-        List<TopicRecord> stream = topics.listStream(
-                boardId, streamSort, streamFilter, viewerId, safeViewer.vip(), parseCursor(cursor, streamSort), limit + 1);
+        List<TopicRecord> stream = subjectId == null
+                ? topics.listStream(boardId, streamSort, streamFilter, viewerId, safeViewer.vip(), parseCursor(cursor, streamSort), limit + 1)
+                : topics.listStream(boardId, streamSort, streamFilter, viewerId, safeViewer.vip(), parseCursor(cursor, streamSort), limit + 1, subjectId);
 
         boolean hasMore = stream.size() > limit;
         List<TopicRecord> page = hasMore ? stream.subList(0, limit) : stream;

@@ -56,13 +56,13 @@ class ContentTrendingFeedIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
         service = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"))),
                 new JdbcTaxonomyCatalogAdapter(named),
-                Optional.empty());
+                Optional.empty(), FeedTestClock.INSTANCE);
         cleanup();
         jdbc.update("""
                 INSERT INTO identity.user_account (id, username, nickname, password, status, role,
@@ -87,6 +87,44 @@ class ContentTrendingFeedIntegrationTest {
     void recentEngagementOutranksAnOldTotal() {
         assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null)))
                 .containsExactly(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW);
+    }
+
+    @Test
+    void currentDailyInterestLetsOlderWorksResurfaceAndIgnoresExpiredDays() {
+        jdbc.update("INSERT INTO content.article_view_daily(article_id, viewed_on, view_count) VALUES (?, ?, ?)",
+                OLD_HIT, java.sql.Date.valueOf(FeedTestClock.INSTANCE.today()), 50);
+        jdbc.update("INSERT INTO content.article_view_daily(article_id, viewed_on, view_count) VALUES (?, ?, ?)",
+                BRAND_NEW, java.sql.Date.valueOf(FeedTestClock.INSTANCE.today().minusDays(31)), 100000);
+        assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).startsWith(OLD_HIT);
+        assertThat(ids(page("latest", null, 20, ContentRating.GENERAL, null))).startsWith(BRAND_NEW);
+    }
+
+    @Test
+    void shuffledDiscoveryCanTraverseBeyondTheFormerThreeHundredWorkPool() {
+        jdbc.update("""
+                INSERT INTO content.article(id, author_id, article_type, status, visibility, title, summary, body_html, content_rating, published_at)
+                SELECT 9741000+n, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'Discovery ' || n, '', '', 'GENERAL', ?
+                FROM generate_series(1,400) n
+                """, AUTHOR, Timestamp.from(T0.minusSeconds(800 * 86400L)));
+        var seen = new java.util.HashSet<Long>();
+        ContentFeedView.Page current = page("trending", null, 50, ContentRating.GENERAL, 42L);
+        for (int index = 0; index < 12; index++) {
+            for (long id : ids(current)) assertThat(seen.add(id)).isTrue();
+            if (!current.hasMore()) break;
+            current = page("trending", current.nextCursor(), 50, ContentRating.GENERAL, null);
+        }
+        assertThat(current.hasMore()).isFalse();
+        assertThat(seen).hasSize(404);
+    }
+
+    @Test
+    void latestCursorKeepsTheDatabaseTimestampPrecision() {
+        Timestamp published = Timestamp.from(Instant.parse("2026-06-20T12:34:56.123456Z"));
+        jdbc.update("UPDATE content.article SET published_at = ? WHERE id IN (?, ?)", published, RECENT, BRAND_NEW);
+        var first = page("latest", null, 1, ContentRating.GENERAL, null);
+        var second = page("latest", first.nextCursor(), 1, ContentRating.GENERAL, null);
+        assertThat(ids(first)).containsExactly(BRAND_NEW);
+        assertThat(ids(second)).containsExactly(RECENT);
     }
 
     /** 按累计播放量排序已经下线（频道「热门」也改用热度）：不认这个排序，而不是悄悄换成别的。 */

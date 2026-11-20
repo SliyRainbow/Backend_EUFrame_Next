@@ -30,16 +30,18 @@ public class ProductAdministrationService implements AdministerProductUseCase {
 
     private final ProductStoragePort products;
     private final Clock clock;
+    private final ProductDescriptionService descriptions;
 
     @Autowired
-    public ProductAdministrationService(ProductStoragePort products) {
+    public ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions) {
         // 仓库不注册 Clock bean：生产走系统时钟，测试用另一个构造器注入固定时钟。
-        this(products, Clock.systemUTC());
+        this(products, descriptions, Clock.systemUTC());
     }
 
-    ProductAdministrationService(ProductStoragePort products, Clock clock) {
+    ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions, Clock clock) {
         this.products = products;
         this.clock = clock;
+        this.descriptions = descriptions;
     }
 
     @Override
@@ -88,11 +90,14 @@ public class ProductAdministrationService implements AdministerProductUseCase {
 
     @Override
     @Transactional
-    public ProductView edit(long productId, String title, String subtitle, String description,
+    public ProductView edit(long productId, long actorId, String title, String subtitle, String description,
                             String coverUrl, Long categoryId) {
         Product product = load(productId);
-        product.editByAdmin(new ProductListing(title, subtitle, description, coverUrl, categoryId));
-        return ProductViews.of(products.save(product));
+        var prepared = descriptions.prepare(actorId, new ProductListing(title, subtitle, description, coverUrl, categoryId), product.listing());
+        product.editByAdmin(prepared.listing());
+        Product saved = products.save(product);
+        descriptions.sync(saved.id(), prepared);
+        return ProductViews.of(saved);
     }
 
     @Override

@@ -51,15 +51,15 @@ class RecommendationPipelineTest {
             new CandidateRecall(catalogue, catalogue, (seeds, viewerId, perSeed) -> List.of()));
 
     @Test
-    void neverRecommendsWhatTheViewerMayNotSeeTheirOwnWorkOrWhatTheyAlreadyLiked() {
+    void keepsLikedWorksEligibleWhileEnforcingVisibilityAndOwnWorkRules() {
         UserSignals likedTen = new UserSignals(USER, List.of(Interaction.of(10, InteractionKind.LIKE, NOW)), Set.of());
 
         List<Long> general = ids(pipeline.recommend(likedTen, ContentRating.GENERAL, 1, Set.of(), 50, NOW, RankingWeights.DEFAULT));
         List<Long> teen = ids(pipeline.recommend(likedTen, ContentRating.TEEN, 1, Set.of(), 50, NOW, RankingWeights.DEFAULT));
 
         // 21 号经协同过滤召回，但超出 GENERAL：补特征那一步拿不到，出局
-        assertThat(general).contains(20L, 40L, 41L).doesNotContain(21L, 30L, 10L);
-        assertThat(teen).contains(20L, 21L).doesNotContain(30L, 10L);
+        assertThat(general).contains(10L, 20L, 40L, 41L).doesNotContain(21L, 30L);
+        assertThat(teen).contains(10L, 20L, 21L).doesNotContain(30L);
         // 兴趣与协同过滤都指向 20 号：它排在只靠热度的作品前面
         assertThat(general.indexOf(20L)).isLessThan(general.indexOf(40L));
     }
@@ -71,7 +71,7 @@ class RecommendationPipelineTest {
                 Set.of(), new NegativeFeedback(Set.of(), Set.of(104L), Set.of()));
         List<Long> picks = ids(pipeline.recommend(signals, ContentRating.TEEN, 1, Set.of(), 50, NOW,
                 RankingWeights.DEFAULT, new ContentScope(ArticleType.VIDEO, null)));
-        assertThat(picks).contains(20L, 50L).doesNotContain(21L, 40L, 41L, 30L, 10L);
+        assertThat(picks).contains(10L, 20L, 50L).doesNotContain(21L, 40L, 41L, 30L);
     }
 
     @Test
@@ -198,6 +198,12 @@ class RecommendationPipelineTest {
         public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
             return List.of(new ScoredContent(40, 9), new ScoredContent(41, 8), new ScoredContent(10, 7),
                     new ScoredContent(20, 6));
+        }
+
+        @Override
+        public List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
+                                            long seed, int limit, ContentScope scope) {
+            return List.of();
         }
 
         @Override

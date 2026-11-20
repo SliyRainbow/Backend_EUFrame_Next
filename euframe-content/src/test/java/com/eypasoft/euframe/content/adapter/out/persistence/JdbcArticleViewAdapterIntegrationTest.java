@@ -108,6 +108,8 @@ class JdbcArticleViewAdapterIntegrationTest {
 
         assertEquals(1, counted.get());
         assertEquals(1L, viewCount(ARTICLE_ID));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT view_count FROM content.article_view_daily WHERE article_id=? AND viewed_on=?", Long.class, ARTICLE_ID, today));
     }
 
     @Test
@@ -122,6 +124,16 @@ class JdbcArticleViewAdapterIntegrationTest {
         assertEquals(1, purged);
         assertEquals(2, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM content.article_view_dedup WHERE article_id = ?", Integer.class, ARTICLE_ID));
+    }
+
+    @Test
+    void dailyRetentionIsIndependentOfShortLivedViewerDeduplication() {
+        LocalDate today = LocalDate.of(2026, 11, 19);
+        views.recordViewIfNew(ARTICLE_ID, "visitor", today.minusDays(91));
+        views.recordViewIfNew(ARTICLE_ID, "visitor", today.minusDays(1));
+        assertEquals(1, views.purgeDailyViewsBefore(today.minusDays(90)));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM content.article_view_daily WHERE article_id=?", Long.class, ARTICLE_ID));
+        assertEquals(2L, viewCount(ARTICLE_ID));
     }
 
     private long viewCount(long articleId) {

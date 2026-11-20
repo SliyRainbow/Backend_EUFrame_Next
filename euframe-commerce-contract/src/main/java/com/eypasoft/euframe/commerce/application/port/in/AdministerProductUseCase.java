@@ -38,7 +38,7 @@ public interface AdministerProductUseCase {
      *
      * @param categoryId 为 null 表示移出分类
      */
-    ProductView edit(long productId, String title, String subtitle, String description,
+    ProductView edit(long productId, long actorId, String title, String subtitle, String description,
                      String coverUrl, Long categoryId);
 
     /**

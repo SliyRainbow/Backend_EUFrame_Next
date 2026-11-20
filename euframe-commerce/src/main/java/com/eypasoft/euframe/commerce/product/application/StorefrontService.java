@@ -4,7 +4,7 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
+import java.util.stream.Collectors;
 
 /**
  * 面向游客和买家的店面只读查询，仅返回当前可公开销售的商品。
@@ -29,18 +30,18 @@ public class StorefrontService {
     private final ProductCategoryStoragePort categories;
     private final MerchantDirectory merchants;
     private final RuntimeSettingsProvider runtimeSettings;
-    private final FlashSaleService flashSales;
+    private final ProductDiscountService discounts;
 
     public StorefrontService(ProductStoragePort products,
                              ProductCategoryStoragePort categories,
                              MerchantDirectory merchants,
                              RuntimeSettingsProvider runtimeSettings,
-                             FlashSaleService flashSales) {
+                             ProductDiscountService discounts) {
         this.products = products;
         this.categories = categories;
         this.merchants = merchants;
         this.runtimeSettings = runtimeSettings;
-        this.flashSales = flashSales;
+        this.discounts = discounts;
     }
 
     /**
@@ -54,12 +55,19 @@ public class StorefrontService {
     @Transactional(readOnly = true)
     public PageResult<StorefrontProductView> list(Long categoryId, String keyword, StorefrontSort sort,
                                                   PageWindow window) {
+        return list(null, categoryId, keyword, sort, window);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<StorefrontProductView> list(Long merchantId, Long categoryId, String keyword,
+                                                 StorefrontSort sort, PageWindow window) {
         requireMallEnabled();
-        PageResult<Product> page = products.findListed(expandCategory(categoryId), keyword, sort, window);
+        if (merchantId != null) merchants.requireActive(merchantId);
+        PageResult<Product> page = products.findListed(merchantId, expandCategory(categoryId), keyword, sort, window);
         // 一次取齐本页涉及的卖家名片，而不是每件商品查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(Product::merchantId).distinct().toList());
-        Map<Long, FlashSale> sales = flashSales.activeSalesOf(page.content().stream().map(Product::id).toList());
+        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(page.content().stream().map(Product::id).toList());
         return page.map(product -> toView(product, sellers, sales));
     }
 
@@ -85,8 +93,34 @@ public class StorefrontService {
         Product product = products.findById(productId)
                 .filter(candidate -> candidate.status().isPurchasable())
                 .orElseThrow(() -> new BusinessException(404, "commerce.product.not_found", "商品不存在"));
-        return toView(product, merchants.summariesOf(List.of(product.merchantId())),
-                flashSales.activeSalesOf(List.of(product.id())));
+        var merchant = merchants.requireActive(product.merchantId());
+        return toView(product, Map.of(merchant.id(), merchants.summaryOf(merchant)),
+                discounts.activeDiscountsOf(List.of(product.id())));
+    }
+
+    /** 上新三件、活动三件、最多四个类目各两件；所有价格沿用商品详情的折扣规则。 */
+    @Transactional(readOnly = true)
+    public StorefrontDiscoveryView discovery() {
+        requireMallEnabled();
+        var arrivals = products.findAvailableLatest(3);
+        var previews = products.findCategoryPreviews(4, 2);
+        var promoted = discounts.promotedSales(3);
+        var ids = Stream.concat(previews.stream().flatMap(preview -> preview.productIds().stream()),
+                promoted.stream().map(ProductDiscount::productId)).distinct().toList();
+        Map<Long, Product> selected = new java.util.LinkedHashMap<>();
+        arrivals.forEach(product -> selected.put(product.id(), product));
+        products.findListedByIds(ids.stream().filter(id -> !selected.containsKey(id)).toList())
+                .forEach(product -> selected.put(product.id(), product));
+        var sellers = merchants.summariesOf(selected.values().stream().map(Product::merchantId).distinct().toList());
+        var activeDiscounts = discounts.activeDiscountsOf(selected.keySet());
+        var views = selected.values().stream().collect(Collectors.toMap(Product::id, product -> toView(product, sellers, activeDiscounts)));
+        var activeCategories = categories.findActive().stream().collect(Collectors.toMap(ProductCategory::id, category -> category));
+        var departments = previews.stream().filter(preview -> activeCategories.containsKey(preview.categoryId()))
+                .map(preview -> new StorefrontDiscoveryView.Department(activeCategories.get(preview.categoryId()),
+                        preview.productIds().stream().map(views::get).filter(Objects::nonNull).toList()))
+                .filter(department -> !department.products().isEmpty()).toList();
+        return new StorefrontDiscoveryView(arrivals.stream().map(product -> views.get(product.id())).toList(),
+                promoted.stream().map(sale -> views.get(sale.productId())).filter(Objects::nonNull).toList(), departments);
     }
 
     /** 店面筛选用的分类。 */
@@ -121,8 +155,8 @@ public class StorefrontService {
     }
 
     private static StorefrontProductView toView(Product product, Map<Long, MerchantSummary> sellers,
-                                                Map<Long, FlashSale> sales) {
-        FlashSale sale = sales.get(product.id());
+                                                Map<Long, ProductDiscount> sales) {
+        ProductDiscount sale = sales.get(product.id());
         return new StorefrontProductView(ProductViews.of(product, sale), sellers.get(product.merchantId()), sale);
     }
 }

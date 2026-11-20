@@ -22,9 +22,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 首页与分区个性化推荐的汇总指标：按业务日期和推荐理由记录曝光与点击，
- * 给排序权重做线上校准。曝光、点击都按人去重（近 3 天同一人同一部只算一次，去重记录见曝光存储），
- * 点击率 = 点击 / 曝光才是一个比例。
+ * 首页与分区推荐指标查询，并保留旧版点击接口的兼容记录。
+ * 新版曝光由 {@link RecommendationExposureService} 按实际可见情况及分区写入，旧版记录归入 LEGACY。
  *
  * <p>尽力而为：计数写不进去只记告警，不影响出推荐，也不让点击请求失败。</p>
  */
@@ -67,9 +66,18 @@ public class HomeFeedMetricsService implements RecordHomeFeedClickUseCase, HomeF
     @Override
     @Transactional(readOnly = true)
     public HomeFeedMetricsView recentMetrics(int days) {
+        return recentMetrics(days, "ALL");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HomeFeedMetricsView recentMetrics(int days, String scope) {
+        if (!List.of("ALL", "LEGACY", "HOME", "VIDEO", "MUSIC", "GALLERY", "LITERATURE", "GAME").contains(scope)) {
+            throw new com.eypasoft.euframe.common.exception.BusinessException(400, "推荐统计范围无效");
+        }
         LocalDate to = clock.today();
         LocalDate from = to.minusDays(Math.max(1, Math.min(days, MAX_DAYS)) - 1L);
-        List<HomeFeedStatPort.DailyStat> rows = stats.find(from, to);
+        List<HomeFeedStatPort.DailyStat> rows = stats.find(from, to, scope);
 
         Map<RecallChannel, Long> impressions = new EnumMap<>(RecallChannel.class);
         Map<RecallChannel, Long> clicks = new EnumMap<>(RecallChannel.class);

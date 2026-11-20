@@ -12,6 +12,7 @@ import com.eypasoft.euframe.recommendation.engine.domain.InterestProfileBuilder;
 import com.eypasoft.euframe.recommendation.engine.domain.RankedCandidate;
 import com.eypasoft.euframe.recommendation.engine.domain.RankingWeights;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
+import com.eypasoft.euframe.recommendation.engine.domain.RecentViewPolicy;
 import com.eypasoft.euframe.recommendation.engine.domain.UserSignals;
 import org.springframework.stereotype.Component;
 
@@ -46,13 +47,16 @@ public class RecommendationPipeline {
     }
 
     /**
-     * 召回与补特征的结果，与种子、权重、曝光无关。
+     * 召回与补特征的结果。目录抽样由种子决定，融合权重和近期曝光在排序阶段应用。
      *
      * @param features 候选里查看者看得到、也该推给他的那些（自己的作品、说过不想看的作者的作品已去掉）
      */
-    public record Candidates(InterestProfile profile, CandidatePool pool, Map<Long, ContentFeatures> features) {
+    public record Candidates(InterestProfile profile, CandidatePool pool, Map<Long, ContentFeatures> features,
+                             Map<Long, Double> recentViewMultipliers, Set<Long> familiarArticleIds) {
         public Candidates {
             features = Map.copyOf(features);
+            recentViewMultipliers = Map.copyOf(recentViewMultipliers);
+            familiarArticleIds = Set.copyOf(familiarArticleIds);
         }
     }
 
@@ -68,7 +72,7 @@ public class RecommendationPipeline {
 
     public List<RecommendedArticle> recommend(UserSignals signals, ContentRating rating, long seed,
                                               Set<Long> recentlyExposed, int limit, Instant now, RankingWeights weights, ContentScope scope) {
-        return rank(candidates(signals, rating, now, scope), seed, recentlyExposed, limit, weights);
+        return rank(candidates(signals, rating, now, scope, seed), seed, recentlyExposed, limit, weights);
     }
 
     public Candidates candidates(UserSignals signals, ContentRating rating, Instant now) {
@@ -76,22 +80,26 @@ public class RecommendationPipeline {
     }
 
     public Candidates candidates(UserSignals signals, ContentRating rating, Instant now, ContentScope scope) {
+        return candidates(signals, rating, now, scope, 1);
+    }
+
+    public Candidates candidates(UserSignals signals, ContentRating rating, Instant now, ContentScope scope, long seed) {
         Map<Long, ContentFeatures> engaged = contentFeatures.features(signals.touchedArticleIds(), rating);
         InterestProfile profile = profiles.build(signals, engaged, contentFeatures.tagStatistics(), now);
-        CandidatePool pool = recall.recall(signals, profile, rating, now, scope);
-        if (pool.isEmpty()) return new Candidates(profile, pool, Map.of());
+        CandidatePool pool = recall.recall(signals, profile, rating, now, scope, seed);
+        if (pool.isEmpty()) return new Candidates(profile, pool, Map.of(), Map.of(), Set.of());
 
         Map<Long, ContentFeatures> features = new HashMap<>(contentFeatures.features(pool.articleIds(), rating, scope));
         // 自己发的作品不推给自己；说过不想看的作者，他的作品整部不推
         features.values().removeIf(work -> work.authorId() == signals.userId()
                 || signals.feedback().mutedAuthorIds().contains(work.authorId()));
-        return new Candidates(profile, pool, features);
+        return new Candidates(profile, pool, features, RecentViewPolicy.multipliers(signals.interactions(), now), signals.touchedArticleIds());
     }
 
     public List<RecommendedArticle> rank(Candidates candidates, long seed, Set<Long> recentlyExposed, int limit,
                                          RankingWeights weights) {
         List<RankedCandidate> ranked = ranker.rank(candidates.pool(), candidates.features(), candidates.profile(),
-                recentlyExposed, seed, weights);
+                recentlyExposed, candidates.recentViewMultipliers(), candidates.familiarArticleIds(), seed, weights);
         return reranker.rerank(ranked, limit).stream().map(RankedCandidate::toRecommendation).toList();
     }
 }

@@ -36,7 +36,7 @@ public class ShopOffersService {
         if (!runtimeSettings.mallEnabled()) {
             throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
         }
-        if (merchants.findAllByIds(List.of(merchantId)).isEmpty()) {
+        if (merchants.findAllByIds(List.of(merchantId)).stream().noneMatch(merchant -> merchant.isActive())) {
             throw new BusinessException(404, "commerce.merchant.not_found", "店铺不存在");
         }
         return new ShopOffers(shipping.policyOf(merchantId), spendDiscounts.activeOf(merchantId).orElse(null));

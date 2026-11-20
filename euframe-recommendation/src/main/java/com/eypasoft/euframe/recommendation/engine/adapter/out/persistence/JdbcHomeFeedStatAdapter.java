@@ -19,9 +19,9 @@ import java.util.Map;
 @Repository
 public class JdbcHomeFeedStatAdapter implements HomeFeedStatPort {
     private static final String ADD = """
-            INSERT INTO recommendation.home_feed_daily_stat AS stat (stat_date, reason, impressions, clicks)
-            VALUES (:day, :reason, :impressions, :clicks)
-            ON CONFLICT (stat_date, reason) DO UPDATE
+            INSERT INTO recommendation.home_feed_daily_stat AS stat (stat_date, scope_type, reason, impressions, clicks)
+            VALUES (:day, :scope, :reason, :impressions, :clicks)
+            ON CONFLICT (stat_date, scope_type, reason) DO UPDATE
             SET impressions = stat.impressions + EXCLUDED.impressions,
                 clicks = stat.clicks + EXCLUDED.clicks
             """;
@@ -47,20 +47,39 @@ public class JdbcHomeFeedStatAdapter implements HomeFeedStatPort {
     }
 
     @Override
+    public void addObserved(LocalDate day, String scope, Map<RecallChannel, Integer> impressions, Map<RecallChannel, Integer> clicks) {
+        var rows = new java.util.ArrayList<SqlParameterSource>();
+        for (RecallChannel reason : RecallChannel.values()) {
+            int shown = impressions.getOrDefault(reason, 0);
+            int opened = clicks.getOrDefault(reason, 0);
+            if (shown > 0 || opened > 0) rows.add(row(day, reason, shown, opened).addValue("scope", scope));
+        }
+        if (!rows.isEmpty()) jdbc.batchUpdate(ADD, rows.toArray(SqlParameterSource[]::new));
+    }
+
+    @Override
     public List<DailyStat> find(LocalDate from, LocalDate to) {
+        return find(from, to, "ALL");
+    }
+
+    @Override
+    public List<DailyStat> find(LocalDate from, LocalDate to, String scope) {
         return jdbc.query("""
-                SELECT stat_date, reason, impressions, clicks
+                SELECT stat_date, reason, sum(impressions) AS impressions, sum(clicks) AS clicks
                 FROM recommendation.home_feed_daily_stat
                 WHERE stat_date BETWEEN :from AND :to
+                  AND ((:scope = 'ALL' AND scope_type <> 'LEGACY') OR scope_type = :scope)
+                GROUP BY stat_date, reason
                 ORDER BY stat_date, reason
-                """, new MapSqlParameterSource("from", from).addValue("to", to),
+                """, new MapSqlParameterSource("from", from).addValue("to", to).addValue("scope", scope),
                 (rs, rowNumber) -> new DailyStat(rs.getObject("stat_date", LocalDate.class),
                         RecallChannel.valueOf(rs.getString("reason")), rs.getLong("impressions"), rs.getLong("clicks")));
     }
 
-    private static SqlParameterSource row(LocalDate day, RecallChannel reason, long impressions, long clicks) {
+    private static MapSqlParameterSource row(LocalDate day, RecallChannel reason, long impressions, long clicks) {
         return new MapSqlParameterSource("day", day)
                 .addValue("reason", reason.name())
+                .addValue("scope", "LEGACY")
                 .addValue("impressions", impressions)
                 .addValue("clicks", clicks);
     }

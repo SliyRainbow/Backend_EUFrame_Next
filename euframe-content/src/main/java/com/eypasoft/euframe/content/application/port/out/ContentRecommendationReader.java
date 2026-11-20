@@ -36,6 +36,9 @@ public interface ContentRecommendationReader {
 
     List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope);
 
+    List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
+                                 long seed, int limit, ContentScope scope);
+
     default List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
         return publishedSince(since, viewerRating, limit, ContentScope.ALL);
     }

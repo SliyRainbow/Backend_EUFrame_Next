@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
-import com.eypasoft.euframe.commerce.product.application.FlashSaleService;
+import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -230,7 +230,7 @@ class StockDeductionConcurrencyIntegrationTest {
         when(shipping.policiesOf(any())).thenReturn(Map.of(merchantId, new ShippingPolicy(BigDecimal.ZERO, 0L, null, null)));
         var service = new CheckoutService(mock(CartStoragePort.class), new InMemoryOrders(Clock.systemUTC()), products,
                 inventory, mock(MerchantDirectory.class), mock(MerchantSalePolicy.class), shipping,
-                mock(SpendDiscountService.class), mock(FlashSaleService.class), addresses, settings);
+                mock(SpendDiscountService.class), mock(ProductDiscountService.class), addresses, settings);
         var created = service.checkout(21L, List.of(new CheckoutService.Item(first, 1), new CheckoutService.Item(second, 1)),
                 null, null, "stock-order-probe", null);
         // Lock ordering must not reorder the buyer's line snapshots.

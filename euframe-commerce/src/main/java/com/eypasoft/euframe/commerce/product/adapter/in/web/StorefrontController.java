@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.product.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.ProductCategoryResponse;
+import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.StorefrontDiscoveryResponse;
 import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.StorefrontProductResponse;
 import com.eypasoft.euframe.commerce.product.application.StorefrontService;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
@@ -47,7 +48,8 @@ public class StorefrontController {
      */
     @GetMapping("/products")
     public Result<PageResult<StorefrontProductResponse>> list(
-            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) @Min(1) Long merchantId,
+            @RequestParam(required = false) @Min(1) Long categoryId,
             @RequestParam(required = false) @Size(max = 60) String keyword,
             @RequestParam(defaultValue = "latest") String sort,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -55,7 +57,7 @@ public class StorefrontController {
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         PageResult<StorefrontProductResponse> result = storefront
-                .list(categoryId, blankToNull(keyword), parseSort(sort), new PageWindow(page - 1, size))
+                .list(merchantId, categoryId, blankToNull(keyword), parseSort(sort), new PageWindow(page - 1, size))
                 .map(view -> StorefrontProductResponse.of(view).withoutSkus());
         return Result.success(result);
     }
@@ -64,6 +66,12 @@ public class StorefrontController {
     @GetMapping("/products/{productId}")
     public Result<StorefrontProductResponse> get(@PathVariable long productId) {
         return Result.success(StorefrontProductResponse.of(storefront.get(productId)));
+    }
+
+    /** 首页导购：上新、活动与类目预览，使用统一的在售可见性和定价规则。 */
+    @GetMapping("/discovery")
+    public Result<StorefrontDiscoveryResponse> discovery() {
+        return Result.success(StorefrontDiscoveryResponse.of(storefront.discovery()));
     }
 
     /** 店面筛选用的分类。 */

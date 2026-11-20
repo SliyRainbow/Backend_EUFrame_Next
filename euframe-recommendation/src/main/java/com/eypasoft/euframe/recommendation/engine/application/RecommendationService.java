@@ -19,6 +19,8 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
 import com.eypasoft.euframe.recommendation.engine.domain.SessionPosition;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
 import org.springframework.stereotype.Service;
+import org.springframework.cache.annotation.CacheConfig;
+import org.springframework.cache.annotation.Cacheable;
 
 import java.util.HashMap;
 import java.util.ArrayList;
@@ -31,12 +33,13 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * 首页与分区共用的推荐分页服务。
  *
- * <p>游客及关闭个性化的用户读取热门内容；个性化推荐按用户、范围和种子生成会话。
- * 卡片理由由 {@link RecommendationReasons} 提供，曝光由 {@link HomeFeedMetricsService} 记录。</p>
+ * <p>游客及关闭个性化的用户读取完整目录的加权轮换；个性化推荐按用户、范围和种子生成会话。
+ * 卡片理由由 {@link RecommendationReasons} 提供，实际曝光通过独立上报记录。</p>
  *
- * <p>会话失效后使用原种子重算并从头返回，客户端按作品标识去重；近期曝光继续参与降权。</p>
+ * <p>会话失效后使用原种子重算，从新批次的第一页返回；客户端依据批次标识清理旧分页。</p>
  */
 @Service
+@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class RecommendationService implements GetRecommendationsUseCase {
     /** 一次会话排多少部：每页 20 条是 15 页。 */
     static final int SESSION_SIZE = 300;
@@ -49,7 +52,6 @@ public class RecommendationService implements GetRecommendationsUseCase {
     private final RecommendationPipeline pipeline;
     private final RecommendationSessionStore sessions;
     private final RecommendationReasons reasons;
-    private final HomeFeedMetricsService metrics;
     private final BusinessClock clock;
     private final ContentFeatureQuery scopedFeatures;
 
@@ -60,7 +62,6 @@ public class RecommendationService implements GetRecommendationsUseCase {
                                  RecommendationPipeline pipeline,
                                  RecommendationSessionStore sessions,
                                  RecommendationReasons reasons,
-                                 HomeFeedMetricsService metrics,
                                  BusinessClock clock, ContentFeatureQuery scopedFeatures) {
         this.contentFeed = contentFeed;
         this.contentCards = contentCards;
@@ -69,20 +70,26 @@ public class RecommendationService implements GetRecommendationsUseCase {
         this.pipeline = pipeline;
         this.sessions = sessions;
         this.reasons = reasons;
-        this.metrics = metrics;
         this.clock = clock;
         this.scopedFeatures = scopedFeatures;
     }
 
     @Override
+    @Cacheable(cacheNames = "content-feed",
+            key = "'discovery|' + #scope.key() + '|' + #size + '|' + #viewer.contentRating()",
+            condition = "#viewer.isGuest() && (#cursor == null || #cursor.isBlank()) && #seed == null",
+            sync = true)
     public RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed, ContentScope scope) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         if (viewer.isGuest() || !privacy.settingOf(viewer.userId()).personalizedEnabled()) {
+            Long discoverySeed = seed != null ? seed : cursor == null || cursor.isBlank()
+                    ? Math.floorMod(31 * clock.today().toEpochDay() + scope.key().hashCode(), Integer.MAX_VALUE - 1L) + 1 : null;
             ContentFeedView.Page trending = contentFeed.getFeed(
-                    scope.type() == null ? null : scope.type().name(), TRENDING_SORT, cursor, pageSize, viewer.contentRating(), scope.category(), seed);
+                    scope.type() == null ? null : scope.type().name(), TRENDING_SORT, cursor, pageSize,
+                    viewer.contentRating(), scope.category(), discoverySeed);
             // 带回请求里的种子：前端据此重新验证第一页，拿到的还是这一个打乱顺序
             return new RecommendationPage(trending.items(), trending.nextCursor(), trending.hasMore(), pageSize,
-                    seed, false, List.of());
+                    discoverySeed, false, List.of());
         }
         return personalized(viewer.userId(), viewer.contentRating(), cursor, pageSize, seed, scope);
     }
@@ -111,19 +118,16 @@ public class RecommendationService implements GetRecommendationsUseCase {
             offset = 0;
         }
 
+        if (position != null && !position.batchId().equals(session.batchId())) offset = 0;
         List<RecommendedArticle> ranked = session.articles();
         int from = Math.min(offset, ranked.size());
         VisiblePage page = visiblePage(ranked, from, pageSize, rating, scope);
         int to = page.nextOffset();
         List<ContentFeedView.Item> items = page.items();
         List<RecommendedArticle> shown = shown(ranked.subList(from, to), items);
-        if (!shown.isEmpty()) {
-            Set<Long> firstShown = sessions.markExposed(userId, ids(shown));
-            metrics.recordImpressions(shown.stream().filter(article -> firstShown.contains(article.articleId())).toList());
-        }
         boolean hasMore = to < ranked.size();
-        return new RecommendationPage(items, hasMore ? new SessionPosition(sessionSeed, to, scope).toCursor() : null,
-                hasMore, pageSize, sessionSeed, true, reasons.describe(shown, rating));
+        return new RecommendationPage(items, hasMore ? new SessionPosition(sessionSeed, to, scope, session.batchId()).toCursor() : null,
+                hasMore, pageSize, sessionSeed, true, reasons.describe(shown, rating), session.batchId());
     }
 
     /** 缓存期间下架或移出分类的作品不再展示，按批次补足当前页。 */

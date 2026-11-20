@@ -41,7 +41,7 @@ class ContentTitleSimilarityIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         recommendation = new ContentRecommendationQueryService(
-                new JdbcContentRecommendationReader(new NamedParameterJdbcTemplate(dataSource)));
+                new JdbcContentRecommendationReader(new NamedParameterJdbcTemplate(dataSource), FeedTestClock.INSTANCE));
         cleanup();
         author(AUTHOR, 1);
         author(BANNED_AUTHOR, 0);

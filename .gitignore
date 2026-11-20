@@ -59,6 +59,7 @@ Thumbs.db
 desktop.ini
 
 # Local extraction / audit scratch files
+__pycache__/
 .tools-*
 *.tmp
 *.bak

@@ -22,8 +22,13 @@ public record RecommendationPage(
         int size,
         Long seed,
         boolean personalized,
-        List<Reason> reasons
+        List<Reason> reasons,
+        String batchId
 ) {
+    public RecommendationPage(List<ContentFeedView.Item> items, String nextCursor, boolean hasMore, int size,
+                              Long seed, boolean personalized, List<Reason> reasons) {
+        this(items, nextCursor, hasMore, size, seed, personalized, reasons, null);
+    }
     public RecommendationPage {
         items = List.copyOf(items);
         reasons = List.copyOf(reasons);

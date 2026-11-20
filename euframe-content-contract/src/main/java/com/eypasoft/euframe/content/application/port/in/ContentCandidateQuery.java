@@ -32,8 +32,7 @@ public interface ContentCandidateQuery {
      * 按兴趣标签召回：分数 = 作品命中的标签权重之和 ÷ √作品标签数。
      * 除以标签数的平方根是余弦相似度在作品一侧的归一化，免得标签贴得多的作品靠数量占便宜。
      *
-     * @param excludedIds 不要的作品（看过、赞过的）：最像画像的往往正是他已经互动过的那些，
-     *                    不在查询里排除，前几百名会被它们占满
+     * @param excludedIds 用户明确拒绝的作品；浏览和正向互动不属于硬排除条件
      */
     default List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
                                      Collection<Long> excludedIds, int limit) {
@@ -49,6 +48,10 @@ public interface ContentCandidateQuery {
     }
 
     List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope);
+
+    /** 在完整可见目录内按种子取探索候选，使历史和低热度作品也有进入推荐的机会。 */
+    List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
+                                 long seed, int limit, ContentScope scope);
 
     /** since 以来发布的作品，越新越靠前；分数是发布时刻的秒数。 */
     default List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit) {
@@ -74,7 +77,7 @@ public interface ContentCandidateQuery {
      * <p>每部种子各取最相近的 perSeedLimit 部，不到 {@link #MIN_TITLE_SIMILARITY} 的不要；种子本身看不看得到都行
      * （只用它的标题），结果只含查看者看得到的作品，不含种子与 excludedIds。</p>
      *
-     * @param excludedIds 不要的作品（他互动过的、说过不感兴趣的）
+     * @param excludedIds 用户明确拒绝的作品
      */
     default List<TitleMatch> similarTitles(Collection<Long> seedArticleIds, ContentRating viewerRating,
                                    Collection<Long> excludedIds, int perSeedLimit) {

@@ -10,10 +10,25 @@ import java.util.Objects;
  * <p>一个版本下有两类资源：站内上传的资源文件（{@link GamePackage}）与网盘链接（{@link GameDownloadLink}）。
  * 网盘地址与提取码属于受控信息，公开详情只给名称、平台与域名，完整地址由单独的接口按登录与限流发放。</p>
  */
-public record GameContent(String developer, String engine, LocalDate releaseDate, List<GameRelease> releases) implements ArticleContent {
+public record GameContent(String developer, String engine, LocalDate releaseDate, List<GameRelease> releases,
+                          List<GameMedia> media) implements ArticleContent {
+    public GameContent(String developer, String engine, LocalDate releaseDate, List<GameRelease> releases) {
+        this(developer, engine, releaseDate, releases, List.of());
+    }
+
     public GameContent {
         releases = List.copyOf(Objects.requireNonNull(releases, "releases"));
+        media = media == null ? List.of() : List.copyOf(media);
         requireDistinctPositions(releases.stream().map(GameRelease::position).toList(), "game release");
+        requireDistinctPositions(media.stream().map(GameMedia::position).toList(), "game media");
+    }
+
+    /** 宣传素材沿用作品的 PROMOTION 关联；与下载资源独立，不复制媒体文件。 */
+    public record GameMedia(long assetId, int position, String label) {
+        public GameMedia {
+            if (assetId <= 0 || position < 0) throw new IllegalArgumentException("invalid game media reference");
+            label = label == null ? "" : label;
+        }
     }
 
     @Override

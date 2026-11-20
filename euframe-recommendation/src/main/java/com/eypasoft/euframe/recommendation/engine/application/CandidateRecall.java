@@ -28,7 +28,7 @@ import java.util.Set;
 /**
  * 汇总各推荐通道的有界候选集，并记录用于推荐理由的种子贡献。
  *
- * <p>兴趣和标题通道在查询阶段排除已浏览作品；协同过滤候选补充特征时校验可见性及范围。
+ * <p>兴趣和标题通道在查询阶段排除明确拒绝的作品；协同过滤候选补充特征时校验可见性及范围。
  * 共同浏览以 {@value #CO_VIEW_WEIGHT} 加权并入协同通道。候选数量上限不代表底层 SQL 扫描成本有界。</p>
  */
 @Component
@@ -41,6 +41,7 @@ public class CandidateRecall {
     static final int FOLLOWING_LIMIT = 100;
     static final int TRENDING_LIMIT = 200;
     static final int FRESH_LIMIT = 100;
+    static final int DISCOVERY_LIMIT = 100;
     static final double CO_VIEW_WEIGHT = 0.5;
     static final Duration FOLLOWING_WINDOW = Duration.ofDays(30);
     static final Duration FRESH_WINDOW = Duration.ofDays(30);
@@ -60,6 +61,11 @@ public class CandidateRecall {
     }
 
     public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now, ContentScope scope) {
+        return recall(signals, profile, rating, now, scope, 1);
+    }
+
+    public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now,
+                                 ContentScope scope, long seed) {
         CandidatePool pool = new CandidatePool();
         Set<Long> excluded = signals.excludedArticleIds();
         if (!profile.tagWeights().isEmpty()) {
@@ -78,6 +84,7 @@ public class CandidateRecall {
         }
         addAll(pool, RecallChannel.TRENDING, content.trending(rating, TRENDING_LIMIT, scope));
         addAll(pool, RecallChannel.FRESH, content.publishedSince(now.minus(FRESH_WINDOW), rating, FRESH_LIMIT, scope));
+        addAll(pool, RecallChannel.DISCOVERY, content.discover(rating, excluded, seed, DISCOVERY_LIMIT, scope));
         pool.removeAll(excluded);
         return pool;
     }

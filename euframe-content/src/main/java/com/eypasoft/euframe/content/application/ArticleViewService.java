@@ -43,6 +43,9 @@ public class ArticleViewService implements RecordArticleViewUseCase {
     @Scheduled(fixedDelayString = "${app.content.view-dedup-cleanup-delay-ms:60000}")
     public void purgeStaleViewMarks() {
         taskLock.tryRun("content:view-dedup-cleanup", java.time.Duration.ofMinutes(10),
-                () -> views.purgeViewMarksBefore(clock.today().minusDays(1)));
+                () -> {
+                    views.purgeViewMarksBefore(clock.today().minusDays(1));
+                    views.purgeDailyViewsBefore(clock.today().minusDays(90));
+                });
     }
 }

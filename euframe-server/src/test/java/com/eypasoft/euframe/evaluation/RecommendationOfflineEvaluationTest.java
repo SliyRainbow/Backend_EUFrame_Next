@@ -91,7 +91,8 @@ class RecommendationOfflineEvaluationTest {
         // 复用一条连接：没有连接池时每条查询都新建连接（约 30ms），耗时一栏就量不出查询本身的成本
         SingleConnectionDataSource connection = new SingleConnectionDataSource(readOnlyDevelopmentDatabase().getConnection(), true);
         NamedParameterJdbcTemplate jdbc = new NamedParameterJdbcTemplate(connection);
-        var content = new ContentRecommendationQueryService(new JdbcContentRecommendationReader(jdbc));
+        var content = new ContentRecommendationQueryService(new JdbcContentRecommendationReader(jdbc,
+                new com.eypasoft.euframe.user.growth.application.BusinessTimeProvider("Asia/Shanghai")));
         var engagement = new ArticleEngagementQueryService(new JdbcEngagementSignalAdapter(jdbc));
         var history = new JdbcViewHistoryAdapter(jdbc);
         CoViewQuery coViews = (seeds, viewerId, perSeed) -> history.findCoViews(seeds, viewerId, 500, perSeed);

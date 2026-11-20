@@ -35,11 +35,9 @@ public record UserSignals(long userId, List<Interaction> interactions, Set<Long>
         return touched;
     }
 
-    /** 不再推给他的作品：互动过的，加上说过不感兴趣的。 */
+    /** 明确拒绝的作品从推荐候选中移除；浏览和正向互动仅参与兴趣与排序。 */
     public Set<Long> excludedArticleIds() {
-        Set<Long> excluded = touchedArticleIds();
-        excluded.addAll(feedback.dismissedArticleIds());
-        return excluded;
+        return new LinkedHashSet<>(feedback.dismissedArticleIds());
     }
 
     /** 同一份输入去掉他选的兴趣：用来区分画像里哪些标签是从行为推出来的。 */

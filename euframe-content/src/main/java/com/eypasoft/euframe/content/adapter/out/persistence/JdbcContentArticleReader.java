@@ -260,7 +260,12 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                     packages.getOrDefault(releaseId, List.of()), links.getOrDefault(releaseId, List.of())
             );
         });
-        return new GameContent(header.developer(), header.engine(), header.releaseDate(), releases);
+        List<GameContent.GameMedia> media = jdbc.query("""
+                SELECT asset_id, position, caption FROM content.article_asset
+                WHERE article_id = :id AND asset_role = 'PROMOTION' ORDER BY position, id
+                """, parameters, (rs, rowNumber) -> new GameContent.GameMedia(
+                rs.getLong("asset_id"), rs.getInt("position"), rs.getString("caption")));
+        return new GameContent(header.developer(), header.engine(), header.releaseDate(), releases, media);
     }
 
     private void requireExtension(String table, long articleId, Map<String, Object> parameters) {

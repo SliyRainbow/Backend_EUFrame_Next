@@ -24,13 +24,15 @@ public record ProductSkuResponse(
         boolean active,
         boolean acceptsMoney,
         boolean acceptsPoints,
-        String imageUrl
+        String imageUrl,
+        BigDecimal regularPriceAmount,
+        Long regularPricePoints
 ) {
     public static ProductSkuResponse of(ProductSkuView view) {
         return new ProductSkuResponse(
                 view.id(), view.skuCode(), view.displayName(), view.priceAmount(), view.pricePoints(),
                 view.originalAmount(), view.stockQuantity(),
                 view.position(), view.active(), view.acceptsMoney(), view.acceptsPoints(),
-                view.imageUrl());
+                view.imageUrl(), view.regularPriceAmount(), view.regularPricePoints());
     }
 }

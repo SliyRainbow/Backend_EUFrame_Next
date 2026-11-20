@@ -21,10 +21,10 @@ import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.product.application.FlashSaleService;
+import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
@@ -75,7 +75,7 @@ public class CheckoutService {
     private final MerchantSalePolicy salePolicy;
     private final MerchantShippingService shipping;
     private final SpendDiscountService spendDiscounts;
-    private final FlashSaleService flashSales;
+    private final ProductDiscountService discounts;
     private final ShippingAddressStoragePort addresses;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
@@ -84,15 +84,15 @@ public class CheckoutService {
     public CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
                            StockPort stock, MerchantDirectory merchants, MerchantSalePolicy salePolicy,
                            MerchantShippingService shipping, SpendDiscountService spendDiscounts,
-                           FlashSaleService flashSales, ShippingAddressStoragePort addresses,
+                           ProductDiscountService discounts, ShippingAddressStoragePort addresses,
                            RuntimeSettingsProvider runtimeSettings) {
-        this(carts, orders, products, stock, merchants, salePolicy, shipping, spendDiscounts, flashSales, addresses,
+        this(carts, orders, products, stock, merchants, salePolicy, shipping, spendDiscounts, discounts, addresses,
                 runtimeSettings, Clock.systemUTC());
     }
 
     CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
                     StockPort stock, MerchantDirectory merchants, MerchantSalePolicy salePolicy,
-                    MerchantShippingService shipping, SpendDiscountService spendDiscounts, FlashSaleService flashSales,
+                    MerchantShippingService shipping, SpendDiscountService spendDiscounts, ProductDiscountService discounts,
                     ShippingAddressStoragePort addresses, RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.carts = carts;
         this.orders = orders;
@@ -102,7 +102,7 @@ public class CheckoutService {
         this.salePolicy = salePolicy;
         this.shipping = shipping;
         this.spendDiscounts = spendDiscounts;
-        this.flashSales = flashSales;
+        this.discounts = discounts;
         this.addresses = addresses;
         this.runtimeSettings = runtimeSettings;
         this.clock = clock;
@@ -221,7 +221,7 @@ public class CheckoutService {
      * 再按各店的设置算满减（只减现金）与运费（包邮门槛按减过之后的商品金额判断）。
      */
     private List<PricedOrder> price(List<ResolvedItem> resolved, Instant now) {
-        Map<Long, FlashSale> sales = flashSales.activeSalesOf(
+        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(
                 resolved.stream().map(item -> item.product().id()).distinct().toList());
         Map<Long, List<OrderLine>> byMerchant = new LinkedHashMap<>();
         for (ResolvedItem item : resolved) {
@@ -403,8 +403,8 @@ public class CheckoutService {
 
     private record ResolvedItem(Product product, ProductSku sku, int quantity) {
         /** 行快照的是此刻的有效单价：有生效的限时折扣就是折后价。 */
-        OrderLine toLine(FlashSale activeSale) {
-            SkuPricing pricing = FlashSaleService.effectivePricing(sku, activeSale);
+        OrderLine toLine(ProductDiscount activeSale) {
+            SkuPricing pricing = ProductDiscountService.effectivePricing(sku, activeSale);
             return OrderLine.of(product.id(), sku.id(), product.listing().title(), sku.displayName(),
                     pricing.amount(), pricing.points(), quantity);
         }

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -36,7 +36,7 @@ class ProductFavoriteServiceTest {
     private InMemoryProducts products;
     private InMemoryProductFavorites favorites;
     private RuntimeSettingsProvider settings;
-    private final InMemoryFlashSales flashSales = new InMemoryFlashSales();
+    private final InMemoryProductDiscounts discounts = new InMemoryProductDiscounts();
     private ProductFavoriteService service;
 
     @BeforeEach
@@ -50,7 +50,7 @@ class ProductFavoriteServiceTest {
         when(settings.mallEnabled()).thenReturn(true);
         MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, 31L);
         service = new ProductFavoriteService(favorites, products, merchants.directory(), settings,
-                flashSales.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
+                discounts.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
     }
 
     /** 落一件在售商品，返回商品 id。 */
@@ -211,11 +211,11 @@ class ProductFavoriteServiceTest {
     void theFavoritesListShowsTheSamePriceAsTheStorefront() {
         long productId = listedProduct("亚克力立牌");
         service.add(BUYER, productId);
-        flashSales.save(new FlashSale(productId, new BigDecimal("0.50"), NOW.minusSeconds(60), NOW.plusSeconds(60)));
+        discounts.save(new ProductDiscount(productId, null, new BigDecimal("0.50"), NOW.minusSeconds(60), NOW.plusSeconds(60)));
 
         StorefrontProductView favorite = service.listMine(BUYER, FIRST_PAGE).content().getFirst();
 
         assertThat(favorite.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95");
-        assertThat(favorite.flashSale()).isNotNull();
+        assertThat(favorite.productDiscount()).isNotNull();
     }
 }

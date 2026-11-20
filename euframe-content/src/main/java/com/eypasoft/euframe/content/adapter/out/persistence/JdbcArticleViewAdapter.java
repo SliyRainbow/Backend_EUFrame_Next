@@ -33,6 +33,11 @@ public class JdbcArticleViewAdapter implements ArticleViewPersistencePort {
                     WHERE EXISTS (SELECT 1 FROM content.article WHERE id = :articleId)
                     ON CONFLICT DO NOTHING
                     RETURNING 1
+                ), daily AS (
+                    INSERT INTO content.article_view_daily AS daily (article_id, viewed_on, view_count)
+                    SELECT :articleId, :day, 1 WHERE EXISTS (SELECT 1 FROM marked)
+                    ON CONFLICT (viewed_on, article_id) DO UPDATE
+                    SET view_count = daily.view_count + 1
                 )
                 INSERT INTO content.article_stat (article_id, view_count)
                 SELECT :articleId, 1 WHERE EXISTS (SELECT 1 FROM marked)
@@ -50,6 +55,17 @@ public class JdbcArticleViewAdapter implements ArticleViewPersistencePort {
                     ORDER BY viewed_on LIMIT 5000 FOR UPDATE SKIP LOCKED
                 )
                 DELETE FROM content.article_view_dedup WHERE ctid IN (SELECT ctid FROM batch)
+                """, Map.of("day", day));
+    }
+
+    @Override
+    public int purgeDailyViewsBefore(LocalDate day) {
+        return jdbc.update("""
+                WITH expired AS (
+                    SELECT viewed_on, article_id FROM content.article_view_daily
+                    WHERE viewed_on < :day ORDER BY viewed_on, article_id LIMIT 5000 FOR UPDATE SKIP LOCKED
+                ) DELETE FROM content.article_view_daily daily USING expired
+                WHERE daily.viewed_on = expired.viewed_on AND daily.article_id = expired.article_id
                 """, Map.of("day", day));
     }
 }

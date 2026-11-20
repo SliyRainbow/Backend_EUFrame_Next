@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.product.application.StorefrontProductView;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -30,18 +30,18 @@ class StorefrontProductResponseTest {
     private static ProductSkuView sku(long id, String name, String amount, String original, boolean active) {
         return new ProductSkuView(id, null, name, new BigDecimal(amount), null,
                 original == null ? null : new BigDecimal(original),
-                10, 0, active, null);
+                10, 0, active, null, new BigDecimal(amount), null);
     }
 
     private static StorefrontProductResponse responseOf(ProductSkuView... skus) {
         return responseOf(null, skus);
     }
 
-    private static StorefrontProductResponse responseOf(FlashSale flashSale, ProductSkuView... skus) {
+    private static StorefrontProductResponse responseOf(ProductDiscount productDiscount, ProductSkuView... skus) {
         ProductView product = new ProductView(1L, 11L, null, "抱枕", null, null, null, ProductStatus.LISTED, null, null, null, NOW,
                 List.of(skus), List.of(), List.of());
         return StorefrontProductResponse.of(new StorefrontProductView(product,
-                new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png"), flashSale));
+                new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png"), productDiscount));
     }
 
     @Test
@@ -55,14 +55,25 @@ class StorefrontProductResponseTest {
     }
 
     @Test
-    void aRunningFlashSaleRidesAlongInBothShapesSoTheCardCanShowABadge() {
-        FlashSale sale = new FlashSale(1L, new BigDecimal("0.85"), NOW, NOW.plusSeconds(3600));
+    void pointsOriginalPriceMatchesTheLowestPointsSkuAndSurvivesListProjection() {
+        var sale = new ProductDiscount(1L, "消费立减", new BigDecimal("0.50"), NOW, null);
+        var cheapest = new ProductSkuView(1L, null, "默认", null, 499L, null, 10, 0, true, null, null, 998L);
+        var other = new ProductSkuView(2L, null, "大号", null, 1500L, null, 10, 1, true, null, null, 3000L);
+        var detail = responseOf(sale, cheapest, other);
+        assertThat(detail.originalPoints()).isEqualTo(998L);
+        assertThat(detail.withoutSkus().originalPoints()).isEqualTo(998L);
+        assertThat(responseOf(cheapest, other).originalPoints()).isNull();
+    }
+
+    @Test
+    void aRunningProductDiscountRidesAlongInBothShapesSoTheCardCanShowABadge() {
+        ProductDiscount sale = new ProductDiscount(1L, null, new BigDecimal("0.85"), NOW, NOW.plusSeconds(3600));
         StorefrontProductResponse detail = responseOf(sale, sku(1L, "默认", "17.00", "20.00", true));
 
-        assertThat(detail.flashSale().rate()).isEqualByComparingTo("0.85");
-        assertThat(detail.flashSale().endsAt()).isEqualTo(NOW.plusSeconds(3600));
-        assertThat(detail.withoutSkus().flashSale()).isEqualTo(detail.flashSale());
-        assertThat(responseOf(sku(1L, "默认", "20.00", null, true)).flashSale()).isNull();
+        assertThat(detail.productDiscount().rate()).isEqualByComparingTo("0.85");
+        assertThat(detail.productDiscount().endsAt()).isEqualTo(NOW.plusSeconds(3600));
+        assertThat(detail.withoutSkus().productDiscount()).isEqualTo(detail.productDiscount());
+        assertThat(responseOf(sku(1L, "默认", "20.00", null, true)).productDiscount()).isNull();
     }
 
     @Test
@@ -144,7 +155,7 @@ class StorefrontProductResponseTest {
     @Test
     void survivesAPointsOnlySkuSittingBesideACashOne() {
         StorefrontProductResponse response = responseOf(
-                new ProductSkuView(1L, null, "积分兑换", null, 500L, null, 10, 0, true, null),
+                new ProductSkuView(1L, null, "积分兑换", null, 500L, null, 10, 0, true, null, null, 500L),
                 sku(2L, "现金款", "20.00", "30.00", true));
 
         assertThat(response.originalAmount()).isEqualByComparingTo("30.00");

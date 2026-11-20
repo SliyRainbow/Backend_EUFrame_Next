@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
-import com.eypasoft.euframe.commerce.product.domain.FlashSale;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
@@ -11,7 +11,7 @@ import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
  * 商品聚合到查询投影的统一转换。
  *
  * <p>商户及管理员编辑使用原价投影 {@link #of(Product)}；
- * 店面通过 {@link #of(Product, FlashSale)} 计算当前有效售价。</p>
+ * 店面通过 {@link #of(Product, ProductDiscount)} 计算当前有效售价。</p>
  */
 final class ProductViews {
 
@@ -24,7 +24,7 @@ final class ProductViews {
     }
 
     /** 店面：规格按此刻的有效价（有生效的限时折扣就是折后价，折前价成为划线价）。 */
-    static ProductView of(Product product, FlashSale activeSale) {
+    static ProductView of(Product product, ProductDiscount activeSale) {
         return new ProductView(
                 product.id(),
                 product.merchantId(),
@@ -45,8 +45,8 @@ final class ProductViews {
                         .toList());
     }
 
-    private static ProductSkuView of(ProductSku sku, FlashSale activeSale) {
-        SkuPricing pricing = FlashSaleService.effectivePricing(sku, activeSale);
+    private static ProductSkuView of(ProductSku sku, ProductDiscount activeSale) {
+        SkuPricing pricing = ProductDiscountService.effectivePricing(sku, activeSale);
         return new ProductSkuView(
                 sku.id(),
                 sku.skuCode(),
@@ -57,6 +57,8 @@ final class ProductViews {
                 sku.stockQuantity(),
                 sku.position(),
                 sku.isActive(),
-                sku.imageUrl());
+                sku.imageUrl(),
+                sku.pricing().amount(),
+                sku.pricing().points());
     }
 }

@@ -56,6 +56,15 @@ class CandidateRankerTest {
     }
 
     @Test
+    void recentlyViewedWorksAreDemotedWithoutRemovingThem() {
+        CandidatePool pool = new CandidatePool();
+        pool.add(RecallChannel.INTEREST, 1, 3);
+        pool.add(RecallChannel.INTEREST, 2, 2);
+        var ranked = ranker.rank(pool, features(1, 2), InterestProfile.EMPTY, Set.of(), Map.of(1L, 0.45), 1, WEIGHTS);
+        assertThat(ids(ranked)).containsExactly(2L, 1L);
+    }
+
+    @Test
     void worksCarryingAMutedTagSinkBelowEverythingElseButStayAsFiller() {
         // 1 号在兴趣一路排第一，但挂着他不想看的标签 77：× 0.1 之后连只有新作一路的 3 号都比不过
         CandidatePool pool = new CandidatePool();

@@ -225,7 +225,7 @@ class RedisRecommendationSessionStoreIntegrationTest {
     private static RecommendationSession session(long seed, Long... articleIds) {
         return new RecommendationSession(seed, ContentRating.GENERAL, Arrays.stream(articleIds)
                 .map(id -> new RecommendedArticle(id, new RecommendationReason(RecallChannel.INTEREST, null)))
-                .collect(Collectors.toList()));
+                .collect(Collectors.toList()), ContentScope.ALL, new java.util.UUID(0, seed).toString());
     }
 
     /** 模拟事务同步的生命周期：跑完 body 再按结局回调，与 Spring 事务管理器提交/回滚时的顺序一致。 */

@@ -9,7 +9,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
  *
  * @param title       商品标题
  * @param subtitle    副标题／卖点，可空
- * @param description 详情，可空；富文本由上层负责消毒后传入
+ * @param description 详情，可空；HTML 由应用用例经净化端口处理后传入
  * @param coverUrl    封面图地址，可空
  * @param categoryId  所属分类，可空（未分类）
  */
@@ -19,6 +19,8 @@ public record ProductListing(String title, String subtitle, String description,
     public static final int TITLE_MAX_LENGTH = 120;
     public static final int SUBTITLE_MAX_LENGTH = 200;
     public static final int COVER_URL_MAX_LENGTH = 500;
+    public static final int DESCRIPTION_MAX_LENGTH = 300_000;
+    public static final int DESCRIPTION_MAX_IMAGES = 60;
 
     public ProductListing {
         title = requireTitle(title);
@@ -26,8 +28,7 @@ public record ProductListing(String title, String subtitle, String description,
                 "commerce.product.subtitle_too_long", "商品副标题过长");
         coverUrl = optional(coverUrl, COVER_URL_MAX_LENGTH,
                 "commerce.product.cover_url_too_long", "封面地址过长");
-        // description 是 text 列，不设长度上限；仅把空白串归一成 null，
-        // 免得"有描述但全是空格"和"没有描述"在展示层分化成两种情况。
+        // 正文统一存储 HTML，写入时由应用层执行长度、净化和图片权限校验。
         description = blankToNull(description);
         if (categoryId != null && categoryId <= 0) {
             throw new IllegalArgumentException("categoryId must be positive when present");

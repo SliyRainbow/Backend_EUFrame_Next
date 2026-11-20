@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
 import com.eypasoft.euframe.content.application.query.ContentFeatures;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
@@ -83,6 +84,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             SELECT a.id, %s AS score
             FROM content.article a
             LEFT JOIN content.article_stat s ON s.article_id = a.id
+            %s
             WHERE %s
             ORDER BY score DESC, a.id DESC
             LIMIT :limit
@@ -139,9 +141,11 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             (rs, rowNumber) -> new ScoredContent(rs.getLong("id"), rs.getDouble("score"));
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final BusinessClock clock;
 
-    public JdbcContentRecommendationReader(NamedParameterJdbcTemplate jdbc) {
+    public JdbcContentRecommendationReader(NamedParameterJdbcTemplate jdbc, BusinessClock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     @Override
@@ -187,8 +191,24 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
         MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND)
+                .addValue("rankingDay", clock.today())
                 .addValue("limit", limit);
-        return jdbc.query(TRENDING.formatted(ContentEngagementSql.TRENDING_KEY, visibility(scope, parameters)), parameters, SCORED);
+        return jdbc.query(TRENDING.formatted(ContentEngagementSql.CURRENT_TRENDING_KEY,
+                ContentEngagementSql.RECENT_VIEWS_JOIN, visibility(scope, parameters)), parameters, SCORED);
+    }
+
+    @Override
+    public List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
+                                        long seed, int limit, ContentScope scope) {
+        MapSqlParameterSource parameters = viewer(viewerRating).addValue("seed", seed).addValue("limit", limit);
+        String filter = visibility(scope, parameters);
+        if (!excludedIds.isEmpty()) {
+            filter += " AND a.id NOT IN (:excludedIds)";
+            parameters.addValue("excludedIds", excludedIds);
+        }
+        return jdbc.query("SELECT a.id, (hashtextextended(a.id::text, :seed) & 9223372036854775807)::float8 AS score"
+                + " FROM content.article a WHERE " + filter + " ORDER BY score DESC, a.id DESC LIMIT :limit",
+                parameters, SCORED);
     }
 
     @Override

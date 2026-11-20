@@ -48,6 +48,9 @@ class MerchantProductServiceTest {
 
     private MerchantProductService serviceFor(MerchantStorageStub merchants) {
         return new MerchantProductService(products, merchants.workspace(), categories, settings,
+                new ProductDescriptionService(new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

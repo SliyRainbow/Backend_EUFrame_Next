@@ -37,8 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 父 FK 的 RESTRICT、商品侧 FK 的 SET NULL——都是数据库约束在兜底，
  * 在 H2 上行为不同，绿灯会是假的。</p>
  *
- * <p>集成库自带 V52 的种子分类（physical / decoration），断言一律只数
- * {@code it-} 前缀的行，不假设表里只有本用例的数据。</p>
+ * <p>测试分类使用 {@code it-} 前缀隔离并在结束后清理，不依赖预置业务分类。</p>
  */
 class ProductCategoryPersistenceIntegrationTest {
 
@@ -153,9 +152,10 @@ class ProductCategoryPersistenceIntegrationTest {
 
     @Test
     void theDatabaseRefusesADuplicateSlug() {
+        executeSql("INSERT INTO commerce.product_category (slug, display_name) VALUES ('it-duplicate', '原分类')");
         assertThatThrownBy(() -> executeSql(
                 "INSERT INTO commerce.product_category (slug, display_name)"
-                        + " VALUES ('physical', '撞标识')"))
+                        + " VALUES ('it-duplicate', '撞标识')"))
                 .hasMessageContaining("uk_product_category_slug");
     }
 

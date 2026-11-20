@@ -35,6 +35,15 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                 WHERE EXISTS (SELECT 1 FROM content.document_image i JOIN content.document d ON d.id=i.document_id
                     WHERE i.asset_id=:assetId AND d.status='PUBLISHED')
                 UNION ALL
+                SELECT 0::bigint, 0::bigint, true, NULL::text
+                WHERE EXISTS (
+                    SELECT 1 FROM commerce.product_description_image image
+                    JOIN commerce.product product ON product.id = image.product_id
+                    JOIN commerce.merchant merchant ON merchant.id = product.merchant_id
+                    WHERE image.asset_id = :assetId AND product.status = 'LISTED'
+                        AND merchant.status = 'ACTIVE'
+                )
+                UNION ALL
                 SELECT a.id, a.author_id,
                     bool_or(media.source_kind NOT IN ('ARTICLE_ASSET', 'LITERATURE_CHAPTER_IMAGE')) AS inline_public,
                     CASE WHEN a.article_type = 'LITERATURE' THEN

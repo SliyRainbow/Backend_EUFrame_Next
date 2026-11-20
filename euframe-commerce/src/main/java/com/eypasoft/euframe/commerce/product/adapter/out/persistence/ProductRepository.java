@@ -24,10 +24,12 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     /** 审核队列按提交顺序处理。 */
     Page<ProductEntity> findByStatusOrderByCreatedAtAscIdAsc(String status, Pageable pageable);
 
-    boolean existsByIdAndStatus(Long id, String status);
+    @Query("SELECT COUNT(p) > 0 FROM ProductEntity p WHERE p.id = :id AND p.status = :status" + ACTIVE_SHOP)
+    boolean existsByIdAndStatus(@Param("id") Long id, @Param("status") String status);
 
     /** 按 id 批量取某状态的商品：「我收藏的商品」先拿到一串 id，再一次取回详情。 */
-    List<ProductEntity> findByIdInAndStatus(Collection<Long> ids, String status);
+    @Query("SELECT p FROM ProductEntity p WHERE p.id IN :ids AND p.status = :status" + ACTIVE_SHOP)
+    List<ProductEntity> findByIdInAndStatus(@Param("ids") Collection<Long> ids, @Param("status") String status);
 
     /**
      * 货架只摆营业中的店的商品：店铺被平台暂停或关闭，商品各自的状态不动（恢复营业就原样回来），
@@ -35,12 +37,48 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
      */
     String ACTIVE_SHOP = " AND EXISTS (SELECT 1 FROM MerchantEntity m WHERE m.id = p.merchantId AND m.status = 'ACTIVE')";
 
+    @Query("SELECT p FROM ProductEntity p WHERE p.status = 'LISTED'" + ACTIVE_SHOP
+            + " AND EXISTS (SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
+            + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")
+    List<ProductEntity> findAvailableLatest(Pageable pageable);
+
+    /** 分类和商品均先过滤，再按根分类分组限额；避免逐类读取整个商品目录。 */
+    @Query(value = """
+            WITH available AS (
+                SELECT p.id, p.listed_at, root.id AS category_id, root.position AS category_position
+                FROM commerce.product p
+                JOIN commerce.merchant m ON m.id = p.merchant_id AND m.status = 'ACTIVE'
+                JOIN commerce.product_category assigned ON assigned.id = p.category_id AND assigned.is_active
+                JOIN commerce.product_category root ON root.id = coalesce(assigned.parent_id, assigned.id)
+                    AND root.is_active AND root.parent_id IS NULL
+                WHERE p.status = 'LISTED' AND EXISTS (
+                    SELECT 1 FROM commerce.product_sku s WHERE s.product_id = p.id AND s.is_active
+                        AND (s.stock_quantity IS NULL OR s.stock_quantity > 0)
+                )
+            ), selected_categories AS (
+                SELECT category_id, category_position FROM available GROUP BY category_id, category_position
+                ORDER BY category_position, category_id LIMIT :categoryLimit
+            ), ranked AS (
+                SELECT a.*, row_number() OVER (PARTITION BY a.category_id ORDER BY a.listed_at DESC, a.id DESC) AS ordinal
+                FROM available a JOIN selected_categories c USING (category_id)
+            )
+            SELECT category_id AS "categoryId", id AS "productId"
+            FROM ranked WHERE ordinal <= :productLimit ORDER BY category_position, category_id, ordinal
+            """, nativeQuery = true)
+    List<CategoryPreviewProduct> findCategoryPreviews(@Param("categoryLimit") int categoryLimit, @Param("productLimit") int productLimit);
+
+    interface CategoryPreviewProduct {
+        Long getCategoryId();
+        Long getProductId();
+    }
+
     /**
      * 店面各排序查询共用的可见性过滤条件。
      *
      * <p>keyword 已由适配器转义并加入匹配通配符。</p>
      */
     String STOREFRONT_WHERE = " WHERE p.status = :status" + ACTIVE_SHOP
+            + " AND (:merchantId IS NULL OR p.merchantId = :merchantId)"
             + " AND (:categoryIds IS NULL OR p.categoryId IN :categoryIds)"
             + " AND (:keyword IS NULL OR LOWER(p.title) LIKE :keyword ESCAPE '\\'"
             + " OR LOWER(p.subtitle) LIKE :keyword ESCAPE '\\')";
@@ -55,6 +93,7 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     /** 店面：最近上架的排在前面，对齐 {@code idx_product_storefront}。 */
     @Query("SELECT p FROM ProductEntity p" + STOREFRONT_WHERE + " ORDER BY p.listedAt DESC, p.id DESC")
     Page<ProductEntity> findListedLatest(@Param("status") String status,
+                                         @Param("merchantId") Long merchantId,
                                          @Param("categoryIds") List<Long> categoryIds,
                                          @Param("keyword") String keyword, Pageable pageable);
 
@@ -67,14 +106,16 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     @Query("SELECT p FROM ProductEntity p" + STOREFRONT_WHERE
             + " ORDER BY " + MIN_CASH_PRICE + " ASC NULLS LAST, p.id")
     Page<ProductEntity> findListedByPriceAsc(@Param("status") String status,
-                                             @Param("categoryIds") List<Long> categoryIds,
+                                             @Param("merchantId") Long merchantId,
+                                         @Param("categoryIds") List<Long> categoryIds,
                                              @Param("keyword") String keyword, Pageable pageable);
 
     /** 店面：按现金起价从高到低。纯积分商品同样沉底，而不是排在最前。 */
     @Query("SELECT p FROM ProductEntity p" + STOREFRONT_WHERE
             + " ORDER BY " + MIN_CASH_PRICE + " DESC NULLS LAST, p.id")
     Page<ProductEntity> findListedByPriceDesc(@Param("status") String status,
-                                              @Param("categoryIds") List<Long> categoryIds,
+                                              @Param("merchantId") Long merchantId,
+                                         @Param("categoryIds") List<Long> categoryIds,
                                               @Param("keyword") String keyword, Pageable pageable);
 
     /**

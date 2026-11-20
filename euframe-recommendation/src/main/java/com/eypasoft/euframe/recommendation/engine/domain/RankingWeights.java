@@ -35,6 +35,7 @@ public record RankingWeights(
             case FOLLOWING -> following;
             case TRENDING -> trending;
             case FRESH -> fresh;
+            case DISCOVERY -> 0.10;
         };
     }
 }

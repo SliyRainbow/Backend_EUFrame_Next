@@ -64,14 +64,14 @@ class ContentRecommendationSourceIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
-        recommendation = new ContentRecommendationQueryService(new JdbcContentRecommendationReader(named));
+        recommendation = new ContentRecommendationQueryService(new JdbcContentRecommendationReader(named, FeedTestClock.INSTANCE));
         feed = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), T0)),
                 new JdbcTaxonomyCatalogAdapter(named),
-                Optional.empty());
+                Optional.empty(), FeedTestClock.INSTANCE);
         cleanup();
         author(AUTHOR_A);
         author(AUTHOR_B);
@@ -118,6 +118,9 @@ class ContentRecommendationSourceIntegrationTest {
 
         assertThat(recommendation.trending(ContentRating.GENERAL, 1, scope))
                 .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.discover(ContentRating.GENERAL, List.of(), 42, 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.discover(ContentRating.GENERAL, List.of(W2), 42, 1, scope)).isEmpty();
         assertThat(recommendation.matchingTags(Map.of(PONY, 1.0), ContentRating.GENERAL, List.of(), 1, scope))
                 .extracting(ScoredContent::articleId).containsExactly(W2);
         assertThat(recommendation.publishedSince(since, ContentRating.GENERAL, 1, scope))
@@ -149,6 +152,14 @@ class ContentRecommendationSourceIntegrationTest {
         assertThat(general.get(W3).type()).isEqualTo(ArticleType.LITERATURE);
         assertThat(general.get(UNTAGGED).tagIds()).isEmpty();
         assertThat(recommendation.features(List.of(TEEN), ContentRating.TEEN)).containsOnlyKeys(TEEN);
+    }
+
+    @Test
+    void catalogueDiscoveryIncludesUntaggedAndOldWorksAndIsRepeatable() {
+        var first = recommendation.discover(ContentRating.GENERAL, List.of(), 42, 100, ContentScope.ALL);
+        assertThat(first).extracting(ScoredContent::articleId).containsExactlyInAnyOrder(W1, W2, W3, UNTAGGED);
+        assertThat(recommendation.discover(ContentRating.GENERAL, List.of(), 42, 100, ContentScope.ALL)).isEqualTo(first);
+        assertThat(recommendation.discover(ContentRating.GENERAL, List.of(), 7, 100, ContentScope.ALL)).isNotEqualTo(first);
     }
 
     @Test

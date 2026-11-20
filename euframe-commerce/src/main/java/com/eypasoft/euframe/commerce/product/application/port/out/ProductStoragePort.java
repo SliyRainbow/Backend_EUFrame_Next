@@ -52,7 +52,12 @@ public interface ProductStoragePort {
      * @param keyword     为 null 时不搜；非 null 时已按标题/副标题的小写模糊匹配拼好通配符
      * @param sort        排序方式；价格排序只按现金起价，纯积分商品沉底
      */
-    PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
+    default PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
+        return findListed(null, categoryIds, keyword, sort, window);
+    }
+
+    /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺。 */
+    PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
 
     /**
      * 顶栏搜索的联想词：在售商品里标题命中关键词的那些，最多 {@code limit} 条。
@@ -70,6 +75,16 @@ public interface ProductStoragePort {
      * 不保证与入参同序。</p>
      */
     List<Product> findListedByIds(Collection<Long> productIds);
+
+    /** 最近上架且至少有一个可购买规格的商品；在数据库内应用数量上限。 */
+    List<Product> findAvailableLatest(int limit);
+
+    /** 按类目顺序选择有可购买商品的顶层分类，每类取最近上架的有限条商品 ID。 */
+    List<CategoryPreview> findCategoryPreviews(int categoryLimit, int productsPerCategory);
+
+    record CategoryPreview(long categoryId, List<Long> productIds) {
+        public CategoryPreview { productIds = List.copyOf(productIds); }
+    }
 
     /**
      * 按 id 批量取商品标题，<strong>不论状态</strong>。
