@@ -1,21 +1,13 @@
 name: browser-integration
 
 on:
-  push:
-    branches: [feature, main]
-  pull_request:
   workflow_dispatch:
     inputs:
       frontend_ref:
         description: Frontend revision to verify
-        default: feature
-        required: true
-  workflow_call:
-    inputs:
-      frontend_ref:
         type: string
-        default: feature
-        required: false
+        default: main
+        required: true
 
 permissions:
   contents: read
@@ -33,15 +25,18 @@ jobs:
       matrix:
         spec: [commerce-lifecycle.spec.ts, content-review-regression.spec.ts, content-publication.spec.ts]
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the selected backend revision
+        uses: actions/checkout@v4
         with:
-          repository: SliyRainbow/Backend_EUFrame_Next
-          ref: ${{ github.repository == 'SliyRainbow/Backend_EUFrame_Next' && github.sha || 'main' }}
           path: backend
-      - uses: actions/checkout@v4
+          persist-credentials: false
+      - name: Check out the selected frontend revision
+        uses: actions/checkout@v4
         with:
           repository: SliyRainbow/Frontend_EUFrame_Next
-          ref: ${{ inputs.frontend_ref || 'feature' }}
+          ref: ${{ inputs.frontend_ref }}
+          token: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
+          persist-credentials: false
           path: frontend
       - uses: actions/setup-java@v4
         with:
@@ -62,7 +57,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Verify commerce through the isolated backend
+      - name: Run browser scenario against the isolated backend
         working-directory: backend
         run: >-
           mvn -B --no-transfer-progress test

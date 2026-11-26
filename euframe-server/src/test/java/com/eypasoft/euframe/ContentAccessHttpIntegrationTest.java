@@ -1,6 +1,7 @@
 package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
 
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.eypasoft.euframe.user.identity.application.AuthService;
@@ -9,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.net.CookieManager;
@@ -25,6 +27,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 通过真实 HTTP 验证作品、章节、公开评论与分区关闭使用一致的读者权限。 */
 class ContentAccessHttpIntegrationTest extends ApplicationHttpTestSupport {
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test
+    void maintenanceNoticeFollowsTheRequestLanguage(@Autowired SysConfigService settings) throws Exception {
+        String notice = "凌晨两点数据库升级";
+        var messages = Map.of("zh-CN", notice, "en-US", "The site is currently under maintenance. Please try again later");
+        var endpoint = URI.create("http://127.0.0.1:" + port + "/api/content/feed");
+        settings.saveConfig("announcement", null, Map.of("maintenanceMode", true, "maintenanceNotice", notice), null);
+        try (var client = HttpClient.newHttpClient()) {
+            for (var entry : messages.entrySet()) {
+                var request = HttpRequest.newBuilder(endpoint).header(HttpHeaders.ACCEPT_LANGUAGE, entry.getKey())
+                        .timeout(Duration.ofSeconds(15)).GET().build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                assertThat(response.statusCode()).isEqualTo(503);
+                assertThat(response.headers().firstValue(HttpHeaders.RETRY_AFTER)).contains("60");
+                assertThat(response.headers().allValues(HttpHeaders.VARY)).contains(HttpHeaders.ACCEPT_LANGUAGE);
+                var body = json.readTree(response.body());
+                assertThat(body.path("code").asInt()).isEqualTo(ApiBusinessCode.MAINTENANCE_MODE);
+                assertThat(body.path("messageKey").asText()).isEqualTo("system.maintenance_mode");
+                assertThat(body.path("message").asText()).as(entry.getKey()).isEqualTo(entry.getValue());
+            }
+        } finally {
+            settings.saveConfig("announcement", null, Map.of("maintenanceMode", false, "maintenanceNotice", ""), null);
+        }
+    }
 
     @Test
     void readersCannotBypassRatingMembershipOrDisabledChannelsThroughSecondaryEndpoints(

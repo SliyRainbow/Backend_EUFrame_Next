@@ -4,7 +4,7 @@
 
 V133 增加评论回复分页索引并修复历史孤立回复；V134 将 V130 前缺少稳定商品身份的订单图片先归档到 `commerce.order_line_image_review` 再撤销不可靠展示，归档保持媒体删除保护。请按正常 Flyway 流程先验证迁移与备份，不修改已执行的 V130。
 
-本地依赖的可复现模板与 Redis 初始化见 `infrastructure/local-development/README.md`。`.github/workflows/browser-integration.yml` 使用隔离后端验证阅读、交易与结算提现，并记录前后端版本；前端仓库可复用该工作流。
+本地依赖的可复现模板与 Redis 初始化见 `infrastructure/local-development/README.md`。推送和 PR 自动运行本仓库的 `quality` 检查。需要前后端联测时，在本仓库的 Actions → `browser-integration` → `Run workflow` 选择后端分支并填写前端分支、标签或提交号（默认 `main`）。首次手动运行前，在本仓库配置 `CROSS_REPO_CHECKOUT_TOKEN`，仅授予它读取私有前端仓库内容的权限。已有两份本地源码时可直接运行下文的 `LiveBrowserSmokeIT`。
 
 内容发现使用独立的最新、热门和推荐语义。最新保留首次发布时间排序，游标保留数据库时间精度；热门优先使用近 30 个业务日的去重浏览，按七天半衰期衰减，并叠加有界的历史互动参考。范围内没有近期样本时沿用原综合热度。热度游标固定业务日期，作品可见性仍在每次读取时检查。V123 新增 `content.article_view_daily`，浏览去重、每日聚合和累计计数在同一 SQL 中原子更新；每日聚合保留 90 天，历史累计浏览不回填为近期信号。
 

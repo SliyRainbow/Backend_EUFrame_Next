@@ -96,7 +96,7 @@ class RuntimePolicyAuthorizationTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"))
                 .andExpect(jsonPath("$.code").value(ApiBusinessCode.MAINTENANCE_MODE))
-                .andExpect(jsonPath("$.message").value("凌晨两点数据库升级"));
+                .andExpect(jsonPath("$.messageKey").value("system.maintenance_mode"));
 
         mvc.perform(as("USER", get("/api/content/feed"))).andExpect(status().isServiceUnavailable());
         mvc.perform(as("EDITOR", get("/api/admin/dashboard/stats"))).andExpect(status().isServiceUnavailable());
