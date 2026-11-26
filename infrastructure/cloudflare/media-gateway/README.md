@@ -189,8 +189,6 @@ R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn`
 访问线上 API，仍受后端 CORS 和媒体入口策略约束。后端拒绝 `localhost` 的 API 请求时，单改 Worker 无法解决。
 R2 S3 直传上传也有独立的 CORS 配置，不属于本例外。
 
-本地启动与检查步骤见前端项目的 `infrastructure/local-development/LOCALHOST.md`。
-
 ## 本地验证与发布
 
 ```
