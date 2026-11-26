@@ -1,19 +1,27 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.GalleryLayout;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -25,19 +33,34 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     private final NamedParameterJdbcTemplate jdbc;
     private final JdbcArticleTagWriter tagWriter;
     private final JdbcArticleBodyImageWriter bodyImageWriter;
+    private final JdbcLiteratureContentWriter literatureWriter;
+    private final JdbcArticleDownloadWriter downloadWriter;
 
     public JdbcContentAdministrationAdapter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
         this.tagWriter = new JdbcArticleTagWriter(jdbc);
         this.bodyImageWriter = new JdbcArticleBodyImageWriter(jdbc);
+        this.literatureWriter = new JdbcLiteratureContentWriter(jdbc);
+        this.downloadWriter = new JdbcArticleDownloadWriter(jdbc);
     }
 
     @Override
     public PageResult<ContentAdministrationView.Item> find(ArticleStatus status, String titleKeyword, PageWindow pageable) {
+        return find(null, status, titleKeyword, pageable);
+    }
+
+    @Override
+    public PageResult<ContentAdministrationView.Item> find(
+            ArticleType type, ArticleStatus status, String titleKeyword, PageWindow pageable
+    ) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
         String predicate = " WHERE a.deleted_at IS NULL ";
+        if (type != null) {
+            predicate += " AND a.article_type = :type ";
+            parameters.addValue("type", type.name());
+        }
         if (status != null) {
             predicate += " AND a.status = :status ";
             parameters.addValue("status", status.name());
@@ -202,6 +225,25 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         return Boolean.TRUE.equals(usable);
     }
 
+    @Override
+    public boolean isUsableReviewDownloadAsset(long articleId, long assetId, long reviewerId) {
+        Boolean usable = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM content.article a
+                    JOIN content.media_asset m ON m.id = :assetId
+                    WHERE a.id = :articleId AND a.deleted_at IS NULL
+                      AND (
+                          (m.owner_id IN (a.author_id, :reviewerId) AND m.status = 'READY')
+                          OR EXISTS (
+                              SELECT 1 FROM content.article_media media
+                              WHERE media.article_id = a.id AND media.asset_id = :assetId
+                          )
+                      )
+                )
+                """, Map.of("articleId", articleId, "assetId", assetId, "reviewerId", reviewerId), Boolean.class);
+        return Boolean.TRUE.equals(usable);
+    }
+
     /**
      * 替换是否成立：被替换的资产必须真的被这篇文章引用着，新资产必须属于作者或当前审核员、
      * 已就绪、且媒体类型与旧资产一致（不允许拿一张图换掉一个视频）。
@@ -235,23 +277,53 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
 
     @Override
     public int updateReviewRevision(long articleId, String title, String summary, String sanitizedBodyHtml,
-                                    Long coverAssetId, long expectedVersion) {
+                                    Long coverAssetId, ContentRating rating, long expectedVersion) {
         return jdbc.update("""
                 UPDATE content.article
-                SET title=:title, summary=:summary, body_html=:bodyHtml, search_text=:searchText, cover_asset_id=:coverAssetId,
+                SET title=:title, summary=:summary, body_html=:bodyHtml, search_text=:searchText,
+                    cover_asset_id=:coverAssetId, content_rating=COALESCE(:rating, content_rating),
                     updated_at=CURRENT_TIMESTAMP, version=version+1
                 WHERE id=:articleId AND deleted_at IS NULL AND status IN ('IN_REVIEW','PUBLISHED')
                   AND version=:expectedVersion
                 """, new MapSqlParameterSource().addValue("articleId", articleId).addValue("title", title)
                 .addValue("summary", summary).addValue("bodyHtml", sanitizedBodyHtml)
                 .addValue("searchText", ArticleSearchText.from(title, summary, sanitizedBodyHtml))
-                .addValue("coverAssetId", coverAssetId).addValue("expectedVersion", expectedVersion));
+                .addValue("coverAssetId", coverAssetId)
+                .addValue("rating", rating == null ? null : rating.name(), Types.VARCHAR)
+                .addValue("expectedVersion", expectedVersion));
+    }
+
+    @Override
+    public void updateReviewVisibility(long articleId, ArticleVisibility visibility) {
+        jdbc.update("""
+                UPDATE content.article
+                SET visibility = :visibility
+                WHERE id = :articleId AND deleted_at IS NULL
+                """, Map.of("articleId", articleId, "visibility", visibility.name()));
     }
 
     @Override
     public void replaceReviewTags(long articleId, List<String> tags) {
         jdbc.update("DELETE FROM content.article_tag WHERE article_id=:articleId", Map.of("articleId", articleId));
         tagWriter.write(articleId, tags);
+    }
+
+    @Override
+    public void replaceReviewTaxonomy(
+            long articleId, ArticleType type, List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy
+    ) {
+        jdbc.update("DELETE FROM content.article_taxonomy WHERE article_id = :articleId", Map.of("articleId", articleId));
+        for (ContentArticleWriteModel.TaxonomyAssignment assignment : taxonomy) {
+            jdbc.update("""
+                    INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id, position)
+                    VALUES (:articleId, :articleType, :dimensionId, :termId, :position)
+                    """, new MapSqlParameterSource()
+                    .addValue("articleId", articleId)
+                    .addValue("articleType", type.name())
+                    .addValue("dimensionId", assignment.dimensionId())
+                    .addValue("termId", assignment.termId())
+                    .addValue("position", assignment.position()));
+        }
     }
 
     @Override
@@ -305,6 +377,77 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
 
     /** 注册表里的一条资产引用：它在哪张表（{@code kind}）的哪一行（{@code sourceId}）的哪个列（{@code role}）。 */
     private record AssetReference(MediaSourceKind kind, long sourceId, String role) { }
+
+    @Override
+    public void updateReviewLiteratureChapters(long articleId, List<RevisedChapter> chapters) {
+        literatureWriter.updateReviewChapters(articleId, chapters);
+    }
+
+    @Override
+    public void updateReviewGameMetadata(long articleId, String developer, String engine, LocalDate releaseDate) {
+        int updated = jdbc.update("""
+                UPDATE content.game_article
+                SET developer = :developer, engine = :engine, release_date = :releaseDate
+                WHERE article_id = :articleId
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("developer", developer)
+                .addValue("engine", engine)
+                .addValue("releaseDate", releaseDate));
+        if (updated != 1) {
+            throw new IllegalStateException("Article " + articleId + " is missing its GAME extension row");
+        }
+    }
+
+    @Override
+    public void updateReviewMusicMetadata(long articleId, String albumTitle, String albumArtist, LocalDate releaseDate) {
+        int updated = jdbc.update("""
+                UPDATE content.music_article
+                SET album_title = :albumTitle, album_artist = :albumArtist, release_date = :releaseDate
+                WHERE article_id = :articleId
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("albumTitle", albumTitle)
+                .addValue("albumArtist", albumArtist)
+                .addValue("releaseDate", releaseDate));
+        if (updated != 1) {
+            throw new IllegalStateException("Article " + articleId + " is missing its MUSIC extension row");
+        }
+    }
+
+    @Override
+    public void updateReviewGalleryLayout(long articleId, GalleryLayout layoutStyle) {
+        int updated = jdbc.update("""
+                UPDATE content.gallery_article
+                SET layout_style = :layoutStyle
+                WHERE article_id = :articleId
+                """, Map.of("articleId", articleId, "layoutStyle", layoutStyle.name()));
+        if (updated != 1) {
+            throw new IllegalStateException("Article " + articleId + " is missing its GALLERY extension row");
+        }
+    }
+
+    @Override
+    public void updateReviewDownloads(long articleId, ContentDownloadSettings downloads) {
+        downloadWriter.write(articleId, downloads);
+    }
+
+    @Override
+    public void updateReviewGameLinkPolicies(long articleId, List<GameLinkPolicy> policies) {
+        for (GameLinkPolicy item : policies) {
+            int updated = jdbc.update("""
+                    UPDATE content.game_download_link
+                    SET download_policy = :downloadPolicy
+                    WHERE id = :linkId AND article_id = :articleId
+                    """, new MapSqlParameterSource()
+                    .addValue("articleId", articleId)
+                    .addValue("linkId", item.linkId())
+                    .addValue("downloadPolicy", item.downloadPolicy().name()));
+            if (updated != 1) {
+                throw new BusinessException("提交了不属于当前游戏的网盘链接 ID");
+            }
+        }
+    }
 
     @Override
     public boolean hasPublishableMedia(long articleId, ArticleType type) {

@@ -4,6 +4,7 @@ import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.ProductResponse;
 import com.eypasoft.euframe.commerce.product.application.MerchantProductService;
+import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
@@ -35,13 +36,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 商户经营自家商品的入口。
+ * 商户商品管理入站控制器。
  *
- * <p>所有方法都不接受 {@code merchantId} 入参——商品归属由登录者的商户身份决定。
- * 让前端传商户 id 就等于把归属交给调用方声明，随后任何一处漏校验都是越权。</p>
- *
- * <p>平台处置（驳回、强制下架、删除）不在这里，它们在 {@code /api/admin/commerce} 下，
- * 由方法级鉴权把关。两侧混在一个控制器里，URL 前缀就无法再承担第一道权限边界。</p>
+ * <p>商品归属严格由当前认证用户的商户身份解析，不接受客户端声明 {@code merchantId}；
+ * 平台审核与违规处置端点独立位于 {@code /api/admin/commerce}。</p>
  */
 @RestController
 @RequestMapping("/api/commerce/merchant/products")
@@ -61,7 +59,6 @@ public class MerchantProductController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         PageResult<ProductView> result = productService.listMine(
                 requireLogin(user), parseStatus(status), new PageWindow(page - 1, size));
         return Result.success(result.map(ProductResponse::ofMerchant));
@@ -89,7 +86,41 @@ public class MerchantProductController {
                 productId, requireLogin(user), request.toListing(), request.toMedia())));
     }
 
-    /** 发起上架。落到待审还是直接在售，由站点的上架审核开关决定。 */
+    /** 一体化新建商品（含完整规格集合及可选立即上架）。 */
+    @PostMapping("/workspace")
+    public Result<ProductResponse> createWorkspace(@Valid @RequestBody ProductWorkspaceRequest request,
+                                                   @AuthenticationPrincipal AuthenticatedUser user) {
+        return Result.success(ProductResponse.ofMerchant(productService.createWorkspace(
+                requireLogin(user),
+                request.toListing(),
+                request.toMedia(),
+                request.toSkuCommands(),
+                Boolean.TRUE.equals(request.submit()))));
+    }
+
+    /** 一体化更新商品（含完整规格集合及可选立即上架）。 */
+    @PutMapping("/{productId}/workspace")
+    public Result<ProductResponse> updateWorkspace(@PathVariable long productId,
+                                                   @Valid @RequestBody ProductWorkspaceRequest request,
+                                                   @AuthenticationPrincipal AuthenticatedUser user) {
+        return Result.success(ProductResponse.ofMerchant(productService.updateWorkspace(
+                productId,
+                requireLogin(user),
+                request.toListing(),
+                request.toMedia(),
+                request.toSkuCommands(),
+                Boolean.TRUE.equals(request.submit()))));
+    }
+
+    /** 物理删除非在售且无在途交易的本店商品。 */
+    @DeleteMapping("/{productId}")
+    public Result<Void> deleteMine(@PathVariable long productId,
+                                   @AuthenticationPrincipal AuthenticatedUser user) {
+        productService.deleteMine(productId, requireLogin(user));
+        return Result.success(null);
+    }
+
+    /** 发起商品上架；进入待审或直接在售由站点审核策略决定。 */
     @PostMapping("/{productId}/submit")
     public Result<ProductResponse> submit(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
@@ -97,7 +128,7 @@ public class MerchantProductController {
                 productService.submitForListing(productId, requireLogin(user))));
     }
 
-    /** 商户自行下架。与管理员的强制下架不同，商户可以自己再上架。 */
+    /** 商户主动下架商品。 */
     @PostMapping("/{productId}/delist")
     public Result<ProductResponse> delist(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
@@ -105,7 +136,7 @@ public class MerchantProductController {
                 productService.delist(productId, requireLogin(user))));
     }
 
-    /** 新增或修改一条规格：{@code skuId} 为空即新增。 */
+    /** 新增或修改单条规格（{@code skuId} 为空表示新增）。 */
     @PutMapping("/{productId}/skus")
     public Result<ProductResponse> saveSku(@PathVariable long productId,
                                            @Valid @RequestBody SkuRequest request,
@@ -131,7 +162,6 @@ public class MerchantProductController {
                 productService.removeSku(productId, requireLogin(user), skuId)));
     }
 
-    /** 不传状态表示不筛选，返回全部。 */
     private static ProductStatus parseStatus(String status) {
         if (status == null || status.isBlank()) return null;
         try {
@@ -148,15 +178,12 @@ public class MerchantProductController {
         return user.getId();
     }
 
-    /** 商品描述表单。商户只卖实物，不再有商品形态与发放类型。 */
     record ProductListingRequest(
             @NotBlank @Size(max = ProductListing.TITLE_MAX_LENGTH) String title,
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,
             @Size(max = ProductListing.DESCRIPTION_MAX_LENGTH) String description,
             @Size(max = ProductListing.COVER_URL_MAX_LENGTH) String coverUrl,
             Long categoryId,
-            /* 图册与参数：不传即清空，与整体替换的存储语义一致。局部增删由前端提交完整列表表达，
-               这样"第 2 张换成另一张"不需要额外的补丁语义。 */
             @Size(max = ProductMedia.MAX_IMAGES) List<@Size(max = ProductMedia.IMAGE_URL_MAX_LENGTH) String> imageUrls,
             @Size(max = ProductMedia.MAX_ATTRIBUTES) @Valid List<AttributeRequest> attributes
     ) {
@@ -172,7 +199,34 @@ public class MerchantProductController {
         }
     }
 
-    /** 一行商品参数。空名/空值的行由 {@link ProductMedia.ProductAttribute} 拒绝，这里只管长度。 */
+    record ProductWorkspaceRequest(
+            @NotBlank @Size(max = ProductListing.TITLE_MAX_LENGTH) String title,
+            @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,
+            @Size(max = ProductListing.DESCRIPTION_MAX_LENGTH) String description,
+            @Size(max = ProductListing.COVER_URL_MAX_LENGTH) String coverUrl,
+            Long categoryId,
+            @Size(max = ProductMedia.MAX_IMAGES) List<@Size(max = ProductMedia.IMAGE_URL_MAX_LENGTH) String> imageUrls,
+            @Size(max = ProductMedia.MAX_ATTRIBUTES) @Valid List<AttributeRequest> attributes,
+            @Size(max = Product.MAX_SKUS) @Valid List<WorkspaceSkuRequest> skus,
+            Boolean submit
+    ) {
+        ProductListing toListing() {
+            return new ProductListing(title, subtitle, description, coverUrl, categoryId);
+        }
+
+        ProductMedia toMedia() {
+            return new ProductMedia(
+                    imageUrls == null ? List.of() : imageUrls,
+                    attributes == null ? List.of()
+                            : attributes.stream().map(AttributeRequest::toAttribute).toList());
+        }
+
+        List<MerchantProductService.WorkspaceSkuCommand> toSkuCommands() {
+            if (skus == null || skus.isEmpty()) return List.of();
+            return skus.stream().map(WorkspaceSkuRequest::toCommand).toList();
+        }
+    }
+
     record AttributeRequest(
             @NotBlank @Size(max = ProductMedia.ATTRIBUTE_NAME_MAX_LENGTH) String name,
             @NotBlank @Size(max = ProductMedia.ATTRIBUTE_VALUE_MAX_LENGTH) String value
@@ -182,9 +236,6 @@ public class MerchantProductController {
         }
     }
 
-    /**
-     * 规格请求的结构与格式校验；价格组合和金额精度由 {@code SkuPricing} 负责。
-     */
     record SkuRequest(
             Long skuId,
             @Size(max = ProductSku.SKU_CODE_MAX_LENGTH) String skuCode,
@@ -199,6 +250,31 @@ public class MerchantProductController {
         MerchantProductService.SkuCommand toCommand() {
             return new MerchantProductService.SkuCommand(skuId, skuCode, displayName, priceAmount,
                     pricePoints, originalAmount, stockQuantity, position, imageUrl);
+        }
+    }
+
+    record WorkspaceSkuRequest(
+            Long skuId,
+            @Size(max = ProductSku.SKU_CODE_MAX_LENGTH) String skuCode,
+            @NotBlank @Size(max = ProductSku.DISPLAY_NAME_MAX_LENGTH) String displayName,
+            BigDecimal priceAmount,
+            Long pricePoints,
+            BigDecimal originalAmount,
+            @PositiveOrZero Integer stockQuantity,
+            @Size(max = ProductSku.IMAGE_URL_MAX_LENGTH) String imageUrl,
+            Boolean active
+    ) {
+        MerchantProductService.WorkspaceSkuCommand toCommand() {
+            return new MerchantProductService.WorkspaceSkuCommand(
+                    skuId,
+                    skuCode,
+                    displayName,
+                    priceAmount,
+                    pricePoints,
+                    originalAmount,
+                    stockQuantity,
+                    imageUrl,
+                    active == null || active);
         }
     }
 }

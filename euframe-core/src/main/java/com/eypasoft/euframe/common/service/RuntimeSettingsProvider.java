@@ -1,9 +1,40 @@
 package com.eypasoft.euframe.common.service;
 
-import java.math.BigDecimal;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 
-/** Cross-module, read-only runtime policy SPI implemented by the system module. */
+import java.math.BigDecimal;
+import java.util.Locale;
+
+/**
+ * 跨模块只读运行时策略查询接口，由 {@code euframe-system} 模块提供实现。
+ */
 public interface RuntimeSettingsProvider {
+
+    /** 供纯单元测试使用的默认策略实例。 */
+    RuntimeSettingsProvider DEFAULTS = new RuntimeSettingsProvider() {
+        @Override public boolean allowRegistration() { return true; }
+        @Override public boolean requireEmailVerification() { return false; }
+        @Override public String siteName() { return "EUFrame"; }
+        @Override public String defaultAvatarUrl() { return ""; }
+        @Override public boolean allowComments() { return true; }
+        @Override public boolean allowDanmaku() { return true; }
+        @Override public boolean requireReviewBeforePublish() { return true; }
+        @Override public boolean mallEnabled() { return true; }
+        @Override public boolean allowPointsPayment() { return true; }
+        @Override public boolean requireProductReview() { return true; }
+        @Override public BigDecimal minWithdrawAmount() { return BigDecimal.valueOf(100); }
+        @Override public QqOAuthSettings qqOAuth() { return new QqOAuthSettings(false, "", "", ""); }
+        @Override public String siteUrl() { return ""; }
+        @Override public EpaySettings epay() { return new EpaySettings(false, "", "", ""); }
+        @Override public DownloadPolicy downloadPolicy() {
+            return new DownloadPolicy(true, new DownloadPolicy.Tier(20, 200),
+                    new DownloadPolicy.Tier(60, 600), 400, java.util.List.of());
+        }
+        @Override public com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy() {
+            throw new UnsupportedOperationException("Upload policy is not configured on DEFAULTS");
+        }
+    };
+
     boolean allowRegistration();
 
     /**
@@ -12,98 +43,121 @@ public interface RuntimeSettingsProvider {
      */
     boolean requireEmailVerification();
 
-    /** 站点名称（{@code site_basic.siteName}），写进验证码邮件；未配置时为 EUFrame，与前台公开设置一致 */
+    /** 是否允许未登录访客浏览公开内容，默认开启。 */
+    default boolean allowGuestBrowse() {
+        return true;
+    }
+
+    /** 是否允许已注册用户自行修改用户名，默认开启。 */
+    default boolean allowChangeUsername() {
+        return true;
+    }
+
+    /** 新注册账号授予的初始角色（仅允许 {@code USER} 或 {@code EDITOR}），默认 {@code USER}。 */
+    default String defaultRole() {
+        return "USER";
+    }
+
+    /** 用户名最小长度（区间 3–20），默认 3。 */
+    default int usernameMinLength() {
+        return 3;
+    }
+
+    /** 密码最小长度（区间 6–32），默认 8。 */
+    default int passwordMinLength() {
+        return 8;
+    }
+
+    /** 站点名称（{@code site_basic.siteName}），未配置时回退为 {@code EUFrame}。 */
     String siteName();
 
+    /** 站点 Logo 地址（{@code site_basic.logoUrl}），供维护页等白名单静态资源识别。 */
+    default String logoUrl() {
+        return "";
+    }
+
+    /** 站点 Favicon 地址（{@code site_basic.faviconUrl}），供维护页等白名单静态资源识别。 */
+    default String faviconUrl() {
+        return "";
+    }
+
     String defaultAvatarUrl();
+
     boolean allowComments();
+
+    /** 发表作品评论是否需要人工先审后发，默认关闭。 */
+    default boolean commentRequireReview() {
+        return false;
+    }
+
     boolean allowDanmaku();
+
     boolean requireReviewBeforePublish();
 
+    /** 全局敏感词匹配器，未配置词表时返回 {@link SensitiveWordMatcher#EMPTY}。 */
+    default SensitiveWordMatcher sensitiveWordMatcher() {
+        return SensitiveWordMatcher.EMPTY;
+    }
+
+    /** 社区论坛发帖、审核与游客浏览策略。 */
+    default CommunityPolicy communityPolicy() {
+        return CommunityPolicy.DEFAULTS;
+    }
+
+    /** 全站功能模块入口与读写开关。 */
+    default FeatureModules featureModules() {
+        return FeatureModules.ALL_ENABLED;
+    }
+
+    /** 全站维护模式开关与公告文案。 */
+    default MaintenanceSettings maintenance() {
+        return MaintenanceSettings.DISABLED;
+    }
+
     /**
-     * 商城是否对外开放，管理员在 {@code mall_policy} 配置组维护。
-     *
-     * <p>关闭时店面接口直接拒绝，而不只是前端不显示入口——「关掉商城」不能只是把链接藏起来。</p>
-     *
-     * <p>缺省 {@code true}：这不是安全策略，而是功能开关，缺省值必须与前端
-     * {@code system-settings-schema.ts} 里 {@code mallEnabled} 的 default 一致，
-     * 否则后台显示「已开启」而后端按关闭处理，是一种查不出来的分叉。</p>
+     * 商城是否对外开放（由 {@code mall_policy.mallEnabled} 与 {@code feature_modules.market} 共同决定）。
      */
     boolean mallEnabled();
 
-    /**
-     * 买家能否用积分支付订单，管理员在 {@code mall_policy} 配置组维护。
-     *
-     * <p>积分支付在下单事务内实时扣减，没有回调窗口；关掉它只影响新支付，
-     * 已用积分支付的订单不受影响。缺省 {@code true}，与 {@link #mallEnabled()} 同理——
-     * 功能开关的缺省必须与前端 system-settings-schema 的 default 一致。</p>
-     */
+    /** 买家能否使用积分支付订单，默认开启。 */
     boolean allowPointsPayment();
 
-    /**
-     * 商户上架商品是否需要管理员先审核，管理员在 {@code mall_policy} 配置组维护。
-     *
-     * <p>这只决定<em>商户提交后落到哪个状态</em>（开：IN_REVIEW；关：直接 LISTED）。
-     * 它<strong>不</strong>影响管理员的处置能力——无论开关如何，管理员始终可以修改、
-     * 驳回（REJECTED）与强制下架（SUSPENDED）任何商品。把这两件事混在一个开关里，
-     * 等于让运营关掉审核的同时也交出了事后处置权。
-     *
-     * <p>缺失或非法时回退 {@code true}：审核是内容安全策略，缺省一律偏严。
-     */
+    /** 商户上架商品是否需要管理员先审核，默认开启。 */
     boolean requireProductReview();
 
-    /**
-     * 店铺单笔提现的最低金额（元），管理员在 {@code mall_policy} 配置组维护。
-     *
-     * <p>缺失、非法或不为正时回退 100，与前端 system-settings-schema 里 {@code minWithdrawAmount} 的 default 一致。</p>
-     */
+    /** 店铺单笔提现最低金额（元），默认 100。 */
     BigDecimal minWithdrawAmount();
 
     QqOAuthSettings qqOAuth();
 
-    /**
-     * 站点基础 URL（{@code site_basic.siteUrl}），供拼支付回调这类必须绝对地址的链接。
-     * 未配置时为空串——调用方（如支付通道）应把它视为「未配置」而不是拼出相对地址。
-     */
+    /** 站点基础 URL（{@code site_basic.siteUrl}），供支付回调等需要绝对地址的场景使用。 */
     String siteUrl();
 
-    /**
-     * 易支付（EPay）现金支付通道配置，管理员在 {@code mall_payment} 配置组维护。
-     * 商户密钥经 {@code SystemConfigurationSecrets} 加密存储，读取时解密——
-     * 它绝不出现在任何响应或日志里。
-     */
+    /** 易支付（EPay）现金支付通道配置。 */
     EpaySettings epay();
 
     /**
-     * 易支付通道配置。四者齐全（开关开、网关、商户号、密钥）才算配好——
-     * 缺任何一项发起支付都是 503，而不是带着半个配置去撞网关。
+     * 易支付通道配置。四项齐全且网关安全时 {@link #configured()} 为 {@code true}。
      */
     record EpaySettings(boolean enabled, String gateway, String pid, String key) {
 
-        /**
-         * 网关还必须是 https：查单协议把商户密钥放在请求地址里，走 http 就是明文，
-         * 支付跳转也可能被中途改写。后台保存时已经拒收这样的地址，
-         * 早先存进库里的这里同样按「未配置」处理。规则见 {@link #isSecureGateway}。
-         */
         public boolean configured() {
             return enabled && isSecureGateway(gateway)
                     && pid != null && !pid.isBlank() && key != null && !key.isBlank();
         }
 
-        /** 网关下某个脚本的完整地址，如 {@code endpoint("submit.php")}；网关末尾带不带斜杠都一样。 */
         public String endpoint(String script) {
             String base = gateway.strip();
-            while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+            while (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
             return base + "/" + script;
         }
 
-        /**
-         * 网关地址能不能用：有主机名，不带用户信息、查询串与片段（那些会和协议参数混在一起），并且是 https——
-         * 唯一的例外是本机回环地址上的 http：请求不出本机，密钥不会走到网络上，本地联调桩与同机的转发代理都靠它。
-         * 回环只认字面量（localhost、127.0.0.1、::1），不做 DNS 解析。
-         */
         public static boolean isSecureGateway(String gateway) {
-            if (gateway == null || gateway.isBlank()) return false;
+            if (gateway == null || gateway.isBlank()) {
+                return false;
+            }
             try {
                 java.net.URI uri = new java.net.URI(gateway.strip());
                 String host = uri.getHost();
@@ -112,27 +166,19 @@ public interface RuntimeSettingsProvider {
                     return false;
                 }
                 return "https".equalsIgnoreCase(uri.getScheme())
-                        || "http".equalsIgnoreCase(uri.getScheme()) && LOOPBACK_HOSTS.contains(host.toLowerCase(java.util.Locale.ROOT));
+                        || "http".equalsIgnoreCase(uri.getScheme())
+                        && LOOPBACK_HOSTS.contains(host.toLowerCase(Locale.ROOT));
             } catch (java.net.URISyntaxException invalid) {
                 return false;
             }
         }
 
-        private static final java.util.Set<String> LOOPBACK_HOSTS = java.util.Set.of("localhost", "127.0.0.1", "[::1]");
+        private static final java.util.Set<String> LOOPBACK_HOSTS =
+                java.util.Set.of("localhost", "127.0.0.1", "[::1]");
     }
 
-    /**
-     * 下载准入与限流策略，管理员在 {@code download_policy} 配置组维护。
-     * 实现方在配置缺失、类型非法或读取失败时必须回退到保守默认（需登录 + 收敛上限），
-     * 绝不回退成"无限制"——限流是安全策略，缺省一律偏严。
-     */
     DownloadPolicy downloadPolicy();
 
-    /**
-     * 上传规则（每类允许的格式与单个文件上限），管理员在 {@code upload_policy} 配置组维护。
-     * 缺失字段使用 {@link com.eypasoft.euframe.common.model.UploadCategory} 的初始规则；
-     * 已配置字段非法时关闭对应类别，配置读取失败时暂停上传，不回退到更宽松的规则。
-     */
     com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy();
 
     record QqOAuthSettings(boolean enabled, String appId, String appKey, String redirectUri) {
@@ -143,37 +189,136 @@ public interface RuntimeSettingsProvider {
     }
 
     /**
-     * 下载准入与限流阈值，分「标准用户 / 通行证(VIP)用户」两档。
+     * 社区论坛运行时治理策略。
      *
-     * @param requireLogin 是否要求登录后才能下载
-     * @param standard     标准用户档（每分钟 / 每小时上限）
-     * @param pass         持有效通行证用户档（通常更宽松）
-     * @param ipPerHour    单 IP 每小时下载上限（跨账号、与档位无关，防同 IP 多账号批量抓取）
-     * @param linkHosts    游戏网盘链接允许的域名（小写，放行自身及子域名）
+     * @param allowNewThreads     是否允许普通用户发布新帖
+     * @param threadRequireReview 普通用户发帖是否先进入待审核队列
+     * @param allowGuestView      是否允许未登录游客浏览论坛
+     * @param dailyPostLimit      单账号自然日发帖上限（0 表示不限制）
+     * @param minLevelToPost      普通用户发帖最低等级要求（0 表示不限制）
      */
-    record DownloadPolicy(boolean requireLogin, Tier standard, Tier pass, int ipPerHour, java.util.List<String> linkHosts) {
+    record CommunityPolicy(
+            boolean allowNewThreads,
+            boolean threadRequireReview,
+            boolean allowGuestView,
+            int dailyPostLimit,
+            int minLevelToPost
+    ) {
+        public static final CommunityPolicy DEFAULTS = new CommunityPolicy(true, false, true, 0, 0);
+
+        public static CommunityPolicy of(RuntimeSettingsProvider settings) {
+            if (settings == null) {
+                return DEFAULTS;
+            }
+            CommunityPolicy policy = settings.communityPolicy();
+            return policy == null ? DEFAULTS : policy;
+        }
+    }
+
+    /**
+     * 公开站点各业务模块启用状态。
+     */
+    record FeatureModules(
+            boolean video,
+            boolean music,
+            boolean gallery,
+            boolean literature,
+            boolean games,
+            boolean community,
+            boolean market,
+            boolean search
+    ) {
+        public static final FeatureModules ALL_ENABLED =
+                new FeatureModules(true, true, true, true, true, true, true, true);
+
+        public static FeatureModules of(RuntimeSettingsProvider settings) {
+            if (settings == null) {
+                return ALL_ENABLED;
+            }
+            FeatureModules modules = settings.featureModules();
+            return modules == null ? ALL_ENABLED : modules;
+        }
+
+        /** 判断指定内容品类（{@code VIDEO/MUSIC/GALLERY/LITERATURE/GAME}）是否启用。 */
+        public boolean allowsArticleType(String articleTypeName) {
+            if (articleTypeName == null || articleTypeName.isBlank()) {
+                return true;
+            }
+            return switch (articleTypeName.trim().toUpperCase(Locale.ROOT)) {
+                case "VIDEO" -> video;
+                case "MUSIC" -> music;
+                case "GALLERY" -> gallery;
+                case "LITERATURE" -> literature;
+                case "GAME" -> games;
+                default -> true;
+            };
+        }
+
+        public boolean allContentTypesEnabled() {
+            return video && music && gallery && literature && games;
+        }
+
+        /** 紧凑状态掩码，用于混合内容流缓存键隔离。 */
+        public String contentMask() {
+            return (video ? "1" : "0")
+                    + (music ? "1" : "0")
+                    + (gallery ? "1" : "0")
+                    + (literature ? "1" : "0")
+                    + (games ? "1" : "0");
+        }
+    }
+
+    /**
+     * 站点维护模式配置。
+     */
+    record MaintenanceSettings(boolean enabled, String notice) {
+        public static final MaintenanceSettings DISABLED = new MaintenanceSettings(false, "");
+
+        public MaintenanceSettings {
+            notice = notice == null ? "" : notice.strip();
+        }
+
+        public static MaintenanceSettings of(RuntimeSettingsProvider settings) {
+            if (settings == null) {
+                return DISABLED;
+            }
+            MaintenanceSettings maintenance = settings.maintenance();
+            return maintenance == null ? DISABLED : maintenance;
+        }
+    }
+
+    record DownloadPolicy(
+            boolean requireLogin,
+            Tier standard,
+            Tier pass,
+            int ipPerHour,
+            java.util.List<String> linkHosts
+    ) {
 
         public DownloadPolicy {
             linkHosts = linkHosts == null ? java.util.List.of() : java.util.List.copyOf(linkHosts);
         }
 
-        /** 网盘链接的域名是否在白名单里：与某条相同，或是它的子域名（alipan.com 放行 www.alipan.com）。 */
         public boolean allowsLinkHost(String host) {
-            if (host == null || host.isBlank()) return false;
-            String candidate = host.toLowerCase(java.util.Locale.ROOT);
-            if (candidate.endsWith(".")) candidate = candidate.substring(0, candidate.length() - 1);
+            if (host == null || host.isBlank()) {
+                return false;
+            }
+            String candidate = host.toLowerCase(Locale.ROOT);
+            if (candidate.endsWith(".")) {
+                candidate = candidate.substring(0, candidate.length() - 1);
+            }
             for (String allowed : linkHosts) {
-                if (candidate.equals(allowed) || candidate.endsWith("." + allowed)) return true;
+                if (candidate.equals(allowed) || candidate.endsWith("." + allowed)) {
+                    return true;
+                }
             }
             return false;
         }
 
-        /** 按是否持有效通行证选择档位。 */
         public Tier tier(boolean passHolder) {
             return passHolder ? pass : standard;
         }
 
-        /** 单档的每分钟 / 每小时下载上限。 */
         public record Tier(int perMinute, int perHour) {
         }
     }

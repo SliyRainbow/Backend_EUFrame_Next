@@ -8,6 +8,7 @@ import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,12 +16,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 把一页评价装配成展示视图：作者、所购规格、商品标题各批量取一次。
+ * 把一页评价装配成展示视图：作者（及处置人）、所购规格、商品标题与主图各批量取一次。
  *
  * <p>四个服务（店面、买家、商户、平台）都要做这件事，差别只在两处——
- * 要不要露出作者、要不要带商品标题。收在这里，「匿名评价与系统默认好评不下发作者」
- * 这条隐私规则就只有一处实现，不会有哪个入口漏掉。默认好评不露作者的理由：
- * 买家本人从没选择发布任何东西，露出名字等于替他公开"买过这件商品"。</p>
+ * 要不要露出作者、要不要带商品信息。收在这里，「匿名评价与系统默认好评不下发作者」
+ * 这条隐私规则就只有一处实现，不会有哪个入口漏掉。</p>
  *
  * <p>每种关联数据一页只查一次（三次 IN 查询），不随评价条数增长。</p>
  */
@@ -48,41 +48,59 @@ class EvaluationViewAssembler {
         return assemble(evaluations, true, false);
     }
 
-    /** 平台处置：带商品标题，一律露出作者——违规内容要追得到人。 */
+    /** 平台处置：带商品标题与封面，一律露出作者与处置人展示名——违规内容要追得到人。 */
     List<EvaluationView> forModeration(List<ProductEvaluation> evaluations) {
         return assemble(evaluations, true, true);
     }
 
-    private List<EvaluationView> assemble(List<ProductEvaluation> evaluations, boolean withTitles,
-                                          boolean revealAuthors) {
+    private List<EvaluationView> assemble(List<ProductEvaluation> evaluations, boolean withProducts,
+                                          boolean moderationView) {
         if (evaluations.isEmpty()) return List.of();
 
         Set<Long> lineIds = evaluations.stream()
                 .map(ProductEvaluation::orderLineId).filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         // 不需要露出的作者干脆不去查：连查都不查，就不会有哪段代码"顺手"把名字带出去
-        Set<Long> authorIds = evaluations.stream()
-                .filter(evaluation -> !authorWithheld(evaluation, revealAuthors))
-                .map(ProductEvaluation::authorUserId)
-                .collect(Collectors.toSet());
-        Set<Long> productIds = withTitles
+        Set<Long> accountIds = new LinkedHashSet<>();
+        for (ProductEvaluation evaluation : evaluations) {
+            if (!authorWithheld(evaluation, moderationView)) {
+                accountIds.add(evaluation.authorUserId());
+            }
+            if (moderationView && evaluation.hiding() != null && evaluation.hiding().hiddenBy() != null) {
+                accountIds.add(evaluation.hiding().hiddenBy());
+            }
+        }
+        Set<Long> productIds = withProducts
                 ? evaluations.stream().map(ProductEvaluation::productId).collect(Collectors.toSet())
                 : Set.of();
 
         Map<Long, String> skuNames = orders.findSkuNamesByLineIds(lineIds);
-        Map<Long, IdentityAccountView> authors = lookupAuthors(authorIds);
-        Map<Long, String> titles = productIds.isEmpty() ? Map.of() : products.findTitles(productIds);
+        Map<Long, IdentityAccountView> userMap = lookupAccounts(accountIds);
+        Map<Long, ProductStoragePort.ProductBrief> productBriefs = productIds.isEmpty()
+                ? Map.of() : products.findBriefs(productIds);
 
-        return evaluations.stream().map(evaluation -> new EvaluationView(
-                evaluation,
-                authorOf(evaluation, authors, revealAuthors),
-                evaluation.orderLineId() == null ? null : skuNames.get(evaluation.orderLineId()),
-                withTitles ? titles.get(evaluation.productId()) : null
-        )).toList();
+        return evaluations.stream().map(evaluation -> {
+            ProductStoragePort.ProductBrief brief = withProducts ? productBriefs.get(evaluation.productId()) : null;
+            String hiddenByName = null;
+            if (moderationView && evaluation.hiding() != null && evaluation.hiding().hiddenBy() != null) {
+                IdentityAccountView moderator = userMap.get(evaluation.hiding().hiddenBy());
+                if (moderator != null) {
+                    hiddenByName = moderator.displayName();
+                }
+            }
+            return new EvaluationView(
+                    evaluation,
+                    authorOf(evaluation, userMap, moderationView),
+                    evaluation.orderLineId() == null ? null : skuNames.get(evaluation.orderLineId()),
+                    brief == null ? null : brief.title(),
+                    moderationView && brief != null ? brief.coverUrl() : null,
+                    hiddenByName
+            );
+        }).toList();
     }
 
-    private Map<Long, IdentityAccountView> lookupAuthors(Collection<Long> authorIds) {
-        return authorIds.isEmpty() ? Map.of() : accounts.findByIds(authorIds);
+    private Map<Long, IdentityAccountView> lookupAccounts(Collection<Long> accountIds) {
+        return accountIds.isEmpty() ? Map.of() : accounts.findByIds(accountIds);
     }
 
     /** 这一条的作者要不要藏起来：平台视图一律露出，其余视图藏匿名评价与默认好评的作者。 */

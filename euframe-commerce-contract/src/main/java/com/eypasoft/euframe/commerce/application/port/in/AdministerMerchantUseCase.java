@@ -42,12 +42,13 @@ public interface AdministerMerchantUseCase {
     /**
      * 后台看到的店铺。
      *
-     * @param ownerName 店主的展示名；账号已注销时为 null
-     * @param avatarUrl 生效的店铺头像（自己设的，否则店主的个人头像）；都没有时为 null
+     * @param ownerName      店主的展示名；账号已注销时为 null
+     * @param ownerAvatarUrl 店主个人头像；账号已注销或未设置时为 null
+     * @param avatarUrl      生效的店铺头像（自己设的，否则店主的个人头像）；都没有时为 null
      */
-    record MerchantAdminView(long id, long ownerUserId, String ownerName, String displayName, String summary,
-                             String avatarUrl, MerchantStatus status, String tierCode, String tierName,
-                             BigDecimal commissionRate) { }
+    record MerchantAdminView(long id, long ownerUserId, String ownerName, String ownerAvatarUrl,
+                             String displayName, String summary, String avatarUrl, MerchantStatus status,
+                             String tierCode, String tierName, BigDecimal commissionRate) { }
 
     /**
      * 一次处置。

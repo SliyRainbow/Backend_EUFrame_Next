@@ -6,6 +6,7 @@ import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.Result;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -28,31 +29,33 @@ import org.springframework.web.bind.annotation.RestController;
 public class MerchantWorkspaceController {
 
     private final MerchantWorkspaceService workspace;
+    private final RuntimeSettingsProvider runtimeSettings;
 
-    public MerchantWorkspaceController(MerchantWorkspaceService workspace) {
+    public MerchantWorkspaceController(MerchantWorkspaceService workspace,
+                                       RuntimeSettingsProvider runtimeSettings) {
         this.workspace = workspace;
+        this.runtimeSettings = runtimeSettings;
     }
 
     /**
-     * 我的店铺。
-     *
-     * <p>不是商户时返回 {@code null} 而不是 403：前端据此决定把人导去入驻页还是商户后台，
-     * 用错误表达一个正常状态会逼调用方把异常当控制流（与入驻接口的 {@code /mine} 同一约定）。</p>
+     * 查询当前登录用户的商户工作台信息；尚未开店时返回 {@code null}。
      */
     @GetMapping
     public Result<MerchantWorkspaceResponse> mine(@AuthenticationPrincipal AuthenticatedUser user) {
+        boolean reviewRequired = runtimeSettings.requireProductReview();
         return Result.success(workspace.findMine(requireLogin(user))
-                .map(MerchantWorkspaceResponse::of)
+                .map(found -> MerchantWorkspaceResponse.of(found, reviewRequired))
                 .orElse(null));
     }
 
-    /** 改店铺资料。一家店只有店主这一个账号，「是不是这家店的店主」在应用层判。 */
+    /** 更新当前商户的店铺展示资料。 */
     @PutMapping
     public Result<MerchantWorkspaceResponse> updateProfile(
             @Valid @RequestBody UpdateShopProfileRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(MerchantWorkspaceResponse.of(workspace.updateProfile(
-                requireLogin(user), request.displayName(), request.summary(), request.logoUrl())));
+        return Result.success(MerchantWorkspaceResponse.of(
+                workspace.updateProfile(requireLogin(user), request.displayName(), request.summary(), request.logoUrl()),
+                runtimeSettings.requireProductReview()));
     }
 
     private static long requireLogin(AuthenticatedUser user) {

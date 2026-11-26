@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.interaction.application;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -51,7 +55,7 @@ class ArticleCommentPolicyTest {
         when(access.canInteract(eq(ARTICLE_ID), any())).thenReturn(true);
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
         service = new ArticleInteractionService(persistence, access, authors, notifications, userId -> { },
-                new JsoupCommentSanitizer(), sanctions, settings);
+                new JsoupCommentSanitizer(), sanctions, settings, Mockito.mock(CommentViewerPolicy.class));
     }
 
     @Test
@@ -64,6 +68,42 @@ class ArticleCommentPolicyTest {
         assertEquals(ApiBusinessCode.COMMENTS_CLOSED, rejected.getCode());
         assertEquals("interaction.comments_closed", rejected.getMessageKey());
         // 关闭状态下不应产生任何写入
+        verifyNoInteractions(persistence);
+    }
+
+    @Test
+    void queuesRegularCommentAsPendingWhenReviewIsRequiredAndLetsModeratorsBypass() {
+        when(settings.allowComments()).thenReturn(true);
+        when(settings.commentRequireReview()).thenReturn(true);
+        when(persistence.createComment(eq(ARTICLE_ID), eq(ACTOR), eq(null), eq(null), any(), any(), any(), eq(true)))
+                .thenReturn(new InteractionPersistencePort.CommentRecord(
+                        101L, ACTOR, null, "好作品", "<p>好作品</p>",
+                        java.time.Instant.EPOCH, 0L, false, java.util.List.of(), java.util.List.of(),
+                        true, null, null));
+        when(persistence.createComment(eq(ARTICLE_ID), eq(ACTOR), eq(null), eq(null), any(), any(), any()))
+                .thenReturn(new InteractionPersistencePort.CommentRecord(
+                        102L, ACTOR, null, "编辑直发", "<p>编辑直发</p>",
+                        java.time.Instant.EPOCH, 0L, false, java.util.List.of(), java.util.List.of(),
+                        true, null, null));
+
+        var pendingView = service.createComment(ARTICLE_ID, ACTOR,
+                new CreateComment("好作品", null, null, java.util.List.of(), false));
+        org.junit.jupiter.api.Assertions.assertTrue(pendingView.pending());
+
+        var visibleView = service.createComment(ARTICLE_ID, ACTOR,
+                new CreateComment("编辑直发", null, null, java.util.List.of(), true));
+        org.junit.jupiter.api.Assertions.assertFalse(visibleView.pending());
+    }
+
+    @Test
+    void blocksCommentContainingSensitiveWordBeforePersistence() {
+        when(settings.allowComments()).thenReturn(true);
+        when(settings.sensitiveWordMatcher()).thenReturn(
+                com.eypasoft.euframe.common.utils.SensitiveWordMatcher.compile("加群领福利"));
+
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> service.createComment(ARTICLE_ID, ACTOR, new CreateComment("快来加·群·领·福·利", null, null, null)));
+        assertEquals("content.sensitive_word_blocked", rejected.getMessageKey());
         verifyNoInteractions(persistence);
     }
 }

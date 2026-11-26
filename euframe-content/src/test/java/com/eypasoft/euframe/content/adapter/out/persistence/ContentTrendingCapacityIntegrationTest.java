@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -29,7 +31,8 @@ class ContentTrendingCapacityIntegrationTest {
     @Test
     void measureColdSqlAndWarmRunsAtRepresentativeSizes() throws Exception {
         var jdbc = new RecordingJdbc(PostgresIntegrationDatabase.dataSource());
-        var reader = new JdbcContentFeedReader(jdbc, FeedTestClock.INSTANCE);
+        var reader = new JdbcContentFeedReader(jdbc, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads());
         var mapper = new ObjectMapper();
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("serverVersion", jdbc.getJdbcTemplate().queryForObject("SHOW server_version", String.class));

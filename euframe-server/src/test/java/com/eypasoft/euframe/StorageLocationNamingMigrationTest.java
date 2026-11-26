@@ -66,10 +66,18 @@ class StorageLocationNamingMigrationTest {
                     .contains("location_code", "settings_json", "encrypted_secrets");
             assertThat(jdbc.queryForObject("SELECT settings_json FROM system.storage_location WHERE location_code = 'archive'",
                     String.class)).isEqualTo("{\"root\":\"./archive\"}");
-            assertThat(jdbc.queryForList("SELECT conname FROM pg_constraint WHERE conrelid = 'system.storage_location'::regclass",
+            // V97 renames explicit constraints. PostgreSQL 18+ also exposes generated NOT NULL constraint names.
+            assertThat(jdbc.queryForList("""
+                    SELECT conname FROM pg_constraint
+                    WHERE conrelid = 'system.storage_location'::regclass AND contype <> 'n'
+                    """,
                     String.class))
                     .contains("storage_location_pkey", "uk_storage_location_code", "ck_storage_location_delivery_mode")
                     .noneMatch(name -> name.startsWith("media_") || name.startsWith("uk_media_"));
+            assertThat(jdbc.queryForList("""
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_schema = 'system' AND table_name = 'storage_location' AND is_nullable = 'NO'
+                    """, String.class)).contains("id", "location_code", "provider_kind", "created_at");
             assertThat(jdbc.queryForObject("SELECT pg_get_serial_sequence('system.storage_location', 'id')", String.class))
                     .isEqualTo("system.storage_location_id_seq");
             jdbc.update("""

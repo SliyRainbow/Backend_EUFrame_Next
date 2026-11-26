@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
 import com.eypasoft.euframe.common.model.PageWindow;
 
 import com.eypasoft.euframe.common.model.PageResult;
@@ -98,9 +100,12 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 """;
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ContentAccessPolicy access;
 
-    public JdbcContentSearchReader(NamedParameterJdbcTemplate jdbc) {
+    public JdbcContentSearchReader(NamedParameterJdbcTemplate jdbc,
+                                  ContentAccessPolicy access) {
         this.jdbc = jdbc;
+        this.access = access;
     }
 
     @Override
@@ -114,7 +119,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     SELECT a.id,a.article_type,COALESCE(s.like_count,0) AS likes
                     FROM content.article a LEFT JOIN content.article_stat s ON s.article_id=a.id
                     WHERE
-                """ + PUBLIC_PREDICATE + """
+                """ + PUBLIC_PREDICATE + ContentVisibilitySql.enabledTypes(access, parameters) + """
                     AND a.article_type IN (:overviewTypes)
                 ), totals AS (SELECT article_type,count(*) AS total FROM matched GROUP BY article_type),
                 selected AS MATERIALIZED (
@@ -140,17 +145,16 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     @Override
     public List<String> suggestions(String keyword, int size, ContentRating viewerRating) {
+        var parameters = new MapSqlParameterSource()
+                .addValue("keyword", pattern(keyword)).addValue("query", keyword.trim())
+                .addValue("viewerRatings", ratingNames(viewerRating)).addValue("limit", size);
         return jdbc.queryForList("""
                 SELECT a.title
                 FROM content.article a
-                WHERE """ + " " + PUBLIC_PREDICATE + """
+                WHERE """ + " " + PUBLIC_PREDICATE + ContentVisibilitySql.enabledTypes(access, parameters) + """
                 ORDER BY a.published_at DESC, a.id DESC
                 LIMIT :limit
-                """, new MapSqlParameterSource()
-                .addValue("keyword", pattern(keyword))
-                .addValue("query", keyword.trim())
-                .addValue("viewerRatings", ratingNames(viewerRating))
-                .addValue("limit", size), String.class);
+                """, parameters, String.class);
     }
 
     @Override
@@ -172,6 +176,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
         String predicate = keyword.isBlank() ? ContentVisibilitySql.VISIBLE_TO_VIEWER : PUBLIC_PREDICATE;
+        predicate += ContentVisibilitySql.enabledTypes(access, parameters);
         if (tag != null) {
             parameters.addValue("tag", tag);
             predicate += """
@@ -221,7 +226,8 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             typePredicate = " AND a.article_type = :articleType ";
             parameters.addValue("articleType", type.name());
         }
-        String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER + typePredicate;
+        String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER + typePredicate
+                + ContentVisibilitySql.enabledTypes(access, parameters);
         List<SearchRow> items = jdbc.query(cardSelect() + " WHERE " + predicate
                 + " ORDER BY a.published_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
@@ -270,7 +276,8 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
-                """ + "AND " + ContentVisibilitySql.READABLE_TO_VIEWER;
+                """ + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
+                + ContentVisibilitySql.enabledTypes(access, parameters);
         List<SearchRow> items = jdbc.query(cardSelect() + joins + " WHERE " + predicate
                 + " ORDER BY favorite.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
                 parameters, this::mapRow);

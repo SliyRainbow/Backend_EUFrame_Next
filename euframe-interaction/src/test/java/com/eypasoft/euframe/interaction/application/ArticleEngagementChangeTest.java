@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.interaction.application;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.adapter.out.sanitization.JsoupCommentSanitizer;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase.CreateComment;
@@ -48,7 +52,7 @@ class ArticleEngagementChangeTest {
         when(settings.allowComments()).thenReturn(true);
         when(authors.findByIds(any())).thenReturn(Map.of());
         service = new ArticleInteractionService(persistence, access, authors, mock(CommentNotificationPort.class),
-                changed::add, new JsoupCommentSanitizer(), sanctions, settings);
+                changed::add, new JsoupCommentSanitizer(), sanctions, settings, Mockito.mock(CommentViewerPolicy.class));
     }
 
     @Test

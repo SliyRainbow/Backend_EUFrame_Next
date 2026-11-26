@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
@@ -25,6 +26,8 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistencePort;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -68,6 +71,8 @@ public class ForumTopicService implements ForumTopicUseCase {
     /** 「今天」取业务时区（缺省 Asia/Shanghai），不跟随 JVM 默认时区。 */
     private final BusinessClock clock;
     private final boolean reviewBeforePublish;
+    private final RuntimeSettingsProvider runtimeSettings;
+    private final IdentityAccountDirectory accounts;
 
     public ForumTopicService(ForumBoardPersistencePort boards,
                              ForumTopicPersistencePort topics,
@@ -83,7 +88,30 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumModeratorAuthority authority,
                              ForumTopicScorePersistencePort scores,
                              BusinessClock clock,
-                             @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish) {
+                             boolean reviewBeforePublish) {
+        this(boards, topics, tags, replies, polls, views, sanitizer, growth, notifications, mentions,
+                sanctions, authority, scores, clock, reviewBeforePublish,
+                RuntimeSettingsProvider.DEFAULTS, null);
+    }
+
+    @Autowired
+    public ForumTopicService(ForumBoardPersistencePort boards,
+                             ForumTopicPersistencePort topics,
+                             ForumTagPersistencePort tags,
+                             ForumReplyPersistencePort replies,
+                             ForumPollPersistencePort polls,
+                             ForumTopicViews views,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions,
+                             ForumModeratorAuthority authority,
+                             ForumTopicScorePersistencePort scores,
+                             BusinessClock clock,
+                             @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish,
+                             RuntimeSettingsProvider runtimeSettings,
+                             IdentityAccountDirectory accounts) {
         this.boards = boards;
         this.topics = topics;
         this.tags = tags;
@@ -99,6 +127,10 @@ public class ForumTopicService implements ForumTopicUseCase {
         this.scores = scores;
         this.clock = clock;
         this.reviewBeforePublish = reviewBeforePublish;
+        this.runtimeSettings = runtimeSettings == null
+                ? RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
+        this.accounts = accounts;
     }
 
     @Override
@@ -175,17 +207,22 @@ public class ForumTopicService implements ForumTopicUseCase {
         SpeechGuard.requireCanSpeak(sanctions, authorId);
         var board = boards.findActiveBySlug(normalizeSlug(command.boardSlug()))
                 .orElseThrow(() -> new BusinessException(404, "版块不存在"));
+        boolean boardModerator = authority.canModerateBoard(board.id(), authorId, canBypassReview);
         requireCanPost(board, authorId, actor.vip(), canBypassReview);
+        if (!command.draft()) {
+            enforceCommunityPostingPolicy(authorId, boardModerator, true);
+        }
         String title = validateTitle(command.title());
         String contentHtml = validateContent(command.content());
         String coverImage = normalizeCover(command.coverImage());
         String viewAccess = normalizeViewAccess(command.viewAccess());
-        List<Long> tagIds = resolveLabels(authorId, command.topicName(), command.tagNames());
         PollDraft pollDraft = normalizePoll(command.poll());
+        checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
+        List<Long> tagIds = resolveLabels(authorId, command.topicName(), command.tagNames());
 
         String status = command.draft()
                 ? "DRAFT"
-                : (reviewBeforePublish && !canBypassReview ? "PENDING" : "PUBLISHED");
+                : (requiresTopicReview(canBypassReview) ? "PENDING" : "PUBLISHED");
         String type = command.type() == TopicType.QUESTION ? "QUESTION" : "DISCUSSION";
         long topicId = topics.insertTopic(new NewTopic(
                 board.id(), authorId, type, title, contentHtml, coverImage, status, viewAccess));
@@ -230,6 +267,10 @@ public class ForumTopicService implements ForumTopicUseCase {
             String slug = draft && command.boardSlug() != null ? normalizeSlug(command.boardSlug()) : topic.boardSlug();
             var board = boards.findActiveBySlug(slug).orElseThrow(() -> new BusinessException(404, "版块不存在"));
             requireCanPost(board, authorId, actor.vip(), canBypassReview);
+            if ("REJECTED".equals(topic.status()) && !byModerator) {
+                boolean boardModerator = authority.canModerateBoard(board.id(), authorId, canBypassReview);
+                enforceCommunityPostingPolicy(authorId, boardModerator, false);
+            }
             if (draft && command.boardSlug() != null) boardId = board.id();
         }
         String title = command.title() == null ? null : validateTitle(command.title());
@@ -239,6 +280,10 @@ public class ForumTopicService implements ForumTopicUseCase {
         String type = draft && command.type() != null
                 ? (command.type() == TopicType.QUESTION ? "QUESTION" : "DISCUSSION")
                 : null;
+        PollDraft pollDraft = draft ? normalizePoll(command.poll()) : null;
+        if (!byModerator) {
+            checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
+        }
 
         topics.updateContent(topicId, new TopicContentPatch(boardId, type, title, contentHtml, coverImage, viewAccess));
 
@@ -251,7 +296,6 @@ public class ForumTopicService implements ForumTopicUseCase {
 
         // 草稿的投票整体替换：null 即移除（草稿不可能有票，直接删）
         if (draft) {
-            PollDraft pollDraft = normalizePoll(command.poll());
             polls.deleteByTopicId(topicId);
             if (pollDraft != null) {
                 polls.insertPoll(topicId, pollDraft.kind(), pollDraft.endAt(), pollDraft.options());
@@ -260,7 +304,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
         // 被驳回的帖子编辑后自动重新送审（或直接发布）
         if ("REJECTED".equals(topic.status())) {
-            String target = reviewBeforePublish && !canBypassReview ? "PENDING" : "PUBLISHED";
+            String target = requiresTopicReview(canBypassReview) ? "PENDING" : "PUBLISHED";
             topics.changeStatus(topicId, Set.of("REJECTED"), target);
             if ("PUBLISHED".equals(target)) {
                 growth.fireTask(authorId, ForumGrowthPort.TASK_POST);
@@ -284,15 +328,20 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "只有草稿可以发布");
         }
         var board = boards.findActiveBySlug(topic.boardSlug()).orElseThrow(() -> new BusinessException(404, "版块不存在"));
+        boolean boardModerator = authority.canModerateBoard(board.id(), authorId, canBypassReview);
         requireCanPost(board, authorId, actor.vip(), canBypassReview);
-        String target = reviewBeforePublish && !canBypassReview ? "PENDING" : "PUBLISHED";
+        enforceCommunityPostingPolicy(authorId, boardModerator, true);
+        checkSensitiveTopicInputs(topic.title(), topic.contentHtml(), null, List.of(), null);
+        String target = requiresTopicReview(canBypassReview) ? "PENDING" : "PUBLISHED";
         topics.changeStatus(topicId, Set.of("DRAFT"), target)
                 .orElseThrow(() -> new BusinessException(400, "发布失败，请刷新后重试"));
-        if ("PUBLISHED".equals(target)) {
-            growth.fireTask(authorId, ForumGrowthPort.TASK_POST);
-        }
         TopicRecord published = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(500, "帖子发布失败"));
+        if ("PUBLISHED".equals(target)) {
+            growth.fireTask(authorId, ForumGrowthPort.TASK_POST);
+            mentions.notifyMentions(published.contentHtml(), authorId, topicId, "TOPIC:" + topicId,
+                    Map.of("topicTitle", published.title()), Set.of());
+        }
         return views.detail(published, actor, false, 0);
     }
 
@@ -325,7 +374,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean hasMore = rows.size() > limit;
         List<TopicRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore && !page.isEmpty()
-                ? page.getLast().createdAt().toEpochMilli() + "_" + page.getLast().id()
+                ? ForumTimeCursor.encode(page.getLast().createdAt(), page.getLast().id())
                 : null;
         return new TopicPage(List.of(), toSummaries(page), nextCursor, hasMore);
     }
@@ -344,7 +393,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean hasMore = rows.size() > limit;
         List<FavoriteRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore
-                ? page.getLast().favoritedAt().toEpochMilli() + "_" + page.getLast().topic().id()
+                ? ForumTimeCursor.encode(page.getLast().favoritedAt(), page.getLast().topic().id())
                 : null;
         List<TopicRecord> records = page.stream().map(FavoriteRecord::topic).toList();
         return new TopicPage(List.of(), toSummaries(records), nextCursor, hasMore);
@@ -360,7 +409,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean hasMore = rows.size() > limit;
         List<TopicRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore
-                ? page.getLast().createdAt().toEpochMilli() + "_" + page.getLast().id()
+                ? ForumTimeCursor.encode(page.getLast().createdAt(), page.getLast().id())
                 : null;
         return new TopicPage(List.of(), toSummaries(page), nextCursor, hasMore);
     }
@@ -475,6 +524,59 @@ public class ForumTopicService implements ForumTopicUseCase {
         };
         if (!visible) throw new BusinessException(404, "帖子不存在");
         return topic;
+    }
+
+    private boolean requiresTopicReview(boolean canBypassReview) {
+        boolean policyRequireReview = RuntimeSettingsProvider.CommunityPolicy
+                .of(runtimeSettings).threadRequireReview();
+        return (reviewBeforePublish || policyRequireReview) && !canBypassReview;
+    }
+
+    private void enforceCommunityPostingPolicy(long authorId, boolean canBypassPolicy, boolean countDailyQuota) {
+        if (canBypassPolicy) {
+            return;
+        }
+        var policy = RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings);
+        if (!policy.allowNewThreads()) {
+            throw new BusinessException(403, "forum.new_threads_disabled", "当前社区暂未开放发布新帖");
+        }
+        int minLevel = policy.minLevelToPost();
+        if (minLevel > 0 && accounts != null) {
+            int userLevel = accounts.findById(authorId)
+                    .map(com.eypasoft.euframe.user.api.IdentityAccountView::level)
+                    .filter(java.util.Objects::nonNull)
+                    .orElse(1);
+            if (userLevel < minLevel) {
+                throw new BusinessException(403, "forum.level_too_low", "等级达到 Lv." + minLevel + " 后才能发帖");
+            }
+        }
+        int dailyLimit = policy.dailyPostLimit();
+        if (countDailyQuota && dailyLimit > 0) {
+            topics.lockAuthorPostingWindow(authorId);
+            java.time.LocalDate today = clock.today();
+            Instant from = clock.startOfDay(today);
+            Instant to = clock.startOfDay(today.plusDays(1));
+            if (topics.countSubmittedBetween(authorId, from, to) >= dailyLimit) {
+                throw new BusinessException(429, "forum.daily_post_limit_reached",
+                        "今日发帖数量已达上限（" + dailyLimit + " 篇）");
+            }
+        }
+    }
+
+    private void checkSensitiveTopicInputs(
+            String title, String contentHtml, String topicName, List<String> tagNames, PollDraft pollDraft
+    ) {
+        var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
+        if (matcher.isEmpty()) {
+            return;
+        }
+        if (title != null) matcher.requireClean(title, "帖子标题");
+        if (contentHtml != null) {
+            matcher.requireClean(sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE), "帖子正文");
+        }
+        if (topicName != null) matcher.requireClean(topicName, "话题名称");
+        if (tagNames != null) matcher.requireAllClean(tagNames, "帖子标签");
+        if (pollDraft != null) matcher.requireAllClean(pollDraft.options(), "投票选项");
     }
 
     /** Enforces the board posting gate for an already authenticated author. */
@@ -663,21 +765,16 @@ public class ForumTopicService implements ForumTopicUseCase {
         };
     }
 
-    /**
-     * 游标统一是两段 long："{epochMilli}_{id}"（时间流）或 "{score}_{id}"（热度流），
-     * 按当前排序解释。
-     */
+    /** 时间排序使用无损时间游标，评分和热度排序使用数值游标。 */
     private static StreamCursor parseCursor(String cursor, StreamSort sort) {
+        if (sort != StreamSort.HOT && sort != StreamSort.SCORE) return parseTimeCursor(cursor);
         long[] parts = splitCursor(cursor);
         if (parts == null) return null;
-        return sort == StreamSort.HOT || sort == StreamSort.SCORE
-                ? StreamCursor.byScore(parts[0], parts[1])
-                : StreamCursor.byTime(Instant.ofEpochMilli(parts[0]), parts[1]);
+        return StreamCursor.byScore(parts[0], parts[1]);
     }
 
     private static StreamCursor parseTimeCursor(String cursor) {
-        long[] parts = splitCursor(cursor);
-        return parts == null ? null : StreamCursor.byTime(Instant.ofEpochMilli(parts[0]), parts[1]);
+        return ForumTimeCursor.decode(cursor);
     }
 
     private static long[] splitCursor(String cursor) {
@@ -700,7 +797,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         if (sort == StreamSort.HOT) return last.hotScore() + "_" + last.id();
         if (sort == StreamSort.SCORE) return last.scoreTotal() + "_" + last.id();
         Instant at = sort == StreamSort.NEWEST ? last.createdAt() : last.lastReplyAt();
-        return at.toEpochMilli() + "_" + last.id();
+        return ForumTimeCursor.encode(at, last.id());
     }
 
     private static String normalizeSlug(String slug) {

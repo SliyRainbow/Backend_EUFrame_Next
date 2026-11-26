@@ -1,0 +1,2 @@
+# Append to the application's Redis ACL. One-use download tickets are session-bound.
+~media:download:ticket:* +get +set +del +eval +evalsha

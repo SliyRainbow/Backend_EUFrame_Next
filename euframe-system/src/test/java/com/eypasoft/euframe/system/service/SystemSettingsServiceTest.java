@@ -148,6 +148,54 @@ class SystemSettingsServiceTest {
         assertThat(publicContent()).containsEntry("allowComments", false);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishesGovernanceSlicesWithoutLeakingSensitiveWordList() {
+        when(configs.getConfig("user_policy")).thenReturn(Map.of(
+                "allowGuestBrowse", false,
+                "allowChangeUsername", false,
+                "usernameMinLength", 5,
+                "passwordMinLength", 10
+        ));
+        when(configs.getConfig("content_policy")).thenReturn(Map.of(
+                "allowComments", true,
+                "commentRequireReview", true,
+                "sensitiveWords", "绝密敏感词表"
+        ));
+        when(configs.getConfig("community_policy")).thenReturn(Map.of(
+                "allowNewThreads", false,
+                "threadRequireReview", true,
+                "allowGuestView", false,
+                "dailyPostLimit", 10,
+                "minLevelToPost", 2
+        ));
+        when(configs.getConfig("feature_modules")).thenReturn(Map.of("market", true));
+        when(configs.getConfig("mall_policy")).thenReturn(Map.of("mallEnabled", false));
+
+        var runtime = new RuntimeSettingsProviderImpl(configs, mock(SystemConfigurationSecrets.class));
+        Map<String, Object> published = new SystemSettingsService(configs, runtime).getPublicSettings();
+        Map<String, Object> registration = (Map<String, Object>) published.get("registration");
+        Map<String, Object> content = (Map<String, Object>) published.get("content");
+        Map<String, Object> community = (Map<String, Object>) published.get("community");
+        Map<String, Object> modules = (Map<String, Object>) published.get("modules");
+
+        assertThat(registration)
+                .containsEntry("allowGuestBrowse", false)
+                .containsEntry("allowChangeUsername", false)
+                .containsEntry("usernameMinLength", 5)
+                .containsEntry("passwordMinLength", 10);
+        assertThat(content)
+                .containsEntry("commentRequireReview", true)
+                .doesNotContainKey("sensitiveWords");
+        assertThat(community)
+                .containsEntry("allowNewThreads", false)
+                .containsEntry("threadRequireReview", true)
+                .containsEntry("allowGuestView", false)
+                .containsEntry("dailyPostLimit", 10)
+                .containsEntry("minLevelToPost", 2);
+        assertThat(modules).containsEntry("market", false);
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> publicContent() {
         return (Map<String, Object>) service.getPublicSettings().get("content");

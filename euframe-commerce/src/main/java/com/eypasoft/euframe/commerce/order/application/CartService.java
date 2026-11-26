@@ -9,10 +9,12 @@ import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
-import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,29 +35,40 @@ public class CartService {
     private final MerchantDirectory merchants;
     private final MerchantSalePolicy salePolicy;
     private final ProductDiscountService discounts;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public CartService(CartStoragePort carts, ProductStoragePort products,
                        MerchantDirectory merchants, MerchantSalePolicy salePolicy, ProductDiscountService discounts) {
+        this(carts, products, merchants, salePolicy, discounts, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public CartService(CartStoragePort carts, ProductStoragePort products,
+                       MerchantDirectory merchants, MerchantSalePolicy salePolicy,
+                       ProductDiscountService discounts, RuntimeSettingsProvider runtimeSettings) {
         this.carts = carts;
         this.products = products;
         this.merchants = merchants;
         this.salePolicy = salePolicy;
         this.discounts = discounts;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     /** 我的购物车：每条联出商品/规格/商户的展示信息与可用性；单价是此刻的有效价（含限时折扣）。 */
     @Transactional(readOnly = true)
     public List<CartItemView> list(long buyerId) {
+        requireMallEnabled();
         List<CartItem> items = carts.findByUser(buyerId);
         // 一次取齐涉及的店铺名片，而不是每条查一次
-        List<Product> resolved = items.stream()
-                .map(item -> products.findBySkuId(item.skuId()).orElse(null))
+        Map<Long, PurchaseSku> purchaseSkus = products.findPurchaseSkus(items.stream().map(CartItem::skuId).toList());
+        List<PurchaseSku> resolved = items.stream()
+                .map(item -> purchaseSkus.get(item.skuId()))
                 .toList();
         List<Long> merchantIds = resolved.stream().filter(java.util.Objects::nonNull)
-                .map(Product::merchantId).distinct().toList();
+                .map(PurchaseSku::merchantId).distinct().toList();
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(merchantIds);
         Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(resolved.stream().filter(java.util.Objects::nonNull)
-                .map(Product::id).distinct().toList());
+                .map(PurchaseSku::productId).distinct().toList());
 
         List<CartItemView> views = new java.util.ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
@@ -73,58 +86,63 @@ public class CartService {
      */
     @Transactional
     public CartItemView add(long buyerId, long skuId, int quantity) {
+        requireMallEnabled();
         // 先单独校验这一次的数量：与已有数量相加之前拦住超大的值，加法就不会溢出
         OrderLine.requireValidQuantity(quantity);
-        Product target = products.findBySkuId(skuId).orElseThrow(() ->
+        PurchaseSku target = java.util.Optional.ofNullable(products.findPurchaseSkus(List.of(skuId)).get(skuId)).orElseThrow(() ->
                 new BusinessException(404, "commerce.cart.sku_not_found", "规格不存在"));
         salePolicy.requireCanSellTo(List.of(target.merchantId()), buyerId);
         CartItem item = carts.findByUserAndSku(buyerId, skuId)
                 .map(existing -> existing.withQuantity(existing.quantity() + quantity))
                 .orElseGet(() -> CartItem.create(buyerId, skuId, quantity));
         return toView(carts.save(item), target, merchants.summariesOf(List.of(target.merchantId())),
-                discounts.activeDiscountsOf(List.of(target.id())));
+                discounts.activeDiscountsOf(List.of(target.productId())));
     }
 
     /** 改数量。条目必须是买家自己的——拿别人的条目改数量等于动别人的购物车。 */
     @Transactional
     public CartItemView changeQuantity(long buyerId, long itemId, int quantity) {
+        requireMallEnabled();
         OrderLine.requireValidQuantity(quantity);
         CartItem item = carts.findByUser(buyerId).stream()
                 .filter(candidate -> candidate.id() == itemId)
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(404, "commerce.cart.item_not_found", "购物车条目不存在"));
         CartItem saved = carts.save(item.withQuantity(quantity));
-        Product product = products.findBySkuId(saved.skuId()).orElse(null);
+        PurchaseSku product = products.findPurchaseSkus(List.of(saved.skuId())).get(saved.skuId());
         return toView(saved, product,
                 product == null ? Map.of() : merchants.summariesOf(List.of(product.merchantId())),
-                product == null ? Map.of() : discounts.activeDiscountsOf(List.of(product.id())));
+                product == null ? Map.of() : discounts.activeDiscountsOf(List.of(product.productId())));
     }
 
     /** 删除多条。条目归属由存储端口的 (userId, ids) 双条件保证。 */
     @Transactional
     public void remove(long buyerId, List<Long> itemIds) {
+        requireMallEnabled();
         carts.deleteByIds(buyerId, itemIds);
     }
 
-    private CartItemView toView(CartItem item, Product product, Map<Long, MerchantSummary> sellers,
+    private void requireMallEnabled() {
+        if (!runtimeSettings.mallEnabled()) {
+            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
+        }
+    }
+
+    private CartItemView toView(CartItem item, PurchaseSku product, Map<Long, MerchantSummary> sellers,
                                 Map<Long, ProductDiscount> sales) {
         if (product == null) {
             // 规格/商品已被删除（CASCADE 通常会带走条目，这里是防御）
             return CartItemView.unavailable(item, "商品已删除");
         }
-        ProductSku sku = product.skus().stream()
-                .filter(candidate -> candidate.id() == item.skuId())
-                .findFirst()
-                .orElse(null);
-        if (sku == null) return CartItemView.unavailable(item, "规格已删除");
+        ProductSku sku = product.sku();
         String reason = null;
         if (!product.status().isPurchasable()) reason = "商品已下架";
         else if (!sku.isActive()) reason = "该规格已停售";
         else if (!sku.canFulfill(item.quantity())) reason = "库存不足";
         MerchantSummary seller = sellers.get(product.merchantId());
-        SkuPricing pricing = ProductDiscountService.effectivePricing(sku, sales.get(product.id()));
-        return new CartItemView(item.id(), item.skuId(), product.id(), product.listing().title(),
-                product.listing().coverUrl(), sku.displayName(), pricing.amount(),
+        SkuPricing pricing = ProductDiscountService.effectivePricing(sku, sales.get(product.productId()));
+        return new CartItemView(item.id(), item.skuId(), product.productId(), product.title(),
+                product.coverUrl(), sku.displayName(), pricing.amount(),
                 pricing.points(), item.quantity(), product.merchantId(),
                 seller == null ? null : seller.displayName(), seller == null ? null : seller.avatarUrl(),
                 reason == null, reason);

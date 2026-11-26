@@ -1,10 +1,13 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.content.adapter.out.sanitization.ContentBodyMarkup;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
+import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -78,6 +81,46 @@ final class JdbcLiteratureContentWriter {
             }
         }
         finish(articleId, published);
+    }
+
+    /**
+     * 审核员按章原位修订小说章节标题与正文：校验章节归属后逐章更新正文与插图，并重算全书字数及阅读时长。
+     */
+    void updateReviewChapters(long articleId, List<ContentAdministrationPort.RevisedChapter> chapters) {
+        if (chapters == null || chapters.isEmpty()) return;
+        Set<Long> requestedIds = chapters.stream()
+                .map(ContentAdministrationPort.RevisedChapter::chapterId)
+                .collect(Collectors.toSet());
+        List<Long> ownedIds = jdbc.query(
+                "SELECT id FROM content.literature_chapter WHERE article_id = :articleId AND id IN (:chapterIds)",
+                new MapSqlParameterSource().addValue("articleId", articleId).addValue("chapterIds", requestedIds),
+                (rs, row) -> rs.getLong("id")
+        );
+        if (new HashSet<>(ownedIds).size() != requestedIds.size()) {
+            throw new BusinessException("提交了不属于当前作品的章节 ID");
+        }
+        for (ContentAdministrationPort.RevisedChapter chapter : chapters) {
+            String publicBodyText = chapter.sanitizedBodyHtml().contains("data-hide")
+                    ? ContentBodyMarkup.publicText(chapter.sanitizedBodyHtml())
+                    : chapter.plainText();
+            MapSqlParameterSource parameters = new MapSqlParameterSource()
+                    .addValue("chapterId", chapter.chapterId())
+                    .addValue("articleId", articleId)
+                    .addValue("title", chapter.title())
+                    .addValue("bodyHtml", chapter.sanitizedBodyHtml())
+                    .addValue("searchText", chapter.title() + "\n" + publicBodyText)
+                    .addValue("wordCount", chapter.wordCount());
+            requireUpdated(jdbc.update("""
+                    UPDATE content.literature_chapter
+                    SET title = :title, body_html = :bodyHtml, search_text = :searchText,
+                        word_count = :wordCount, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = :chapterId AND article_id = :articleId
+                    """, parameters));
+            jdbc.update("DELETE FROM content.literature_chapter_image WHERE chapter_id = :chapterId",
+                    Map.of("chapterId", chapter.chapterId()));
+            insertImages(chapter.chapterId(), chapter.imageAssetIds());
+        }
+        finish(articleId, false);
     }
 
     private void insertChapter(long articleId, ContentArticleWriteModel.LiteratureChapterWriteModel chapter) {
@@ -159,7 +202,7 @@ final class JdbcLiteratureContentWriter {
                 .addValue("title", chapter.title())
                 .addValue("bodyHtml", text.sanitizedBodyHtml())
                 .addValue("searchText", chapter.title() + "\n" + (text.sanitizedBodyHtml().contains("data-hide")
-                        ? com.eypasoft.euframe.content.adapter.out.sanitization.ContentBodyMarkup.publicText(text.sanitizedBodyHtml())
+                        ? ContentBodyMarkup.publicText(text.sanitizedBodyHtml())
                         : text.plainText()))
                 .addValue("wordCount", text.wordCount());
     }

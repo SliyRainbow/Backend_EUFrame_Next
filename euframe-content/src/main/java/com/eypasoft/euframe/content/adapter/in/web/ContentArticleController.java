@@ -11,6 +11,7 @@ import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUs
 import com.eypasoft.euframe.content.application.port.in.RecordArticleViewUseCase;
 import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.application.query.EditableContentArticleView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,6 +43,7 @@ public class ContentArticleController {
     private final GetViewerContentRatingUseCase viewerRatings;
     private final RecordArticleViewUseCase viewRecorder;
     private final ViewerKeyResolver viewerKeys;
+    private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
 
     public ContentArticleController(
             GetContentArticleDetailUseCase detailUseCase,
@@ -50,11 +52,27 @@ public class ContentArticleController {
             RecordArticleViewUseCase viewRecorder,
             ViewerKeyResolver viewerKeys
     ) {
+        this(detailUseCase, createUseCase, viewerRatings, viewRecorder, viewerKeys,
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public ContentArticleController(
+            GetContentArticleDetailUseCase detailUseCase,
+            CreateContentArticleUseCase createUseCase,
+            GetViewerContentRatingUseCase viewerRatings,
+            RecordArticleViewUseCase viewRecorder,
+            ViewerKeyResolver viewerKeys,
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings
+    ) {
         this.detailUseCase = detailUseCase;
         this.createUseCase = createUseCase;
         this.viewerRatings = viewerRatings;
         this.viewRecorder = viewRecorder;
         this.viewerKeys = viewerKeys;
+        this.runtimeSettings = runtimeSettings == null
+                ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
     }
 
     @GetMapping("/{articleId}")
@@ -66,6 +84,10 @@ public class ContentArticleController {
         // The query gates hidden blocks after its shared snapshot cache; HTTP responses are private.
         return detailUseCase.getPublicDetail(articleId, viewerId(viewer))
                 .map(detail -> {
+                    if (!readableWhenModuleEnabled(detail, viewer)) {
+                        return ResponseEntity.status(403).<Result<ContentArticleDetailView>>body(
+                                Result.error(ApiBusinessCode.MODULE_DISABLED, "该内容分区暂未开放"));
+                    }
                     if (!readableByRating(detail, viewer)) {
                         return ResponseEntity.status(403).<Result<ContentArticleDetailView>>body(
                                 Result.error(RATING_RESTRICTED_CODE, "该内容受内容分级限制"));
@@ -76,6 +98,21 @@ public class ContentArticleController {
                             .body(Result.success(detail));
                 })
                 .orElseGet(() -> ResponseEntity.status(404).body(Result.error(404, "内容不存在或不可访问")));
+    }
+
+    private boolean readableWhenModuleEnabled(ContentArticleDetailView detail, AuthenticatedAccount viewer) {
+        if (com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules
+                .of(runtimeSettings).allowsArticleType(detail.type().name())) {
+            return true;
+        }
+        if (viewer == null) {
+            return false;
+        }
+        if (viewer.getId() != null && String.valueOf(viewer.getId()).equals(detail.authorId())) {
+            return true;
+        }
+        String role = viewer.getRole();
+        return "ADMIN".equals(role) || "EDITOR".equals(role);
     }
 
     private boolean readableByRating(ContentArticleDetailView detail, AuthenticatedAccount viewer) {

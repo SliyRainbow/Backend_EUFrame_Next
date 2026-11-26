@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
+
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
@@ -44,21 +48,24 @@ class JpaProductStorageAdapter implements ProductStoragePort {
     private final ProductImageRepository images;
     private final ProductAttributeRepository attributes;
     private final Clock clock;
+    private final NamedParameterJdbcTemplate purchaseJdbc;
 
     @Autowired
     JpaProductStorageAdapter(ProductRepository products, ProductSkuRepository skus,
-                             ProductImageRepository images, ProductAttributeRepository attributes) {
-        this(products, skus, images, attributes, Clock.systemUTC());
+                             ProductImageRepository images, ProductAttributeRepository attributes,
+                             NamedParameterJdbcTemplate purchaseJdbc) {
+        this(products, skus, images, attributes, Clock.systemUTC(), purchaseJdbc);
     }
 
     JpaProductStorageAdapter(ProductRepository products, ProductSkuRepository skus,
                              ProductImageRepository images, ProductAttributeRepository attributes,
-                             Clock clock) {
+                             Clock clock, NamedParameterJdbcTemplate purchaseJdbc) {
         this.products = products;
         this.skus = skus;
         this.images = images;
         this.attributes = attributes;
         this.clock = clock;
+        this.purchaseJdbc = purchaseJdbc;
     }
 
     @Override
@@ -86,6 +93,28 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         return skus.findById(skuId)
                 .map(ProductSkuEntity::getProductId)
                 .flatMap(this::findById);
+    }
+
+    @Override
+    public Map<Long, PurchaseSku> findPurchaseSkus(Collection<Long> skuIds) {
+        if (skuIds.isEmpty()) return Map.of();
+        var rows = purchaseJdbc.query("""
+                SELECT p.id AS product_id, p.merchant_id, p.status, p.title, p.cover_url,
+                       COALESCE(NULLIF(btrim(s.image_url), ''), NULLIF(btrim(p.cover_url), ''),
+                           (SELECT image_url FROM commerce.product_image image WHERE image.product_id = p.id
+                            ORDER BY image.sort_order, image.id LIMIT 1)) AS snapshot_image,
+                       s.id, s.sku_code, s.display_name, s.price_amount, s.price_points, s.original_amount,
+                       s.stock_quantity, s.position, s.is_active, s.image_url
+                FROM commerce.product_sku s JOIN commerce.product p ON p.id = s.product_id
+                WHERE s.id IN (:ids)
+                """, Map.of("ids", skuIds), (rs, row) -> new PurchaseSku(
+                rs.getLong("product_id"), rs.getLong("merchant_id"), ProductStatus.valueOf(rs.getString("status")),
+                rs.getString("title"), rs.getString("cover_url"), rs.getString("snapshot_image"),
+                ProductSku.rehydrate(rs.getLong("id"), rs.getString("sku_code"), rs.getString("display_name"),
+                        new SkuPricing(rs.getBigDecimal("price_amount"), rs.getObject("price_points", Long.class),
+                                rs.getBigDecimal("original_amount")), rs.getObject("stock_quantity", Integer.class),
+                        rs.getInt("position"), rs.getBoolean("is_active"), rs.getString("image_url"))));
+        return rows.stream().collect(Collectors.toMap(value -> value.sku().id(), java.util.function.Function.identity()));
     }
 
     @Override
@@ -137,6 +166,16 @@ class JpaProductStorageAdapter implements ProductStoragePort {
     }
 
     @Override
+    public Map<Long, ProductBrief> findBriefs(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return Map.of();
+        return products.findBriefsByIdIn(productIds).stream()
+                .collect(Collectors.toUnmodifiableMap(
+                        ProductRepository.ProductBriefRow::getId,
+                        row -> new ProductBrief(row.getTitle(), row.getCoverUrl())
+                ));
+    }
+
+    @Override
     public boolean isListed(long productId) {
         return products.existsByIdAndStatus(productId, ProductStatus.LISTED.name());
     }
@@ -180,8 +219,8 @@ class JpaProductStorageAdapter implements ProductStoragePort {
 
     @Override
     public void deleteById(long productId) {
-        // 先删规格再删商品：外键虽是 CASCADE，但显式删除让本方法在没有数据库级联的
-        // 测试夹具里行为一致，也让"删了什么"读代码就能看出来。
+        images.deleteByProductId(productId);
+        attributes.deleteByProductId(productId);
         skus.deleteByProductId(productId);
         products.deleteById(productId);
     }
@@ -219,7 +258,10 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         List<ProductSkuEntity> removed = existing.values().stream()
                 .filter(e -> !retained.contains(e.getId()))
                 .toList();
-        if (!removed.isEmpty()) skus.deleteAll(removed);
+        if (!removed.isEmpty()) {
+            skus.deleteAll(removed);
+            skus.flush();
+        }
 
         return skus.saveAll(upserts);
     }

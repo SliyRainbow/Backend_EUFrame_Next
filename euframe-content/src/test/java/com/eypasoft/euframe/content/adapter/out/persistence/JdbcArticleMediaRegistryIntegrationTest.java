@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
@@ -126,7 +128,8 @@ class JdbcArticleMediaRegistryIntegrationTest {
         accessReader = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(named),
                 new JsoupContentBodyPolicy(),
                 new ContentBodyAccessService(new JsoupContentBodyPolicy(),
-                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named));
+                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named),
+                ContentPolicyTestFixture.allowingReads());
         administration = new JdbcContentAdministrationAdapter(named);
         cleanup();
         seed();

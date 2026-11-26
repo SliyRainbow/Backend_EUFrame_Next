@@ -143,4 +143,41 @@ class SearchServiceTest {
             assertThat(item.favoriteCount()).isEqualTo(4);
         });
     }
+
+    @Test
+    void enforcesSearchAndChannelSwitchesAndCommunityGuestVisibility() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var settings = mock(com.eypasoft.euframe.common.service.RuntimeSettingsProvider.class);
+        var service = new SearchService(content, forum, accounts, settings);
+
+        when(settings.featureModules()).thenReturn(new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, false));
+        assertThatThrownBy(() -> service.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous()))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getCode()).isEqualTo(com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED));
+
+        when(settings.featureModules()).thenReturn(new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules(
+                false, true, true, true, true, true, true, true));
+        when(settings.communityPolicy()).thenReturn(
+                new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.CommunityPolicy(true, false, false, 0, 0));
+        var videoItem = new ContentSearchView.Item(1L, 7L, "作者", null, "Video", null, null, ArticleType.VIDEO,
+                ArticleStatus.PUBLISHED, ContentRating.GENERAL, List.of(), 0, 0, Instant.EPOCH, Instant.EPOCH);
+        when(content.overview("pony", 8, ContentRating.GENERAL)).thenReturn(Map.of(
+                ArticleType.VIDEO, new PageResult<>(List.of(videoItem), 5, 1, 0, 8, true, true, false, 1)));
+        when(accounts.searchPublic("pony", 0, 8)).thenReturn(PageResult.empty(0, 8));
+
+        SearchResponse overview = service.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+        assertThat(overview.getVideoCount()).isZero();
+        assertThat(overview.getVideos()).isEmpty();
+        assertThat(overview.getTopicCount()).isZero();
+        verifyNoInteractions(forum);
+
+        assertThatThrownBy(() -> service.searchByType("pony", "VIDEO", 1, 20, ContentRating.GENERAL, ForumSearchViewer.anonymous()))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getCode()).isEqualTo(com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED));
+        assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL, ForumSearchViewer.anonymous()))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(401));
+    }
 }

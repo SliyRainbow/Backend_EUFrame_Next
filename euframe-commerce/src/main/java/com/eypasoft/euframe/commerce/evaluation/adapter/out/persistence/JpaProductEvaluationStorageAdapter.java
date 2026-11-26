@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.adapter.out.persistence;
 
+import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
 import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
@@ -10,15 +11,21 @@ import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -142,6 +149,59 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationStoragePort
             case HIDDEN -> evaluations.findByHiddenAtIsNotNullOrderByCreatedAtDescIdDesc(request);
         };
         return toPage(page, window);
+    }
+
+    @Override
+    public PageResult<ProductEvaluation> findForModeration(
+            ModerateEvaluationUseCase.Query query, PageWindow window
+    ) {
+        if (query.focus() == ModerateEvaluationUseCase.ModerationFocus.ALL
+                && query.keyword() == null
+                && query.productId() == null
+                && query.authorUserId() == null) {
+            return findForModeration(query.visibility(), window);
+        }
+        PageRequest request = PageRequest.of(
+                window.number(),
+                window.size(),
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
+        );
+        Specification<ProductEvaluationEntity> spec = (root, criteriaQuery, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (query.visibility() == EvaluationVisibility.VISIBLE) {
+                predicates.add(cb.isNull(root.get("hiddenAt")));
+            } else if (query.visibility() == EvaluationVisibility.HIDDEN) {
+                predicates.add(cb.isNotNull(root.get("hiddenAt")));
+            }
+            if (query.focus() == ModerateEvaluationUseCase.ModerationFocus.NEGATIVE) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("score"), (short) 2));
+            } else if (query.focus() == ModerateEvaluationUseCase.ModerationFocus.WITH_IMAGES) {
+                Subquery<Integer> hasImage = criteriaQuery.subquery(Integer.class);
+                Root<ProductEvaluationImageEntity> imageRoot = hasImage.from(ProductEvaluationImageEntity.class);
+                hasImage.select(cb.literal(1))
+                        .where(cb.equal(imageRoot.get("evaluationId"), root.get("id")));
+                predicates.add(cb.exists(hasImage));
+            }
+            if (query.productId() != null) {
+                predicates.add(cb.equal(root.get("productId"), query.productId()));
+            }
+            if (query.authorUserId() != null) {
+                predicates.add(cb.equal(root.get("authorUserId"), query.authorUserId()));
+            }
+            if (query.keyword() != null) {
+                String pattern = "%" + escapeLike(query.keyword().toLowerCase(Locale.ROOT)) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("content")), pattern, '\\'),
+                        cb.like(cb.lower(root.get("replyContent")), pattern, '\\')
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return toPage(evaluations.findAll(spec, request), window);
+    }
+
+    private static String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private PageResult<ProductEvaluation> toPage(Page<ProductEvaluationEntity> page, PageWindow window) {

@@ -8,6 +8,8 @@ import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,19 +32,31 @@ public class BuyerEvaluationService {
     private final ProductEvaluationStoragePort evaluations;
     private final OrderStoragePort orders;
     private final UserSanctionQuery sanctions;
+    private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    @Autowired
     public BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
                                   UserSanctionQuery sanctions) {
-        this(evaluations, orders, sanctions, Clock.systemUTC());
+        this(evaluations, orders, sanctions, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
     BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
                            UserSanctionQuery sanctions, Clock clock) {
+        this(evaluations, orders, sanctions, RuntimeSettingsProvider.DEFAULTS, clock);
+    }
+
+    @Autowired
+    public BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+                                  UserSanctionQuery sanctions, RuntimeSettingsProvider runtimeSettings) {
+        this(evaluations, orders, sanctions, runtimeSettings, Clock.systemUTC());
+    }
+
+    BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+                           UserSanctionQuery sanctions, RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.evaluations = evaluations;
         this.orders = orders;
         this.sanctions = sanctions;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
         this.clock = clock;
     }
 
@@ -56,6 +70,7 @@ public class BuyerEvaluationService {
     @Transactional
     public ProductEvaluation submit(long buyerId, long orderId, long orderLineId, EvaluationDraft draft) {
         SpeechGuard.requireCanSpeak(sanctions, buyerId);
+        SensitiveWordMatcher.of(runtimeSettings).requireClean(draft.content(), "商品评价");
         ShopOrder order = requireOwnOrder(buyerId, orderId);
         if (order.status() != OrderStatus.FULFILLED) {
             throw new BusinessException(409, "commerce.evaluation.order_not_fulfilled", "订单完成后才能评价");

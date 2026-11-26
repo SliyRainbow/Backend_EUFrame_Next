@@ -39,6 +39,9 @@ public class OrderLineEntity {
     @Column(name = "sku_name", nullable = false, length = 80)
     private String skuName;
 
+    @Column(name = "image_url", length = 500)
+    private String imageUrl;
+
     @Column(name = "unit_price_amount")
     private BigDecimal unitPriceAmount;
 
@@ -103,6 +106,14 @@ public class OrderLineEntity {
 
     void setSkuName(String skuName) {
         this.skuName = skuName;
+    }
+
+    String getImageUrl() {
+        return imageUrl;
+    }
+
+    void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
     }
 
     BigDecimal getUnitPriceAmount() {

@@ -59,8 +59,8 @@ public class JdbcContentArticleReader implements ContentArticleReader {
     }
 
     @Override
-    public Optional<ContentArticle> findPubliclyReadable(long articleId) {
-        return read(articleId, SELECT_ARTICLE + " AND " + ContentVisibilitySql.READABLE);
+    public Optional<ContentArticle> findPublishedSnapshot(long articleId) {
+        return read(articleId, SELECT_ARTICLE + " AND " + ContentVisibilitySql.PUBLISHED);
     }
 
     /** 第一条语句决定读不读得到；读到了，其余子表按同一个 id 取 */

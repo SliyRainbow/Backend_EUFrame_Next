@@ -15,10 +15,10 @@ public interface ContentFeedReader {
     List<FeedRow> readByIds(Collection<Long> articleIds, ContentRating viewerRating);
 
     /**
-     * LATEST 按发布时间；TRENDING 按随时间衰减的互动热度（首页「推荐」的游客版、各频道的「热门」），
-     * 口径见持久化适配器里的 ContentEngagementSql。
+     * LATEST 按发布时间；TRENDING 按随时间衰减的互动热度（首页「推荐」的游客版、各频道的「热门」）；
+     * CURATED 用于分区顶部 Hero 板块，优先按编辑精选排位返回可见作品，不足位自动按热度补齐。
      */
-    enum FeedSort { LATEST, TRENDING }
+    enum FeedSort { LATEST, TRENDING, CURATED }
 
     /**
      * @param viewerRating 查看者分级上限；读取器只返回不超过它的文章
@@ -39,6 +39,9 @@ public interface ContentFeedReader {
             }
             if (seed != null && sort != FeedSort.TRENDING) {
                 throw new IllegalArgumentException("只有热度排序可以打乱");
+            }
+            if (cursor != null && sort == FeedSort.CURATED) {
+                throw new IllegalArgumentException("精选排序不支持游标翻页");
             }
         }
 

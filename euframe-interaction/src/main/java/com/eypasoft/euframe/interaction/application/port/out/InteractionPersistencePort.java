@@ -12,13 +12,22 @@ public interface InteractionPersistencePort {
     boolean removeArticleLike(long articleId, long actorId);
     /** hot=true 按 (like_count, id) 倒序 keyset 翻页；否则按 id 倒序。游标为上一页末条根评论 id。 */
     CommentSlice findComments(long articleId, long actorId, Long cursor, int size, boolean hot);
+    CommentSlice findChildren(long articleId, long rootId, long actorId, Long cursor, int size);
+    Optional<CommentRecord> findThreadContaining(long articleId, long commentId, long actorId);
     Optional<CommentTarget> findVisibleComment(long articleId, long commentId);
     boolean isUserInThread(long articleId, long rootCommentId, long userId);
+    default CommentRecord createComment(long articleId, long actorId, Long rootCommentId, Long replyToUserId,
+                                        String contentText, String contentHtml, List<Long> mentionUserIds) {
+        return createComment(articleId, actorId, rootCommentId, replyToUserId,
+                contentText, contentHtml, mentionUserIds, false);
+    }
+
     CommentRecord createComment(long articleId, long actorId, Long rootCommentId, Long replyToUserId,
-                                String contentText, String contentHtml, List<Long> mentionUserIds);
+                                String contentText, String contentHtml, List<Long> mentionUserIds,
+                                boolean pending);
     boolean addCommentLike(long articleId, long commentId, long actorId);
     boolean removeCommentLike(long articleId, long commentId, long actorId);
-    UserCommentSlice findUserComments(long userId, int offset, int size);
+    UserCommentSlice findUserComments(long userId, int offset, int size, CommentViewerPolicy.Audience audience);
     /** 提及通知的展示快照；文章不存在时返回 empty。 */
     Optional<ArticleSummary> findArticleSummary(long articleId);
 
@@ -36,11 +45,18 @@ public interface InteractionPersistencePort {
     record CommentRecord(
             long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
             long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
-            boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName
+            boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName, long childCount
     ) {
         public CommentRecord {
             children = List.copyOf(children);
             mentionUserIds = List.copyOf(mentionUserIds);
+        }
+
+        public CommentRecord(long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
+                             long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
+                             boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName) {
+            this(id, userId, replyToUserId, content, contentHtml, createdAt, likeCount, liked, mentionUserIds,
+                    children, authorInGoodStanding, guestAuthorName, guestReplyToName, children.size());
         }
     }
     record UserCommentSlice(List<UserCommentRecord> items, long total) {

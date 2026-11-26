@@ -12,6 +12,7 @@ import com.eypasoft.euframe.message.danmaku.application.port.out.VideoEpisodeDan
 import com.eypasoft.euframe.message.danmaku.application.port.out.VideoEpisodeDanmakuPersistencePort.NewDanmaku;
 import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuPage;
 import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +30,23 @@ public class VideoEpisodeDanmakuService implements VideoEpisodeDanmakuUseCase {
     );
     private final VideoEpisodeDanmakuPersistencePort persistence;
     private final VideoEpisodeDanmakuEventPort events;
+    private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
 
     public VideoEpisodeDanmakuService(VideoEpisodeDanmakuPersistencePort persistence, VideoEpisodeDanmakuEventPort events) {
+        this(persistence, events, com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public VideoEpisodeDanmakuService(
+            VideoEpisodeDanmakuPersistencePort persistence,
+            VideoEpisodeDanmakuEventPort events,
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings
+    ) {
         this.persistence = persistence;
         this.events = events;
+        this.runtimeSettings = runtimeSettings == null
+                ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
     }
 
     @Override
@@ -66,7 +80,10 @@ public class VideoEpisodeDanmakuService implements VideoEpisodeDanmakuUseCase {
         if (command.mode() != null && (command.mode() < 0 || command.mode() > 2)) {
             throw new BusinessException(400, "api.invalid_request", "弹幕模式无效");
         }
-        String text = normalizeText(command.text());
+        String rawNormalized = normalizePlainText(command.text());
+        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(rawNormalized, "弹幕内容");
+        String text = HtmlEscapeUtil.escape(rawNormalized);
+        if (text.length() > 200) throw new BusinessException("弹幕包含过多需要转义的字符");
         int videoTimeMs = (int) Math.round(command.time() * 1000.0d);
         String color = normalizeColor(command.color());
         int mode = command.mode() == null ? 0 : command.mode();
@@ -80,14 +97,12 @@ public class VideoEpisodeDanmakuService implements VideoEpisodeDanmakuUseCase {
         return saved;
     }
 
-    private static String normalizeText(String value) {
+    private static String normalizePlainText(String value) {
         if (value == null) throw new BusinessException("弹幕内容不能为空");
         if (value.length() > 100) throw new BusinessException(400, "api.invalid_request", "弹幕内容长度超出限制");
         String normalized = FORBIDDEN.matcher(value.replaceAll("\\s+", " ").trim()).replaceAll("");
         if (normalized.isBlank()) throw new BusinessException("弹幕内容不能为空");
-        String escaped = HtmlEscapeUtil.escape(normalized);
-        if (escaped.length() > 200) throw new BusinessException("弹幕包含过多需要转义的字符");
-        return escaped;
+        return normalized;
     }
 
     private static String normalizeColor(String value) {

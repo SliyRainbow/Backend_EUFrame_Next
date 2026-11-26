@@ -1,0 +1,37 @@
+name: eypa_rabbitmq
+services:
+  rabbitmq:
+    image: ${EUFRAME_RABBITMQ_IMAGE:?Set the verified middleware image}
+    container_name: eypa_rabbitmq
+    # Existing Mnesia/Khepri state belongs to rabbit@bt-rabbitmq.
+    hostname: bt-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS}
+    ports:
+      - '0.0.0.0:5672:5672'
+      - '0.0.0.0:20050:15672'
+      - '127.0.0.1:61613:61613'
+    volumes:
+      - /www/dk_project/eypa_rabbitmq/data:/var/lib/rabbitmq
+      - ./enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+    healthcheck:
+      test: [CMD-SHELL, 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity']
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+    labels: {createdBy: bt_apps}
+    networks: [baota_net]
+networks:
+  baota_net:
+    external: true

@@ -23,6 +23,6 @@ public class CachedContentArticleDetails {
     @Transactional(readOnly = true)
     @Cacheable(cacheNames = "content-article", key = "#articleId", unless = "#result == null")
     public Optional<ContentArticleDetailView> read(long articleId) {
-        return articles.findPubliclyReadable(articleId).map(views::assemblePublic);
+        return articles.findPublishedSnapshot(articleId).map(views::assemblePublic);
     }
 }

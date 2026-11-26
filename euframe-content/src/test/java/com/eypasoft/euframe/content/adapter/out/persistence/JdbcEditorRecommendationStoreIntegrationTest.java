@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.EditorRecommendationService;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -27,7 +29,8 @@ class JdbcEditorRecommendationStoreIntegrationTest {
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         service = new EditorRecommendationService(new JdbcEditorRecommendationStore(named));
-        feed = new JdbcContentFeedReader(named, FeedTestClock.INSTANCE);
+        feed = new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads());
         cleanup();
         for (long id : List.of(AUTHOR, EDITOR)) {
             jdbc.update("""

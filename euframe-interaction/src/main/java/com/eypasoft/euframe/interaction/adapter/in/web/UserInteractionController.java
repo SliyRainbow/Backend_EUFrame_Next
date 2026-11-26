@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.eypasoft.euframe.common.security.AuthenticatedUser;
 
 @RestController
 @RequestMapping("/api/interaction/users")
@@ -26,8 +28,9 @@ public class UserInteractionController {
     public Result<ArticleInteractionUseCase.UserCommentPage> comments(
             @PathVariable @Positive long userId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser viewer
     ) {
-        return Result.success(interactions.getUserComments(userId, page, size));
+        return Result.success(interactions.getUserComments(userId, viewer == null ? null : viewer.getId(), page, size));
     }
 }

@@ -36,7 +36,7 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.LyricsFormat;
 import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
-/** Release regressions: actual PostgreSQL 17, seeded V48 upgrades, real aggregate writes. */
+/** Release regressions: actual PostgreSQL, seeded V48 upgrades, real aggregate writes. */
 class ContentCreditMigrationTest {
     private static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>(PostgresTestImage.NAME);
     private static final AtomicInteger DATABASE_NUMBER = new AtomicInteger();

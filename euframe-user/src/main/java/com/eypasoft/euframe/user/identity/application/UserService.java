@@ -27,6 +27,7 @@ import com.eypasoft.euframe.user.theme.application.ThemeService;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -36,6 +37,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class UserService implements UserProfileUseCase {
+
+    private static final java.util.regex.Pattern USERNAME_CHARS =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]+$");
 
     private final IdentityAccountPersistencePort accounts;
     private final FollowQueryPort follows;
@@ -53,7 +57,31 @@ public class UserService implements UserProfileUseCase {
     private final Optional<UserForumStatisticsProvider> forumStatisticsProvider;
     private final Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider;
     private final ManageUserPrivacyUseCase privacySettings;
+    private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
 
+    public UserService(
+            IdentityAccountPersistencePort accounts,
+            FollowQueryPort follows,
+            UserWalletService walletService,
+            UserGrowthUseCase growthService,
+            WardrobeService wardrobeService,
+            ThemeService themeService,
+            ExternalAccountPersistencePort externalAccounts,
+            PasswordEncoder passwordEncoder,
+            TokenBlacklistService tokenBlacklist,
+            long jwtMaxLifeMs,
+            Optional<UserContentStatisticsProvider> contentStatisticsProvider,
+            Optional<UserForumStatisticsProvider> forumStatisticsProvider,
+            Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider,
+            ManageUserPrivacyUseCase privacySettings
+    ) {
+        this(accounts, follows, walletService, growthService, wardrobeService, themeService, externalAccounts,
+                passwordEncoder, tokenBlacklist, jwtMaxLifeMs, contentStatisticsProvider, forumStatisticsProvider,
+                commerceStatisticsProvider, privacySettings,
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
     public UserService(
             IdentityAccountPersistencePort accounts,
             FollowQueryPort follows,
@@ -68,7 +96,8 @@ public class UserService implements UserProfileUseCase {
             Optional<UserContentStatisticsProvider> contentStatisticsProvider,
             Optional<UserForumStatisticsProvider> forumStatisticsProvider,
             Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider,
-            ManageUserPrivacyUseCase privacySettings
+            ManageUserPrivacyUseCase privacySettings,
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings
     ) {
         this.accounts = accounts;
         this.follows = follows;
@@ -84,6 +113,9 @@ public class UserService implements UserProfileUseCase {
         this.forumStatisticsProvider = forumStatisticsProvider;
         this.commerceStatisticsProvider = commerceStatisticsProvider;
         this.privacySettings = privacySettings;
+        this.runtimeSettings = runtimeSettings == null
+                ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
     }
 
 
@@ -265,12 +297,37 @@ public class UserService implements UserProfileUseCase {
     public UserProfileView updateProfile(Long userId, UpdateProfileCommand dto) {
         IdentityAccount user = accounts.lockById(userId).orElse(null);
         if (user == null) throw new BusinessException("用户不存在");
-        if (dto.nickname() != null) user.setNickname(dto.nickname());
+        var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
+        if (dto.username() != null && !dto.username().isBlank()) {
+            String nextUsername = dto.username().strip();
+            if (!nextUsername.equals(user.getUsername())) {
+                if (!runtimeSettings.allowChangeUsername()) {
+                    throw new BusinessException(403, "user.username_change_disabled", "当前不允许修改用户名");
+                }
+                int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+                if (nextUsername.length() < minLength || nextUsername.length() > 30
+                        || !USERNAME_CHARS.matcher(nextUsername).matches()) {
+                    throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
+                }
+                matcher.requireClean(nextUsername, "用户名");
+                if (!nextUsername.equalsIgnoreCase(user.getUsername()) && accounts.existsByUsername(nextUsername)) {
+                    throw new BusinessException(409, "用户名已被占用");
+                }
+                user.setUsername(nextUsername);
+            }
+        }
+        if (dto.nickname() != null) {
+            matcher.requireClean(dto.nickname(), "昵称");
+            user.setNickname(dto.nickname());
+        }
         if (dto.avatar() != null) user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(dto.avatar()));
         if (dto.banner() != null) user.setBanner(dto.banner());
-        if (dto.bio() != null) user.setBio(dto.bio());
+        if (dto.bio() != null) {
+            matcher.requireClean(dto.bio(), "个人简介");
+            user.setBio(dto.bio());
+        }
         if (dto.qqId() != null) user.setQqId(dto.qqId());
-        // 邮箱不在这里改：它能用来找回密码，换邮箱要验证新地址并输当前密码（AccountEmailService）
+        // 邮箱修改须通过 AccountEmailService 完成验证码与密码核验
         if (dto.birthday() != null) user.setBirthday(dto.birthday());
         if (dto.gender() != null) user.setGender(dto.gender());
         if (dto.race() != null) user.setRace(dto.race());
@@ -280,12 +337,9 @@ public class UserService implements UserProfileUseCase {
             if (dto.oldPassword() == null || !passwordEncoder.matches(dto.oldPassword(), user.getPassword())) {
                 throw new BusinessException("原密码错误");
             }
-            PasswordPolicy.requireAcceptable(dto.newPassword(), user.getUsername());
+            PasswordPolicy.requireAcceptable(dto.newPassword(), user.getUsername(), runtimeSettings.passwordMinLength());
             user.setPassword(passwordEncoder.encode(dto.newPassword()));
             user.bumpTokenVersion();
-            // 写一条 user-level cutoff，filter 会拒绝该用户在改密前签发的所有 token：
-            // 包含其它端正在使用的旧 cookie / 移动端缓存 token / 之前导出的 ws ticket。
-            // 单条 jti 黑名单只能干掉当前会话，user-cutoff 才是"全端踢下线"。
             tokenBlacklist.revokeUserBefore(userId, jwtMaxLifeMs);
         }
         try {

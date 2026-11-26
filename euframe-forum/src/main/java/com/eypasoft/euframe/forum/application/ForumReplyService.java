@@ -16,6 +16,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +40,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     private final ForumMentionNotifier mentions;
     private final UserSanctionQuery sanctions;
     private final ForumDiscussionAccess access;
+    private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
 
     public ForumReplyService(ForumTopicPersistencePort topics,
                              ForumReplyPersistencePort replies,
@@ -48,6 +50,21 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumNotificationPort notifications,
                              ForumMentionNotifier mentions,
                              UserSanctionQuery sanctions, ForumDiscussionAccess access) {
+        this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public ForumReplyService(ForumTopicPersistencePort topics,
+                             ForumReplyPersistencePort replies,
+                             ForumAuthorDirectoryPort authors,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions,
+                             ForumDiscussionAccess access,
+                             com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings) {
         this.topics = topics;
         this.replies = replies;
         this.authors = authors;
@@ -57,6 +74,9 @@ public class ForumReplyService implements ForumReplyUseCase {
         this.mentions = mentions;
         this.sanctions = sanctions;
         this.access = access;
+        this.runtimeSettings = runtimeSettings == null
+                ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
     }
 
     /** 帖子顶部"精彩回复"最多展示几条 */
@@ -133,12 +153,14 @@ public class ForumReplyService implements ForumReplyUseCase {
         TopicRecord topic = requireTopic(topicId, true);
         access.requireReadable(topic, authorId);
         String contentHtml = sanitizer.sanitize(command.content());
-        if (sanitizer.toExcerpt(contentHtml, 1).isEmpty()) {
+        String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
+        if (plainText.isEmpty()) {
             throw new BusinessException(400, "回复内容不能为空");
         }
         if (contentHtml.length() > 50_000) {
             throw new BusinessException(400, "回复内容过长");
         }
+        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
 
         ReplyRecord parent = command.parentReplyId() == null ? null : requireParent(topicId, command.parentReplyId());
         ReplyRecord created = parent == null

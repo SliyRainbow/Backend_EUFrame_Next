@@ -25,7 +25,7 @@ import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
-import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -152,7 +152,7 @@ public class CheckoutService {
         for (ResolvedItem item : resolved.stream().sorted(Comparator.comparingLong(line -> line.sku().id())).toList()) {
             if (!stock.deduct(item.sku().id(), item.quantity(), now)) {
                 throw new BusinessException(409, "commerce.order.stock_insufficient",
-                        "「" + item.product().listing().title() + "」库存不足");
+                        "「" + item.product().title() + "」库存不足");
             }
         }
 
@@ -222,11 +222,11 @@ public class CheckoutService {
      */
     private List<PricedOrder> price(List<ResolvedItem> resolved, Instant now) {
         Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(
-                resolved.stream().map(item -> item.product().id()).distinct().toList());
+                resolved.stream().map(item -> item.product().productId()).distinct().toList());
         Map<Long, List<OrderLine>> byMerchant = new LinkedHashMap<>();
         for (ResolvedItem item : resolved) {
             byMerchant.computeIfAbsent(item.product().merchantId(), k -> new ArrayList<>())
-                    .add(item.toLine(sales.get(item.product().id())));
+                    .add(item.toLine(sales.get(item.product().productId())));
         }
         Map<Long, ShippingPolicy> policies = shipping.policiesOf(byMerchant.keySet());
         Map<Long, SpendDiscount> discounts = spendDiscounts.discountsOf(byMerchant.keySet());
@@ -265,7 +265,13 @@ public class CheckoutService {
             }
         }
         List<ResolvedItem> resolved = new ArrayList<>();
-        quantityBySku.forEach((skuId, quantity) -> resolved.add(resolveItem(skuId, quantity)));
+        Map<Long, PurchaseSku> purchaseSkus = products.findPurchaseSkus(quantityBySku.keySet());
+        quantityBySku.forEach((skuId, quantity) -> {
+            OrderLine.requireValidQuantity(quantity);
+            PurchaseSku product = purchaseSkus.get(skuId);
+            if (product == null) throw new BusinessException(404, "commerce.order.sku_not_found", "规格不存在");
+            resolved.add(new ResolvedItem(product, product.sku(), quantity));
+        });
         return resolved;
     }
 
@@ -276,30 +282,18 @@ public class CheckoutService {
         }
     }
 
-    private ResolvedItem resolveItem(long skuId, int quantity) {
-        OrderLine.requireValidQuantity(quantity);
-        // 规格的归属商品要现查：SKU 自己不知道自己属于谁
-        Product product = products.findBySkuId(skuId).orElseThrow(() ->
-                new BusinessException(404, "commerce.order.sku_not_found", "规格不存在"));
-        ProductSku sku = product.skus().stream()
-                .filter(candidate -> candidate.id() == skuId)
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("sku not in its product: " + skuId));
-        return new ResolvedItem(product, sku, quantity);
-    }
-
     private void requireSellable(ResolvedItem item) {
         if (!item.product().status().isPurchasable()) {
             throw new BusinessException(409, "commerce.order.product_not_listed",
-                    "「" + item.product().listing().title() + "」已不在售");
+                    "「" + item.product().title() + "」已不在售");
         }
         if (!item.sku().isActive()) {
             throw new BusinessException(409, "commerce.order.sku_inactive",
-                    "「" + item.product().listing().title() + "」的该规格已停售");
+                    "「" + item.product().title() + "」的该规格已停售");
         }
         if (!item.sku().canFulfill(item.quantity())) {
             throw new BusinessException(409, "commerce.order.stock_insufficient",
-                    "「" + item.product().listing().title() + "」库存不足");
+                    "「" + item.product().title() + "」库存不足");
         }
     }
 
@@ -401,12 +395,11 @@ public class CheckoutService {
         }
     }
 
-    private record ResolvedItem(Product product, ProductSku sku, int quantity) {
-        /** 行快照的是此刻的有效单价：有生效的限时折扣就是折后价。 */
+    private record ResolvedItem(PurchaseSku product, ProductSku sku, int quantity) {
         OrderLine toLine(ProductDiscount activeSale) {
             SkuPricing pricing = ProductDiscountService.effectivePricing(sku, activeSale);
-            return OrderLine.of(product.id(), sku.id(), product.listing().title(), sku.displayName(),
-                    pricing.amount(), pricing.points(), quantity);
+            return OrderLine.of(product.productId(), sku.id(), product.title(), sku.displayName(),
+                    product.snapshotImage(), pricing.amount(), pricing.points(), quantity);
         }
     }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assessExposure, verifyEvidence } from './dependency-exposure.mjs'
+import { assessExposure, loadAssessments, verifyEvidence } from './dependency-exposure.mjs'
 
 const suite = 'example.ExposureTest'
 const evidence = { suite, test: 'doesNotRenderViews' }
@@ -14,6 +14,12 @@ const assessment = {
 }
 const match = { component: assessment.component, vulnerabilities: [{ id: assessment.id }] }
 const now = new Date('2026-11-05T12:00:00Z')
+
+test('the checked-in assessment registry can be loaded and contains unique component/advisory pairs', async () => {
+  const assessments = await loadAssessments()
+  const pairs = assessments.map(({ component, id }) => JSON.stringify([component, id]))
+  assert.equal(new Set(pairs).size, pairs.length)
+})
 
 test('only an exact component and advisory pair with executed evidence is assessed', async () => {
   const result = await assessExposure([match], [assessment], async () => xml, now)

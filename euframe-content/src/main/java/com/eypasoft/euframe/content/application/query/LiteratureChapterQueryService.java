@@ -16,16 +16,19 @@ public class LiteratureChapterQueryService implements ReadLiteratureChapterUseCa
 
     private final LiteratureChapterReader chapters;
     private final ContentBodyAccessService bodyAccess;
+    private final ContentAccessPolicy access;
 
-    public LiteratureChapterQueryService(LiteratureChapterReader chapters, ContentBodyAccessService bodyAccess) {
+    public LiteratureChapterQueryService(LiteratureChapterReader chapters, ContentBodyAccessService bodyAccess, ContentAccessPolicy access) {
         this.chapters = chapters;
         this.bodyAccess = bodyAccess;
+        this.access = access;
     }
 
     @Override
     @Transactional(readOnly = true)
     public ChapterReading read(long articleId, long chapterId, Long viewerId, ContentRating viewerRating) {
         if (articleId <= 0 || chapterId <= 0) return new NotFound();
+        access.requireReadable(articleId, viewerId);
         return chapters.findReadable(articleId, chapterId)
                 .<ChapterReading>map(row -> readableBy(row, viewerId, viewerRating)
                         ? new Readable(visibleChapter(articleId, viewerId, row)) : new RatingRestricted())

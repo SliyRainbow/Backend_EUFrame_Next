@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.adapter.out.sanitization.ContentBodyMarkup;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
@@ -76,8 +78,9 @@ class ContentBodyAccessTest {
     void inlinePlaybackDoesNotAutomaticallyUnlockTheRestrictedDownloadOfTheSameFile() {
         MediaAssetVisibilityPort references = (id, rating) -> List.of(
                 new MediaAssetVisibilityPort.Reference(1, 9, true, BODY));
-        var media = new MediaAssetAccessService(references, policy, access, downloads);
-        when(downloads.readableReferences(42, ContentRating.GENERAL, null)).thenReturn(List.of(
+        var media = new MediaAssetAccessService(references, policy, access, downloads,
+                ContentPolicyTestFixture.allowingReads());
+        when(downloads.readableReferences(42, ContentRating.GENERAL, null, 10L)).thenReturn(List.of(
                 new com.eypasoft.euframe.content.application.port.out.ContentDownloadReader.Permission(1, 9,
                         com.eypasoft.euframe.content.domain.model.DownloadPolicy.PASS)));
         assertThat(media.isReadableBy(42, ContentRating.GENERAL, 10L)).isTrue();
@@ -90,7 +93,8 @@ class ContentBodyAccessTest {
     void hiddenOnlyImagesAreNotReadableByGuessingTheirAssetId() {
         String image = "<div data-hide='reply'><div data-hide='pass'><img src='/api/content/media-assets/42/content'></div></div>";
         var media = new MediaAssetAccessService((id, rating) -> List.of(
-                new MediaAssetVisibilityPort.Reference(1, 9, false, image)), policy, access, downloads);
+                new MediaAssetVisibilityPort.Reference(1, 9, false, image)), policy, access, downloads,
+                ContentPolicyTestFixture.allowingReads());
         assertThat(media.isReadableAt(42, ContentRating.ADULT)).isFalse();
         when(comments.hasVisibleComment(1, 10)).thenReturn(true);
         assertThat(media.isReadableBy(42, ContentRating.ADULT, 10L)).isFalse();
@@ -106,7 +110,8 @@ class ContentBodyAccessTest {
                 new LiteratureExportBook(1, 9, "Book", "", List.of(new LiteratureExportBook.Chapter(1, "Chapter", BODY)))));
         when(downloads.settings(1)).thenReturn(new com.eypasoft.euframe.content.domain.model.ContentDownloadSettings(
                 List.of(), com.eypasoft.euframe.content.domain.model.DownloadPolicy.ALLOW));
-        var export = new LiteratureExportService(books, writer, mock(ArticleAuthorPort.class), access, downloads);
+        var export = new LiteratureExportService(books, writer, mock(ArticleAuthorPort.class), access, downloads,
+                ContentPolicyTestFixture.allowingReads());
         for (var format : LiteratureExportFormat.values()) {
             assertThatThrownBy(() -> export.export(1, 10L, ContentRating.GENERAL, format)).isInstanceOf(BusinessException.class);
         }

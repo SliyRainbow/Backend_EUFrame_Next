@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
@@ -14,7 +13,6 @@ interface ProductAttributeRepository extends JpaRepository<ProductAttributeEntit
 
     List<ProductAttributeEntity> findByProductIdInOrderBySortOrderAsc(Collection<Long> productIds);
 
-    @Modifying
     @Transactional
     void deleteByProductId(Long productId);
 }

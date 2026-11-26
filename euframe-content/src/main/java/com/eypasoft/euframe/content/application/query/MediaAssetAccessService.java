@@ -16,13 +16,15 @@ public class MediaAssetAccessService implements MediaAssetAccessReader {
     private final ContentBodyPolicyPort bodies;
     private final ContentBodyAccessService access;
     private final ContentDownloadReader downloads;
+    private final ContentAccessPolicy policy;
 
     public MediaAssetAccessService(MediaAssetVisibilityPort visibility, ContentBodyPolicyPort bodies,
-                                   ContentBodyAccessService access, ContentDownloadReader downloads) {
+                                   ContentBodyAccessService access, ContentDownloadReader downloads, ContentAccessPolicy policy) {
         this.visibility = visibility;
         this.bodies = bodies;
         this.access = access;
         this.downloads = downloads;
+        this.policy = policy;
     }
 
     @Override
@@ -43,7 +45,10 @@ public class MediaAssetAccessService implements MediaAssetAccessReader {
     @Override
     public boolean isDownloadableBy(long assetId, ContentRating rating, Long viewerId, Long articleId) {
         if (assetId <= 0) return false;
-        for (var reference : downloads.readableReferences(assetId, rating, articleId)) {
+        var references = downloads.readableReferences(assetId, rating, articleId, viewerId);
+        var readable = policy.readableIds(references.stream().map(ContentDownloadReader.Permission::articleId).distinct().toList(), viewerId);
+        for (var reference : references) {
+            if (!readable.contains(reference.articleId())) continue;
             var granted = access.grants(reference.articleId(), reference.authorId(), viewerId, reference.policy().requirements());
             if (reference.policy().permits(granted)) return true;
         }
@@ -52,8 +57,11 @@ public class MediaAssetAccessService implements MediaAssetAccessReader {
 
     private boolean allowed(long assetId, ContentRating rating, Long viewerId) {
         if (assetId <= 0) return false;
-        var references = visibility.readableReferences(assetId, rating == null ? ContentRating.GENERAL : rating);
+        var references = visibility.readableReferences(assetId, rating == null ? ContentRating.GENERAL : rating, viewerId);
+        var readable = policy.readableIds(references.stream().map(MediaAssetVisibilityPort.Reference::articleId)
+                .filter(id -> id > 0).distinct().toList(), viewerId);
         for (var reference : references) {
+            if (reference.articleId() > 0 && !readable.contains(reference.articleId())) continue;
             if (reference.bodyHtml() == null || reference.inlinePublic()) return true;
             var alternatives = bodies.assetRestrictions(reference.bodyHtml(), assetId);
             if (alternatives.stream().anyMatch(Set::isEmpty)) return true;

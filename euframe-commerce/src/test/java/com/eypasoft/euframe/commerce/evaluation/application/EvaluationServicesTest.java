@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.EvaluationModerationView;
+import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
@@ -51,6 +52,7 @@ class EvaluationServicesTest {
     private static final long SHOPKEEPER = 12L;
     private static final long OTHER_MERCHANT = 13L;
     private static final long AUTHOR = 21L;
+    private static final long OTHER_AUTHOR = 22L;
     private static final long ADMIN = 99L;
     private static final Instant NOW = Instant.parse("2026-09-24T08:00:00Z");
 
@@ -69,19 +71,30 @@ class EvaluationServicesTest {
         settings = mock(RuntimeSettingsProvider.class);
         when(settings.mallEnabled()).thenReturn(true);
         accounts = mock(IdentityAccountDirectory.class);
+        Map<Long, IdentityAccountView> directory = Map.of(
+                AUTHOR, new IdentityAccountView(AUTHOR, "pipbuck", "小皮", "/api/content/media-assets/9001/content",
+                        null, "USER", 1, 1L, 3),
+                OTHER_AUTHOR, new IdentityAccountView(OTHER_AUTHOR, "starlight", "星辉", null,
+                        null, "USER", 1, 1L, 4),
+                ADMIN, new IdentityAccountView(ADMIN, "celestia", "总编管理", null,
+                        null, "ADMIN", 1, 1L, 6)
+        );
         when(accounts.findByIds(anyCollection())).thenAnswer(invocation -> {
             Collection<Long> ids = invocation.getArgument(0);
-            return ids.contains(AUTHOR)
-                    ? Map.of(AUTHOR, new IdentityAccountView(AUTHOR, "pipbuck", "小皮", "/api/content/media-assets/9001/content",
-                            null, "USER", 1, 1L, 3))
-                    : Map.of();
+            java.util.Map<Long, IdentityAccountView> matched = new java.util.LinkedHashMap<>();
+            for (Long id : ids) {
+                IdentityAccountView account = directory.get(id);
+                if (account != null) matched.put(id, account);
+            }
+            return matched;
         });
         views = new EvaluationViewAssembler(new InMemoryOrders(clock), products, accounts);
     }
 
     private Product product(long id, long merchantId, ProductStatus status) {
+        String coverUrl = "/api/content/media-assets/50" + id + "/content";
         return products.seed(Product.rehydrate(id, merchantId,
-                new ProductListing("亚克力立牌 " + id, null, null, null, null), ProductMedia.empty(),
+                new ProductListing("亚克力立牌 " + id, null, null, coverUrl, null), ProductMedia.empty(),
                 status, null, null, null, status.isPurchasable() ? NOW : null,
                 List.of(ProductSku.create(null, "标准款", new SkuPricing(new BigDecimal("39.00"), null, null),
                         10, 0, null))));
@@ -349,12 +362,62 @@ class EvaluationServicesTest {
         EvaluationModerationView hidden = service.hide(evaluation.id(), ADMIN, "广告引流");
         assertThat(hidden.hidden()).isTrue();
         assertThat(hidden.hiddenBy()).isEqualTo(ADMIN);
+        assertThat(hidden.hiddenByName()).isEqualTo("总编管理");
         assertThat(hidden.hiddenReason()).isEqualTo("广告引流");
+        assertThat(hidden.productCoverUrl()).isEqualTo("/api/content/media-assets/501/content");
         assertThat(service.list(EvaluationVisibility.HIDDEN, new PageWindow(0, 10)).content()).hasSize(1);
 
         EvaluationModerationView restored = service.unhide(evaluation.id());
         assertThat(restored.hidden()).isFalse();
+        assertThat(restored.hiddenByName()).isNull();
         assertThat(service.list(EvaluationVisibility.HIDDEN, new PageWindow(0, 10)).content()).isEmpty();
+    }
+
+    @Test
+    void filtersModerationDeskByFocusKeywordProductAndBuyer() {
+        product(1L, MERCHANT, ProductStatus.LISTED);
+        product(2L, OTHER_MERCHANT, ProductStatus.LISTED);
+
+        ProductEvaluation negativeWithReply = evaluations.save(ProductEvaluation.submit(
+                1L, 601L, AUTHOR, 1, "外盒压瘪掉漆了", EvaluationImages.none(), true, NOW
+        ));
+        negativeWithReply.reply("已补发顺丰配件", NOW.plusSeconds(30));
+        evaluations.save(negativeWithReply);
+
+        ProductEvaluation positiveWithPhoto = evaluations.save(ProductEvaluation.submit(
+                1L, 602L, OTHER_AUTHOR, 5, "黑胶盘面很通透",
+                new EvaluationImages(List.of("https://cdn.example.com/unboxing.jpg")), false, NOW.plusSeconds(60)
+        ));
+        evaluations.save(ProductEvaluation.submit(
+                2L, 603L, OTHER_AUTHOR, 4, "徽章不错", EvaluationImages.none(), false, NOW.plusSeconds(90)
+        ));
+
+        EvaluationModerationService service = moderation();
+        PageWindow window = new PageWindow(0, 10);
+
+        assertThat(service.list(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.NEGATIVE, null, null, null
+        ), window).content())
+                .extracting(EvaluationModerationView::id)
+                .containsExactly(negativeWithReply.id());
+
+        assertThat(service.list(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.WITH_IMAGES, null, null, null
+        ), window).content())
+                .extracting(EvaluationModerationView::id)
+                .containsExactly(positiveWithPhoto.id());
+
+        assertThat(service.list(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "顺丰配件", null, null
+        ), window).content())
+                .extracting(EvaluationModerationView::id)
+                .containsExactly(negativeWithReply.id());
+
+        assertThat(service.list(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, null, 1L, OTHER_AUTHOR
+        ), window).content())
+                .extracting(EvaluationModerationView::id)
+                .containsExactly(positiveWithPhoto.id());
     }
 
     @Test

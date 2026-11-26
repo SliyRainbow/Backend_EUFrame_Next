@@ -29,6 +29,6 @@ public class ContentVideoEpisodeAccessAdapter implements VideoEpisodeAccessGuard
         var viewer = userId == null
                 ? null
                 : accounts.findById(userId).filter(account -> account.active()).orElse(null);
-        return access.isPubliclyAccessible(episodeId, viewerRatings.viewerRating(viewer));
+        return access.isPubliclyAccessible(episodeId, viewerRatings.viewerRating(viewer), viewer == null ? null : viewer.id());
     }
 }

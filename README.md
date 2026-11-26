@@ -1,5 +1,11 @@
 # EUFrame NEXT · 后端
 
+内容读取由 `ContentAccessPolicy` 统一检查登录成员、作品分级、可见性和分区开关；`MEMBERS_ONLY` 指有效登录账号，ADULT 通行证独立校验。公开用户评论仅枚举可发现且符合查看者分级的作品。作品评论每个主评论附三条回复预览，完整回复通过独立游标接口读取，通知直达使用有界线程查询。
+
+V133 增加评论回复分页索引并修复历史孤立回复；V134 将 V130 前缺少稳定商品身份的订单图片先归档到 `commerce.order_line_image_review` 再撤销不可靠展示，归档保持媒体删除保护。请按正常 Flyway 流程先验证迁移与备份，不修改已执行的 V130。
+
+本地依赖的可复现模板与 Redis 初始化见 `infrastructure/local-development/README.md`。`.github/workflows/browser-integration.yml` 使用隔离后端验证阅读、交易与结算提现，并记录前后端版本；前端仓库可复用该工作流。
+
 内容发现使用独立的最新、热门和推荐语义。最新保留首次发布时间排序，游标保留数据库时间精度；热门优先使用近 30 个业务日的去重浏览，按七天半衰期衰减，并叠加有界的历史互动参考。范围内没有近期样本时沿用原综合热度。热度游标固定业务日期，作品可见性仍在每次读取时检查。V123 新增 `content.article_view_daily`，浏览去重、每日聚合和累计计数在同一 SQL 中原子更新；每日聚合保留 90 天，历史累计浏览不回填为近期信号。
 
 推荐保留浏览、点赞、评论和收藏过的作品，近期浏览在七天内线性减弱惩罚；用户明确拒绝、屏蔽作者及不可见内容继续排除。`DISCOVERY` 通道从完整可见目录按种子抽样，每六个排序位置优先留一个给目录探索，并保留作者多样性。连续六项优先只安排一项已互动内容，候选不足时放宽，避免重访内容占满前排。候选与会话仍有上限；非个性化推荐按完整可见目录加权轮换，不再只在前 300 篇中选择。游客默认种子按业务日及分区固定，显式换批使用新种子。
@@ -56,7 +62,7 @@ V118 为商品订单的用户时间排序补充索引；统一查询不复制订
 | 层次 | 选型 |
 | --- | --- |
 | 运行时 | Java 21、Spring Boot 3.5.16、Spring MVC、Spring Security |
-| 持久化 | PostgreSQL 17；Spring Data JPA 与 `NamedParameterJdbcTemplate` 并存；Flyway 管理结构 |
+| 持久化 | PostgreSQL 19；Spring Data JPA 与 `NamedParameterJdbcTemplate` 并存；Flyway 管理结构 |
 | 缓存 / 消息 | Redis 7（缓存、限流、JWT 吊销）、RabbitMQ 4（outbox 事件派发、STOMP relay） |
 | 实时 | WebSocket（STOMP over SockJS），外部 broker relay |
 | 对象存储 | 自定义 SPI，实现有本地磁盘、S3 兼容（R2/MinIO/OSS/COS）、123 云盘 |
@@ -155,8 +161,10 @@ S3/123 云盘验证上游返回的范围与长度，S3 流提前关闭时中止�
 
 ### 1. 依赖服务
 
-PostgreSQL 17、Redis 7、RabbitMQ 4（含 STOMP 插件）。编排文件与凭据在
-**工作区根目录**（本仓库的上一级）维护，不随后端仓库分发：
+PostgreSQL 19.0、Redis 8.12.0、RabbitMQ 4.4.1（含 STOMP 插件）。开发与测试共用
+[`middleware-images.properties`](infrastructure/local-development/middleware-images.properties) 中的固定版本及镜像摘要。
+服务定义保存在 [`infrastructure/local-development/`](infrastructure/local-development/README.md)，真实凭据及数据不纳入版本管理。
+工作区根目录的 `docker-compose.yml` 引用这份编排，项目名称为 `euframe_next`：
 
 ```bash
 docker compose up -d
@@ -220,7 +228,7 @@ mvn -B clean verify    # 清除旧 class + 全部测试 + 打包
 mvn -B test            # 只跑测试
 ```
 
-集成测试通过 Testcontainers 启动临时 PostgreSQL 17 / Redis / RabbitMQ / MinIO，**不会读写开发数据库**，
+集成测试通过 Testcontainers 启动临时 PostgreSQL / Redis / RabbitMQ / MinIO，**不会读写开发数据库**，
 因此需要本机 Docker 可用。MinIO 根据固定上游源码构建，要求和验收命令见
 [测试镜像说明](euframe-storage-adapter/src/test/resources/minio/README.md)。测试数量以本次 Surefire 报告为准，不能把缺少 Docker 而跳过的测试计为通过。
 

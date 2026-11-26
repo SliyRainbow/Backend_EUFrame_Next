@@ -1,11 +1,10 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
+import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
+
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
-import com.eypasoft.euframe.commerce.product.domain.Product;
-import com.eypasoft.euframe.commerce.product.domain.ProductListing;
-import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
@@ -216,12 +215,13 @@ class StockDeductionConcurrencyIntegrationTest {
 
     private void checkout(StockPort inventory, long first, long second) {
         var products = mock(ProductStoragePort.class);
+        var purchaseSkus = new java.util.HashMap<Long, PurchaseSku>();
         for (long skuId : List.of(first, second)) {
             var sku = ProductSku.rehydrate(skuId, null, "Standard", new SkuPricing(BigDecimal.ONE, null, null), 10, 0, true, null);
-            var product = Product.rehydrate(skuId, merchantId, new ProductListing("Stock probe", null, null, null, null),
-                    ProductMedia.empty(), ProductStatus.LISTED, null, null, null, Instant.now(), List.of(sku));
-            when(products.findBySkuId(skuId)).thenReturn(Optional.of(product));
+            purchaseSkus.put(skuId, new PurchaseSku(
+                    skuId, merchantId, ProductStatus.LISTED, "Stock probe", null, null, sku));
         }
+        when(products.findPurchaseSkus(any())).thenReturn(purchaseSkus);
         var addresses = mock(ShippingAddressStoragePort.class);
         when(addresses.findDefaultOf(21L)).thenReturn(Optional.of(ShippingAddress.create(21L, OrderTestFixtures.consignee(), true)));
         var settings = mock(RuntimeSettingsProvider.class);

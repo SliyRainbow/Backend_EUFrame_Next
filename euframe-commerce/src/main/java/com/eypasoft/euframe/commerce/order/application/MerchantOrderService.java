@@ -51,10 +51,10 @@ public class MerchantOrderService {
     public PageResult<MerchantOrderView> list(long userId, OrderStatus status, PageWindow window) {
         Merchant merchant = workspace.requireMerchant(userId);
         PageResult<ShopOrder> page = orders.findByMerchant(merchant.id(), status, window);
-        Map<Long, String> buyerNames = resolveBuyerNames(page.content());
+        Map<Long, IdentityAccountView> buyers = resolveBuyers(page.content());
         // 本店名片整页只取一次：订单视图买家、商户、平台共用，字段要齐
         MerchantSummary seller = merchants.summaryOf(merchant);
-        return page.map(order -> toMerchantView(order, seller, buyerNames));
+        return page.map(order -> toMerchantView(order, seller, buyers));
     }
 
     /** 本店订单详情，带状态迁移事件。不是本店的订单是 404，不是 403。 */
@@ -63,7 +63,7 @@ public class MerchantOrderService {
         Merchant merchant = workspace.requireMerchant(userId);
         ShopOrder order = requireOwnOrder(merchant, orderId);
         return new MerchantOrderDetail(
-                toMerchantView(order, merchants.summaryOf(merchant), resolveBuyerNames(List.of(order))),
+                toMerchantView(order, merchants.summaryOf(merchant), resolveBuyers(List.of(order))),
                 orders.findEvents(orderId));
     }
 
@@ -88,31 +88,35 @@ public class MerchantOrderService {
                 .orElseThrow(() -> new BusinessException(404, "commerce.order.not_found", "订单不存在"));
     }
 
-    /** 一次取齐本页买家的展示名，而不是每单查一次。 */
-    private Map<Long, String> resolveBuyerNames(List<ShopOrder> page) {
+    /** 批量加载当前页订单买家的账户名片（展示名与头像），避免逐单查询。 */
+    private Map<Long, IdentityAccountView> resolveBuyers(List<ShopOrder> page) {
         List<Long> buyerIds = page.stream().map(ShopOrder::buyerUserId).distinct().toList();
         if (buyerIds.isEmpty()) return Map.of();
-        Map<Long, IdentityAccountView> found = accounts.findByIds(buyerIds);
-        return found.entrySet().stream()
-                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey,
-                        entry -> entry.getValue().displayName()));
+        return accounts.findByIds(buyerIds);
     }
 
     private MerchantOrderView toMerchantView(ShopOrder order, MerchantSummary seller,
-                                             Map<Long, String> buyerNames) {
-        return new MerchantOrderView(
-                OrderViews.of(order, seller),
-                // 账号被注销时留 null，由展示层兜底——一个买家消失不该让整页订单 500
-                buyerNames.get(order.buyerUserId()));
+                                             Map<Long, IdentityAccountView> buyers) {
+        IdentityAccountView buyer = buyers.get(order.buyerUserId());
+        String buyerName = buyer != null ? buyer.displayName() : null;
+        String buyerAvatarUrl = buyer != null && buyer.avatar() != null && !buyer.avatar().isBlank()
+                ? buyer.avatar().trim()
+                : null;
+        return new MerchantOrderView(OrderViews.of(order, seller), buyerName, buyerAvatarUrl);
     }
 
     /**
-     * 商户视角的订单：标准订单视图 + 买家展示名。
+     * 商户视角的订单：标准订单视图 + 买家展示名与头像地址。
      *
-     * <p>买家名不塞进 {@code OrderView}：那份投影买家自己也在用，
-     * 给它加一个「买家是谁」的字段对买家毫无意义，对商户才有。</p>
+     * <p>买家名与头像不塞进 {@code OrderView}：那份投影买家自己也在用，
+     * 买家身份摘要仅对商户履约核单有意义。</p>
      */
-    public record MerchantOrderView(OrderView order, String buyerName) { }
+    public record MerchantOrderView(OrderView order, String buyerName, String buyerAvatarUrl) {
+
+        public MerchantOrderView(OrderView order, String buyerName) {
+            this(order, buyerName, null);
+        }
+    }
 
     /** 订单详情：商户视图 + 审计轨迹。 */
     public record MerchantOrderDetail(MerchantOrderView order,

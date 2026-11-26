@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.adapter.out.persistence;
 
+import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
 import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
@@ -50,6 +51,7 @@ class ProductEvaluationPersistenceIntegrationTest {
     private static final long OWNER_ID = 9952L;
     private static final long OTHER_OWNER_ID = 9953L;
     private static final long ADMIN_ID = 9954L;
+    private static final long OTHER_AUTHOR_ID = 9955L;
     private static final Instant T0 = Instant.parse("2026-09-24T08:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
@@ -80,7 +82,7 @@ class ProductEvaluationPersistenceIntegrationTest {
                 transactional(repositories.getRepository(ProductEvaluationImageRepository.class), transactions),
                 Clock.fixed(T0, ZoneOffset.UTC));
 
-        for (long id : new long[]{AUTHOR_ID, OWNER_ID, OTHER_OWNER_ID, ADMIN_ID}) {
+        for (long id : new long[]{AUTHOR_ID, OTHER_AUTHOR_ID, OWNER_ID, OTHER_OWNER_ID, ADMIN_ID}) {
             executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                     + " updated_at, username, version, token_version)"
                     + " VALUES (" + id + ", 'x', 'USER', 1, now(), now(), 'evaluation_probe_" + id + "', 0, 1)");
@@ -96,11 +98,12 @@ class ProductEvaluationPersistenceIntegrationTest {
     @AfterEach
     void tearDown() {
         // 订单先删（级联带走订单行与挂在行上的评价），再删商品（级联带走其余评价与晒图）
-        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id = " + AUTHOR_ID);
+        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id IN ("
+                + AUTHOR_ID + ", " + OTHER_AUTHOR_ID + ")");
         executeSql("DELETE FROM commerce.product WHERE merchant_id IN (" + merchantId + ", " + otherMerchantId + ")");
         executeSql("DELETE FROM commerce.merchant WHERE id IN (" + merchantId + ", " + otherMerchantId + ")");
         executeSql("DELETE FROM identity.user_account WHERE id IN ("
-                + AUTHOR_ID + ", " + OWNER_ID + ", " + OTHER_OWNER_ID + ", " + ADMIN_ID + ")");
+                + AUTHOR_ID + ", " + OTHER_AUTHOR_ID + ", " + OWNER_ID + ", " + OTHER_OWNER_ID + ", " + ADMIN_ID + ")");
         entityManagerFactory.close();
     }
 
@@ -216,6 +219,63 @@ class ProductEvaluationPersistenceIntegrationTest {
     }
 
     @Test
+    void filtersModerationQueueByFocusKeywordProductAndAuthor() {
+        ProductEvaluation lowScoreWithReply = storage.save(ProductEvaluation.submit(
+                productId, insertOrderLine(productId, AUTHOR_ID), AUTHOR_ID,
+                1, "买了100件发现掉漆", EvaluationImages.none(), true, T0
+        ));
+        lowScoreWithReply.reply("已安排顺丰补发", T0.plusSeconds(10));
+        storage.save(lowScoreWithReply);
+
+        ProductEvaluation withPhotosAndPercent = storage.save(ProductEvaluation.submit(
+                productId, insertOrderLine(productId, OTHER_AUTHOR_ID), OTHER_AUTHOR_ID,
+                5, "还原度100%超赞", new EvaluationImages(List.of("https://cdn.example.com/p1.jpg")),
+                false, T0.plusSeconds(20)
+        ));
+
+        ProductEvaluation otherProductHidden = storage.save(ProductEvaluation.submit(
+                otherProductId, insertOrderLine(otherProductId, OTHER_AUTHOR_ID), OTHER_AUTHOR_ID,
+                2, "广告引流词", EvaluationImages.none(), false, T0.plusSeconds(30)
+        ));
+        otherProductHidden.hide(ADMIN_ID, "广告引流", T0.plusSeconds(40));
+        storage.save(otherProductHidden);
+
+        PageWindow window = new PageWindow(0, 10);
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.VISIBLE, ModerateEvaluationUseCase.ModerationFocus.NEGATIVE, null, null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(lowScoreWithReply.id());
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.WITH_IMAGES, null, null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(withPhotosAndPercent.id());
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "顺丰补发", null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(lowScoreWithReply.id());
+
+        // 验证 LIKE 通配符转义：搜 "100%" 只命中含字面量百分号的评价，不把 "100件" 当通配符命中
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "100%", null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(withPhotosAndPercent.id());
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL,
+                null, productId, OTHER_AUTHOR_ID
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(withPhotosAndPercent.id());
+    }
+
+    @Test
     void putsWhatBuyersWroteAheadOfSystemDefaultsAndCountsTheDefaults() {
         // 默认好评只来自导入，直接按导入的写法落库；它比买家写的评价更新
         storage.save(evaluation(productId, 2, false, T0, List.of()));
@@ -292,10 +352,14 @@ class ProductEvaluationPersistenceIntegrationTest {
 
     /** 每条评价要挂在一条独立的已完成订单行上（order_line_id 唯一）。 */
     private long insertOrderLine(long product) {
+        return insertOrderLine(product, AUTHOR_ID);
+    }
+
+    private long insertOrderLine(long product, long buyerUserId) {
         long merchant = queryLong("SELECT merchant_id FROM commerce.product WHERE id = " + product);
         long orderId = queryLong("INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, status,"
                 + " paid_at, payment_method)"
-                + " VALUES ('EVAL-IT-" + (++lineSequence) + "-" + System.nanoTime() + "', " + AUTHOR_ID + ", "
+                + " VALUES ('EVAL-IT-" + (++lineSequence) + "-" + System.nanoTime() + "', " + buyerUserId + ", "
                 + merchant + ", 'FULFILLED', now(), 'CASH') RETURNING id");
         return queryLong("INSERT INTO commerce.order_line (order_id, product_id, product_title, sku_name,"
                 + " unit_price_amount, quantity, line_total_amount)"

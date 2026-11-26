@@ -34,7 +34,7 @@ public class ApiAuthenticationEntryPoint implements AuthenticationEntryPoint {
         ApiErrorResponses.write(response, HttpStatus.UNAUTHORIZED, HttpStatus.UNAUTHORIZED.value(), "请先登录");
     }
 
-    private static boolean hasSessionHint(HttpServletRequest request) {
+    static boolean hasSessionHint(HttpServletRequest request) {
         if (request.getCookies() == null) return false;
         for (var cookie : request.getCookies()) {
             if (SESSION_HINT_COOKIE_NAME.equals(cookie.getName()) && "1".equals(cookie.getValue())) return true;

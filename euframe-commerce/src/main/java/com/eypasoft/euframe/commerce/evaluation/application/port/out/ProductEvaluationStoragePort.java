@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.application.port.out;
 
+import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
 import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
@@ -46,4 +47,11 @@ public interface ProductEvaluationStoragePort {
 
     /** 平台后台：全部评价（含已屏蔽），新的在前。 */
     PageResult<ProductEvaluation> findForModeration(EvaluationVisibility filter, PageWindow window);
+
+    /** 平台后台组合检索：支持可见性、重点分档（差评/带图）、关键词、指定商品或买家筛选。 */
+    default PageResult<ProductEvaluation> findForModeration(
+            ModerateEvaluationUseCase.Query query, PageWindow window
+    ) {
+        return findForModeration(query == null ? EvaluationVisibility.ALL : query.visibility(), window);
+    }
 }

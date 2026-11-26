@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.interaction.adapter.out.persistence;
 
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +24,11 @@ class JdbcInteractionPersistenceIntegrationTest {
 
     private JdbcTemplate jdbc;
     private JdbcInteractionPersistenceAdapter persistence;
+
+    private static CommentViewerPolicy.Audience audience() {
+        return new CommentViewerPolicy.Audience(
+                List.of("GENERAL", "TEEN", "MATURE"), List.of("VIDEO", "MUSIC", "GALLERY", "LITERATURE", "GAME"));
+    }
 
     @BeforeEach
     void setUp() {
@@ -107,11 +114,11 @@ class JdbcInteractionPersistenceIntegrationTest {
         assertFalse(page.roots().getFirst().authorInGoodStanding());
         assertTrue(page.roots().getFirst().children().getFirst().authorInGoodStanding());
         assertFalse(persistence.findVisibleComment(ARTICLE_ID, root.id()).orElseThrow().authorInGoodStanding());
-        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20, audience()).total());
 
         jdbc.update("UPDATE identity.user_account SET status = 1 WHERE id = ?", REPLY_USER_ID);
         assertTrue(persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst().authorInGoodStanding());
-        assertEquals(1L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+        assertEquals(1L, persistence.findUserComments(REPLY_USER_ID, 0, 20, audience()).total());
     }
 
     /** 作品作者被封禁后作品打不开了：评在下面的评论也不再列在评论者的主页上。 */
@@ -120,13 +127,13 @@ class JdbcInteractionPersistenceIntegrationTest {
         persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "On a work", "", List.of());
         jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", USER_ID);
 
-        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20).total());
+        assertEquals(0L, persistence.findUserComments(REPLY_USER_ID, 0, 20, audience()).total());
     }
 
     @Test
     void readsOnlyVisibleCommentsFromPublishedArticlesForUserProfile() {
         persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Visible profile comment", "", List.of());
-        var slice = persistence.findUserComments(USER_ID, 0, 20);
+        var slice = persistence.findUserComments(USER_ID, 0, 20, audience());
 
         assertEquals(1L, slice.total());
         assertEquals(1, slice.items().size());

@@ -1,11 +1,14 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.admin.controller.AdminAfterSaleController;
+import com.eypasoft.euframe.admin.controller.AdminChannelHeroPicksController;
 import com.eypasoft.euframe.admin.controller.AdminCommentController;
 import com.eypasoft.euframe.admin.controller.AdminContentPassPlanController;
 import com.eypasoft.euframe.admin.controller.AdminDashboardController;
 import com.eypasoft.euframe.admin.controller.AdminDocumentationController;
+import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase;
 import com.eypasoft.euframe.content.application.port.in.ManageDocumentationUseCase;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.admin.controller.AdminDecorationController;
 import com.eypasoft.euframe.admin.controller.AdminForumModeratorController;
 import com.eypasoft.euframe.admin.controller.AdminGrowthController;
@@ -74,6 +77,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -111,6 +115,24 @@ class AdminAuthorizationIntegrationTest {
                 .andExpect(status().is(editor ? 200 : denied(role)));
         if (editor) verify(context.getBean(ManageDocumentationUseCase.class)).delete(12L, 3L);
         else verifyNoInteractions(context.getBean(ManageDocumentationUseCase.class));
+        mvc.perform(as(role, get("/api/admin/content/hero-picks").param("type", "GAME")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, put("/api/admin/content/hero-picks").param("type", "GAME")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":2,\"items\":[{\"articleId\":\"9007199254740993\",\"recommendation\":\"精选推荐\"}]}")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        var heroPicks = context.getBean(ManageChannelHeroPicksUseCase.class);
+        if (editor) {
+            verify(heroPicks).getChannelPicks(ArticleType.GAME);
+            verify(heroPicks).replaceChannelPicks(
+                    ArticleType.GAME,
+                    List.of(new ManageChannelHeroPicksUseCase.WritePick(9007199254740993L, "精选推荐")),
+                    2L,
+                    42L
+            );
+        } else {
+            verifyNoInteractions(heroPicks);
+        }
         mvc.perform(as(role, get("/api/admin/dashboard/stats"))).andExpect(status().is(editor ? 200 : denied(role)));
         mvc.perform(as(role, get("/api/admin/growth/levels"))).andExpect(status().is(administrator ? 200 : denied(role)));
         mvc.perform(as(role, get("/api/admin/forum/moderator-applications")))
@@ -302,6 +324,7 @@ class AdminAuthorizationIntegrationTest {
     @EnableWebMvc
     @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             AdminDashboardController.class, AdminForumModeratorController.class, AdminDocumentationController.class,
+            AdminChannelHeroPicksController.class,
             AdminGrowthController.class, AdminUserController.class, AdminCommentController.class,
             AdminRecommendationMetricsController.class, AdminProductEvaluationController.class,
             AdminProductCategoryController.class, AdminMerchantController.class, AdminOrderController.class,
@@ -322,6 +345,7 @@ class AdminAuthorizationIntegrationTest {
         @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
         @Bean AdminDashboardService dashboard() { return mock(AdminDashboardService.class); }
         @Bean ManageDocumentationUseCase documentation() { return mock(ManageDocumentationUseCase.class); }
+        @Bean ManageChannelHeroPicksUseCase heroPicks() { return mock(ManageChannelHeroPicksUseCase.class); }
         @Bean AdminGrowthService growth() { return mock(AdminGrowthService.class); }
         @Bean AdminUserService users() { return mock(AdminUserService.class); }
         @Bean ManageForumModeratorsUseCase moderators() { return mock(ManageForumModeratorsUseCase.class); }

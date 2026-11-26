@@ -1,6 +1,7 @@
 package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
+import com.eypasoft.euframe.testsupport.MiddlewareImages;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
@@ -9,6 +10,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,11 +28,23 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.data.redis.username=", "spring.data.redis.password="
 })
 @DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
+@Testcontainers
 abstract class ApplicationHttpTestSupport {
+    @Container
     protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
-    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
-    private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management-alpine")
+    @Container
+    private static final GenericContainer<?> REDIS = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
+    @Container
+    private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
+
+    /** 每个用例使用独立限流窗口，实际限流规则仍由生产实现执行。 */
+    @BeforeEach
+    void resetRateLimitWindows(@Autowired StringRedisTemplate redis) {
+        try (var keys = redis.scan(ScanOptions.scanOptions().match("rate-limit:*").count(100).build())) {
+            while (keys.hasNext()) redis.delete(keys.next());
+        }
+    }
 
     @DynamicPropertySource
     static void services(DynamicPropertyRegistry properties) {
@@ -60,7 +79,8 @@ abstract class ApplicationHttpTestSupport {
                 +@scripting +@transaction +@connection -@dangerous +info
                 """.strip().split("\\s+")));
         try {
-            for (String permissions : java.util.List.of("redis/socket-presence-permissions.txt", "redis/qq-oauth-permissions.txt")) {
+            for (String permissions : java.util.List.of("redis/socket-presence-permissions.txt", "redis/qq-oauth-permissions.txt",
+                    "redis/media-download-permissions.txt")) {
                 new org.springframework.core.io.ClassPathResource(permissions)
                         .getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
                         .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))

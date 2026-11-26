@@ -650,9 +650,38 @@ class CheckoutServiceTest {
                 .mapToObj(skuId -> new CheckoutService.Item(skuId, 1))
                 .toList();
 
-        // 规格都不存在也先报行数：上限挡在逐行查库之前
         assertThatThrownBy(() -> service.checkout(BUYER, items, null, null, "key-many", null))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("一次最多结算");
+    }
+
+    @Test
+    void checkoutSnapshotsSkuImageFirstAndFallsBackToProductCoverOrGallery() {
+        Product product = Product.draft(
+                MERCHANT_A,
+                new ProductListing("纪念挂件", null, null, "https://cdn.example.com/cover.png", null),
+                new ProductMedia(List.of("https://cdn.example.com/gallery-1.png"), List.of()));
+        product.addSku(ProductSku.create("SKU-IMG", "带规格图款", new SkuPricing(new BigDecimal("19.90"), null, null),
+                50, 0, "https://cdn.example.com/sku-custom.png"));
+        product.addSku(ProductSku.create("SKU-PLAIN", "无规格图款", new SkuPricing(new BigDecimal("19.90"), null, null),
+                50, 1, null));
+        product.submitForListing(false, NOW);
+        Product saved = products.seed(product);
+        long withImageSkuId = saved.skus().get(0).id();
+        long withoutImageSkuId = saved.skus().get(1).id();
+        stock.setStock(withImageSkuId, 50);
+        stock.setStock(withoutImageSkuId, 50);
+
+        OrderView order = service.checkout(
+                BUYER,
+                List.of(new CheckoutService.Item(withImageSkuId, 1), new CheckoutService.Item(withoutImageSkuId, 1)),
+                null,
+                null,
+                "key-line-images",
+                null).getFirst();
+
+        assertThat(order.lines()).hasSize(2);
+        assertThat(order.lines().get(0).imageUrl()).isEqualTo("https://cdn.example.com/sku-custom.png");
+        assertThat(order.lines().get(1).imageUrl()).isEqualTo("https://cdn.example.com/cover.png");
     }
 }

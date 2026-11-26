@@ -48,6 +48,8 @@ public class ApiMessageAdvice implements ResponseBodyAdvice<Object> {
             case 200 -> "api.success";
             case 401, ApiBusinessCode.ACCESS_EXPIRED, ApiBusinessCode.REFRESH_REJECTED -> "api.authentication_required";
             case 403, ApiBusinessCode.RATING_RESTRICTED -> "api.forbidden";
+            case ApiBusinessCode.MODULE_DISABLED -> "system.module_disabled";
+            case ApiBusinessCode.MAINTENANCE_MODE -> "system.maintenance_mode";
             case ApiBusinessCode.COMMENTS_CLOSED -> "interaction.comments_closed";
             case 404 -> "api.not_found";
             case 409 -> "api.conflict";

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
@@ -63,12 +65,13 @@ class ContentArticleDetailQueryServiceTest {
                 new ArticleDetailViewAssembler(assetReader, deliveryPort, taxonomyReader, Optional.empty())),
                 new ContentBodyAccessService(new JsoupContentBodyPolicy(),
                         (article, user) -> false, user -> java.util.Optional.empty())
-    );
+    ,
+                ContentPolicyTestFixture.allowingReads());
 
     @Test
     void assemblesMultipleEpisodesWithTheirOwnSubtitlesUsingOneAssetBatch() {
         ContentArticle article = videoArticle(ArticleVisibility.PUBLIC);
-        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.of(article));
+        when(articleReader.findPublishedSnapshot(1)).thenReturn(Optional.of(article));
         when(assetReader.findAllById(any())).thenReturn(Map.of(
                 101L, asset(101, MediaKind.VIDEO, "one.mp4"),
                 102L, asset(102, MediaKind.SUBTITLE, "one.vtt"),
@@ -91,7 +94,7 @@ class ContentArticleDetailQueryServiceTest {
     @Test
     void readsThePublicDetailOnlyThroughThePubliclyReadableQuery() {
         when(articleReader.findById(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PRIVATE)));
-        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.empty());
+        when(articleReader.findPublishedSnapshot(1)).thenReturn(Optional.empty());
 
         assertTrue(service.getPublicDetail(1).isEmpty());
         verify(articleReader, never()).findById(1);
@@ -114,7 +117,7 @@ class ContentArticleDetailQueryServiceTest {
 
     @Test
     void refusesToServePublishedContentWithMissingRequiredMedia() {
-        when(articleReader.findPubliclyReadable(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PUBLIC)));
+        when(articleReader.findPublishedSnapshot(1)).thenReturn(Optional.of(videoArticle(ArticleVisibility.PUBLIC)));
         when(assetReader.findAllById(any())).thenReturn(Map.of());
 
         assertThrows(IllegalStateException.class, () -> service.getPublicDetail(1));
@@ -127,7 +130,7 @@ class ContentArticleDetailQueryServiceTest {
     @Test
     void listsGameFilesByTheirUploadNamesAndKeepsLinkSecretsForTheAuthor() {
         ContentArticle article = gameArticle();
-        when(articleReader.findPubliclyReadable(2)).thenReturn(Optional.of(article));
+        when(articleReader.findPublishedSnapshot(2)).thenReturn(Optional.of(article));
         when(articleReader.findById(2)).thenReturn(Optional.of(article));
         when(assetReader.findAllById(any())).thenReturn(Map.of(
                 201L, archive(201, "objects/9f1c", "Game-Win64.zip", MediaAssetStatus.READY),
@@ -157,7 +160,7 @@ class ContentArticleDetailQueryServiceTest {
                 new GameContent.GameMedia(302, 1, "Trailer"),
                 new GameContent.GameMedia(303, 2, "Unavailable"),
                 new GameContent.GameMedia(304, 3, "Not visual media")));
-        when(articleReader.findPubliclyReadable(2)).thenReturn(Optional.of(article));
+        when(articleReader.findPublishedSnapshot(2)).thenReturn(Optional.of(article));
         when(assetReader.findAllById(any())).thenReturn(Map.of(
                 201L, archive(201, "game.zip", "game.zip", MediaAssetStatus.READY),
                 301L, asset(301, MediaKind.IMAGE, "screenshot.jpg"),

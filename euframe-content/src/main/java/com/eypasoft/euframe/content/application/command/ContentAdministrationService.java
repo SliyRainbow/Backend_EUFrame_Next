@@ -9,21 +9,28 @@ import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import com.eypasoft.euframe.content.application.port.out.ContentReviewNotificationPort;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
+import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
-import org.springframework.cache.annotation.CacheConfig;
 
 /**
  * 审核员对作品的处置：审核送审的作品或修订稿、下架退回、删除、审核员修订。
@@ -35,30 +42,57 @@ import org.springframework.cache.annotation.CacheConfig;
 @CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ContentAdministrationService implements ManageContentUseCase {
 
+    private static final int MAX_DOWNLOAD_RESOURCES = 1000;
+    private static final int MAX_GAME_LINK_POLICIES = 500;
+
     private final ContentAdministrationPort content;
     private final ArticleRevisionPort revisions;
     private final ArticleRevisionApplier revisionApplier;
     private final RichTextSanitizerPort sanitizer;
     private final ContentReviewNotificationPort notifications;
+    private final TaxonomyCatalogPort taxonomyCatalog;
 
+    @Autowired
     public ContentAdministrationService(
             ContentAdministrationPort content,
             ArticleRevisionPort revisions,
             ArticleRevisionApplier revisionApplier,
             RichTextSanitizerPort sanitizer,
-            ContentReviewNotificationPort notifications
+            ContentReviewNotificationPort notifications,
+            TaxonomyCatalogPort taxonomyCatalog
     ) {
         this.content = content;
         this.revisions = revisions;
         this.revisionApplier = revisionApplier;
         this.sanitizer = sanitizer;
         this.notifications = notifications;
+        this.taxonomyCatalog = taxonomyCatalog;
+    }
+
+    ContentAdministrationService(
+            ContentAdministrationPort content,
+            ArticleRevisionPort revisions,
+            ArticleRevisionApplier revisionApplier,
+            RichTextSanitizerPort sanitizer,
+            ContentReviewNotificationPort notifications
+    ) {
+        this(content, revisions, revisionApplier, sanitizer, notifications, null);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResult<ContentAdministrationView.Item> list(ArticleStatus status, String keyword, int page, int size) {
-        return content.find(status, keyword, new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size)));
+        return list(null, status, keyword, page, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<ContentAdministrationView.Item> list(
+            ArticleType type, ArticleStatus status, String keyword, int page, int size
+    ) {
+        return content.find(
+                type, status, keyword, new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size))
+        );
     }
 
     @Override
@@ -211,16 +245,19 @@ public class ContentAdministrationService implements ManageContentUseCase {
         if (revision.coverAssetId() != null && !content.isUsableReviewImage(articleId, revision.coverAssetId(), reviewerId))
             throw new BusinessException("封面必须是作者或当前审核员上传的可用图片");
         List<String> tags = normalizeTags(revision.tags());
+        List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy = revision.taxonomyTermIds() == null
+                ? null
+                : TaxonomyAssignmentResolver.resolve(taxonomyCatalog, target.type(), revision.taxonomyTermIds());
         List<ContentAdministrationPort.ReviewAttachment> attachments = normalizeAttachments(
                 articleId, reviewerId, revision.attachments());
         List<MediaReplacement> replacements = revision.mediaReplacements() == null
                 ? List.of() : revision.mediaReplacements();
-        Set<Long> replacedAssets = new LinkedHashSet<>();
+        Map<Long, Long> replacementMap = new LinkedHashMap<>();
         Set<Long> replacementTargets = new LinkedHashSet<>();
         for (MediaReplacement replacement : replacements) {
             if (replacement == null || replacement.oldAssetId() <= 0 || replacement.newAssetId() <= 0)
                 throw new BusinessException("媒体替换参数无效");
-            if (!replacedAssets.add(replacement.oldAssetId()))
+            if (replacementMap.put(replacement.oldAssetId(), replacement.newAssetId()) != null)
                 throw new BusinessException("同一个媒体文件不能在一次修订中重复替换");
             if (!replacementTargets.add(replacement.newAssetId()))
                 throw new BusinessException("同一个新媒体文件不能在一次修订中替换多个引用");
@@ -234,18 +271,171 @@ public class ContentAdministrationService implements ManageContentUseCase {
             if (!content.isUsableReviewImage(articleId, assetId, reviewerId))
                 throw new BusinessException("正文图片必须是作者或当前审核员上传的可用图片");
         }
+        List<ContentAdministrationPort.RevisedChapter> revisedChapters = normalizeChapters(
+                articleId, reviewerId, target.type(), revision.chapters());
+        GameMetadataRevision gameMetadata = revision.gameMetadata();
+        if (gameMetadata != null && target.type() != ArticleType.GAME) {
+            throw new BusinessException("只有游戏稿件支持修订游戏规格信息");
+        }
+        String gameDeveloper = gameMetadata == null ? null : ReviewInputRules.truncated(gameMetadata.developer(), 200);
+        String gameEngine = gameMetadata == null ? null : ReviewInputRules.truncated(gameMetadata.engine(), 100);
+        MusicMetadataRevision musicMetadata = revision.musicMetadata();
+        if (musicMetadata != null && target.type() != ArticleType.MUSIC) {
+            throw new BusinessException("只有音乐稿件支持修订专辑信息");
+        }
+        String albumTitle = musicMetadata == null ? null : ReviewInputRules.truncated(musicMetadata.albumTitle(), 200);
+        String albumArtist = musicMetadata == null ? null : ReviewInputRules.truncated(musicMetadata.albumArtist(), 200);
+        GalleryLayout galleryLayout = parseGalleryLayout(revision.galleryLayout(), target.type());
+        ContentDownloadSettings downloads = normalizeDownloads(
+                articleId, reviewerId, revision.downloads(), replacementMap, replacementTargets);
+        List<ContentAdministrationPort.GameLinkPolicy> gameLinkPolicies = normalizeGameLinkPolicies(
+                target.type(), revision.gameLinkPolicies());
+
         if (content.updateReviewRevision(articleId, title, summary, bodyHtml,
-                revision.coverAssetId(), revision.expectedVersion()) != 1) {
+                revision.coverAssetId(), revision.rating(), revision.expectedVersion()) != 1) {
             throw new BusinessException(409, "内容在修订期间已发生变化，请刷新后重试");
         }
+        if (revision.visibility() != null) {
+            content.updateReviewVisibility(articleId, revision.visibility());
+        }
         content.replaceReviewTags(articleId, tags);
+        if (taxonomy != null) {
+            content.replaceReviewTaxonomy(articleId, target.type(), taxonomy);
+        }
         content.replaceReviewAttachments(articleId, attachments);
         content.replaceBodyImages(articleId, bodyImages);
         replacements.forEach(replacement -> content.replaceReviewAsset(
                 articleId, replacement.oldAssetId(), replacement.newAssetId()));
+        if (!revisedChapters.isEmpty()) {
+            content.updateReviewLiteratureChapters(articleId, revisedChapters);
+        }
+        if (gameMetadata != null) {
+            content.updateReviewGameMetadata(articleId, gameDeveloper, gameEngine, gameMetadata.releaseDate());
+        }
+        if (musicMetadata != null) {
+            content.updateReviewMusicMetadata(articleId, albumTitle, albumArtist, musicMetadata.releaseDate());
+        }
+        if (galleryLayout != null) {
+            content.updateReviewGalleryLayout(articleId, galleryLayout);
+        }
+        if (downloads != null) {
+            content.updateReviewDownloads(articleId, downloads);
+        }
+        if (!gameLinkPolicies.isEmpty()) {
+            content.updateReviewGameLinkPolicies(articleId, gameLinkPolicies);
+        }
         content.appendReviewEvent(articleId, reviewerId, "REVISE", target.status(),
                 target.status(), "MODERATOR_REVISION", null, note, false);
         return revision.expectedVersion() + 1;
+    }
+
+    private ContentDownloadSettings normalizeDownloads(
+            long articleId,
+            long reviewerId,
+            ContentDownloadSettings settings,
+            Map<Long, Long> replacementMap,
+            Set<Long> replacementTargets
+    ) {
+        if (settings == null) return null;
+        if (settings.resources().size() > MAX_DOWNLOAD_RESOURCES) {
+            throw new BusinessException("每篇作品最多配置 1000 个下载文件");
+        }
+        Set<Long> seen = new LinkedHashSet<>();
+        List<ContentDownloadSettings.Resource> normalized = new ArrayList<>(settings.resources().size());
+        for (ContentDownloadSettings.Resource resource : settings.resources()) {
+            if (resource == null || resource.assetId() <= 0) {
+                throw new BusinessException("下载文件参数无效");
+            }
+            long effectiveAssetId = replacementMap.getOrDefault(resource.assetId(), resource.assetId());
+            if (!seen.add(effectiveAssetId)) {
+                throw new BusinessException("同一个文件只能配置一条下载规则");
+            }
+            if (!replacementTargets.contains(effectiveAssetId)
+                    && !content.isUsableReviewDownloadAsset(articleId, effectiveAssetId, reviewerId)) {
+                throw new BusinessException("下载文件必须属于当前作品、作者或审核员且已完成上传");
+            }
+            normalized.add(new ContentDownloadSettings.Resource(effectiveAssetId, resource.policy()));
+        }
+        return new ContentDownloadSettings(normalized, settings.ebookPolicy());
+    }
+
+    private static GalleryLayout parseGalleryLayout(String raw, ArticleType articleType) {
+        String normalized = ReviewInputRules.truncated(raw, 24);
+        if (normalized == null) return null;
+        if (articleType != ArticleType.GALLERY) {
+            throw new BusinessException("只有图集稿件支持修订排版方式");
+        }
+        try {
+            return GalleryLayout.valueOf(normalized.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException("图集排版方式无效");
+        }
+    }
+
+    private static List<ContentAdministrationPort.GameLinkPolicy> normalizeGameLinkPolicies(
+            ArticleType articleType, List<GameLinkPolicyRevision> values
+    ) {
+        if (values == null || values.isEmpty()) return List.of();
+        if (articleType != ArticleType.GAME) {
+            throw new BusinessException("只有游戏稿件支持修订网盘链接下载权限");
+        }
+        if (values.size() > MAX_GAME_LINK_POLICIES) {
+            throw new BusinessException("单次修订网盘链接数超出上限");
+        }
+        Set<Long> linkIds = new LinkedHashSet<>();
+        List<ContentAdministrationPort.GameLinkPolicy> result = new ArrayList<>(values.size());
+        for (GameLinkPolicyRevision item : values) {
+            if (item == null || item.linkId() <= 0 || item.downloadPolicy() == null || !linkIds.add(item.linkId())) {
+                throw new BusinessException("网盘链接权限参数无效或重复");
+            }
+            result.add(new ContentAdministrationPort.GameLinkPolicy(item.linkId(), item.downloadPolicy()));
+        }
+        return List.copyOf(result);
+    }
+
+    private List<ContentAdministrationPort.RevisedChapter> normalizeChapters(
+            long articleId, long reviewerId, ArticleType articleType, List<ChapterRevision> values) {
+        if (values == null || values.isEmpty()) return List.of();
+        if (articleType != ArticleType.LITERATURE) {
+            throw new BusinessException("只有文学稿件支持按章修订内容");
+        }
+        if (values.size() > LiteratureContentPreparer.MAX_CHAPTERS) {
+            throw new BusinessException("单次修订章节数超出上限");
+        }
+        Set<Long> chapterIds = new LinkedHashSet<>();
+        List<ContentAdministrationPort.RevisedChapter> result = new ArrayList<>(values.size());
+        for (ChapterRevision chapter : values) {
+            if (chapter == null || chapter.chapterId() <= 0 || !chapterIds.add(chapter.chapterId())) {
+                throw new BusinessException("修订章节 ID 无效或重复");
+            }
+            String chapterTitle = ReviewInputRules.truncated(chapter.title(), LiteratureContentPreparer.MAX_TITLE_LENGTH);
+            if (chapterTitle == null) {
+                throw new BusinessException("章节标题不能为空");
+            }
+            if (chapter.bodyHtml() != null && chapter.bodyHtml().length() > LiteratureContentPreparer.MAX_BODY_LENGTH) {
+                throw new BusinessException("章节「" + chapterTitle + "」正文内容过长");
+            }
+            RichTextSanitizerPort.SanitizedBody sanitized = chapter.bodyHtml() == null
+                    ? RichTextSanitizerPort.SanitizedBody.EMPTY
+                    : sanitizer.sanitizeBody(chapter.bodyHtml());
+            if (sanitized.plainText().isBlank() && sanitized.images().count() == 0) {
+                throw new BusinessException("章节「" + chapterTitle + "」正文不能为空");
+            }
+            for (long assetId : sanitized.images().siteAssetIds()) {
+                if (!content.isUsableReviewImage(articleId, assetId, reviewerId)) {
+                    throw new BusinessException("章节插图必须是作者或当前审核员上传的可用图片");
+                }
+            }
+            result.add(new ContentAdministrationPort.RevisedChapter(
+                    chapter.chapterId(),
+                    chapterTitle,
+                    sanitized.html(),
+                    sanitized.plainText(),
+                    LiteratureWordCount.of(sanitized.plainText()),
+                    sanitized.images().siteAssetIds()
+            ));
+        }
+        return List.copyOf(result);
     }
 
     private static List<String> normalizeTags(List<String> values) {

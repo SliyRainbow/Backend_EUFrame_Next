@@ -30,6 +30,7 @@ class DatabaseMigrationTest {
             migrate(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             assertHardened(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             assertModernSchema(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword(), 0);
+            assertForeignKeyIndexDetection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
 
             assertThat(postgres.execInContainer(
                     "createdb", "-U", postgres.getUsername(), "legacy_installation").getExitCode())
@@ -185,22 +186,39 @@ class DatabaseMigrationTest {
         }
     }
 
+    private static long missingForeignKeyIndexes(Statement statement) throws Exception {
+        return singleLong(statement, """
+                SELECT count(*) FROM pg_constraint c
+                WHERE c.contype = 'f' AND NOT EXISTS (
+                    SELECT 1 FROM pg_index i
+                    WHERE i.indrelid = c.conrelid AND i.indisvalid AND i.indisready
+                      AND (
+                          (i.indkey::smallint[])[0:cardinality(c.conkey)-1] = c.conkey
+                          OR (i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
+                              AND i.indnkeyatts <= cardinality(c.conkey)
+                              AND (i.indkey::smallint[])[0:i.indnkeyatts-1] <@ c.conkey)
+                      )
+                )
+                """);
+    }
+
+    private static void assertForeignKeyIndexDetection(String url, String username, String password) throws Exception {
+        try (Connection connection = DriverManager.getConnection(url, username, password);
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE public.index_probe_parent(id bigint, kind text, PRIMARY KEY(id,kind))");
+            statement.execute("CREATE TABLE public.index_probe_child(id bigint, kind text,"
+                    + " FOREIGN KEY(id,kind) REFERENCES public.index_probe_parent(id,kind))");
+            assertThat(missingForeignKeyIndexes(statement)).isEqualTo(1);
+            statement.execute("CREATE UNIQUE INDEX index_probe_unique ON public.index_probe_child(id)");
+            assertThat(missingForeignKeyIndexes(statement)).isZero();
+            statement.execute("DROP TABLE public.index_probe_child,public.index_probe_parent");
+        }
+    }
+
     private static void assertHardened(String url, String username, String password) throws Exception {
         try (Connection connection = DriverManager.getConnection(url, username, password);
              Statement statement = connection.createStatement()) {
-            assertThat(singleLong(statement, """
-                    SELECT count(*)
-                    FROM pg_constraint c
-                    WHERE c.contype = 'f'
-                      AND NOT EXISTS (
-                        SELECT 1
-                        FROM pg_index i
-                        WHERE i.indrelid = c.conrelid
-                          AND i.indisvalid
-                          AND i.indisready
-                          AND (i.indkey::smallint[])[0:cardinality(c.conkey)-1] = c.conkey
-                      )
-                    """)).isZero();
+            assertThat(missingForeignKeyIndexes(statement)).isZero();
             assertThat(singleLong(statement, """
                     SELECT count(*)
                     FROM pg_indexes

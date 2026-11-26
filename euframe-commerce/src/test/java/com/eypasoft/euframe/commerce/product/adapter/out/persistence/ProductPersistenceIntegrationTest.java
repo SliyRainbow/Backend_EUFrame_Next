@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
@@ -74,7 +76,7 @@ class ProductPersistenceIntegrationTest {
                 transactional(repositories.getRepository(ProductSkuRepository.class), transactions),
                 transactional(repositories.getRepository(ProductImageRepository.class), transactions),
                 transactional(repositories.getRepository(ProductAttributeRepository.class), transactions),
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC), new NamedParameterJdbcTemplate(source));
 
         for (long id : new long[]{OWNER_ID, REVIEWER_ID}) {
             executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
@@ -106,6 +108,24 @@ class ProductPersistenceIntegrationTest {
         assertThat(saved.id()).isPositive();
         assertThat(saved.skus()).hasSize(2)
                 .allSatisfy(s -> assertThat(s.id()).isPositive());
+    }
+
+    @Test
+    void purchaseProjectionLoadsOnlyRequestedSkusWithExactPricesAndSnapshotImages() {
+        Product draft = Product.draft(merchantId, listing("批量购买投影"), ProductMedia.empty());
+        draft.addSku(ProductSku.create(null, "标准款", new SkuPricing(new BigDecimal("39.90"), 100L, null),
+                5, 0, "https://example.test/sku.png"));
+        draft.addSku(sku("其他规格", new BigDecimal("59.90"), null, 20));
+        Product saved = storage.save(draft);
+        long requestedId = saved.skus().getFirst().id();
+        var result = storage.findPurchaseSkus(List.of(requestedId, requestedId, Long.MAX_VALUE));
+        assertThat(result).containsOnlyKeys(requestedId);
+        var purchase = result.get(requestedId);
+        assertThat(purchase.productId()).isEqualTo(saved.id());
+        assertThat(purchase.sku().pricing().amount()).isEqualByComparingTo("39.90");
+        assertThat(purchase.sku().pricing().points()).isEqualTo(100L);
+        assertThat(purchase.snapshotImage()).isEqualTo("https://example.test/sku.png");
+        assertThat(purchase.sku().stockQuantity()).isEqualTo(5);
     }
 
     @Test

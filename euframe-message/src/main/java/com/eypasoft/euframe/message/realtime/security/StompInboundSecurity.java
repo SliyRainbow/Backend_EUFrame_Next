@@ -1,11 +1,13 @@
 package com.eypasoft.euframe.message.realtime.security;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.stomp.StompCommand;
@@ -58,6 +60,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
     private final RealtimeSessionRegistry registry;
     private final RateLimiter rateLimiter;
     private final Optional<VideoEpisodeAccessGuard> videoEpisodeAccessGuard;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public StompInboundSecurity(
             JwtUtil jwtUtil,
@@ -66,11 +69,24 @@ public class StompInboundSecurity implements ChannelInterceptor {
             RateLimiter rateLimiter,
             Optional<VideoEpisodeAccessGuard> videoEpisodeAccessGuard
     ) {
+        this(jwtUtil, sessions, registry, rateLimiter, videoEpisodeAccessGuard, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public StompInboundSecurity(
+            JwtUtil jwtUtil,
+            AccessSessionVerifier sessions,
+            RealtimeSessionRegistry registry,
+            RateLimiter rateLimiter,
+            Optional<VideoEpisodeAccessGuard> videoEpisodeAccessGuard,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
         this.jwtUtil = jwtUtil;
         this.sessions = sessions;
         this.registry = registry;
         this.rateLimiter = rateLimiter;
         this.videoEpisodeAccessGuard = videoEpisodeAccessGuard;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     @Override
@@ -160,6 +176,12 @@ public class StompInboundSecurity implements ChannelInterceptor {
         Map<String, Object> attrs = accessor.getSessionAttributes();
         if (principal != null && !isCurrentSession(accessor)) return false;
 
+        String role = attrs != null ? (String) attrs.get("user-role") : null;
+        if (RuntimeSettingsProvider.MaintenanceSettings.of(runtimeSettings).enabled()
+                && (principal == null || !"ADMIN".equalsIgnoreCase(role))) {
+            return false;
+        }
+
         if (USER_DESTINATIONS.contains(dest)) {
             if (principal == null) {
                 log.warn("Reject SUBSCRIBE {}: missing principal (anon user)", dest);
@@ -169,7 +191,6 @@ public class StompInboundSecurity implements ChannelInterceptor {
         }
 
         if (ADMIN_DESTINATIONS.contains(dest)) {
-            String role = attrs != null ? (String) attrs.get("user-role") : null;
             if (principal == null || (!"ADMIN".equalsIgnoreCase(role) && !"EDITOR".equalsIgnoreCase(role))) {
                 log.warn("Reject SUBSCRIBE {}: not admin (role={})", dest, role);
                 return false;
@@ -179,6 +200,8 @@ public class StompInboundSecurity implements ChannelInterceptor {
 
         Matcher episode = VIDEO_EPISODE_TOPIC.matcher(dest);
         if (episode.matches()) {
+            if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).video()) return false;
+            if (principal == null && !runtimeSettings.allowGuestBrowse()) return false;
             Long episodeId = safeParseLong(episode.group(2));
             if (episodeId == null) return false;
             Long uid = principal != null && principal.getName() != null
@@ -222,6 +245,13 @@ public class StompInboundSecurity implements ChannelInterceptor {
         if (userId == null) return false;
         if (!isCurrentSession(accessor)) return false;
 
+        Map<String, Object> attrs = accessor.getSessionAttributes();
+        String role = attrs != null ? (String) attrs.get("user-role") : null;
+        if (RuntimeSettingsProvider.MaintenanceSettings.of(runtimeSettings).enabled()
+                && !"ADMIN".equalsIgnoreCase(role)) {
+            return false;
+        }
+
         if (CHAT_DESTINATIONS.contains(dest)) {
             try {
                 // ACKs are more frequent than messages when a history page is opened.
@@ -238,6 +268,10 @@ public class StompInboundSecurity implements ChannelInterceptor {
         if (!episodeMatcher.matches()) {
             // Broker relay accepts /topic, /queue and /exchange. Clients must never
             // publish there directly; all writes pass through a business handler.
+            return false;
+        }
+
+        if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).video() || !runtimeSettings.allowDanmaku()) {
             return false;
         }
 

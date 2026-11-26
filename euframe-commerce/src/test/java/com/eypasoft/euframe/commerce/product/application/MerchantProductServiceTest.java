@@ -291,4 +291,106 @@ class MerchantProductServiceTest {
         assertThatThrownBy(() -> service.listMine(OUTSIDER, null, new PageWindow(0, 20)))
                 .isInstanceOf(BusinessException.class);
     }
+
+    @Test
+    void createWorkspaceCreatesSkusSyncsCoverAndListsInOneStep() {
+        when(settings.requireProductReview()).thenReturn(false);
+
+        ProductView listed = service.createWorkspace(
+                OWNER,
+                new ProductListing("金属徽章", "限定周边", null, null, null),
+                new ProductMedia(java.util.List.of("https://cdn.example.com/main.png", "https://cdn.example.com/sub.png"), java.util.List.of()),
+                java.util.List.of(
+                        new MerchantProductService.WorkspaceSkuCommand(
+                                null, "BG-01", "鎏金款", new BigDecimal("29.90"), 300L, new BigDecimal("39.90"),
+                                50, "https://cdn.example.com/sku-gold.png", true),
+                        new MerchantProductService.WorkspaceSkuCommand(
+                                null, "BG-02", "流银款", new BigDecimal("29.90"), 300L, null,
+                                30, null, true)),
+                true);
+
+        assertThat(listed.status()).isEqualTo(ProductStatus.LISTED);
+        assertThat(listed.coverUrl()).isEqualTo("https://cdn.example.com/main.png");
+        assertThat(listed.skus()).hasSize(2);
+        assertThat(listed.skus().get(0).displayName()).isEqualTo("鎏金款");
+        assertThat(listed.skus().get(1).displayName()).isEqualTo("流银款");
+    }
+
+    @Test
+    void updateWorkspaceKeepsListedStatusWhenOnlySkuPricingOrStockChanges() {
+        when(settings.requireProductReview()).thenReturn(false);
+        ProductView listed = service.createWorkspace(
+                OWNER,
+                new ProductListing("角色挂件", null, null, "https://cdn.example.com/cover.png", null),
+                new ProductMedia(java.util.List.of("https://cdn.example.com/cover.png"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        null, "PD-01", "默认规格", new BigDecimal("19.90"), null, null, 10, null, true)),
+                true);
+        long skuId = listed.skus().getFirst().id();
+
+        when(settings.requireProductReview()).thenReturn(true);
+        ProductView restocked = service.updateWorkspace(
+                listed.id(),
+                OWNER,
+                new ProductListing("角色挂件", null, null, "https://cdn.example.com/cover.png", null),
+                new ProductMedia(java.util.List.of("https://cdn.example.com/cover.png"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        skuId, "PD-01", "默认规格", new BigDecimal("15.90"), null, null, 80, null, true)),
+                false);
+        assertThat(restocked.status()).isEqualTo(ProductStatus.LISTED);
+        assertThat(restocked.skus().getFirst().priceAmount()).isEqualByComparingTo("15.90");
+        assertThat(restocked.skus().getFirst().stockQuantity()).isEqualTo(80);
+
+        ProductView retitled = service.updateWorkspace(
+                listed.id(),
+                OWNER,
+                new ProductListing("角色挂件（新版）", null, null, "https://cdn.example.com/cover.png", null),
+                new ProductMedia(java.util.List.of("https://cdn.example.com/cover.png"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        skuId, "PD-01", "默认规格", new BigDecimal("15.90"), null, null, 80, null, true)),
+                false);
+        assertThat(retitled.status()).isEqualTo(ProductStatus.IN_REVIEW);
+    }
+
+    @Test
+    void deleteMineEnforcesStatusOwnershipAndOpenTransactionGuard() {
+        java.util.Set<Long> blockedProducts = new java.util.HashSet<>();
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, OWNER).withShop(RIVAL_MERCHANT, RIVAL);
+        MerchantProductService guarded = new MerchantProductService(
+                products,
+                merchants.workspace(),
+                categories,
+                settings,
+                new ProductDescriptionService(
+                        new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)),
+                ProductMediaAssetService.noop(),
+                blockedProducts::contains,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        when(settings.requireProductReview()).thenReturn(false);
+        ProductView listed = guarded.submitForListing(draftWithSku().id(), OWNER);
+
+        assertThatThrownBy(() -> guarded.deleteMine(listed.id(), OWNER))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.product.delete_listed_forbidden");
+                });
+
+        guarded.delist(listed.id(), OWNER);
+        assertThatThrownBy(() -> guarded.deleteMine(listed.id(), RIVAL))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+
+        blockedProducts.add(listed.id());
+        assertThatThrownBy(() -> guarded.deleteMine(listed.id(), OWNER))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.product.has_open_orders");
+                });
+
+        blockedProducts.clear();
+        guarded.deleteMine(listed.id(), OWNER);
+        assertThat(products.contains(listed.id())).isFalse();
+    }
 }

@@ -1,10 +1,13 @@
 package com.eypasoft.euframe.interaction.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
+
 import com.eypasoft.euframe.interaction.application.port.in.ModerateCommentsUseCase;
 import com.eypasoft.euframe.interaction.application.port.out.CommentModerationPort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -19,12 +22,15 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
 
     private static final String SELECT = """
             SELECT c.id, c.article_id, a.title AS article_title, a.article_type, c.user_id,
-                   c.guest_author_name, c.parent_id,
+                   c.guest_author_name, c.parent_id, c.reply_to_user_id, c.guest_reply_to_name,
+                   p.user_id AS parent_user_id, p.guest_author_name AS parent_guest_author_name,
+                   left(p.content_text, 160) AS parent_excerpt, p.status AS parent_status,
                    (SELECT count(*) FROM interaction.comment r
                     WHERE r.parent_id = c.id AND r.status = 'VISIBLE') AS reply_count,
                    c.content_text, c.status, c.like_count, c.created_at, c.deleted_by, c.deleted_at, c.delete_reason
             FROM interaction.comment c
             JOIN content.article a ON a.id = c.article_id AND a.deleted_at IS NULL
+            LEFT JOIN interaction.comment p ON p.id = c.parent_id
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -59,12 +65,77 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
                 .stream().findFirst();
     }
 
-    /**
-     * 先锁住要删的行、记下它们原来的状态，再一起改掉；评论数只减原本可见的那些。
-     * 并发删同一条时后到的锁等前一个提交，再读到的已是 DELETED，不会重复递减。
-     */
     @Override
+    @Transactional
+    public ApprovedComment approvePending(long commentId) {
+        CommentThreadLocks.lockRootOf(jdbc, commentId);
+        record LockedTarget(
+                long id, long articleId, String articleTitle, String articleType,
+                long userId, Long parentId, String status, String contentText, List<Long> mentionIds
+        ) { }
+        LockedTarget locked = jdbc.query("""
+                SELECT c.id, c.article_id, a.title AS article_title, a.article_type,
+                       c.user_id, c.parent_id, c.status, c.content_text, c.mention_user_ids
+                FROM interaction.comment c
+                JOIN content.article a ON a.id = c.article_id AND a.deleted_at IS NULL
+                WHERE c.id = :commentId
+                FOR UPDATE OF c
+                """, Map.of("commentId", commentId), (rs, rowNum) -> new LockedTarget(
+                rs.getLong("id"),
+                rs.getLong("article_id"),
+                rs.getString("article_title"),
+                rs.getString("article_type"),
+                rs.getLong("user_id"),
+                nullableLong(rs, "parent_id"),
+                rs.getString("status"),
+                rs.getString("content_text"),
+                mentionIds(rs)
+        )).stream().findFirst().orElseThrow(() ->
+                new BusinessException(404, "评论不存在或所属作品已删除"));
+
+        if (!"PENDING".equals(locked.status())) {
+            throw new BusinessException(409, "该评论已处理，请刷新列表");
+        }
+        if (locked.parentId() != null) {
+            String parentStatus = jdbc.query(
+                    "SELECT status FROM interaction.comment WHERE id = :parentId",
+                    Map.of("parentId", locked.parentId()),
+                    (rs, rowNum) -> rs.getString("status")
+            ).stream().findFirst().orElse(null);
+            if ("PENDING".equals(parentStatus)) {
+                throw new BusinessException(409, "请先审核通过所属主楼评论");
+            }
+            if (!"VISIBLE".equals(parentStatus)) {
+                throw new BusinessException(409, "所属主楼评论已不可见，无法通过该回复");
+            }
+        }
+
+        int updated = jdbc.update("""
+                UPDATE interaction.comment
+                SET status = 'VISIBLE', updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :commentId AND status = 'PENDING'
+                """, Map.of("commentId", commentId));
+        if (updated != 1) {
+            throw new BusinessException(409, "该评论已处理，请刷新列表");
+        }
+        jdbc.update("""
+                INSERT INTO content.article_stat (article_id, comment_count)
+                VALUES (:articleId, 1)
+                ON CONFLICT (article_id) DO UPDATE
+                SET comment_count = content.article_stat.comment_count + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """, Map.of("articleId", locked.articleId()));
+        return new ApprovedComment(
+                locked.id(), locked.articleId(), locked.articleTitle(), locked.articleType(),
+                locked.userId(), locked.contentText(), locked.mentionIds()
+        );
+    }
+
+    /** 锁定主评论后使用新的语句快照删除线程，计数仅递减本次删除的可见评论。 */
+    @Override
+    @Transactional
     public DeletedThread deleteThread(long commentId, long moderatorId, String reason) {
+        CommentThreadLocks.lockRootOf(jdbc, commentId);
         return jdbc.queryForObject("""
                 WITH doomed AS (
                     SELECT c.id, c.article_id, c.status
@@ -118,9 +189,19 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
     }
 
     private CommentRow row(ResultSet rs, int rowNumber) throws SQLException {
+        Long parentId = nullableLong(rs, "parent_id");
+        String rawParentStatus = rs.getString("parent_status");
+        ReplyTarget replyTarget = parentId == null ? null : new ReplyTarget(
+                nullableLong(rs, "reply_to_user_id"),
+                rs.getString("guest_reply_to_name"),
+                nullableLong(rs, "parent_user_id"),
+                rs.getString("parent_guest_author_name"),
+                rs.getString("parent_excerpt"),
+                rawParentStatus == null ? null : ModerateCommentsUseCase.Status.valueOf(rawParentStatus)
+        );
         return new CommentRow(
                 rs.getLong("id"), rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type"),
-                rs.getLong("user_id"), rs.getString("guest_author_name"), nullableLong(rs, "parent_id"),
+                rs.getLong("user_id"), rs.getString("guest_author_name"), parentId, replyTarget,
                 rs.getInt("reply_count"), rs.getString("content_text"),
                 ModerateCommentsUseCase.Status.valueOf(rs.getString("status")), rs.getLong("like_count"),
                 instant(rs, "created_at"), nullableLong(rs, "deleted_by"), instant(rs, "deleted_at"),
@@ -136,6 +217,18 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
     private static Long nullableLong(ResultSet rs, String column) throws SQLException {
         long value = rs.getLong(column);
         return rs.wasNull() ? null : value;
+    }
+
+    private static List<Long> mentionIds(ResultSet rs) throws SQLException {
+        java.sql.Array array = rs.getArray("mention_user_ids");
+        if (array == null) return List.of();
+        try {
+            Object raw = array.getArray();
+            if (!(raw instanceof Long[] values)) return List.of();
+            return java.util.Arrays.stream(values).filter(java.util.Objects::nonNull).toList();
+        } finally {
+            array.free();
+        }
     }
 
     private record Filter(String where, MapSqlParameterSource parameters) { }

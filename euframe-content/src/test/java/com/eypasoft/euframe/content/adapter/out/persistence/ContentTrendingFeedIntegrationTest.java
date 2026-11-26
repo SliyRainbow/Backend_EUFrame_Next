@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
 import com.eypasoft.euframe.content.application.query.ContentFeedView;
@@ -56,7 +58,8 @@ class ContentTrendingFeedIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
         service = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads()),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(

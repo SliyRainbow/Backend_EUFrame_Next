@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.interaction.application;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.adapter.out.sanitization.JsoupCommentSanitizer;
@@ -56,7 +60,7 @@ class ArticleCommentLegacyGuestTest {
                 .thenReturn(new CommentSlice(List.of(guest), null, false));
         ArticleInteractionService service = new ArticleInteractionService(persistence, access, authors,
                 mock(CommentNotificationPort.class), userId -> { }, new JsoupCommentSanitizer(), mock(UserSanctionQuery.class),
-                mock(RuntimeSettingsProvider.class));
+                mock(RuntimeSettingsProvider.class), Mockito.mock(CommentViewerPolicy.class));
 
         CommentView view = service.getComments(ARTICLE_ID, VIEWER, null, 20, CommentSort.LATEST).items().getFirst();
 

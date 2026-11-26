@@ -2,6 +2,8 @@ package com.eypasoft.euframe.search.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -10,6 +12,7 @@ import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.search.dto.SearchResponse;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -22,25 +25,46 @@ public class SearchService {
     private final SearchContentUseCase content;
     private final SearchForumUseCase forum;
     private final IdentityAccountDirectory accounts;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public SearchService(SearchContentUseCase content, SearchForumUseCase forum, IdentityAccountDirectory accounts) {
+        this(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public SearchService(
+            SearchContentUseCase content,
+            SearchForumUseCase forum,
+            IdentityAccountDirectory accounts,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
         this.content = content;
         this.forum = forum;
         this.accounts = accounts;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     public List<String> getSuggestions(String keyword, ContentRating viewerRating) {
+        RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
+        if ("00000".equals(modules.contentMask())) {
+            return List.of();
+        }
         return content.suggestions(keyword, OVERVIEW_SIZE, viewerRating);
     }
 
     public SearchResponse searchOverview(String keyword, ContentRating viewerRating, ForumSearchViewer viewer) {
+        RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
         SearchResponse response = new SearchResponse();
-        var grouped = content.overview(keyword, OVERVIEW_SIZE, viewerRating);
-        var videos = grouped.getOrDefault(ArticleType.VIDEO, PageResult.empty(0, OVERVIEW_SIZE));
-        var musics = grouped.getOrDefault(ArticleType.MUSIC, PageResult.empty(0, OVERVIEW_SIZE));
-        var galleries = grouped.getOrDefault(ArticleType.GALLERY, PageResult.empty(0, OVERVIEW_SIZE));
-        var literatures = grouped.getOrDefault(ArticleType.LITERATURE, PageResult.empty(0, OVERVIEW_SIZE));
-        var games = grouped.getOrDefault(ArticleType.GAME, PageResult.empty(0, OVERVIEW_SIZE));
+        var grouped = "00000".equals(modules.contentMask())
+                ? java.util.Map.<ArticleType, PageResult<com.eypasoft.euframe.content.application.query.ContentSearchView.Item>>of()
+                : content.overview(keyword, OVERVIEW_SIZE, viewerRating);
+        PageResult<com.eypasoft.euframe.content.application.query.ContentSearchView.Item> emptyContent =
+                PageResult.empty(0, OVERVIEW_SIZE);
+        var videos = modules.video() ? grouped.getOrDefault(ArticleType.VIDEO, emptyContent) : emptyContent;
+        var musics = modules.music() ? grouped.getOrDefault(ArticleType.MUSIC, emptyContent) : emptyContent;
+        var galleries = modules.gallery() ? grouped.getOrDefault(ArticleType.GALLERY, emptyContent) : emptyContent;
+        var literatures = modules.literature() ? grouped.getOrDefault(ArticleType.LITERATURE, emptyContent) : emptyContent;
+        var games = modules.games() ? grouped.getOrDefault(ArticleType.GAME, emptyContent) : emptyContent;
         // 作者信息由 content 的查询服务批量补齐，这里不再重查一遍
         response.setVideos(toContentViews(videos).content());
         response.setVideoCount(videos.totalElements());
@@ -53,9 +77,16 @@ public class SearchService {
         response.setGames(toContentViews(games).content());
         response.setGameCount(games.totalElements());
 
-        var topics = forum.search(keyword, 1, OVERVIEW_SIZE, viewer);
-        response.setTopics(topics.content());
-        response.setTopicCount(topics.totalElements());
+        boolean canViewForum = modules.community()
+                && (isAuthenticated(viewer) || RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView());
+        if (canViewForum) {
+            var topics = forum.search(keyword, 1, OVERVIEW_SIZE, viewer);
+            response.setTopics(topics.content());
+            response.setTopicCount(topics.totalElements());
+        } else {
+            response.setTopics(List.of());
+            response.setTopicCount(0L);
+        }
 
         PageResult<IdentityAccountView> matchedUsers = accounts.searchPublic(keyword, 0, OVERVIEW_SIZE);
         response.setUsers(toSearchUserViews(matchedUsers).content());
@@ -70,17 +101,52 @@ public class SearchService {
 
     public PageResult<?> searchByType(String keyword, String type, int page, int size, ContentRating viewerRating,
                                      ForumSearchViewer viewer, String tag) {
+        RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
         if (tag != null && !tag.isBlank()) {
-            return toContentViews(content.byTag(tag, keyword, parseType(type), page, size, viewerRating));
+            ArticleType parsed = parseType(type);
+            requireContentTypeAllowed(modules, parsed);
+            if (parsed == null && "00000".equals(modules.contentMask())) {
+                return PageResult.empty(Math.max(0, page - 1), Math.max(1, size));
+            }
+            return toContentViews(content.byTag(tag, keyword, parsed, page, size, viewerRating));
         }
         if ("USER".equalsIgnoreCase(type)) {
             return toSearchUserViews(accounts.searchPublic(keyword, Math.max(0, page - 1),
                     Math.min(Math.max(1, size), 50)));
         }
         if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
+            if (!modules.community()) {
+                throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
+            }
+            if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
+                throw new BusinessException(401, "api.authentication_required", "请先登录");
+            }
             return forum.search(keyword, page, size, viewer);
         }
-        return toContentViews(content.search(keyword, parseType(type), page, size, false, viewerRating));
+        ArticleType parsed = parseType(type);
+        requireContentTypeAllowed(modules, parsed);
+        if (parsed == null && "00000".equals(modules.contentMask())) {
+            return PageResult.empty(Math.max(0, page - 1), Math.max(1, size));
+        }
+        return toContentViews(content.search(keyword, parsed, page, size, false, viewerRating));
+    }
+
+    private RuntimeSettingsProvider.FeatureModules requireSearchEnabled() {
+        RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
+        if (!modules.search()) {
+            throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "search.module_disabled", "搜索功能暂未开放");
+        }
+        return modules;
+    }
+
+    private static void requireContentTypeAllowed(RuntimeSettingsProvider.FeatureModules modules, ArticleType type) {
+        if (type != null && !modules.allowsArticleType(type.name())) {
+            throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "content.module_disabled", "该内容分区暂未开放");
+        }
+    }
+
+    private static boolean isAuthenticated(ForumSearchViewer viewer) {
+        return viewer != null && viewer.userId() != null && viewer.userId() > 0;
     }
 
     private ArticleType parseType(String value) {

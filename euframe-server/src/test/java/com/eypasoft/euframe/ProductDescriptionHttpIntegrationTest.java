@@ -64,6 +64,101 @@ class ProductDescriptionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(request(owner, "DELETE", "/api/content/media-assets/" + asset, null).statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void workspaceGallerySkuMediaOrderSnapshotAndProductDeletionRoundtrip(@Autowired JdbcTemplate jdbc) throws Exception {
+        var seller = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+        var buyer = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+        var guest = HttpClient.newHttpClient();
+
+        assertThat(request(seller, "POST", "/api/auth/register", Map.of(
+                "username", "shopseller2", "email", "shopseller2@example.test", "password", "Password1234")).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "POST", "/api/auth/login", Map.of("account", "shopseller2", "password", "Password1234")).statusCode()).isEqualTo(200);
+        long sellerId = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='shopseller2'", Long.class);
+        jdbc.update("INSERT INTO commerce.merchant(owner_user_id, display_name) VALUES (?, '周边工坊')", sellerId);
+
+        assertThat(request(buyer, "POST", "/api/auth/register", Map.of(
+                "username", "shopbuyer2", "email", "shopbuyer2@example.test", "password", "Password1234")).statusCode()).isEqualTo(200);
+        assertThat(request(buyer, "POST", "/api/auth/login", Map.of("account", "shopbuyer2", "password", "Password1234")).statusCode()).isEqualTo(200);
+        long buyerId = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='shopbuyer2'", Long.class);
+        jdbc.update("""
+                INSERT INTO commerce.shipping_address(user_id, receiver_name, receiver_phone, province, city, district, detail, is_default)
+                VALUES (?, '买买君', '13800138000', '上海市', '上海市', '徐汇区', '漕溪北路 88 号', true)
+                """, buyerId);
+        jdbc.update("UPDATE ledger.user_wallet SET points = 10000 WHERE user_id = ?", buyerId);
+
+        long mainAsset = asset(jdbc, sellerId, "gallery-main.png");
+        long skuAsset = asset(jdbc, sellerId, "sku-variant.png");
+        long otherOwnerAsset = asset(jdbc, buyerId, "other-owner.png");
+        String mainUrl = "/api/content/media-assets/" + mainAsset + "/content";
+        String skuUrl = "/api/content/media-assets/" + skuAsset + "/content";
+        String otherUrl = "/api/content/media-assets/" + otherOwnerAsset + "/content";
+
+        // 禁止引用他人账号名下的媒体资产
+        var forbidden = request(seller, "POST", "/api/commerce/merchant/products/workspace", Map.of(
+                "title", "越权测试商品",
+                "imageUrls", List.of(otherUrl),
+                "attributes", List.of(),
+                "skus", List.of(Map.of("displayName", "默认规格", "pricePoints", 100, "stockQuantity", 10, "active", true)),
+                "submit", false));
+        assertThat(forbidden.statusCode()).isEqualTo(403);
+
+        // 一体化新建商品草稿并同步媒体库主图与规格图
+        var created = request(seller, "POST", "/api/commerce/merchant/products/workspace", Map.of(
+                "title", "限定流沙立牌",
+                "subtitle", "双面覆膜工艺",
+                "imageUrls", List.of(mainUrl),
+                "attributes", List.of(Map.of("name", "材质", "value", "高透亚克力")),
+                "skus", List.of(Map.of(
+                        "displayName", "星夜特别款",
+                        "skuCode", "STAND-01",
+                        "pricePoints", 200,
+                        "stockQuantity", 5,
+                        "imageUrl", skuUrl,
+                        "active", true)),
+                "submit", false));
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(200);
+        long productId = data(created).path("id").asLong();
+        long skuId = data(created).path("skus").get(0).path("id").asLong();
+        assertThat(data(created).path("coverUrl").asText()).isEqualTo(mainUrl);
+        assertThat(jdbc.queryForList("SELECT asset_id FROM commerce.product_media_asset WHERE product_id=? ORDER BY asset_id", Long.class, productId))
+                .containsExactly(mainAsset, skuAsset);
+
+        // 草稿态访客不可读取非公开作品库图片；在售态访客可正常读取
+        assertThat(request(guest, "GET", "/api/content/media-assets/" + mainAsset + "/access-url", null).statusCode()).isEqualTo(404);
+        jdbc.update("UPDATE commerce.product SET status='LISTED', listed_at=CURRENT_TIMESTAMP WHERE id=?", productId);
+        assertThat(request(guest, "GET", "/api/content/media-assets/" + mainAsset + "/access-url", null).statusCode()).isEqualTo(200);
+        assertThat(request(guest, "GET", "/api/content/media-assets/" + skuAsset + "/access-url", null).statusCode()).isEqualTo(200);
+
+        // 在售商品不允许直接删除
+        assertThat(request(seller, "DELETE", "/api/commerce/merchant/products/" + productId, null).statusCode()).isEqualTo(409);
+
+        // 买家下单快照规格图；在途订单存在时即使下架也不允许删除商品
+        var checkout = request(buyer, "POST", "/api/commerce/orders", Map.of(
+                "items", List.of(Map.of("skuId", skuId, "quantity", 1))));
+        assertThat(checkout.statusCode()).as(checkout.body()).isEqualTo(200);
+        JsonNode orderNode = data(checkout).get(0);
+        long orderId = orderNode.path("id").asLong();
+        assertThat(orderNode.path("lines").get(0).path("imageUrl").asText()).isEqualTo(skuUrl);
+
+        assertThat(request(seller, "POST", "/api/commerce/merchant/products/" + productId + "/delist", null).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "DELETE", "/api/commerce/merchant/products/" + productId, null).statusCode()).isEqualTo(409);
+
+        // 订单经真实支付、发货、确认收货完结后，允许商户彻底删除已下架商品，且买家仍可读取历史快照图
+        assertThat(request(buyer, "POST", "/api/commerce/orders/" + orderId + "/pay", Map.of("method", "POINTS")).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "DELETE", "/api/commerce/merchant/products/" + productId, null).statusCode()).isEqualTo(409);
+        assertThat(request(seller, "POST", "/api/commerce/merchant/orders/" + orderId + "/ship",
+                Map.of("carrier", "顺丰速运", "trackingNo", "SF1234567890")).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "DELETE", "/api/commerce/merchant/products/" + productId, null).statusCode()).isEqualTo(409);
+        assertThat(request(buyer, "POST", "/api/commerce/orders/" + orderId + "/confirm-receipt", Map.of()).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "DELETE", "/api/commerce/merchant/products/" + productId, null).statusCode()).isEqualTo(200);
+
+        var buyerOrder = request(buyer, "GET", "/api/commerce/orders/" + orderId, null);
+        assertThat(buyerOrder.statusCode()).isEqualTo(200);
+        assertThat(data(buyerOrder).path("order").path("lines").get(0).path("imageUrl").asText()).isEqualTo(skuUrl);
+        assertThat(request(buyer, "GET", "/api/content/media-assets/" + skuAsset + "/access-url", null).statusCode()).isEqualTo(200);
+        assertThat(request(seller, "DELETE", "/api/content/media-assets/" + skuAsset, null).statusCode()).isEqualTo(409);
+    }
+
     private Map<String, Object> listing(String html) {
         return Map.of("title", "图文商品", "description", html, "imageUrls", List.of(), "attributes", List.of());
     }

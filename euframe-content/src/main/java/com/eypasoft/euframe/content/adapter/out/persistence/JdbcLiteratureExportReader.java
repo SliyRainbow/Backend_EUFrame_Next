@@ -19,11 +19,11 @@ public class JdbcLiteratureExportReader implements LiteratureExportReader {
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Optional<LiteratureExportBook> read(long articleId, Long viewerId, ContentRating rating, long maxBodyBytes) {
-        var params = Map.of("id", articleId);
+        var params = Map.of("id", articleId, "viewerId", viewerId == null ? 0L : viewerId);
         var header = jdbc.query("""
                 SELECT a.id, a.author_id, a.title, a.summary, a.content_rating
                 FROM content.article a WHERE a.id = :id AND a.article_type = 'LITERATURE' AND %s
-                """.formatted(ContentVisibilitySql.READABLE), params, (rs, row) -> new Header(
+                """.formatted(ContentVisibilitySql.READABLE_BY_MEMBER), params, (rs, row) -> new Header(
                 rs.getLong("author_id"), rs.getString("title"), rs.getString("summary"),
                 ContentRating.valueOf(rs.getString("content_rating")))).stream().findFirst();
         if (header.isEmpty()) return Optional.empty();

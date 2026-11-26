@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -169,6 +170,28 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     public Optional<TopicRecord> findByIdForUpdate(long topicId) {
         return jdbc.query(DETAIL_SELECT + " WHERE t.id = :id FOR UPDATE OF t", Map.of("id", topicId), ROW_MAPPER)
                 .stream().findFirst();
+    }
+
+    @Override
+    public void lockAuthorPostingWindow(long authorId) {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(202603, CAST(:authorId AS integer))",
+                Map.of("authorId", authorId), Object.class);
+    }
+
+    @Override
+    public long countSubmittedBetween(long authorId, Instant fromInclusive, Instant toExclusive) {
+        Long count = jdbc.queryForObject("""
+                SELECT count(*)
+                FROM forum.topic
+                WHERE author_id = :authorId
+                  AND status <> 'DRAFT'
+                  AND ((created_at >= :fromAt AND created_at < :toAt)
+                       OR (published_at >= :fromAt AND published_at < :toAt))
+                """, new MapSqlParameterSource()
+                .addValue("authorId", authorId)
+                .addValue("fromAt", java.sql.Timestamp.from(fromInclusive))
+                .addValue("toAt", java.sql.Timestamp.from(toExclusive)), Long.class);
+        return count == null ? 0L : count;
     }
 
     @Override

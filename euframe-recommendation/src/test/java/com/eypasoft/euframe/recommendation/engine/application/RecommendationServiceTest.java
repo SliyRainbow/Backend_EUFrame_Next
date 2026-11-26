@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
 import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
@@ -78,7 +80,8 @@ class RecommendationServiceTest {
         when(pipeline.recommend(any(), any(), anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(ranked(1, 45));
         BusinessClock clock = fixedClock();
         service = new RecommendationService(trending, cards, privacy, signals, pipeline, sessions,
-                new RecommendationReasons(features, tags), clock, features);
+                new RecommendationReasons(features, tags), clock, features,
+                RuntimeSettingsProvider.DEFAULTS);
     }
 
     @Test

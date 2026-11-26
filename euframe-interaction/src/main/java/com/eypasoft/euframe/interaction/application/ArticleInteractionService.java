@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.interaction.application;
 
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.model.AuthorSummary;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -44,6 +46,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     private final CommentContentSanitizerPort sanitizer;
     private final UserSanctionQuery sanctions;
     private final RuntimeSettingsProvider settings;
+    private final CommentViewerPolicy viewers;
 
     public ArticleInteractionService(
             InteractionPersistencePort persistence,
@@ -53,7 +56,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             EngagementChangePort engagementChanges,
             CommentContentSanitizerPort sanitizer,
             UserSanctionQuery sanctions,
-            RuntimeSettingsProvider settings
+            RuntimeSettingsProvider settings,
+            CommentViewerPolicy viewers
     ) {
         this.persistence = persistence;
         this.access = access;
@@ -63,6 +67,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         this.sanitizer = sanitizer;
         this.sanctions = sanctions;
         this.settings = settings;
+        this.viewers = viewers;
     }
 
     @Override
@@ -122,6 +127,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         // 正文按富文本收：净化后入库，再派生纯文本投影给通知/列表用
         String contentHtml = sanitizer.sanitize(stripControls(command.content()));
         String contentText = normalizeComment(sanitizer.toText(contentHtml));
+        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(settings).requireClean(contentText, "评论内容");
 
         Long rootId = null;
         Long replyToUserId = command.replyToUserId();
@@ -139,14 +145,45 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             throw new BusinessException("根评论不能指定回复用户");
         }
 
+        boolean pending = settings.commentRequireReview() && !command.bypassReview();
         List<Long> mentions = resolveMentions(command.mentionUserIds(), actorId);
-        InteractionPersistencePort.CommentRecord created = persistence.createComment(
-                articleId, actorId, rootId, replyToUserId, contentText, contentHtml, mentions
-        );
-        engagementChanges.engagementChanged(actorId);
+        InteractionPersistencePort.CommentRecord created = pending
+                ? persistence.createComment(
+                        articleId, actorId, rootId, replyToUserId, contentText, contentHtml, mentions, true
+                )
+                : persistence.createComment(
+                        articleId, actorId, rootId, replyToUserId, contentText, contentHtml, mentions
+                );
         Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(created));
-        notifyMentions(articleId, actorId, created, directory);
-        return view(created, directory);
+        if (!pending) {
+            engagementChanges.engagementChanged(actorId);
+            notifyMentions(articleId, actorId, created, directory);
+        }
+        return view(created, directory, pending);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CommentPage getChildren(long articleId, long rootId, Long actorId, Long cursor, int size) {
+        requireAccessible(articleId, actorId);
+        var root = persistence.findVisibleComment(articleId, rootId)
+                .filter(comment -> comment.parentId() == null)
+                .orElseThrow(() -> new BusinessException(404, "主评论不存在"));
+        if (cursor != null && cursor <= 0) throw new BusinessException(400, "评论游标无效");
+        var slice = persistence.findChildren(articleId, root.id(), actorId == null ? -1 : actorId,
+                cursor, Math.max(1, Math.min(size, 50)));
+        var directory = authors.findByIds(collectUserIds(slice));
+        return new CommentPage(slice.roots().stream().map(comment -> view(comment, directory)).toList(),
+                slice.nextCursor() == null ? null : slice.nextCursor().toString(), slice.hasMore());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CommentView getThreadContaining(long articleId, long commentId, Long actorId) {
+        requireAccessible(articleId, actorId);
+        var root = persistence.findThreadContaining(articleId, commentId, actorId == null ? -1 : actorId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        return view(root, authors.findByIds(collectUserIds(root)));
     }
 
     /**
@@ -229,12 +266,12 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public UserCommentPage getUserComments(long userId, int page, int size) {
+    public UserCommentPage getUserComments(long userId, Long viewerId, int page, int size) {
         requireActor(userId);
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(size, 50));
         int offset = Math.multiplyExact(safePage - 1, safeSize);
-        InteractionPersistencePort.UserCommentSlice slice = persistence.findUserComments(userId, offset, safeSize);
+        InteractionPersistencePort.UserCommentSlice slice = persistence.findUserComments(userId, offset, safeSize, viewers.audience(viewerId));
         int totalPages = slice.total() == 0 ? 0 : (int) Math.ceil((double) slice.total() / safeSize);
         var content = slice.items().stream().map(item -> new UserCommentView(
                 item.id(), item.content(), item.createdAt(), item.articleId(), item.articleTitle(),
@@ -295,6 +332,14 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             InteractionPersistencePort.CommentRecord comment,
             Map<Long, AuthorSummary> directory
     ) {
+        return view(comment, directory, false);
+    }
+
+    private static CommentView view(
+            InteractionPersistencePort.CommentRecord comment,
+            Map<Long, AuthorSummary> directory,
+            boolean pending
+    ) {
         AuthorSummary author = directory.get(comment.userId());
         AuthorSummary reply = comment.replyToUserId() == null
                 ? null : directory.get(comment.replyToUserId());
@@ -314,8 +359,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
                 comment.replyToUserId() == null ? null : Long.toString(comment.replyToUserId()),
                 replyToName,
                 masked ? List.of() : mentions(comment, directory),
-                comment.children().stream().map(child -> view(child, directory)).toList(),
-                masked, authorGuest, replyToGuest
+                comment.children().stream().map(child -> view(child, directory, false)).toList(),
+                masked, authorGuest, replyToGuest, pending, comment.childCount()
         );
     }
 

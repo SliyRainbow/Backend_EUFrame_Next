@@ -148,6 +148,21 @@ class ContentReviewQueryServiceTest {
         assertTrue(service.chapter(5, 51).isEmpty());
     }
 
+    @Test
+    void loadsMultipleChaptersInBatchWithDeduplication() {
+        when(chapters.findBodies(5L, List.of(50L, 51L))).thenReturn(List.of(
+                new LiteratureChapterView.ChapterBody("50", "第一章", "<p>一</p>", 1),
+                new LiteratureChapterView.ChapterBody("51", "第二章", "<p>二</p>", 1)
+        ));
+
+        var loaded = service.chapters(5L, List.of(50L, 51L, 50L, 0L));
+
+        assertEquals(2, loaded.size());
+        assertEquals(50L, loaded.get(0).id());
+        assertEquals("<p>二</p>", loaded.get(1).bodyHtml());
+        assertEquals(List.of(), service.chapters(0L, List.of(50L)));
+    }
+
     private void stored(ArticleStatus status, ArticleContent typed, String summary) {
         ArticleType type = typed.type();
         when(content.findReviewRecord(5)).thenReturn(Optional.of(new ContentAdministrationPort.ReviewRecord(

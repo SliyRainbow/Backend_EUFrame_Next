@@ -31,17 +31,31 @@ public class ProductAdministrationService implements AdministerProductUseCase {
     private final ProductStoragePort products;
     private final Clock clock;
     private final ProductDescriptionService descriptions;
+    private final ProductMediaAssetService mediaAssets;
 
     @Autowired
-    public ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions) {
-        // 仓库不注册 Clock bean：生产走系统时钟，测试用另一个构造器注入固定时钟。
+    public ProductAdministrationService(ProductStoragePort products,
+                                        ProductDescriptionService descriptions,
+                                        ProductMediaAssetService mediaAssets) {
+        this(products, descriptions, mediaAssets, Clock.systemUTC());
+    }
+
+    ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions) {
         this(products, descriptions, Clock.systemUTC());
     }
 
     ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions, Clock clock) {
+        this(products, descriptions, ProductMediaAssetService.noop(), clock);
+    }
+
+    ProductAdministrationService(ProductStoragePort products,
+                                 ProductDescriptionService descriptions,
+                                 ProductMediaAssetService mediaAssets,
+                                 Clock clock) {
         this.products = products;
         this.clock = clock;
         this.descriptions = descriptions;
+        this.mediaAssets = mediaAssets;
     }
 
     @Override
@@ -94,9 +108,16 @@ public class ProductAdministrationService implements AdministerProductUseCase {
                             String coverUrl, Long categoryId) {
         Product product = load(productId);
         var prepared = descriptions.prepare(actorId, new ProductListing(title, subtitle, description, coverUrl, categoryId), product.listing());
+        var preparedMedia = mediaAssets.prepare(
+                actorId,
+                prepared.listing(),
+                product.media(),
+                product.skus().stream().map(com.eypasoft.euframe.commerce.product.domain.ProductSku::imageUrl).toList(),
+                product);
         product.editByAdmin(prepared.listing());
         Product saved = products.save(product);
         descriptions.sync(saved.id(), prepared);
+        mediaAssets.sync(saved.id(), preparedMedia);
         return ProductViews.of(saved);
     }
 

@@ -131,7 +131,8 @@ public class MerchantAdministrationService implements AdministerMerchantUseCase 
     private MerchantAdminView toView(Merchant merchant, MerchantSummary card, Map<String, MerchantTier> tiers,
                                      Map<Long, IdentityAccountView> owners) {
         MerchantTier tier = tiers.get(merchant.tierCode());
-        return new MerchantAdminView(merchant.id(), merchant.ownerUserId(), nameOf(owners.get(merchant.ownerUserId())),
+        IdentityAccountView owner = owners.get(merchant.ownerUserId());
+        return new MerchantAdminView(merchant.id(), merchant.ownerUserId(), nameOf(owner), avatarOf(owner),
                 merchant.displayName(), merchant.summary(), card == null ? null : card.avatarUrl(),
                 merchant.status(), merchant.tierCode(), tier == null ? null : tier.displayName(),
                 tier == null ? null : tier.commissionRate());
@@ -147,6 +148,13 @@ public class MerchantAdministrationService implements AdministerMerchantUseCase 
 
     private static String nameOf(IdentityAccountView account) {
         return account == null ? null : account.displayName();
+    }
+
+    private static String avatarOf(IdentityAccountView account) {
+        if (account == null || account.avatar() == null || account.avatar().isBlank()) {
+            return null;
+        }
+        return account.avatar();
     }
 
     private static BusinessException notFound() {

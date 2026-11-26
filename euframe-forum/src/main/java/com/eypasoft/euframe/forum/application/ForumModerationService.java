@@ -18,6 +18,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,6 +52,7 @@ public class ForumModerationService implements ManageForumUseCase {
     private final ForumContentSanitizerPort sanitizer;
     private final ForumGrowthPort growth;
     private final ForumNotificationPort notifications;
+    private final ForumMentionNotifier mentions;
 
     public ForumModerationService(ForumBoardPersistencePort boards,
                                   ForumTopicPersistencePort topics,
@@ -60,6 +62,20 @@ public class ForumModerationService implements ManageForumUseCase {
                                   ForumContentSanitizerPort sanitizer,
                                   ForumGrowthPort growth,
                                   ForumNotificationPort notifications) {
+        this(boards, topics, replies, audit, authors, sanitizer, growth, notifications,
+                new ForumMentionNotifier(authors, notifications));
+    }
+
+    @Autowired
+    ForumModerationService(ForumBoardPersistencePort boards,
+                           ForumTopicPersistencePort topics,
+                           ForumReplyPersistencePort replies,
+                           ForumModerationAuditPort audit,
+                           ForumAuthorDirectoryPort authors,
+                           ForumContentSanitizerPort sanitizer,
+                           ForumGrowthPort growth,
+                           ForumNotificationPort notifications,
+                           ForumMentionNotifier mentions) {
         this.boards = boards;
         this.topics = topics;
         this.replies = replies;
@@ -68,6 +84,7 @@ public class ForumModerationService implements ManageForumUseCase {
         this.sanitizer = sanitizer;
         this.growth = growth;
         this.notifications = notifications;
+        this.mentions = mentions;
     }
 
     // ---------- 版块 ----------
@@ -189,6 +206,8 @@ public class ForumModerationService implements ManageForumUseCase {
             notifications.publish(new ForumNotification(
                     topic.authorId(), ForumNotificationPort.TYPE_TOPIC_APPROVED, null, topicId,
                     Map.of("topicTitle", topic.title())));
+            mentions.notifyMentions(topic.contentHtml(), topic.authorId(), topicId,
+                    "TOPIC:" + topicId, Map.of("topicTitle", topic.title()), Set.of(topic.authorId()));
         } else {
             topics.changeStatus(topicId, Set.of("PENDING"), "REJECTED")
                     .orElseThrow(() -> new BusinessException(400, "审核失败，请刷新后重试"));

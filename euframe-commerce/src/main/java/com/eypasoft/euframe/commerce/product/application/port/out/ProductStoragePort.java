@@ -34,6 +34,9 @@ public interface ProductStoragePort {
      */
     Optional<Product> findBySkuId(long skuId);
 
+    /** 按规格批量读取购买投影，返回值以 SKU ID 为键。 */
+    java.util.Map<Long, PurchaseSku> findPurchaseSkus(java.util.Collection<Long> skuIds);
+
     /**
      * 商户后台的"我的商品"。
      *
@@ -94,6 +97,17 @@ public interface ProductStoragePort {
      * 不为一行文字装配整个聚合。查不到的 id 不出现在结果里。</p>
      */
     Map<Long, String> findTitles(Collection<Long> productIds);
+
+    /** 按 id 批量取商品标题与封面缩略图（不论状态），供评价列表展示。 */
+    default Map<Long, ProductBrief> findBriefs(Collection<Long> productIds) {
+        return findTitles(productIds).entrySet().stream()
+                .collect(java.util.stream.Collectors.toUnmodifiableMap(
+                        Map.Entry::getKey,
+                        entry -> new ProductBrief(entry.getValue(), null)
+                ));
+    }
+
+    record ProductBrief(String title, String coverUrl) { }
 
     /**
      * 这件商品此刻是否在售。

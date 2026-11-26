@@ -30,7 +30,7 @@ public class JdbcGameDownloadLinkReader implements GameDownloadLinkReader {
                 WHERE link.id = :linkId
                   AND a.deleted_at IS NULL
                   AND (a.author_id = :viewerId OR (%s))
-                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER), new MapSqlParameterSource()
+                """.formatted(ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"), new MapSqlParameterSource()
                 .addValue("linkId", linkId).addValue("viewerId", viewerId)
                 .addValue("viewerRatings", effective.atMostNames()), (rs, row) -> new LinkSecret(
                 rs.getLong("id"), rs.getLong("article_id"), rs.getLong("author_id"), rs.getString("url"), rs.getString("extraction_code"),

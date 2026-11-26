@@ -52,6 +52,19 @@ public class EvaluationModerationService implements ModerateEvaluationUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public PageResult<EvaluationModerationView> list(Query query, PageWindow window) {
+        Query effective = query == null
+                ? new Query(EvaluationVisibility.ALL, ModerationFocus.ALL, null, null, null)
+                : query;
+        PageResult<ProductEvaluation> page = evaluations.findForModeration(effective, window);
+        List<EvaluationModerationView> content = views.forModeration(page.content()).stream()
+                .map(EvaluationModerationService::toContractView)
+                .toList();
+        return PageResult.of(content, window, page.totalElements());
+    }
+
+    @Override
     @Transactional
     public EvaluationModerationView hide(long evaluationId, long adminUserId, String reason) {
         ProductEvaluation evaluation = require(evaluationId);
@@ -84,6 +97,7 @@ public class EvaluationModerationService implements ModerateEvaluationUseCase {
                 evaluation.id(),
                 evaluation.productId(),
                 view.productTitle(),
+                view.productCoverUrl(),
                 evaluation.orderLineId(),
                 evaluation.authorUserId(),
                 view.author() == null ? null : view.author().displayName(),
@@ -98,6 +112,7 @@ public class EvaluationModerationService implements ModerateEvaluationUseCase {
                 reply == null ? null : reply.content(),
                 reply == null ? null : reply.repliedAt(),
                 hiding == null ? null : hiding.hiddenBy(),
+                view.hiddenByName(),
                 hiding == null ? null : hiding.reason(),
                 hiding == null ? null : hiding.hiddenAt());
     }

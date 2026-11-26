@@ -55,7 +55,7 @@ public final class InMemoryOrders implements OrderStoragePort {
         List<OrderLine> lines = order.lines().stream()
                 .map(line -> line.id() != OrderLine.UNSAVED_ID ? line
                         : new OrderLine(lineSequence.incrementAndGet(), line.productId(), line.skuId(),
-                                line.productTitle(), line.skuName(), line.unitPriceAmount(),
+                                line.productTitle(), line.skuName(), line.imageUrl(), line.unitPriceAmount(),
                                 line.unitPricePoints(), line.quantity()))
                 .toList();
         ShopOrder saved = ShopOrder.rehydrate(id, order.orderNo(), order.buyerUserId(), order.merchantId(),

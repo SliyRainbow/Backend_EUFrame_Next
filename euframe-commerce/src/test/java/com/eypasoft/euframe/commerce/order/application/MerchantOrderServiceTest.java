@@ -47,7 +47,8 @@ class MerchantOrderServiceTest {
         orders = new InMemoryOrders(Clock.fixed(NOW, ZoneOffset.UTC));
         accounts = mock(IdentityAccountDirectory.class);
         when(accounts.findByIds(any())).thenReturn(Map.of(BUYER,
-                new IdentityAccountView(BUYER, "ayaya", "阿绫", null, null, "USER", 1, 1L, 1)));
+                new IdentityAccountView(BUYER, "ayaya", "阿绫", "/api/content/media-assets/88/content",
+                        null, "USER", 1, 1L, 1)));
         MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, SHOPKEEPER);
         service = new MerchantOrderService(orders,
                 new MerchantWorkspaceService(merchants, merchants.directory()), merchants.directory(), accounts);
@@ -95,7 +96,10 @@ class MerchantOrderServiceTest {
 
         assertThat(service.list(SHOPKEEPER, null, FIRST_PAGE).content())
                 .singleElement()
-                .satisfies(view -> assertThat(view.buyerName()).isEqualTo("阿绫"));
+                .satisfies(view -> {
+                    assertThat(view.buyerName()).isEqualTo("阿绫");
+                    assertThat(view.buyerAvatarUrl()).isEqualTo("/api/content/media-assets/88/content");
+                });
     }
 
     @Test
@@ -106,7 +110,10 @@ class MerchantOrderServiceTest {
 
         assertThat(service.list(SHOPKEEPER, null, FIRST_PAGE).content())
                 .singleElement()
-                .satisfies(view -> assertThat(view.buyerName()).isNull());
+                .satisfies(view -> {
+                    assertThat(view.buyerName()).isNull();
+                    assertThat(view.buyerAvatarUrl()).isNull();
+                });
     }
 
     @Test

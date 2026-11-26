@@ -1,3 +1,15 @@
+import { readFile } from 'node:fs/promises'
+
+/** Load the repository's assessments before contacting the vulnerability service. */
+export async function loadAssessments() {
+  const file = new URL('../config/dependency-exposure.json', import.meta.url)
+  const registry = JSON.parse(await readFile(file, 'utf8'))
+  if (!Array.isArray(registry?.assessments)) {
+    throw new Error('Expected an assessments array in config/dependency-exposure.json')
+  }
+  return registry.assessments
+}
+
 /** Exact, expiring applicability assessments; missing or failed evidence never passes the gate. */
 export function verifyEvidence(xml, { suite, test }) {
   const header = xml.match(/<testsuite\b([^>]+)>/)?.[1] || ''

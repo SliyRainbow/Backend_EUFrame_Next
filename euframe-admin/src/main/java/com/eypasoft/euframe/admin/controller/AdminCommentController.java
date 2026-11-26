@@ -57,6 +57,15 @@ public class AdminCommentController {
                 new PageWindow(page - 1, size)));
     }
 
+    @PostMapping("/{id}/approve")
+    public Result<ModerateCommentsUseCase.Approval> approve(
+            @PathVariable @Positive long id,
+            @AuthenticationPrincipal AuthenticatedUser operator
+    ) {
+        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
+        return Result.success(comments.approve(id, operator.getId()));
+    }
+
     @PostMapping("/{id}/delete")
     public Result<ModerateCommentsUseCase.Deletion> delete(
             @PathVariable @Positive long id,
@@ -70,6 +79,7 @@ public class AdminCommentController {
     private static ModerateCommentsUseCase.Status parseStatus(String raw) {
         return switch (raw.trim().toLowerCase(Locale.ROOT)) {
             case "visible" -> ModerateCommentsUseCase.Status.VISIBLE;
+            case "pending" -> ModerateCommentsUseCase.Status.PENDING;
             case "deleted" -> ModerateCommentsUseCase.Status.DELETED;
             default -> throw new BusinessException(400, "筛选条件无效");
         };

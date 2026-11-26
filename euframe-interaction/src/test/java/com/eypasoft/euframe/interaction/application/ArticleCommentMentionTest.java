@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.interaction.application;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase.CommentView;
 import com.eypasoft.euframe.interaction.adapter.out.sanitization.JsoupCommentSanitizer;
@@ -68,7 +72,7 @@ class ArticleCommentMentionTest {
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
         // sanitizer 用真实实现（纯函数）：断言的是业务规则，不是 mock 的复读
         service = new ArticleInteractionService(persistence, access, authors, notifications, userId -> { },
-                new JsoupCommentSanitizer(), sanctions, settings);
+                new JsoupCommentSanitizer(), sanctions, settings, Mockito.mock(CommentViewerPolicy.class));
     }
 
     /** 落库时收到的提及名单。 */
@@ -127,7 +131,7 @@ class ArticleCommentMentionTest {
         service.createComment(ARTICLE_ID, ACTOR, new CreateComment("hi @用户1", null, null, List.of(1L, 3L)));
 
         ArgumentCaptor<CommentNotification> captor = ArgumentCaptor.forClass(CommentNotification.class);
-        verify(notifications, org.mockito.Mockito.times(2)).publish(captor.capture());
+        verify(notifications, Mockito.times(2)).publish(captor.capture());
 
         List<CommentNotification> sent = captor.getAllValues();
         assertEquals(List.of(1L, 3L), sent.stream().map(CommentNotification::recipientId).toList());

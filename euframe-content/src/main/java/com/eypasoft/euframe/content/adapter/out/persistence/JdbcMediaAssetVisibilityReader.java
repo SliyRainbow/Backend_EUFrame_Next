@@ -24,9 +24,14 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
 
     @Override
     public java.util.List<Reference> readableReferences(long assetId, ContentRating viewerRating) {
+        return readableReferences(assetId, viewerRating, null);
+    }
+
+    @Override
+    public java.util.List<Reference> readableReferences(long assetId, ContentRating viewerRating, Long viewerId) {
         if (assetId <= 0) return java.util.List.of();
-        // 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
         ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        long authenticatedViewerId = viewerId == null || viewerId <= 0 ? 0L : viewerId;
         return jdbc.query("""
                 SELECT 0::bigint AS article_id, 0::bigint AS author_id, true AS inline_public, NULL::text AS body_html
                 FROM content.media_asset asset WHERE asset.id = :assetId AND asset.publicly_readable
@@ -44,6 +49,26 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                         AND merchant.status = 'ACTIVE'
                 )
                 UNION ALL
+                SELECT 0::bigint, 0::bigint, true, NULL::text
+                WHERE EXISTS (
+                    SELECT 1 FROM commerce.product_media_asset image
+                    JOIN commerce.product product ON product.id = image.product_id
+                    JOIN commerce.merchant merchant ON merchant.id = product.merchant_id
+                    WHERE image.asset_id = :assetId AND product.status = 'LISTED'
+                        AND merchant.status = 'ACTIVE'
+                )
+                UNION ALL
+                SELECT 0::bigint, 0::bigint, true, NULL::text
+                WHERE :viewerId > 0 AND EXISTS (
+                    SELECT 1 FROM content.site_media_reference ref
+                    JOIN commerce.order_line line
+                        ON ref.source_kind = 'commerce.order_line' AND line.id = ref.source_id::bigint
+                    JOIN commerce.shop_order ord ON ord.id = line.order_id
+                    LEFT JOIN commerce.merchant merchant ON merchant.id = ord.merchant_id
+                    WHERE ref.asset_id = :assetId
+                      AND (ord.buyer_user_id = :viewerId OR merchant.owner_user_id = :viewerId)
+                )
+                UNION ALL
                 SELECT a.id, a.author_id,
                     bool_or(media.source_kind NOT IN ('ARTICLE_ASSET', 'LITERATURE_CHAPTER_IMAGE')) AS inline_public,
                     CASE WHEN a.article_type = 'LITERATURE' THEN
@@ -59,8 +84,8 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                   AND media.source_kind <> 'ARTICLE_DOWNLOAD'
                   AND (media.source_kind <> 'ARTICLE_ASSET' OR media.role = 'BODY_IMAGE' OR NOT EXISTS (
                       SELECT 1 FROM content.article_download d WHERE d.article_id = a.id AND d.asset_id = :assetId)) GROUP BY a.id
-                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER),
-                Map.of("assetId", assetId, "viewerRatings", effective.atMostNames()),
+                """.formatted(ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"),
+                Map.of("assetId", assetId, "viewerRatings", effective.atMostNames(), "viewerId", authenticatedViewerId),
                 (rs, row) -> new Reference(rs.getLong("article_id"), rs.getLong("author_id"),
                         rs.getBoolean("inline_public"), rs.getString("body_html")));
     }

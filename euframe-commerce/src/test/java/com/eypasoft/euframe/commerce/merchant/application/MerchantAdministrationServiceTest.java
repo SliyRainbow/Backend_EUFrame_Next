@@ -37,7 +37,8 @@ class MerchantAdministrationServiceTest {
     }
 
     private static IdentityAccountView account(long id, String nickname) {
-        return new IdentityAccountView(id, "user" + id, nickname, null, null, "USER", 1, 1L, 1);
+        return new IdentityAccountView(id, "user" + id, nickname, "https://cdn.eqmemory.cn/u" + id + ".png",
+                null, "USER", 1, 1L, 1);
     }
 
     @Test
@@ -46,6 +47,7 @@ class MerchantAdministrationServiceTest {
 
         assertThat(first.id()).isEqualTo(MERCHANT);
         assertThat(first.ownerName()).isEqualTo("店主小林");
+        assertThat(first.ownerAvatarUrl()).isEqualTo("https://cdn.eqmemory.cn/u" + SHOPKEEPER + ".png");
         assertThat(first.tierName()).isEqualTo("标准商户");
         assertThat(first.commissionRate()).isEqualByComparingTo("0.05");
         // 按状态筛：只剩被暂停的那家

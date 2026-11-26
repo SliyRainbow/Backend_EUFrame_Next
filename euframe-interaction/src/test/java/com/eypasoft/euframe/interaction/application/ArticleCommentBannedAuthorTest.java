@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.interaction.application;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -62,7 +66,7 @@ class ArticleCommentBannedAuthorTest {
         UserSanctionQuery sanctions = mock(UserSanctionQuery.class);
         when(sanctions.findActiveMute(anyLong())).thenReturn(Optional.empty());
         service = new ArticleInteractionService(persistence, access, authors, mock(CommentNotificationPort.class),
-                userId -> { }, new JsoupCommentSanitizer(), sanctions, mock(RuntimeSettingsProvider.class));
+                userId -> { }, new JsoupCommentSanitizer(), sanctions, mock(RuntimeSettingsProvider.class), Mockito.mock(CommentViewerPolicy.class));
     }
 
     @Test

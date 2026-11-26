@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -116,10 +118,13 @@ public class JdbcContentFeedReader implements ContentFeedReader {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final BusinessClock clock;
+    private final ContentAccessPolicy access;
 
-    public JdbcContentFeedReader(NamedParameterJdbcTemplate jdbc, BusinessClock clock) {
+    public JdbcContentFeedReader(NamedParameterJdbcTemplate jdbc, BusinessClock clock,
+                                ContentAccessPolicy access) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.access = access;
     }
 
     /**
@@ -164,7 +169,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 .addValue("limit", request.limit())
                 .addValue("viewerRatings", viewerRating.atMostNames());
         // Select a bounded candidate page before any per-card lateral joins.
-        StringBuilder filters = new StringBuilder();
+        StringBuilder filters = new StringBuilder(ContentVisibilitySql.enabledTypes(access, parameters));
         if (request.type() != null) {
             filters.append(" AND a.article_type = :articleType ");
             parameters.addValue("articleType", request.type().name());
@@ -191,6 +196,8 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         if (!request.authorIds().isEmpty()) {
             parameters.addValue("authorIds", request.authorIds());
             candidateSql = authorTimelineCandidates(filters);
+        } else if (request.sort() == FeedSort.CURATED) {
+            candidateSql = curatedCandidates(filters, request, parameters);
         } else if (request.sort() == FeedSort.TRENDING) {
             candidateSql = trendingCandidates(filters, request, parameters);
         } else {
@@ -199,7 +206,14 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                     + " ORDER BY a.published_at DESC,a.id DESC LIMIT :limit";
         }
         boolean trending = request.sort() == FeedSort.TRENDING && request.authorIds().isEmpty();
-        String orderBy = trending ? "candidates.rank_key DESC, a.id DESC" : "candidates.published_at DESC, a.id DESC";
+        String orderBy;
+        if (request.sort() == FeedSort.CURATED && request.authorIds().isEmpty()) {
+            orderBy = "candidates.curated_tier ASC, candidates.curated_ord ASC, a.id DESC";
+        } else if (trending) {
+            orderBy = "candidates.rank_key DESC, a.id DESC";
+        } else {
+            orderBy = "candidates.published_at DESC, a.id DESC";
+        }
         return fetchCards(candidateSql, parameters, request.type(), trending, orderBy);
     }
 
@@ -211,7 +225,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 .addValue("viewerRatings", (viewerRating == null ? ContentRating.GENERAL : viewerRating).atMostNames())
                 .addValue("articleIds", articleIds);
         String candidateSql = "SELECT a.id, a.published_at FROM content.article a " + WHERE_PUBLIC
-                + " AND a.id IN (:articleIds)";
+                + " AND a.id IN (:articleIds)" + ContentVisibilitySql.enabledTypes(access, parameters);
         return fetchCards(candidateSql, parameters, null, false, "a.id DESC");
     }
 
@@ -285,6 +299,35 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         }
         return "SELECT ranked.id, ranked.published_at, ranked.rank_key FROM (" + ranked + ") ranked"
                 + keyset + " ORDER BY ranked.rank_key DESC, ranked.id DESC LIMIT :limit";
+    }
+
+    /**
+     * 分区 Hero 候选：优先按编辑配置的精选顺位（tier = 0）返回对当前查看者可见的作品；
+     * 当可见精选数不足 {@code :limit} 时，自动排除已入选 ID 并按当前热度顺位（tier = 1）补齐剩余席位。
+     * 若编辑已配置满额可见精选，补齐分支的 {@code LIMIT 0} 直接短路，不扫描热度池。
+     */
+    private String curatedCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
+        parameters.addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND);
+        parameters.addValue("rankingDay", request.rankingDay() == null ? clock.today() : request.rankingDay());
+        String pickTypeFilter = request.type() != null ? " AND hp.article_type = :articleType " : "";
+        String pickedCte = "SELECT a.id, a.published_at, 0 AS curated_tier, "
+                + "row_number() OVER (ORDER BY hp.article_type ASC, hp.position ASC)::double precision AS curated_ord "
+                + "FROM content.hero_pick hp "
+                + "JOIN content.article a ON a.id = hp.article_id AND a.article_type = hp.article_type "
+                + WHERE_PUBLIC + pickTypeFilter + filters
+                + " ORDER BY hp.article_type ASC, hp.position ASC LIMIT :limit";
+        String backfillPool = "SELECT a.id, a.published_at, "
+                + ContentEngagementSql.CURRENT_TRENDING_KEY + " AS rank_key " + FROM_BASE
+                + ContentEngagementSql.RECENT_VIEWS_JOIN + WHERE_PUBLIC + filters
+                + " AND NOT EXISTS (SELECT 1 FROM picked p WHERE p.id = a.id)";
+        String backfillQuery = "SELECT ranked.id, ranked.published_at, 1 AS curated_tier, "
+                + "row_number() OVER (ORDER BY ranked.rank_key DESC, ranked.id DESC)::double precision AS curated_ord "
+                + "FROM (" + backfillPool + ") ranked "
+                + "ORDER BY ranked.rank_key DESC, ranked.id DESC "
+                + "LIMIT GREATEST(:limit - (SELECT COUNT(*) FROM picked), 0)";
+        return "WITH picked AS MATERIALIZED (" + pickedCte + ") "
+                + "SELECT picked.id, picked.published_at, picked.curated_tier, picked.curated_ord FROM picked "
+                + "UNION ALL (" + backfillQuery + ")";
     }
 
     /**

@@ -1,5 +1,21 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.model.PageWindow;
+
+import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
+
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+
+import java.util.List;
+
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.application.query.ContentFeedView;
@@ -48,7 +64,8 @@ class JdbcContentFeedIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
         service = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads()),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
@@ -61,7 +78,8 @@ class JdbcContentFeedIntegrationTest {
         seedAssets();
         seedArticles();
         search = new com.eypasoft.euframe.content.application.query.ContentSearchQueryService(
-                new JdbcContentSearchReader(named), new JdbcMediaAssetReader(named, new ObjectMapper()),
+                new JdbcContentSearchReader(named,
+                ContentPolicyTestFixture.allowingReads()), new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
                                 "https://cdn.example/" + asset.storageKey(), java.time.Instant.parse("2026-07-19T01:00:00Z"))),
@@ -71,6 +89,29 @@ class JdbcContentFeedIntegrationTest {
     @AfterEach
     void tearDown() {
         cleanup();
+    }
+
+    @Test
+    void disabledChannelsAreFilteredBeforeLimitsAndSearchCounts() {
+        var settings = Mockito.mock(RuntimeSettingsProvider.class);
+        Mockito.when(settings.featureModules()).thenReturn(
+                new RuntimeSettingsProvider.FeatureModules(
+                        false, true, true, true, true, true, true, true));
+        var policy = new ContentAccessPolicy(settings, null, null, null);
+        var named = new NamedParameterJdbcTemplate(jdbc.getDataSource());
+        var filtered = new JdbcContentFeedReader(named, FeedTestClock.INSTANCE, policy);
+        jdbc.update("UPDATE content.article SET published_at = now() + interval '1 day' WHERE id = ?", VIDEO_ARTICLE_ID);
+        var page = filtered.read(new ContentFeedReader.FeedRequest(
+                null, ContentFeedReader.FeedSort.LATEST,
+                null, 2, ContentRating.ADULT, List.of(), List.of()));
+        assertEquals(2, page.size());
+        assertTrue(page.stream().noneMatch(item -> item.type() == ArticleType.VIDEO));
+        var catalog = new JdbcContentSearchReader(named, policy);
+        var result = catalog.search("", null, new PageWindow(0, 1), false, ContentRating.ADULT);
+        assertEquals(jdbc.queryForObject("SELECT count(*) FROM content.article WHERE status='PUBLISHED'"
+                + " AND visibility='PUBLIC' AND deleted_at IS NULL AND article_type <> 'VIDEO'", Long.class), result.totalElements());
+        assertEquals(1, result.content().size());
+        assertTrue(result.content().getFirst().type() != ArticleType.VIDEO);
     }
 
     @Test
@@ -125,7 +166,7 @@ class JdbcContentFeedIntegrationTest {
             assertEquals(MUSIC_ARTICLE_ID, first.content().getFirst().id());
             assertEquals(VIDEO_ARTICLE_ID, search.byTag("alias", "", null, 2, 1, ContentRating.GENERAL).content().getFirst().id());
             assertEquals(1, search.byTag("alias", "Video", null, 1, 20, ContentRating.GENERAL).totalElements());
-            assertEquals(1, search.byTag("alias", "", com.eypasoft.euframe.content.domain.model.ArticleType.VIDEO,
+            assertEquals(1, search.byTag("alias", "", ArticleType.VIDEO,
                     1, 20, ContentRating.GENERAL).totalElements());
             assertEquals(3, search.byTag("tag & one", "", null, 1, 20, ContentRating.ADULT).totalElements());
             assertEquals(0, search.byTag("tag &", "", null, 1, 20, ContentRating.ADULT).totalElements());
@@ -197,7 +238,7 @@ class JdbcContentFeedIntegrationTest {
         for (String title : suggestions) {
             assertTrue(search.overview(title, 8, ContentRating.GENERAL).values().stream().anyMatch(page -> !page.content().isEmpty()));
         }
-        for (var type : com.eypasoft.euframe.content.domain.model.ArticleType.values()) {
+        for (var type : ArticleType.values()) {
             var category = onlyItem(type.name().toLowerCase(java.util.Locale.ROOT));
             var result = search.search(category.title(), type, 1, 20, false, ContentRating.GENERAL).content().getFirst();
             assertEquals(category.preview(), result.preview());
@@ -214,11 +255,11 @@ class JdbcContentFeedIntegrationTest {
         jdbc.update("UPDATE content.article SET title = ? WHERE id = ?", title, GAME_ARTICLE_ID);
         assertTrue(search.suggestions("模型生成器", 8, ContentRating.GENERAL).contains(title));
         assertEquals(GAME_ARTICLE_ID, search.overview(title, 8, ContentRating.GENERAL)
-                .get(com.eypasoft.euframe.content.domain.model.ArticleType.GAME).content().getFirst().id());
+                .get(ArticleType.GAME).content().getFirst().id());
         jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", GAME_ARTICLE_ID);
         assertTrue(search.suggestions("模型生成器", 8, ContentRating.GENERAL).isEmpty());
         assertTrue(search.overview(title, 8, ContentRating.GENERAL)
-                .get(com.eypasoft.euframe.content.domain.model.ArticleType.GAME).content().isEmpty());
+                .get(ArticleType.GAME).content().isEmpty());
     }
 
     @Test

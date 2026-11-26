@@ -19,10 +19,17 @@ public final class OrderViews {
 
     /** 时间来自订单事实，查询与支付返回同一份创建时间。店铺查不到（{@code seller} 为 null）时名与头像都留空。 */
     public static OrderView of(ShopOrder order, MerchantSummary seller) {
+        return of(order, seller, null, null);
+    }
+
+    /** 平台后台订单投影：同时附带批量解析好的店铺名片与买家昵称头像。 */
+    public static OrderView of(ShopOrder order, MerchantSummary seller, String buyerName, String buyerAvatarUrl) {
         return new OrderView(
                 order.id(),
                 order.orderNo(),
                 order.buyerUserId(),
+                buyerName,
+                buyerAvatarUrl,
                 order.merchantId(),
                 seller == null ? null : seller.displayName(),
                 seller == null ? null : seller.avatarUrl(),
@@ -67,6 +74,7 @@ public final class OrderViews {
                 line.skuId(),
                 line.productTitle(),
                 line.skuName(),
+                line.imageUrl(),
                 line.unitPriceAmount(),
                 line.unitPricePoints(),
                 line.quantity(),

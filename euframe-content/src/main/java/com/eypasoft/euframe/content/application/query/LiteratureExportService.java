@@ -25,19 +25,22 @@ public class LiteratureExportService implements ExportLiteratureUseCase {
     private final ArticleAuthorPort authors;
     private final ContentBodyAccessService bodyAccess;
     private final ContentDownloadReader downloads;
+    private final ContentAccessPolicy access;
 
     public LiteratureExportService(LiteratureExportReader books, LiteratureFileWriter writer, ArticleAuthorPort authors,
                                     ContentBodyAccessService bodyAccess,
-                                    ContentDownloadReader downloads) {
+                                    ContentDownloadReader downloads, ContentAccessPolicy access) {
         this.books = books;
         this.writer = writer;
         this.authors = authors;
         this.bodyAccess = bodyAccess;
         this.downloads = downloads;
+        this.access = access;
     }
 
     @Override
     public GeneratedLiteratureFile export(long articleId, Long viewerId, ContentRating rating, LiteratureExportFormat format) {
+        access.requireReadable(articleId, viewerId);
         if (!capacity.tryAcquire()) throw new BusinessException(429, "电子书导出繁忙，请稍后再试");
         try {
             var book = books.read(articleId, viewerId, rating, MAX_BODY_BYTES)

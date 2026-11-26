@@ -24,12 +24,12 @@ class ContentVideoEpisodeAccessAdapterTest {
         var viewer = new IdentityAccountView(42L, "user42", "User 42", "", "", "USER", 1, 0L, 1);
         when(accounts.findById(42L)).thenReturn(Optional.of(viewer));
         when(ratings.viewerRating(viewer)).thenReturn(ContentRating.ADULT);
-        when(access.isPubliclyAccessible(7L, ContentRating.ADULT)).thenReturn(true);
+        when(access.isPubliclyAccessible(7L, ContentRating.ADULT, 42L)).thenReturn(true);
 
         var adapter = new ContentVideoEpisodeAccessAdapter(access, ratings, accounts);
 
         assertThat(adapter.canAccess(42L, 7L)).isTrue();
-        verify(access).isPubliclyAccessible(7L, ContentRating.ADULT);
+        verify(access).isPubliclyAccessible(7L, ContentRating.ADULT, 42L);
     }
 
     @Test
@@ -38,11 +38,11 @@ class ContentVideoEpisodeAccessAdapterTest {
         var ratings = mock(GetViewerContentRatingUseCase.class);
         var accounts = mock(IdentityAccountDirectory.class);
         when(ratings.viewerRating(null)).thenReturn(ContentRating.GENERAL);
-        when(access.isPubliclyAccessible(7L, ContentRating.GENERAL)).thenReturn(false);
+        when(access.isPubliclyAccessible(7L, ContentRating.GENERAL, null)).thenReturn(false);
 
         var adapter = new ContentVideoEpisodeAccessAdapter(access, ratings, accounts);
 
         assertThat(adapter.canAccess(null, 7L)).isFalse();
-        verify(access).isPubliclyAccessible(7L, ContentRating.GENERAL);
+        verify(access).isPubliclyAccessible(7L, ContentRating.GENERAL, null);
     }
 }

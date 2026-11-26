@@ -2,30 +2,97 @@ package com.eypasoft.euframe.system.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RuntimeSettingsProviderImpl.class);
+
+    private static final DownloadPolicy DEFAULT_DOWNLOAD_POLICY = new DownloadPolicy(
+            true,
+            new DownloadPolicy.Tier(20, 200),
+            new DownloadPolicy.Tier(60, 600),
+            400,
+            DownloadLinkHosts.DEFAULTS
+    );
+
     private final SysConfigService configs;
     private final SystemConfigurationSecrets secrets;
+    private final AtomicReference<CachedMatcher> matcherCache =
+            new AtomicReference<>(new CachedMatcher("", SensitiveWordMatcher.EMPTY));
+
     public RuntimeSettingsProviderImpl(SysConfigService configs, SystemConfigurationSecrets secrets) {
         this.configs = configs;
         this.secrets = secrets;
     }
-    public boolean allowRegistration() { return bool("user_policy", "allowRegistration", true); }
-    public boolean requireEmailVerification() { return bool("user_policy", "requireEmailVerification", false); }
+
+    @Override
+    public boolean allowRegistration() {
+        return bool("user_policy", "allowRegistration", true);
+    }
+
+    @Override
+    public boolean requireEmailVerification() {
+        return bool("user_policy", "requireEmailVerification", false);
+    }
+
+    @Override
+    public boolean allowGuestBrowse() {
+        return bool("user_policy", "allowGuestBrowse", true);
+    }
+
+    @Override
+    public boolean allowChangeUsername() {
+        return bool("user_policy", "allowChangeUsername", true);
+    }
+
+    @Override
+    public String defaultRole() {
+        String configured = str("user_policy", "defaultRole", "USER").strip();
+        return "EDITOR".equals(configured) ? "EDITOR" : "USER";
+    }
+
+    @Override
+    public int usernameMinLength() {
+        return boundedInt(configs.getConfig("user_policy"), "usernameMinLength", 3, 20, 3);
+    }
+
+    @Override
+    public int passwordMinLength() {
+        return boundedInt(configs.getConfig("user_policy"), "passwordMinLength", 6, 32, 8);
+    }
+
+    @Override
     public String siteName() {
         String name = str("site_basic", "siteName", "EUFrame").trim();
         return name.isEmpty() ? "EUFrame" : name;
     }
-    public String defaultAvatarUrl() { return str("user_policy", "defaultAvatarUrl", ""); }
+
+    @Override
+    public String logoUrl() {
+        return str("site_basic", "logoUrl", "").trim();
+    }
+
+    @Override
+    public String faviconUrl() {
+        return str("site_basic", "faviconUrl", "").trim();
+    }
+
+    @Override
+    public String defaultAvatarUrl() {
+        return str("user_policy", "defaultAvatarUrl", "");
+    }
+
     /**
-     * 评论是写操作策略，配置缺失、类型非法或读取失败时必须拒绝。
-     * 仅数据库中明确保存的 Boolean.TRUE 才允许发表评论。
+     * 评论属于写操作策略，配置缺失、类型非法或读取失败时默认拒绝。
      */
+    @Override
     public boolean allowComments() {
         try {
             Map<String, Object> contentPolicy = configs.getConfig("content_policy");
@@ -34,15 +101,109 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             return false;
         }
     }
-    public boolean allowDanmaku() { return bool("content_policy", "allowDanmaku", true); }
-    public boolean requireReviewBeforePublish() { return bool("content_policy", "requireReviewBeforePublish", true); }
-    /** 功能开关，缺省与前端 system-settings-schema 的 default 一致（true），不是安全策略。 */
-    public boolean mallEnabled() { return bool("mall_policy", "mallEnabled", true); }
-    /** 功能开关，缺省与前端 system-settings-schema 的 default 一致（true）。 */
-    public boolean allowPointsPayment() { return bool("mall_policy", "allowPointsPayment", true); }
-    /** 上架审核缺省开启；与发布审核同理，放宽只能来自明确保存的配置。 */
-    public boolean requireProductReview() { return bool("mall_policy", "requireProductReview", true); }
-    /** 单笔提现下限，缺省与前端 system-settings-schema 的 default 一致（100 元）；非法或不为正一律回退缺省。 */
+
+    @Override
+    public boolean commentRequireReview() {
+        return bool("content_policy", "commentRequireReview", false);
+    }
+
+    @Override
+    public boolean allowDanmaku() {
+        return bool("content_policy", "allowDanmaku", true);
+    }
+
+    @Override
+    public boolean requireReviewBeforePublish() {
+        return bool("content_policy", "requireReviewBeforePublish", true);
+    }
+
+    @Override
+    public SensitiveWordMatcher sensitiveWordMatcher() {
+        String raw = str("content_policy", "sensitiveWords", "");
+        CachedMatcher cached = matcherCache.get();
+        if (Objects.equals(cached.rawSource(), raw)) {
+            return cached.matcher();
+        }
+        SensitiveWordMatcher compiled = SensitiveWordMatcher.compile(raw);
+        matcherCache.set(new CachedMatcher(raw, compiled));
+        return compiled;
+    }
+
+    @Override
+    public CommunityPolicy communityPolicy() {
+        try {
+            Map<String, Object> c = configs.getConfig("community_policy");
+            if (c == null || c.isEmpty()) {
+                return CommunityPolicy.DEFAULTS;
+            }
+            return new CommunityPolicy(
+                    bool(c, "allowNewThreads", true),
+                    bool(c, "threadRequireReview", false),
+                    bool(c, "allowGuestView", true),
+                    boundedInt(c, "dailyPostLimit", 0, 10_000, 0),
+                    boundedInt(c, "minLevelToPost", 0, 100, 0)
+            );
+        } catch (RuntimeException e) {
+            throw policyUnavailable("community_policy", e);
+        }
+    }
+
+    @Override
+    public FeatureModules featureModules() {
+        try {
+            Map<String, Object> c = configs.getConfig("feature_modules");
+            boolean marketModule = c == null || bool(c, "market", true);
+            boolean mallPolicyEnabled = bool("mall_policy", "mallEnabled", true);
+            if (c == null || c.isEmpty()) {
+                return new FeatureModules(true, true, true, true, true, true, mallPolicyEnabled, true);
+            }
+            return new FeatureModules(
+                    bool(c, "video", true),
+                    bool(c, "music", true),
+                    bool(c, "gallery", true),
+                    bool(c, "literature", true),
+                    bool(c, "games", true),
+                    bool(c, "community", true),
+                    marketModule && mallPolicyEnabled,
+                    bool(c, "search", true)
+            );
+        } catch (RuntimeException e) {
+            throw policyUnavailable("feature_modules", e);
+        }
+    }
+
+    @Override
+    public MaintenanceSettings maintenance() {
+        try {
+            Map<String, Object> c = configs.getConfig("announcement");
+            if (c == null || c.isEmpty()) {
+                return MaintenanceSettings.DISABLED;
+            }
+            return new MaintenanceSettings(
+                    bool(c, "maintenanceMode", false),
+                    str(c, "maintenanceNotice", "")
+            );
+        } catch (RuntimeException e) {
+            throw policyUnavailable("announcement", e);
+        }
+    }
+
+    @Override
+    public boolean mallEnabled() {
+        return bool("mall_policy", "mallEnabled", true) && bool("feature_modules", "market", true);
+    }
+
+    @Override
+    public boolean allowPointsPayment() {
+        return bool("mall_policy", "allowPointsPayment", true);
+    }
+
+    @Override
+    public boolean requireProductReview() {
+        return bool("mall_policy", "requireProductReview", true);
+    }
+
+    @Override
     public BigDecimal minWithdrawAmount() {
         BigDecimal fallback = BigDecimal.valueOf(100);
         Object v = configs.getConfig("mall_policy").get("minWithdrawAmount");
@@ -54,28 +215,35 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             return fallback;
         }
     }
+
+    @Override
     public QqOAuthSettings qqOAuth() {
         Map<String, Object> c = configs.getConfig("oauth_config");
-        return new QqOAuthSettings(bool(c, "qqEnabled", false), str(c, "qqAppId", ""), secrets.read("oauth_config", "qqAppKey"), str(c, "qqRedirectUri", ""));
+        return new QqOAuthSettings(
+                bool(c, "qqEnabled", false),
+                str(c, "qqAppId", ""),
+                secrets.read("oauth_config", "qqAppKey"),
+                str(c, "qqRedirectUri", "")
+        );
     }
-    /** 站点基础 URL：支付回调等必须绝对地址的链接从这里推导。 */
-    public String siteUrl() { return str("site_basic", "siteUrl", ""); }
-    /** 易支付通道：密钥走 secrets 解密，绝不进共享配置缓存（那里只放公开字段）。 */
+
+    @Override
+    public String siteUrl() {
+        return str("site_basic", "siteUrl", "");
+    }
+
+    @Override
     public EpaySettings epay() {
         Map<String, Object> c = configs.getConfig("mall_payment");
-        return new EpaySettings(bool(c, "epayEnabled", false),
-                str(c, "epayGateway", "https://order.eqmemory.cn"), str(c, "epayPid", ""),
-                secrets.read("mall_payment", "epayKey"));
+        return new EpaySettings(
+                bool(c, "epayEnabled", false),
+                str(c, "epayGateway", "https://order.eqmemory.cn"),
+                str(c, "epayPid", ""),
+                secrets.read("mall_payment", "epayKey")
+        );
     }
 
-    private static final DownloadPolicy DEFAULT_DOWNLOAD_POLICY = new DownloadPolicy(
-            true, new DownloadPolicy.Tier(20, 200), new DownloadPolicy.Tier(60, 600), 400, DownloadLinkHosts.DEFAULTS);
-
-    /**
-     * 下载策略读取：配置缺失 / 类型非法 / 读取失败一律回退安全默认；非正阈值同样回退——
-     * RateLimiter 把 limit&lt;=0 视为放行，绝不能让误配的 0 或负数变成"下载不限速"。
-     * 标准档键 userPerMinute/userPerHour，通行证档键 passPerMinute/passPerHour。
-     */
+    @Override
     public DownloadPolicy downloadPolicy() {
         try {
             Map<String, Object> c = configs.getConfig("download_policy");
@@ -88,7 +256,8 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                     positiveInt(c, "passPerHour", DEFAULT_DOWNLOAD_POLICY.pass().perHour()));
             return new DownloadPolicy(
                     bool(c, "requireLogin", DEFAULT_DOWNLOAD_POLICY.requireLogin()),
-                    standard, pass,
+                    standard,
+                    pass,
                     positiveInt(c, "ipPerHour", DEFAULT_DOWNLOAD_POLICY.ipPerHour()),
                     linkHosts(c));
         } catch (RuntimeException e) {
@@ -96,7 +265,7 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         }
     }
 
-    /** 配置不可用时暂停上传，不能用初始规则覆盖管理员已经设置的禁传限制。 */
+    @Override
     public com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy() {
         try {
             return UploadPolicySettings.read(configs.getConfig(UploadPolicySettings.CONFIG_KEY));
@@ -105,7 +274,6 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         }
     }
 
-    /** 存进来的都校验过；万一读到坏值，退回默认列表而不是放开 */
     private static java.util.List<String> linkHosts(Map<String, Object> c) {
         Object value = c.get("linkHosts");
         try {
@@ -115,26 +283,52 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         }
     }
 
+    private static BusinessException policyUnavailable(String key, RuntimeException failure) {
+        LOG.warn("Runtime access policy unavailable key={} cause={}", key, failure.getClass().getSimpleName());
+        return new BusinessException(503, "system.policy_unavailable", "站点访问规则暂时不可用，请稍后重试");
+    }
+
     private static int positiveInt(Map<String, Object> c, String key, int def) {
+        return boundedInt(c, key, 1, Integer.MAX_VALUE, def);
+    }
+
+    private static int boundedInt(Map<String, Object> c, String key, int min, int max, int def) {
+        if (c == null) return def;
         Object v = c.get(key);
         if (v == null) return def;
         int parsed;
-        if (v instanceof Number n) parsed = n.intValue();
-        else {
-            try { parsed = Integer.parseInt(String.valueOf(v).trim()); }
-            catch (NumberFormatException e) { return def; }
+        if (v instanceof Number n) {
+            parsed = n.intValue();
+        } else {
+            try {
+                parsed = Integer.parseInt(String.valueOf(v).trim());
+            } catch (NumberFormatException e) {
+                return def;
+            }
         }
-        return parsed > 0 ? parsed : def;
+        return (parsed >= min && parsed <= max) ? parsed : def;
     }
 
-    private boolean bool(String group, String key, boolean def) { return bool(configs.getConfig(group), key, def); }
+    private boolean bool(String group, String key, boolean def) {
+        return bool(configs.getConfig(group), key, def);
+    }
+
     private static boolean bool(Map<String, Object> c, String key, boolean def) {
+        if (c == null) return def;
         Object v = c.get(key);
         return v == null ? def : (v instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(v)));
     }
-    private String str(String group, String key, String def) { return str(configs.getConfig(group), key, def); }
+
+    private String str(String group, String key, String def) {
+        return str(configs.getConfig(group), key, def);
+    }
+
     private static String str(Map<String, Object> c, String key, String def) {
+        if (c == null) return def;
         Object v = c.get(key);
         return v == null ? def : String.valueOf(v);
+    }
+
+    private record CachedMatcher(String rawSource, SensitiveWordMatcher matcher) {
     }
 }

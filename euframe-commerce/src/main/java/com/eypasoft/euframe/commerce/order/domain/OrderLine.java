@@ -16,18 +16,32 @@ public record OrderLine(
         Long skuId,
         String productTitle,
         String skuName,
+        String imageUrl,
         BigDecimal unitPriceAmount,
         Long unitPricePoints,
         int quantity
 ) {
-    /** 未落库的新行用它占位，与 Product.UNSAVED_ID 同义。 */
+    /** 未持久化新行的默认主键占位值。 */
     public static final long UNSAVED_ID = 0L;
 
-    /**
-     * 同一规格一次最多买几件。挡住手误与恶意的巨量数量，也让行总额的乘法远离溢出；
-     * 购物车条目用同一个上限，库里的 {@code ck_order_line_quantity}、{@code ck_cart_item_quantity} 兜底。
-     */
+    /** 单规格单次结算最大购买件数，与数据库约束保持一致。 */
     public static final int MAX_QUANTITY = 999;
+
+    /** 成交缩略图地址的最大长度，与商品封面及规格图列宽一致。 */
+    public static final int IMAGE_URL_MAX_LENGTH = 500;
+
+    public OrderLine(
+            long id,
+            Long productId,
+            Long skuId,
+            String productTitle,
+            String skuName,
+            BigDecimal unitPriceAmount,
+            Long unitPricePoints,
+            int quantity
+    ) {
+        this(id, productId, skuId, productTitle, skuName, null, unitPriceAmount, unitPricePoints, quantity);
+    }
 
     public OrderLine {
         if (productTitle == null || productTitle.isBlank()) {
@@ -36,8 +50,8 @@ public record OrderLine(
         if (skuName == null || skuName.isBlank()) {
             throw new IllegalArgumentException("order line needs a sku name snapshot");
         }
+        imageUrl = normalizeImageUrl(imageUrl);
         if (unitPriceAmount == null && unitPricePoints == null) {
-            // 白给的订单行会让「这件商品卖了什么价」无从对账
             throw new BusinessException(400, "commerce.order.line_no_price", "订单行至少要有一种价格");
         }
         if (unitPriceAmount != null && unitPriceAmount.signum() <= 0) {
@@ -49,11 +63,27 @@ public record OrderLine(
         requireValidQuantity(quantity);
     }
 
-    /** 从当前商品/规格生成快照行。 */
+    /** 根据商品与规格当前状态生成订单成交快照行（无缩略图重载）。 */
     public static OrderLine of(Long productId, Long skuId, String productTitle, String skuName,
                                BigDecimal unitPriceAmount, Long unitPricePoints, int quantity) {
-        return new OrderLine(UNSAVED_ID, productId, skuId, productTitle, skuName,
+        return of(productId, skuId, productTitle, skuName, null, unitPriceAmount, unitPricePoints, quantity);
+    }
+
+    /** 根据商品与规格当前状态生成包含缩略图的订单成交快照行。 */
+    public static OrderLine of(Long productId, Long skuId, String productTitle, String skuName,
+                               String imageUrl, BigDecimal unitPriceAmount, Long unitPricePoints, int quantity) {
+        return new OrderLine(UNSAVED_ID, productId, skuId, productTitle, skuName, imageUrl,
                 unitPriceAmount, unitPricePoints, quantity);
+    }
+
+    private static String normalizeImageUrl(String value) {
+        if (value == null) return null;
+        String trimmed = value.strip();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > IMAGE_URL_MAX_LENGTH) {
+            throw new BusinessException(400, "commerce.order.line_image_too_long", "订单商品图片地址过长");
+        }
+        return trimmed;
     }
 
     /** 购买数量的唯一校验口径，订单行与购物车条目共用。 */

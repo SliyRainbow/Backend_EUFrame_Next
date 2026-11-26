@@ -69,7 +69,12 @@ public class AuthService implements AuthenticationUseCase {
         validateEmail(req.email());
         String nickname = req.nickname() == null ? "" : req.nickname().strip();
         if (nickname.length() > 30) throw new BusinessException("昵称不能超过 30 个字符");
-        PasswordPolicy.requireAcceptable(req.password(), req.username());
+        var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
+        matcher.requireClean(req.username(), "用户名");
+        if (!nickname.isEmpty()) {
+            matcher.requireClean(nickname, "昵称");
+        }
+        PasswordPolicy.requireAcceptable(req.password(), req.username(), runtimeSettings.passwordMinLength());
 
         if (accounts.existsByUsername(req.username())) {
             throw new BusinessException("用户名已存在，请换一个试试");
@@ -88,6 +93,8 @@ public class AuthService implements AuthenticationUseCase {
         user.setEmail(req.email());
         user.setNickname(nickname.isEmpty() ? "User_" + req.username() : nickname);
         user.setPassword(passwordEncoder.encode(req.password()));
+        String configuredRole = runtimeSettings.defaultRole();
+        user.setRole("EDITOR".equals(configuredRole) ? "EDITOR" : "USER");
         String defaultAvatar = runtimeSettings.defaultAvatarUrl();
         if (defaultAvatar != null && !defaultAvatar.isBlank()) {
             user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(defaultAvatar));
@@ -153,12 +160,14 @@ public class AuthService implements AuthenticationUseCase {
 
     // 用户名与邮箱的格式；密码强度由注册、改密和找回密码共用的 PasswordPolicy 校验。
 
-    private static final java.util.regex.Pattern USERNAME_RE = java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]{3,30}$");
+    private static final java.util.regex.Pattern USERNAME_CHARS = java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]+$");
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
 
     private void validateUsername(String username) {
-        if (username == null || !USERNAME_RE.matcher(username).matches()) {
-            throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 3–30");
+        int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+        if (username == null || username.length() < minLength || username.length() > 30
+                || !USERNAME_CHARS.matcher(username).matches()) {
+            throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
         }
     }
 

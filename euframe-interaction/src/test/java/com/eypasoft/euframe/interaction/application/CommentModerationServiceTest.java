@@ -96,9 +96,57 @@ class CommentModerationServiceTest {
         assertEquals(2L, page.totalElements());
         assertEquals("作者甲", page.content().get(0).authorName());
         assertEquals("审核员乙", page.content().get(0).deletedByName());
+        assertNull(page.content().get(0).replyContext());
         assertEquals("老站游客", page.content().get(1).authorName());
         assertFalse(page.content().get(0).legacyGuest());
         assertTrue(page.content().get(1).legacyGuest());
+    }
+
+    @Test
+    void resolvesParentFloorAndDistinctReplyTargetForSecondLevelReplies() {
+        CommentRow directReply = new CommentRow(
+                20L, 11L, "小马的故事", "LITERATURE", 9L, null, 10L,
+                new CommentModerationPort.ReplyTarget(8L, null, 8L, null, "怎么存档\r\n啊啊啊", Status.VISIBLE),
+                0, "按 F5 保存", Status.VISIBLE, 1, NOW, null, null, null);
+        CommentRow subReply = new CommentRow(
+                21L, 11L, "小马的故事", "LITERATURE", 12L, null, 10L,
+                new CommentModerationPort.ReplyTarget(9L, null, 8L, null, "怎么存档", Status.DELETED),
+                0, "谢谢解答", Status.VISIBLE, 0, NOW, null, null, null);
+        var query = new ModerateCommentsUseCase.Query(null, null, null, Status.VISIBLE);
+        when(comments.find(query, 0, 20)).thenReturn(List.of(directReply, subReply));
+        when(comments.count(query)).thenReturn(2L);
+        when(authors.findByIds(any())).thenReturn(Map.of(
+                8L, new AuthorSummary(8L, "层主甲", ""),
+                9L, new AuthorSummary(9L, "热心人乙", ""),
+                12L, new AuthorSummary(12L, "读者丙", "")));
+
+        var page = service.list(query, new PageWindow(0, 20));
+
+        var firstContext = page.content().get(0).replyContext();
+        assertEquals(new ModerateCommentsUseCase.ReplyContext(10L, "层主甲", "怎么存档 啊啊啊", false, null), firstContext);
+        var secondContext = page.content().get(1).replyContext();
+        assertEquals(new ModerateCommentsUseCase.ReplyContext(10L, "层主甲", "怎么存档", true, "热心人乙"), secondContext);
+    }
+
+    @Test
+    void approvesPendingCommentAndDispatchesDeferredMentionNotifications() {
+        var signaled = new java.util.ArrayList<Long>();
+        var moderationService = new CommentModerationService(comments, authors, notifications, signaled::add);
+        when(comments.approvePending(55L)).thenReturn(new CommentModerationPort.ApprovedComment(
+                55L, 11L, "小马的故事", "LITERATURE", 9L, "@热心人乙 来看看", List.of(12L)));
+        when(authors.findByIds(any())).thenReturn(Map.of(
+                9L, new AuthorSummary(9L, "作者甲", ""),
+                12L, new AuthorSummary(12L, "热心人乙", "")));
+
+        var approval = moderationService.approve(55L, 7L);
+
+        assertEquals(new ModerateCommentsUseCase.Approval(11L, 55L), approval);
+        assertEquals(List.of(9L), signaled);
+        var sent = ArgumentCaptor.forClass(CommentNotificationPort.CommentNotification.class);
+        verify(notifications).publish(sent.capture());
+        assertEquals(12L, sent.getValue().recipientId());
+        assertEquals("ARTICLE_COMMENT_MENTION", sent.getValue().type());
+        assertEquals("作者甲", sent.getValue().payload().get("actorName"));
     }
 
     private static CommentRow row(long id, long userId, String guestName, Status status, String content) {

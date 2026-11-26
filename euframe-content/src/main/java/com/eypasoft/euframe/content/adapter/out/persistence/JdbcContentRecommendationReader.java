@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
 import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
@@ -142,10 +144,13 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
 
     private final NamedParameterJdbcTemplate jdbc;
     private final BusinessClock clock;
+    private final ContentAccessPolicy access;
 
-    public JdbcContentRecommendationReader(NamedParameterJdbcTemplate jdbc, BusinessClock clock) {
+    public JdbcContentRecommendationReader(NamedParameterJdbcTemplate jdbc, BusinessClock clock,
+                                          ContentAccessPolicy access) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.access = access;
     }
 
     @Override
@@ -254,8 +259,9 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     }
 
     /** 范围条件在排序和 LIMIT 之前执行，避免小分区被全站候选截断。 */
-    private static String visibility(ContentScope scope, MapSqlParameterSource parameters) {
-        if (scope.type() == null) return ContentVisibilitySql.VISIBLE_TO_VIEWER;
+    private String visibility(ContentScope scope, MapSqlParameterSource parameters) {
+        String visible = ContentVisibilitySql.VISIBLE_TO_VIEWER + ContentVisibilitySql.enabledTypes(access, parameters);
+        if (scope.type() == null) return visible;
         parameters.addValue("scopeType", scope.type().name());
         String filter = " AND a.article_type = :scopeType";
         if (scope.category() != null) {
@@ -266,7 +272,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
                     + " WHERE tx.article_id = a.id AND td.article_type = :scopeType"
                     + " AND tt.term_key = :scopeCategory AND tt.active AND td.active)";
         }
-        return ContentVisibilitySql.VISIBLE_TO_VIEWER + filter;
+        return visible + filter;
     }
 
     /** 分级上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧。 */

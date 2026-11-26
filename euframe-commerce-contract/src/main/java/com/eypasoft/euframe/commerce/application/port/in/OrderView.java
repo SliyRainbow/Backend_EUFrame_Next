@@ -16,6 +16,10 @@ public record OrderView(
         long id,
         String orderNo,
         long buyerUserId,
+        /** 买家展示名；买家侧自查时不填（null），平台后台批量解析，账号不存在时为 null。 */
+        String buyerName,
+        /** 买家头像地址；未设置或买家侧自查时为 null，由展示层回退首字头像。 */
+        String buyerAvatarUrl,
         long merchantId,
         /** 店铺展示名；商户查不到时为 null，由展示层兜底（与店面商品视图同一约定）。 */
         String merchantName,
@@ -44,5 +48,35 @@ public record OrderView(
 ) {
     public OrderView {
         lines = List.copyOf(lines == null ? List.of() : lines);
+    }
+
+    public OrderView(
+            long id,
+            String orderNo,
+            long buyerUserId,
+            long merchantId,
+            String merchantName,
+            String merchantAvatarUrl,
+            OrderStatus status,
+            PaymentMethod paymentMethod,
+            BigDecimal totalAmount,
+            long totalPoints,
+            BigDecimal shippingAmount,
+            long shippingPoints,
+            BigDecimal discountAmount,
+            Instant paidAt,
+            Instant cancelledAt,
+            String cancelReason,
+            Instant createdAt,
+            List<OrderLineView> lines,
+            OrderShipmentView shipment
+    ) {
+        this(
+                id, orderNo, buyerUserId, null, null,
+                merchantId, merchantName, merchantAvatarUrl,
+                status, paymentMethod, totalAmount, totalPoints,
+                shippingAmount, shippingPoints, discountAmount,
+                paidAt, cancelledAt, cancelReason, createdAt, lines, shipment
+        );
     }
 }

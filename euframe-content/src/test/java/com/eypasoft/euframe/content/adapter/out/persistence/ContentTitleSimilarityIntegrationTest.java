@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
 import com.eypasoft.euframe.content.application.query.TitleMatch;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
@@ -41,7 +43,8 @@ class ContentTitleSimilarityIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         recommendation = new ContentRecommendationQueryService(
-                new JdbcContentRecommendationReader(new NamedParameterJdbcTemplate(dataSource), FeedTestClock.INSTANCE));
+                new JdbcContentRecommendationReader(new NamedParameterJdbcTemplate(dataSource), FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads()));
         cleanup();
         author(AUTHOR, 1);
         author(BANNED_AUTHOR, 0);

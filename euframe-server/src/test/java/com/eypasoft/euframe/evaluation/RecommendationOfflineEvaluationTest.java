@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.evaluation;
 
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcContentRecommendationReader;
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
 import com.eypasoft.euframe.content.application.query.ScoredContent;
@@ -92,7 +96,7 @@ class RecommendationOfflineEvaluationTest {
         SingleConnectionDataSource connection = new SingleConnectionDataSource(readOnlyDevelopmentDatabase().getConnection(), true);
         NamedParameterJdbcTemplate jdbc = new NamedParameterJdbcTemplate(connection);
         var content = new ContentRecommendationQueryService(new JdbcContentRecommendationReader(jdbc,
-                new com.eypasoft.euframe.user.growth.application.BusinessTimeProvider("Asia/Shanghai")));
+                new com.eypasoft.euframe.user.growth.application.BusinessTimeProvider("Asia/Shanghai"), Mockito.mock(ContentAccessPolicy.class)));
         var engagement = new ArticleEngagementQueryService(new JdbcEngagementSignalAdapter(jdbc));
         var history = new JdbcViewHistoryAdapter(jdbc);
         CoViewQuery coViews = (seeds, viewerId, perSeed) -> history.findCoViews(seeds, viewerId, 500, perSeed);

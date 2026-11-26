@@ -43,6 +43,7 @@ node_modules/
 .wrangler/
 dist/
 .output/
+infrastructure/local-development/.local-services/
 
 # ===== 报告与生成物 =====
 **/surefire-reports/

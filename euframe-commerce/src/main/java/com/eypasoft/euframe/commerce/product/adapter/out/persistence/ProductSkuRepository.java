@@ -22,15 +22,7 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
 
     List<ProductSkuEntity> findByProductIdInOrderByPositionAscIdAsc(Collection<Long> productIds);
 
-    /**
-     * 删除某商品下的全部规格。
-     *
-     * <p>{@code @Modifying} + {@code @Transactional} 不是装饰：派生的 {@code deleteBy...}
-     * 默认会先把行查出来再逐条 {@code remove}，既多一趟往返，也<strong>要求调用处已有事务</strong>——
-     * 没有注解时这个方法在事务外调用会直接抛 TransactionRequiredException，
-     * 只是平时被外层 service 的事务遮住了。加上之后它落成一条 DELETE，且自身语义完整。</p>
-     */
-    @Modifying
+    /** 在事务内按实体删除商品规格，保留 JPA 生命周期与数据库引用约束。 */
     @Transactional
     void deleteByProductId(Long productId);
 

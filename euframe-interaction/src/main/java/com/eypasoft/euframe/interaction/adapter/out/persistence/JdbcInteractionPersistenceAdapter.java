@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.interaction.adapter.out.persistence;
 
+import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.interaction.application.port.out.InteractionPersistencePort;
 import com.eypasoft.euframe.user.api.AccountStandingSql;
@@ -86,6 +88,10 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     @Transactional(readOnly = true)
     public CommentSlice findComments(long articleId, long actorId, Long cursor, int size, boolean hot) {
+        return findRoots(articleId, actorId, cursor, size, hot, null);
+    }
+
+    private CommentSlice findRoots(long articleId, long actorId, Long cursor, int size, boolean hot, Long rootId) {
         // HOT 用 (like_count, id) 行值比较做 keyset 翻页，游标依旧只传上一页末条根评论的 id
         String cursorClause = cursor == null ? "" : hot
                 ? """
@@ -93,12 +99,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                       SELECT c2.like_count, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
                   )\s"""
                 : " AND c.id < :cursor ";
+        if (rootId != null) cursorClause += " AND c.id = :rootId ";
         String orderClause = hot ? " ORDER BY c.like_count DESC, c.id DESC " : " ORDER BY c.id DESC ";
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("articleId", articleId)
                 .addValue("actorId", actorId)
                 .addValue("limit", size + 1);
         if (cursor != null) parameters.addValue("cursor", cursor);
+        if (rootId != null) parameters.addValue("rootId", rootId);
 
         List<CommentRecord> fetched = jdbc.query("""
                 SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at, c.like_count, c.mention_user_ids,
@@ -128,8 +136,13 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                        ) AS liked,
                        %s AS author_in_good_standing,
                        c.guest_author_name, c.guest_reply_to_name
-                FROM interaction.comment c
-                WHERE c.parent_id IN (:rootIds) AND c.status = 'VISIBLE'
+                FROM interaction.comment root
+                CROSS JOIN LATERAL (
+                    SELECT child.* FROM interaction.comment child
+                    WHERE child.parent_id = root.id AND child.status = 'VISIBLE'
+                    ORDER BY child.id LIMIT 3
+                ) c
+                WHERE root.id IN (:rootIds) AND root.status = 'VISIBLE'
                 ORDER BY c.parent_id, c.id ASC
                 """.formatted(COMMENTER_IN_GOOD_STANDING), new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {
             while (rs.next()) {
@@ -139,14 +152,62 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
             return null;
         });
 
+        Map<Long, Long> childCounts = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT parent_id, count(*) AS total FROM interaction.comment
+                WHERE parent_id IN (:rootIds) AND status = 'VISIBLE' GROUP BY parent_id
+                """, Map.of("rootIds", rootIds), rs -> {
+            while (rs.next()) childCounts.put(rs.getLong("parent_id"), rs.getLong("total"));
+            return null;
+        });
         List<CommentRecord> assembled = roots.stream().map(root -> new CommentRecord(
                 root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(), root.createdAt(),
                 root.likeCount(), root.liked(), root.mentionUserIds(),
                 childrenByRoot.getOrDefault(root.id(), List.of()), root.authorInGoodStanding(),
-                root.guestAuthorName(), root.guestReplyToName()
+                root.guestAuthorName(), root.guestReplyToName(), childCounts.getOrDefault(root.id(), 0L)
         )).toList();
         Long nextCursor = hasMore ? assembled.getLast().id() : null;
         return new CommentSlice(assembled, nextCursor, hasMore);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CommentSlice findChildren(long articleId, long rootId, long actorId, Long cursor, int size) {
+        var parameters = new MapSqlParameterSource().addValue("articleId", articleId).addValue("rootId", rootId)
+                .addValue("actorId", actorId).addValue("cursor", cursor == null ? 0L : cursor).addValue("limit", size + 1);
+        var rows = jdbc.query("""
+                SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at,
+                       c.like_count, c.mention_user_ids, c.guest_author_name, c.guest_reply_to_name,
+                       EXISTS (SELECT 1 FROM interaction.comment_reaction reaction
+                               WHERE reaction.comment_id = c.id AND reaction.user_id = :actorId
+                                 AND reaction.reaction_type = 'LIKE') AS liked,
+                       %s AS author_in_good_standing
+                FROM interaction.comment c JOIN interaction.comment root ON root.id = c.parent_id
+                WHERE c.article_id = :articleId AND c.parent_id = :rootId AND c.status = 'VISIBLE'
+                  AND root.status = 'VISIBLE' AND c.id > :cursor
+                ORDER BY c.id LIMIT :limit
+                """.formatted(COMMENTER_IN_GOOD_STANDING), parameters, this::mapComment);
+        boolean hasMore = rows.size() > size;
+        var page = List.copyOf(rows.subList(0, Math.min(size, rows.size())));
+        return new CommentSlice(page, hasMore ? page.getLast().id() : null, hasMore);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<CommentRecord> findThreadContaining(long articleId, long commentId, long actorId) {
+        var target = findVisibleComment(articleId, commentId);
+        if (target.isEmpty()) return Optional.empty();
+        long rootId = target.get().parentId() == null ? commentId : target.get().parentId();
+        var roots = findRoots(articleId, actorId, null, 1, false, rootId).roots();
+        if (roots.isEmpty()) return Optional.empty();
+        var root = roots.getFirst();
+        if (commentId == rootId || root.children().stream().anyMatch(child -> child.id() == commentId)) return Optional.of(root);
+        var children = new ArrayList<>(root.children());
+        findChildren(articleId, rootId, actorId, commentId - 1, 1).roots().stream()
+                .filter(child -> child.id() == commentId).findFirst().ifPresent(children::add);
+        return Optional.of(new CommentRecord(root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(),
+                root.createdAt(), root.likeCount(), root.liked(), root.mentionUserIds(), children,
+                root.authorInGoodStanding(), root.guestAuthorName(), root.guestReplyToName(), root.childCount()));
     }
 
     @Override
@@ -176,8 +237,10 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Transactional
     public CommentRecord createComment(
             long articleId, long actorId, Long rootCommentId, Long replyToUserId,
-            String contentText, String contentHtml, List<Long> mentionUserIds
+            String contentText, String contentHtml, List<Long> mentionUserIds, boolean pending
     ) {
+        if (rootCommentId != null) CommentThreadLocks.requireVisibleRoot(jdbc, articleId, rootCommentId);
+        String initialStatus = pending ? "PENDING" : "VISIBLE";
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("articleId", articleId)
                 .addValue("actorId", actorId)
@@ -185,15 +248,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 .addValue("replyToUserId", replyToUserId)
                 .addValue("content", contentText)
                 .addValue("contentHtml", contentHtml)
-                // 必须传数组字面量而不是 Long[]：NamedParameterJdbcTemplate 会把数组/集合参数
-                // 展开成 IN 子句那样的多个占位符，直接绑数组会让这条 INSERT 语法出错。
+                .addValue("status", initialStatus)
                 .addValue("mentions", toBigintArrayLiteral(mentionUserIds));
         GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
         int inserted = jdbc.update("""
                 INSERT INTO interaction.comment (
                     article_id, user_id, parent_id, reply_to_user_id, content_text, content_html, status, mention_user_ids
                 ) VALUES (
-                    :articleId, :actorId, :rootId, :replyToUserId, :content, :contentHtml, 'VISIBLE',
+                    :articleId, :actorId, :rootId, :replyToUserId, :content, :contentHtml, :status,
                     CAST(:mentions AS bigint[])
                 )
                 """, parameters, keyHolder, new String[]{"id"});
@@ -201,13 +263,15 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
             throw new BusinessException(500, "评论保存失败");
         }
         long commentId = keyHolder.getKey().longValue();
-        jdbc.update("""
-                INSERT INTO content.article_stat (article_id, comment_count)
-                VALUES (:articleId, 1)
-                ON CONFLICT (article_id) DO UPDATE
-                SET comment_count = content.article_stat.comment_count + 1,
-                    updated_at = CURRENT_TIMESTAMP
-                """, Map.of("articleId", articleId));
+        if (!pending) {
+            jdbc.update("""
+                    INSERT INTO content.article_stat (article_id, comment_count)
+                    VALUES (:articleId, 1)
+                    ON CONFLICT (article_id) DO UPDATE
+                    SET comment_count = content.article_stat.comment_count + 1,
+                        updated_at = CURRENT_TIMESTAMP
+                    """, Map.of("articleId", articleId));
+        }
         return jdbc.query("""
                 SELECT id, user_id, reply_to_user_id, content_text, content_html, created_at, like_count, mention_user_ids, FALSE AS liked,
                        TRUE AS author_in_good_standing,
@@ -253,14 +317,21 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
 
     @Override
     @Transactional(readOnly = true)
-    public UserCommentSlice findUserComments(long userId, int offset, int size) {
-        Map<String, Object> parameters = Map.of("userId", userId, "offset", offset, "limit", size);
+    public UserCommentSlice findUserComments(long userId, int offset, int size,
+                                             CommentViewerPolicy.Audience audience) {
+        if (audience.ratings().isEmpty() || audience.articleTypes().isEmpty()) return new UserCommentSlice(List.of(), 0);
+        Map<String, Object> parameters = Map.of("userId", userId, "offset", offset, "limit", size,
+                "ratings", audience.ratings(), "articleTypes", audience.articleTypes());
         // 封禁账号的评论不再列在他的主页上；评在了封禁作者的作品下（作品已打不开）的也不列
         String predicate = """
                 c.user_id = :userId
                 AND c.status = 'VISIBLE'
                 AND a.status = 'PUBLISHED'
-                AND a.visibility IN ('PUBLIC', 'UNLISTED')
+                AND a.visibility = 'PUBLIC'
+                AND a.content_rating IN (:ratings) AND a.article_type IN (:articleTypes)
+                AND (c.parent_id IS NULL OR EXISTS (
+                    SELECT 1 FROM interaction.comment root WHERE root.id = c.parent_id AND root.status = 'VISIBLE'
+                ))
                 AND a.deleted_at IS NULL
                 """ + " AND " + COMMENTER_IN_GOOD_STANDING + " AND " + AccountStandingSql.inGoodStanding("a.author_id") + " ";
         List<UserCommentRecord> items = jdbc.query("""

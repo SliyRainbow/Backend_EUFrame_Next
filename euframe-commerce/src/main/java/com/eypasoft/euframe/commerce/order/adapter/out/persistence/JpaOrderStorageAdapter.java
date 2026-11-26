@@ -236,6 +236,7 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
             entity.setSkuId(line.skuId());
             entity.setProductTitle(line.productTitle());
             entity.setSkuName(line.skuName());
+            entity.setImageUrl(line.imageUrl());
             entity.setUnitPriceAmount(line.unitPriceAmount());
             entity.setUnitPricePoints(line.unitPricePoints());
             entity.setQuantity(line.quantity());
@@ -301,6 +302,7 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
                 entity.getSkuId(),
                 entity.getProductTitle(),
                 entity.getSkuName(),
+                entity.getImageUrl(),
                 entity.getUnitPriceAmount(),
                 entity.getUnitPricePoints(),
                 entity.getQuantity())).toList();

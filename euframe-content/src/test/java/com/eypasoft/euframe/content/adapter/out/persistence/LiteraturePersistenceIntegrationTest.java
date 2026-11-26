@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
@@ -68,7 +70,8 @@ class LiteraturePersistenceIntegrationTest {
         updates = new JdbcUpdateContentArticleAdapter(namedJdbc);
         articles = new JdbcContentArticleReader(namedJdbc);
         chapters = new JdbcLiteratureChapterReader(namedJdbc);
-        search = new JdbcContentSearchReader(namedJdbc);
+        search = new JdbcContentSearchReader(namedJdbc,
+                ContentPolicyTestFixture.allowingReads());
         revisions = new JdbcArticleRevisionAdapter(namedJdbc,
                 JsonMapper.builder().findAndAddModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build());
         administration = new JdbcContentAdministrationAdapter(namedJdbc);

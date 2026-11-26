@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.model.TimelineBound;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
@@ -47,7 +49,8 @@ class ContentAuthorTimelineIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         var named = new NamedParameterJdbcTemplate(dataSource);
         feed = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads()),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant("https://cdn.example/" + asset.storageKey(), T)),
                 new JdbcTaxonomyCatalogAdapter(named),

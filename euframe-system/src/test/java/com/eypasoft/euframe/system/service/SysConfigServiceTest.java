@@ -375,6 +375,54 @@ class SysConfigServiceTest {
         assertDoesNotThrow(() -> service.saveConfig("mail_config", null, Map.of("footerText", "此信为系统邮件，请不要直接回复"), null));
     }
 
+    @Test
+    void validatesUserCommunityContentAndMaintenanceGovernanceRules() {
+        assertDoesNotThrow(() -> service.saveConfig("user_policy", null, Map.of(
+                "allowGuestBrowse", false,
+                "allowChangeUsername", false,
+                "defaultRole", "EDITOR",
+                "usernameMinLength", 5,
+                "passwordMinLength", 10
+        ), null));
+
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("defaultRole", "ADMIN"), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("usernameMinLength", 2), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("usernameMinLength", 21), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("passwordMinLength", 5), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("user_policy", null, Map.of("passwordMinLength", 33), null));
+
+        assertDoesNotThrow(() -> service.saveConfig("community_policy", null, Map.of(
+                "allowNewThreads", true,
+                "threadRequireReview", true,
+                "allowGuestView", false,
+                "dailyPostLimit", 20,
+                "minLevelToPost", 2
+        ), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("community_policy", null, Map.of("dailyPostLimit", -1), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("community_policy", null, Map.of("minLevelToPost", 101), null));
+
+        assertDoesNotThrow(() -> service.saveConfig("content_policy", null, Map.of(
+                "commentRequireReview", true,
+                "sensitiveWords", "广告词A\n广告词B"
+        ), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("content_policy", null, Map.of("sensitiveWords", "x".repeat(65)), null));
+
+        assertDoesNotThrow(() -> service.saveConfig("announcement", null, Map.of(
+                "maintenanceMode", true,
+                "maintenanceNotice", "凌晨两点例行维护"
+        ), null));
+        assertThrows(BusinessException.class,
+                () -> service.saveConfig("announcement", null, Map.of("maintenanceNotice", "x".repeat(1001)), null));
+    }
+
     private static Map<String, Object> mailConfig() {
         return Map.of(
                 "mailEnabled", true, "smtpHost", "smtp.example.test", "smtpPort", 465, "smtpSecurity", "SSL",

@@ -114,6 +114,44 @@ class AuthServiceRuntimePolicyTest {
         verify(verification).send(EmailVerificationPurpose.REGISTER, "pony@example.test", null, null);
     }
 
+    @Test void enforcesDynamicLengthsDefaultRoleAndSensitiveWordsDuringRegistration() {
+        when(settings.allowRegistration()).thenReturn(true);
+        when(settings.defaultRole()).thenReturn("EDITOR");
+        when(settings.usernameMinLength()).thenReturn(6);
+        when(settings.passwordMinLength()).thenReturn(10);
+        when(settings.sensitiveWordMatcher()).thenReturn(
+                com.eypasoft.euframe.common.utils.SensitiveWordMatcher.compile("违规词"));
+        when(users.save(any())).thenAnswer(invocation -> {
+            IdentityAccount user = invocation.getArgument(0);
+            user.setId(99L);
+            return user;
+        });
+
+        var shortUser = request(null);
+        shortUser.setUsername("abcde");
+        shortUser.setPassword("Password1234");
+        assertThrows(BusinessException.class, () -> service.register(shortUser.toCommand()));
+
+        var shortPwd = request(null);
+        shortPwd.setUsername("abcdef");
+        shortPwd.setPassword("Pass12345");
+        assertThrows(BusinessException.class, () -> service.register(shortPwd.toCommand()));
+
+        var badNick = request(null);
+        badNick.setUsername("abcdef");
+        badNick.setNickname("包含违规词昵称");
+        badNick.setPassword("Password1234");
+        assertThrows(BusinessException.class, () -> service.register(badNick.toCommand()));
+
+        var valid = request(null);
+        valid.setUsername("abcdef");
+        valid.setPassword("Password1234");
+        service.register(valid.toCommand());
+        var captor = org.mockito.ArgumentCaptor.forClass(IdentityAccount.class);
+        verify(users).save(captor.capture());
+        assertEquals("EDITOR", captor.getValue().getRole());
+    }
+
     private static RegisterRequest request(String code) {
         RegisterRequest request = new RegisterRequest();
         request.setUsername("pony_fan");

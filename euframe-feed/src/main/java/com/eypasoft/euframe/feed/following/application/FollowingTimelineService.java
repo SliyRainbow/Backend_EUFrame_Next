@@ -2,6 +2,7 @@ package com.eypasoft.euframe.feed.following.application;
 
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.TimelineBound;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.ListContentByAuthorsUseCase;
 import com.eypasoft.euframe.content.application.query.ContentFeedView;
 import com.eypasoft.euframe.feed.following.application.port.in.FollowingTimelineFilter;
@@ -15,6 +16,7 @@ import com.eypasoft.euframe.forum.application.port.in.TopicFavoriteQuery;
 import com.eypasoft.euframe.forum.application.query.ForumTopicCardView;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleLikeQuery;
 import com.eypasoft.euframe.user.api.FollowDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -41,17 +43,29 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
     private final ListTopicsByAuthorsUseCase topics;
     private final ArticleLikeQuery likes;
     private final TopicFavoriteQuery favorites;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public FollowingTimelineService(FollowDirectory follows,
                                     ListContentByAuthorsUseCase contents,
                                     ListTopicsByAuthorsUseCase topics,
                                     ArticleLikeQuery likes,
                                     TopicFavoriteQuery favorites) {
+        this(follows, contents, topics, likes, favorites, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public FollowingTimelineService(FollowDirectory follows,
+                                    ListContentByAuthorsUseCase contents,
+                                    ListTopicsByAuthorsUseCase topics,
+                                    ArticleLikeQuery likes,
+                                    TopicFavoriteQuery favorites,
+                                    RuntimeSettingsProvider runtimeSettings) {
         this.follows = follows;
         this.contents = contents;
         this.topics = topics;
         this.likes = likes;
         this.favorites = favorites;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     @Override
@@ -65,17 +79,21 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
         List<Long> authorIds = narrowTo(followed, effective.authorId());
         if (authorIds.isEmpty()) return FollowingTimelineView.Page.empty(true);
 
+        RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         int perSource = pageSize + 1;
         List<Candidate> merged = new ArrayList<>(perSource * 2);
-        if (effective.includes(TimelineSource.CONTENT)) {
+        if (effective.includes(TimelineSource.CONTENT) && !"00000".equals(modules.contentMask())) {
             for (ContentFeedView.Item item : contents.listPublishedBy(
                     authorIds, boundFor(after, TimelineSource.CONTENT), perSource, viewer.contentRating())) {
+                if (item.type() != null && !modules.allowsArticleType(item.type().name())) {
+                    continue;
+                }
                 merged.add(new Candidate(
                         new TimelinePosition(item.publishedAt(), TimelineSource.CONTENT, Long.parseLong(item.id())),
                         item, null));
             }
         }
-        if (effective.includes(TimelineSource.FORUM_TOPIC)) {
+        if (effective.includes(TimelineSource.FORUM_TOPIC) && modules.community()) {
             for (ForumTopicCardView topic : topics.listPublishedBy(
                     authorIds, boundFor(after, TimelineSource.FORUM_TOPIC), perSource, viewer.forumViewer())) {
                 merged.add(new Candidate(

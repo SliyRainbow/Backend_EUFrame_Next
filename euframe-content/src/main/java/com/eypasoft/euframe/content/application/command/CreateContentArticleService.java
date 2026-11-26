@@ -2,13 +2,14 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,14 +21,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -129,12 +126,21 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
             ExistingContent existing
     ) {
         boolean submission = effectiveStatus != ArticleStatus.DRAFT;
+        if (submission && !RuntimeSettingsProvider.FeatureModules.of(runtimeSettings)
+                .allowsArticleType(command.type().name())) {
+            throw new BusinessException(
+                    ApiBusinessCode.MODULE_DISABLED,
+                    "content.module_disabled",
+                    "该内容分区暂未开放"
+            );
+        }
         String title = requiredText(command.title(), "标题", 200);
         String summary = optionalText(command.summary(), 500);
         String slug = normalizeSlug(command.slug());
         List<String> tags = normalizeTags(command.tags());
-        String bodyHtml = sanitizer.sanitize(command.bodyHtml());
-        RichTextSanitizerPort.EmbeddedImages bodyImages = sanitizer.embeddedImages(bodyHtml);
+        RichTextSanitizerPort.SanitizedBody sanitizedBody = sanitizer.sanitizeBody(command.bodyHtml());
+        String bodyHtml = sanitizedBody.html();
+        RichTextSanitizerPort.EmbeddedImages bodyImages = sanitizedBody.images();
         ArticleVisibility visibility = command.visibility() == null ? ArticleVisibility.PUBLIC : command.visibility();
         ContentRating rating = command.rating() == null ? ContentRating.GENERAL : command.rating();
 
@@ -142,6 +148,15 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         LiteratureContentPreparer.SanitizedChapters chapters = command.content()
                 instanceof CreateContentArticleCommand.LiteratureCommand literatureCommand
                 ? literature.sanitize(literatureCommand) : null;
+
+        SensitiveWordMatcher matcher = SensitiveWordMatcher.of(runtimeSettings);
+        if (!matcher.isEmpty()) {
+            matcher.requireClean(title, "作品标题");
+            matcher.requireClean(summary, "作品简介");
+            matcher.requireAllClean(tags, "作品标签");
+            matcher.requireClean(sanitizedBody.plainText(), "作品正文");
+            checkTypedContentSensitiveWords(command.content(), chapters, matcher);
+        }
         ReferencedAssets assets = new ReferencedAssets(
                 assetReader.findAllById(collectAssetIds(command, bodyImages, chapters)), actorId, existing.downloadAssetIds()
         );
@@ -197,38 +212,8 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         return ids;
     }
 
-    /**
-     * 把提交的子分类 term id 解析为带 dimensionId 的关联，并做应用层校验（数据库的复合外键与
-     * 单选触发器是最终安全网，这里只为给出可读的错误）。只接受当前文章类型下 active 维度里的
-     * active 子分类；SINGLE 维度至多一个；保序去重。
-     */
     private List<ContentArticleWriteModel.TaxonomyAssignment> resolveTaxonomy(ArticleType type, List<Long> termIds) {
-        if (termIds == null || termIds.isEmpty()) return List.of();
-        List<Long> distinct = termIds.stream().filter(Objects::nonNull).filter(id -> id > 0).distinct().toList();
-        if (distinct.isEmpty()) return List.of();
-        if (distinct.size() > 64) throw new BusinessException("子分类数量超出允许范围");
-
-        ContentTaxonomyView.Catalog catalog = taxonomyCatalog.findCatalog(type, true);
-        Map<Long, ContentTaxonomyView.Dimension> dimensionByTerm = new HashMap<>();
-        for (ContentTaxonomyView.Dimension dimension : catalog.dimensions()) {
-            for (ContentTaxonomyView.Term term : dimension.terms()) {
-                dimensionByTerm.put(term.id(), dimension);
-            }
-        }
-
-        Set<Long> singleDimensionsUsed = new HashSet<>();
-        List<ContentArticleWriteModel.TaxonomyAssignment> assignments = new ArrayList<>();
-        int position = 0;
-        for (Long termId : distinct) {
-            ContentTaxonomyView.Dimension dimension = dimensionByTerm.get(termId);
-            if (dimension == null) throw new BusinessException("所选子分类不属于该分区或已停用");
-            if (dimension.selectionMode() == ContentTaxonomyView.SelectionMode.SINGLE
-                    && !singleDimensionsUsed.add(dimension.id())) {
-                throw new BusinessException("分类维度「" + dimension.nameZh() + "」只能选择一个子分类");
-            }
-            assignments.add(new ContentArticleWriteModel.TaxonomyAssignment(dimension.id(), termId, position++));
-        }
-        return assignments;
+        return TaxonomyAssignmentResolver.resolve(taxonomyCatalog, type, termIds);
     }
 
     private ArticleStatus effectiveStatus(ArticleStatus requested) {
@@ -262,5 +247,72 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         if (tags.size() > 30) throw new BusinessException("标签数量不能超过 30 个");
         for (String tag : tags) if (tag.length() > 60) throw new BusinessException("单个标签不能超过 60 字");
         return tags;
+    }
+
+    /**
+     * 校验各内容品类特有文本字段（剧集标题、曲目歌词、图集说明、游戏版本说明、小说章节）是否包含敏感词。
+     */
+    private static void checkTypedContentSensitiveWords(
+            CreateContentArticleCommand.TypedContentCommand content,
+            LiteratureContentPreparer.SanitizedChapters chapters,
+            SensitiveWordMatcher matcher
+    ) {
+        switch (content) {
+            case CreateContentArticleCommand.VideoCommand videoCmd -> {
+                for (var episode : videoCmd.episodes()) {
+                    if (episode == null) continue;
+                    matcher.requireClean(episode.title(), "分集标题");
+                    for (var subtitle : episode.subtitles()) {
+                        if (subtitle != null) matcher.requireClean(subtitle.label(), "字幕标签");
+                    }
+                }
+            }
+            case CreateContentArticleCommand.MusicCommand musicCmd -> {
+                matcher.requireClean(musicCmd.albumTitle(), "专辑名称");
+                matcher.requireClean(musicCmd.albumArtist(), "专辑艺人");
+                for (var track : musicCmd.tracks()) {
+                    if (track == null) continue;
+                    matcher.requireClean(track.title(), "曲目标题");
+                    matcher.requireClean(track.artist(), "曲目艺人");
+                    for (var lyrics : track.lyrics()) {
+                        if (lyrics != null) matcher.requireClean(lyrics.contentText(), "歌词正文");
+                    }
+                }
+            }
+            case CreateContentArticleCommand.GalleryCommand galleryCmd -> {
+                for (var image : galleryCmd.images()) {
+                    if (image == null) continue;
+                    matcher.requireClean(image.title(), "图片标题");
+                    matcher.requireClean(image.caption(), "图片说明");
+                    matcher.requireClean(image.altText(), "图片替代文本");
+                }
+            }
+            case CreateContentArticleCommand.GameCommand gameCmd -> {
+                matcher.requireClean(gameCmd.developer(), "开发商");
+                matcher.requireClean(gameCmd.engine(), "游戏引擎");
+                for (var release : gameCmd.releases()) {
+                    if (release == null) continue;
+                    matcher.requireClean(release.versionName(), "版本名称");
+                    matcher.requireClean(release.notes(), "版本说明");
+                    for (var pkg : release.packages()) {
+                        if (pkg != null) matcher.requireClean(pkg.label(), "安装包标签");
+                    }
+                    for (var link : release.links()) {
+                        if (link != null) matcher.requireClean(link.label(), "下载链接标签");
+                    }
+                }
+            }
+            case CreateContentArticleCommand.LiteratureCommand litCmd -> {
+                List<CreateContentArticleCommand.LiteratureChapterCommand> list = litCmd.chapters();
+                List<RichTextSanitizerPort.SanitizedBody> bodies = chapters == null ? List.of() : chapters.bodies();
+                for (int i = 0; i < list.size(); i++) {
+                    var chapter = list.get(i);
+                    if (chapter != null) matcher.requireClean(chapter.title(), "章节标题");
+                    if (i < bodies.size() && bodies.get(i) != null) {
+                        matcher.requireClean(bodies.get(i).plainText(), "章节正文");
+                    }
+                }
+            }
+        }
     }
 }

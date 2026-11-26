@@ -1,0 +1,84 @@
+name: browser-integration
+
+on:
+  push:
+    branches: [feature, main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: Frontend revision to verify
+        default: feature
+        required: true
+  workflow_call:
+    inputs:
+      frontend_ref:
+        type: string
+        default: feature
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  user-flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: [commerce-lifecycle.spec.ts, content-review-regression.spec.ts, content-publication.spec.ts]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SliyRainbow/Backend_EUFrame_Next
+          ref: ${{ github.repository == 'SliyRainbow/Backend_EUFrame_Next' && github.sha || 'main' }}
+          path: backend
+      - uses: actions/checkout@v4
+        with:
+          repository: SliyRainbow/Frontend_EUFrame_Next
+          ref: ${{ inputs.frontend_ref || 'feature' }}
+          path: frontend
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Record both source revisions
+        run: |
+          git -C backend rev-parse HEAD
+          git -C frontend rev-parse HEAD
+      - name: Install frontend and browser
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Verify commerce through the isolated backend
+        working-directory: backend
+        run: >-
+          mvn -B --no-transfer-progress test
+          -Dtest=LiveBrowserSmokeIT -Dsurefire.failIfNoSpecifiedTests=false
+          -Deuframe.frontend="$GITHUB_WORKSPACE/frontend"
+          -Deuframe.browser-spec=${{ matrix.spec }}
+      - name: Preserve browser and backend evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: user-flow-evidence-${{ matrix.spec }}
+          path: |
+            frontend/target/live-browser.log
+            frontend/target/live-browser-results.json
+            frontend/target/live-finance-browser.log
+            frontend/target/live-finance-results.json
+            frontend/test-results/
+            backend/**/target/surefire-reports/
+          retention-days: 7

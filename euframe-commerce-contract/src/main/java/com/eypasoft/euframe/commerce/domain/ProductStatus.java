@@ -51,6 +51,15 @@ public enum ProductStatus {
         return this == DRAFT || this == REJECTED || this == DELISTED;
     }
 
+    /**
+     * 判断商户是否允许从当前状态物理删除商品。
+     *
+     * <p>在售商品须先下架，待审商品须等待审核结论，平台强制下架商品须保留处置留痕不可由商户删除。</p>
+     */
+    public boolean merchantMayDelete() {
+        return this == DRAFT || this == REJECTED || this == DELISTED;
+    }
+
     /** 该状态是否由管理员处置产生：这类状态必须留下审核人、时间与理由。 */
     public boolean isPlatformDecision() {
         return this == REJECTED || this == SUSPENDED;

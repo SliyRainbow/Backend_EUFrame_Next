@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.product.application;
 
+import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
+
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
@@ -25,6 +27,22 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@code ProductPersistenceIntegrationTest} 覆盖。</p>
  */
 public final class InMemoryProducts implements ProductStoragePort {
+
+    @Override
+    public Map<Long, PurchaseSku> findPurchaseSkus(java.util.Collection<Long> ids) {
+        var result = new LinkedHashMap<Long, PurchaseSku>();
+        for (Product product : stored.values()) {
+            for (ProductSku sku : product.skus()) {
+                if (!ids.contains(sku.id())) continue;
+                String image = sku.imageUrl() != null ? sku.imageUrl() : product.listing().coverUrl();
+                if (image == null && !product.media().imageUrls().isEmpty()) image = product.media().imageUrls().getFirst();
+                result.put(sku.id(), new PurchaseSku(
+                        product.id(), product.merchantId(), product.status(), product.listing().title(),
+                        product.listing().coverUrl(), image, sku));
+            }
+        }
+        return result;
+    }
 
     private final Map<Long, Product> stored = new LinkedHashMap<>();
     private final AtomicLong productSequence = new AtomicLong();
@@ -189,6 +207,18 @@ public final class InMemoryProducts implements ProductStoragePort {
             if (productIds.contains(product.id())) titles.put(product.id(), product.listing().title());
         }
         return titles;
+    }
+
+    @Override
+    public Map<Long, ProductBrief> findBriefs(java.util.Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return Map.of();
+        Map<Long, ProductBrief> briefs = new LinkedHashMap<>();
+        for (Product product : stored.values()) {
+            if (productIds.contains(product.id())) {
+                briefs.put(product.id(), new ProductBrief(product.listing().title(), product.listing().coverUrl()));
+            }
+        }
+        return briefs;
     }
 
     @Override

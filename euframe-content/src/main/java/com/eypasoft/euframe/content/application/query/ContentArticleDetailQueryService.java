@@ -17,6 +17,7 @@ public class ContentArticleDetailQueryService implements GetContentArticleDetail
     private final ArticleRevisionViewAssembler revisionViews;
     private final CachedContentArticleDetails cachedDetails;
     private final ContentBodyAccessService bodyAccess;
+    private final ContentAccessPolicy access;
 
     public ContentArticleDetailQueryService(
             ContentArticleReader articleReader,
@@ -24,7 +25,8 @@ public class ContentArticleDetailQueryService implements GetContentArticleDetail
             ArticleRevisionPort revisions,
             ArticleRevisionViewAssembler revisionViews,
             CachedContentArticleDetails cachedDetails,
-            ContentBodyAccessService bodyAccess
+            ContentBodyAccessService bodyAccess,
+            ContentAccessPolicy access
     ) {
         this.articleReader = articleReader;
         this.detailViews = detailViews;
@@ -32,14 +34,17 @@ public class ContentArticleDetailQueryService implements GetContentArticleDetail
         this.revisionViews = revisionViews;
         this.cachedDetails = cachedDetails;
         this.bodyAccess = bodyAccess;
+        this.access = access;
     }
 
     @Override
-    @Transactional(readOnly = true)
     public Optional<ContentArticleDetailView> getPublicDetail(long articleId, Long viewerId) {
-        return cachedDetails.read(articleId).map(detail -> detail.withBodyHtml(bodyAccess.readable(
+        return cachedDetails.read(articleId).map(detail -> {
+            access.requireReadable(detail, viewerId);
+            return detail.withBodyHtml(bodyAccess.readable(
                 articleId, Long.parseLong(detail.authorId()), viewerId, detail.bodyHtml()))
-                .withDownloads(bodyAccess.downloads(articleId, Long.parseLong(detail.authorId()), viewerId, detail.downloads())));
+                .withDownloads(bodyAccess.downloads(articleId, Long.parseLong(detail.authorId()), viewerId, detail.downloads()));
+        });
     }
 
     /** 作者打开编辑器：有修订稿就编辑修订稿里那一版，线上版本留给读者 */

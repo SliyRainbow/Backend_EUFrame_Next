@@ -3,20 +3,29 @@ package com.eypasoft.euframe.user.identity.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * 新密码的强度：8–64 位、同时有字母和数字、不等于用户名。注册、找回密码、修改密码共用这一套。
- * 规则故意宽松（避免误伤老用户），但挡得住空串、纯数字、密码同用户名这些最常见的弱密码；
- * 前端表单也校验一遍，这里是服务端防绕过。
+ * 新密码复杂度与长度校验策略，供注册、找回密码与修改密码统一复用。
+ *
+ * <p>要求长度处于 {@code [effectiveMin, 64]} 之间，同时包含字母与数字，且不得与用户名相同。</p>
  */
 final class PasswordPolicy {
 
-    static final int MIN_LENGTH = 8;
+    static final int DEFAULT_MIN_LENGTH = 8;
+    static final int FLOOR_MIN_LENGTH = 6;
+    static final int CEILING_MIN_LENGTH = 32;
     static final int MAX_LENGTH = 64;
 
     private PasswordPolicy() { }
 
     static void requireAcceptable(String password, String username) {
-        if (password == null || password.length() < MIN_LENGTH) {
-            throw new BusinessException("密码至少 " + MIN_LENGTH + " 位");
+        requireAcceptable(password, username, DEFAULT_MIN_LENGTH);
+    }
+
+    static void requireAcceptable(String password, String username, int configuredMinLength) {
+        int minLength = configuredMinLength <= 0
+                ? DEFAULT_MIN_LENGTH
+                : Math.max(FLOOR_MIN_LENGTH, Math.min(CEILING_MIN_LENGTH, configuredMinLength));
+        if (password == null || password.length() < minLength) {
+            throw new BusinessException("密码至少 " + minLength + " 位");
         }
         if (password.length() > MAX_LENGTH) {
             throw new BusinessException("密码长度不超过 " + MAX_LENGTH + " 位");

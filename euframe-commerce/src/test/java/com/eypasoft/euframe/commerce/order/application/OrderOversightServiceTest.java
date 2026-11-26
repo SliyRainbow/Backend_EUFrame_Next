@@ -10,6 +10,8 @@ import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -17,10 +19,15 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class OrderOversightServiceTest {
 
@@ -34,7 +41,15 @@ class OrderOversightServiceTest {
     void setUp() {
         orders = new InMemoryOrders(Clock.fixed(NOW, ZoneOffset.UTC));
         MerchantStorageStub merchants = new MerchantStorageStub(11L, 31L).withShop(12L, 32L);
-        service = new OrderOversightService(orders, merchants.directory());
+        IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
+        when(accounts.findByIds(anyCollection())).thenAnswer(invocation -> {
+            Collection<Long> ids = invocation.getArgument(0);
+            return ids.contains(21L)
+                    ? Map.of(21L, new IdentityAccountView(21L, "pipbuck", "小皮",
+                            "/api/content/media-assets/9001/content", null, "USER", 1, 1L, 3))
+                    : Map.of();
+        });
+        service = new OrderOversightService(orders, merchants.directory(), accounts);
     }
 
     private ShopOrder order(String orderNo, long merchantId) {
@@ -56,8 +71,10 @@ class OrderOversightServiceTest {
                 .containsExactly(paid.id());
         assertThat(service.list(null, 11L, FIRST_PAGE).content()).singleElement().satisfies(view -> {
             assertThat(view.id()).isEqualTo(pending.id());
-            // 店铺名片一页一次批量取，随订单下发
+            // 店铺名片与买家名片均按页一次批量取，随订单下发
             assertThat(view.merchantName()).isEqualTo(MerchantStorageStub.DISPLAY_NAME);
+            assertThat(view.buyerName()).isEqualTo("小皮");
+            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/content/media-assets/9001/content");
         });
     }
 
@@ -65,8 +82,11 @@ class OrderOversightServiceTest {
     void anOrderNumberFindsExactlyThatOrder() {
         ShopOrder order = order("202610030003", 11L);
 
-        assertThat(service.findByOrderNo(" 202610030003 ")).hasValueSatisfying(
-                view -> assertThat(view.id()).isEqualTo(order.id()));
+        assertThat(service.findByOrderNo(" 202610030003 ")).hasValueSatisfying(view -> {
+            assertThat(view.id()).isEqualTo(order.id());
+            assertThat(view.buyerName()).isEqualTo("小皮");
+            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/content/media-assets/9001/content");
+        });
         assertThat(service.findByOrderNo("202610039999")).isEmpty();
         assertThat(service.findByOrderNo("  ")).isEmpty();
     }

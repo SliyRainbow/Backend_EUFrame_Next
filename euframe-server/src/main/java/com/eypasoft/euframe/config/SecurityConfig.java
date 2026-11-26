@@ -1,5 +1,8 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -21,13 +24,38 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final CookieCsrfFilter cookieCsrfFilter;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
             CookieCsrfFilter cookieCsrfFilter
     ) {
+        this(jwtAuthenticationFilter, cookieCsrfFilter, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            CookieCsrfFilter cookieCsrfFilter,
+            ObjectProvider<RuntimeSettingsProvider> runtimeSettingsProvider
+    ) {
+        this(
+                jwtAuthenticationFilter,
+                cookieCsrfFilter,
+                runtimeSettingsProvider == null
+                        ? RuntimeSettingsProvider.DEFAULTS
+                        : runtimeSettingsProvider.getIfAvailable(() -> RuntimeSettingsProvider.DEFAULTS)
+        );
+    }
+
+    SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            CookieCsrfFilter cookieCsrfFilter,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.cookieCsrfFilter = cookieCsrfFilter;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     /**
@@ -91,6 +119,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/content/feed").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/content/video-episodes/*/danmaku").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interaction/articles/*/comments").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/interaction/articles/*/comments/*/replies").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/interaction/articles/*/comments/*/thread").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interaction/articles/*/status").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/interaction/users/*/comments").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/collections/users/*/articles").permitAll()
@@ -189,7 +219,10 @@ public class SecurityConfig {
                 )
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(cookieCsrfFilter, JwtAuthenticationFilter.class);
+                .addFilterBefore(cookieCsrfFilter, JwtAuthenticationFilter.class)
+                .addFilterAfter(new MaintenanceModeFilter(runtimeSettings), JwtAuthenticationFilter.class)
+                .addFilterAfter(new GuestBrowseAccessFilter(runtimeSettings), MaintenanceModeFilter.class)
+                .addFilterAfter(new FeatureModuleAccessFilter(runtimeSettings), GuestBrowseAccessFilter.class);
 
         return http.build();
     }

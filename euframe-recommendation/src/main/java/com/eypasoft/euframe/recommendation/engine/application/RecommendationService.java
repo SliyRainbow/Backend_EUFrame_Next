@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
 import com.eypasoft.euframe.content.application.query.ContentScope;
 import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -54,6 +56,7 @@ public class RecommendationService implements GetRecommendationsUseCase {
     private final RecommendationReasons reasons;
     private final BusinessClock clock;
     private final ContentFeatureQuery scopedFeatures;
+    private final RuntimeSettingsProvider settings;
 
     public RecommendationService(GetContentFeedUseCase contentFeed,
                                  ListContentByIdsUseCase contentCards,
@@ -62,7 +65,8 @@ public class RecommendationService implements GetRecommendationsUseCase {
                                  RecommendationPipeline pipeline,
                                  RecommendationSessionStore sessions,
                                  RecommendationReasons reasons,
-                                 BusinessClock clock, ContentFeatureQuery scopedFeatures) {
+                                 BusinessClock clock, ContentFeatureQuery scopedFeatures,
+                                 RuntimeSettingsProvider settings) {
         this.contentFeed = contentFeed;
         this.contentCards = contentCards;
         this.privacy = privacy;
@@ -72,11 +76,12 @@ public class RecommendationService implements GetRecommendationsUseCase {
         this.reasons = reasons;
         this.clock = clock;
         this.scopedFeatures = scopedFeatures;
+        this.settings = settings;
     }
 
     @Override
     @Cacheable(cacheNames = "content-feed",
-            key = "'discovery|' + #scope.key() + '|' + #size + '|' + #viewer.contentRating()",
+            key = "'discovery|' + #scope.key() + '|' + #size + '|' + #viewer.contentRating() + '|' + #root.target.contentMask()",
             condition = "#viewer.isGuest() && (#cursor == null || #cursor.isBlank()) && #seed == null",
             sync = true)
     public RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed, ContentScope scope) {
@@ -92,6 +97,10 @@ public class RecommendationService implements GetRecommendationsUseCase {
                     discoverySeed, false, List.of());
         }
         return personalized(viewer.userId(), viewer.contentRating(), cursor, pageSize, seed, scope);
+    }
+
+    public String contentMask() {
+        return RuntimeSettingsProvider.FeatureModules.of(settings).contentMask();
     }
 
     private RecommendationPage personalized(long userId, ContentRating rating, String cursor, int pageSize, Long seed, ContentScope scope) {

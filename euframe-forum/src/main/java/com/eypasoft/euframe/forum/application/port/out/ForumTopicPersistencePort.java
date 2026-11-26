@@ -156,4 +156,13 @@ public interface ForumTopicPersistencePort {
 
     /** 重算所有已发布帖子的热度排序值；由定时任务调用，对齐老站 10 分钟的缓存周期。 */
     int syncAllHotScores();
+
+    /** 获取作者级事务排他锁，串行化同一账号并发发帖上限校验。 */
+    default void lockAuthorPostingWindow(long authorId) {
+    }
+
+    /** 统计作者在指定时间窗口内已提交（非草稿）的帖子数量。 */
+    default long countSubmittedBetween(long authorId, Instant fromInclusive, Instant toExclusive) {
+        return 0L;
+    }
 }

@@ -25,6 +25,12 @@ public final class ApiBusinessCode {
     /** 全站评论功能已关闭：隐藏评论输入区并说明原因，不作为权限不足处理。 */
     public static final int COMMENTS_CLOSED = 40332;
 
+    /** 站点对应功能模块已关闭：前端引导返回可用页面或隐藏入口，区别于账号无权限。 */
+    public static final int MODULE_DISABLED = 40333;
+
+    /** 站点处于计划维护模式：前端展示全站维护提示与维护说明，区别于临时网关故障。 */
+    public static final int MAINTENANCE_MODE = 50301;
+
     private ApiBusinessCode() {
     }
 }

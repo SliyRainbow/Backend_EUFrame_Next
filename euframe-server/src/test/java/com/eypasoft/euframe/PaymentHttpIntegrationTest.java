@@ -1,6 +1,7 @@
 package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
+import com.eypasoft.euframe.testsupport.MiddlewareImages;
 
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.system.service.SysConfigService;
@@ -49,8 +50,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentHttpIntegrationTest {
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
-    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
-    private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.1-management-alpine")
+    private static final GenericContainer<?> REDIS = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
+    private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
     private static final String KEY = "payment-integration-test-key";
     private static final ObjectMapper JSON = new ObjectMapper();

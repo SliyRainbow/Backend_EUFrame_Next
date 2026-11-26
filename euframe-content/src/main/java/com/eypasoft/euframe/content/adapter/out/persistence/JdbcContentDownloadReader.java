@@ -33,14 +33,15 @@ public class JdbcContentDownloadReader implements ContentDownloadReader {
     }
 
     @Override
-    public List<Permission> readableReferences(long assetId, ContentRating rating, Long articleId) {
+    public List<Permission> readableReferences(long assetId, ContentRating rating, Long articleId, Long viewerId) {
         return jdbc.query("""
                 SELECT a.id, a.author_id, d.policy
                 FROM content.article_download d JOIN content.article a ON a.id = d.article_id
                 WHERE d.asset_id = :assetId AND %s
-                """.formatted(ContentVisibilitySql.READABLE_TO_VIEWER)
+                """.formatted(ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)")
                         + (articleId == null ? "" : " AND a.id = :articleId"),
                 new MapSqlParameterSource().addValue("assetId", assetId).addValue("articleId", articleId)
+                        .addValue("viewerId", viewerId == null ? 0L : viewerId)
                         .addValue("viewerRatings", (rating == null ? ContentRating.GENERAL : rating).atMostNames()),
                 (rs, row) -> new Permission(rs.getLong("id"), rs.getLong("author_id"),
                         DownloadPolicy.valueOf(rs.getString("policy"))));

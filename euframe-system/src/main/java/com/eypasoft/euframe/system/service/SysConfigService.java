@@ -305,8 +305,35 @@ public class SysConfigService {
         }
         Object level = value.get("announcementLevel");
         if (level != null && !Set.of("info", "warning", "critical").contains(String.valueOf(level))) throw new BusinessException("公告级别无效");
+        Object maintenanceNotice = value.get("maintenanceNotice");
+        if (maintenanceNotice != null && (!(maintenanceNotice instanceof String noticeText) || noticeText.length() > 1000)) {
+            throw new BusinessException("维护公告不能超过 1000 个字符");
+        }
         Object role = value.get("defaultRole");
         if (role != null && !Set.of("USER", "EDITOR").contains(String.valueOf(role))) throw new BusinessException("默认角色无效");
+        validateBoundedInt(value, "usernameMinLength", 3, 20, "用户名最小长度必须是 3 至 20 的整数");
+        validateBoundedInt(value, "passwordMinLength", 6, 32, "密码最小长度必须是 6 至 32 的整数");
+        validateBoundedInt(value, "dailyPostLimit", 0, 10_000, "每日发帖上限必须是 0 至 10000 的整数");
+        validateBoundedInt(value, "minLevelToPost", 0, 100, "发帖最低等级必须是 0 至 100 的整数");
+        Object sensitiveWords = value.get("sensitiveWords");
+        if (sensitiveWords != null) {
+            if (!(sensitiveWords instanceof String rawWords)) {
+                throw new BusinessException("敏感词配置必须为文本");
+            }
+            String[] words = rawWords.split("[,，\\r\\n]+");
+            int nonEmpty = 0;
+            for (String word : words) {
+                String trimmed = word.strip();
+                if (trimmed.isEmpty()) continue;
+                if (trimmed.length() > 64) {
+                    throw new BusinessException("单个敏感词长度不能超过 64 个字符");
+                }
+                nonEmpty++;
+            }
+            if (nonEmpty > 500) {
+                throw new BusinessException("敏感词数量最多支持 500 个");
+            }
+        }
         for (String field : List.of("userPerMinute", "userPerHour", "passPerMinute", "passPerHour", "ipPerHour")) {
             Object raw = value.get(field);
             if (raw != null && (!(raw instanceof Number n) || n.doubleValue() != n.longValue()
@@ -330,5 +357,16 @@ public class SysConfigService {
         }
         validateMail(value);
 
+    }
+
+    private static void validateBoundedInt(Map<String, Object> value, String field, int min, int max, String message) {
+        Object raw = value.get(field);
+        if (raw == null) {
+            return;
+        }
+        if (!(raw instanceof Number n) || n.doubleValue() != n.longValue()
+                || n.longValue() < min || n.longValue() > max) {
+            throw new BusinessException(message);
+        }
     }
 }

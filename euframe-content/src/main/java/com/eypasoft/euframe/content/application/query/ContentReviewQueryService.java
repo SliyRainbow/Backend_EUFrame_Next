@@ -26,6 +26,8 @@ import java.util.stream.Stream;
 @Service
 public class ContentReviewQueryService implements ContentReviewQuery {
 
+    public static final int MAX_BATCH_CHAPTERS = 20;
+
     private final ContentAdministrationPort content;
     private final ContentArticleReader articles;
     private final ArticleRevisionPort revisions;
@@ -85,6 +87,23 @@ public class ContentReviewQueryService implements ContentReviewQuery {
         return chapters.findBody(articleId, chapterId).map(row -> new ContentAdministrationView.ReviewChapter(
                 Long.parseLong(row.chapter().id()), row.chapter().title(), row.chapter().bodyHtml(), row.chapter().wordCount()
         ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContentAdministrationView.ReviewChapter> chapters(long articleId, List<Long> chapterIds) {
+        if (articleId <= 0 || chapterIds == null || chapterIds.isEmpty()) return List.of();
+        List<Long> normalizedIds = chapterIds.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .limit(MAX_BATCH_CHAPTERS)
+                .toList();
+        if (normalizedIds.isEmpty()) return List.of();
+        return chapters.findBodies(articleId, normalizedIds).stream()
+                .map(item -> new ContentAdministrationView.ReviewChapter(
+                        Long.parseLong(item.id()), item.title(), item.bodyHtml(), item.wordCount()
+                ))
+                .toList();
     }
 
     /** 审核的单位与作者提交的单位一致：送审的作品本身，或已发布作品送审的修订稿 */

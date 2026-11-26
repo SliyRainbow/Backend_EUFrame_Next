@@ -96,5 +96,10 @@
             <artifactId>testcontainers-minio</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.collection.application.port.out.ArticleCollectionAccessPort;
-import com.eypasoft.euframe.content.application.port.in.GetArticleActionPolicyUseCase;
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
 import org.springframework.stereotype.Component;
 
@@ -9,19 +9,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class ContentArticleActionPolicyAdapter
         implements ArticleInteractionAccessPort, ArticleCollectionAccessPort {
-    private final GetArticleActionPolicyUseCase policy;
+    private final ContentAccessPolicy policy;
 
-    public ContentArticleActionPolicyAdapter(GetArticleActionPolicyUseCase policy) {
+    public ContentArticleActionPolicyAdapter(ContentAccessPolicy policy) {
         this.policy = policy;
     }
 
     @Override
     public boolean canInteract(long articleId, Long actorId) {
-        return policy.isPubliclyActionable(articleId);
+        return policy.canRead(articleId, actorId);
     }
 
     @Override
     public boolean canCollect(long articleId, long actorId) {
-        return policy.isPubliclyActionable(articleId);
+        return policy.canRead(articleId, actorId);
     }
 }

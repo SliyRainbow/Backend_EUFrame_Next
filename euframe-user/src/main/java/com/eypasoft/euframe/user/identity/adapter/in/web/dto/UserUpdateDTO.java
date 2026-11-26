@@ -12,6 +12,9 @@ import java.time.LocalDate;
 @Getter
 @Setter
 public class UserUpdateDTO {
+    @Pattern(regexp = "^$|^[A-Za-z0-9_\\-]{3,30}$", message = "用户名仅支持字母、数字、下划线、短横线，长度 3-30 位")
+    private String username;
+
     @Size(max = 30, message = "昵称最长 30 位")
     private String nickname;
 
@@ -42,14 +45,16 @@ public class UserUpdateDTO {
     @Size(max = 100, message = "位置字段过长")
     private String location;
 
-    // 修改密码相关
-    @Size(min = 8, max = 64, message = "原密码长度不合法")
+    @Size(max = 100, message = "原密码长度不合法")
     private String oldPassword;
 
-    @Size(min = 8, max = 64, message = "新密码长度需在 8-64 位之间")
+    @Size(min = 6, max = 64, message = "新密码长度需在 6-64 位之间")
     private String newPassword;
 
     public UpdateProfileCommand toCommand() {
-        return new UpdateProfileCommand(nickname, avatar, banner, bio, qqId, birthday, gender, race, privacy, location, oldPassword, newPassword);
+        return new UpdateProfileCommand(
+                username, nickname, avatar, banner, bio, qqId,
+                birthday, gender, race, privacy, location, oldPassword, newPassword
+        );
     }
 }

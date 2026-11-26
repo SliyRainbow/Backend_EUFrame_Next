@@ -6,6 +6,7 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceServi
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductTransactionGuardPort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
@@ -22,12 +23,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.util.List;
+import java.util.Objects;
 
 /**
- * 商户商品用例编排，负责事务、归属校验及审核策略传递。
+ * 商户商品应用服务，负责事务边界、店铺归属鉴权、媒体资产校验及上架审核策略编排。
  *
- * <p>通过 {@link MerchantWorkspaceService} 核验当前用户拥有店铺，由 {@link Product} 执行业务规则。
- * 写操作要求店铺可经营；暂停经营后仍可读取本店商品。</p>
+ * <p>写操作要求当前商户处于正常营业状态；暂停经营期间商户仍可只读查询本店商品。</p>
  */
 @Service
 public class MerchantProductService {
@@ -38,13 +40,26 @@ public class MerchantProductService {
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
     private final ProductDescriptionService descriptions;
+    private final ProductMediaAssetService mediaAssets;
+    private final ProductTransactionGuardPort transactionGuard;
 
     @Autowired
     public MerchantProductService(ProductStoragePort products,
                                   MerchantWorkspaceService workspace,
                                   ProductCategoryStoragePort categories,
                                   RuntimeSettingsProvider runtimeSettings,
-                                  ProductDescriptionService descriptions) {
+                                  ProductDescriptionService descriptions,
+                                  ProductMediaAssetService mediaAssets,
+                                  ProductTransactionGuardPort transactionGuard) {
+        this(products, workspace, categories, runtimeSettings, descriptions, mediaAssets,
+                transactionGuard, Clock.systemUTC());
+    }
+
+    MerchantProductService(ProductStoragePort products,
+                           MerchantWorkspaceService workspace,
+                           ProductCategoryStoragePort categories,
+                           RuntimeSettingsProvider runtimeSettings,
+                           ProductDescriptionService descriptions) {
         this(products, workspace, categories, runtimeSettings, descriptions, Clock.systemUTC());
     }
 
@@ -54,44 +69,139 @@ public class MerchantProductService {
                            RuntimeSettingsProvider runtimeSettings,
                            ProductDescriptionService descriptions,
                            Clock clock) {
+        this(products, workspace, categories, runtimeSettings, descriptions,
+                ProductMediaAssetService.noop(), productId -> false, clock);
+    }
+
+    MerchantProductService(ProductStoragePort products,
+                           MerchantWorkspaceService workspace,
+                           ProductCategoryStoragePort categories,
+                           RuntimeSettingsProvider runtimeSettings,
+                           ProductDescriptionService descriptions,
+                           ProductMediaAssetService mediaAssets,
+                           ProductTransactionGuardPort transactionGuard,
+                           Clock clock) {
         this.products = products;
         this.workspace = workspace;
         this.categories = categories;
         this.runtimeSettings = runtimeSettings;
         this.clock = clock;
         this.descriptions = descriptions;
+        this.mediaAssets = mediaAssets;
+        this.transactionGuard = transactionGuard;
     }
 
-    /** 新建草稿。商品归属由调用者的店铺决定，不接受前端传入 merchantId。 */
+    /** 新建商品草稿。商品归属由当前登录用户的店铺身份决定。 */
     @Transactional
     public ProductView createDraft(long actorUserId, ProductListing listing, ProductMedia media) {
         Merchant merchant = workspace.requireActiveMerchant(actorUserId);
-        requireUsableCategory(listing.categoryId());
-        var prepared = descriptions.prepare(actorUserId, listing, null);
-        Product saved = products.save(Product.draft(merchant.id(), prepared.listing(), media));
+        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
+        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
+        requireUsableCategory(normalizedListing.categoryId());
+        var prepared = descriptions.prepare(actorUserId, normalizedListing, null);
+        var preparedMedia = mediaAssets.prepare(actorUserId, prepared.listing(), normalizedMedia, List.of(), null);
+        Product saved = products.save(Product.draft(merchant.id(), prepared.listing(), normalizedMedia));
         descriptions.sync(saved.id(), prepared);
+        mediaAssets.sync(saved.id(), preparedMedia);
         return ProductViews.of(saved);
     }
 
-    /** 商户改商品描述。在售商品改完会按开关退回审核队列。 */
+    /** 更新商品图文描述与图册参数；在售商品修改图文后按站点审核开关决定是否退回待审队列。 */
     @Transactional
     public ProductView editListing(long productId, long actorUserId, ProductListing listing, ProductMedia media) {
         Product product = loadForEdit(productId, actorUserId);
-        requireUsableCategory(listing.categoryId());
-        var prepared = descriptions.prepare(actorUserId, listing, product.listing());
-        product.editByMerchant(prepared.listing(), media, runtimeSettings.requireProductReview());
+        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
+        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
+        requireUsableCategory(normalizedListing.categoryId());
+        var prepared = descriptions.prepare(actorUserId, normalizedListing, product.listing());
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                prepared.listing(),
+                normalizedMedia,
+                product.skus().stream().map(ProductSku::imageUrl).toList(),
+                product);
+        product.editByMerchant(prepared.listing(), normalizedMedia, runtimeSettings.requireProductReview());
         Product saved = products.save(product);
         descriptions.sync(saved.id(), prepared);
+        mediaAssets.sync(saved.id(), preparedMedia);
         return ProductViews.of(saved);
     }
 
     /**
-     * 发起上架。
-     *
-     * <p>落到 IN_REVIEW 还是直接 LISTED，唯一取决于 {@code mall_policy.requireProductReview}。
-     * 这是整条链路上唯一读这个开关的地方之一（另一处是 {@link #editListing}）——
-     * 管理员侧的任何方法都不读它。</p>
+     * 一体化创建商品工作台：在同一事务内创建商品图文、同步全部规格，并按调用方意图保存为草稿或直接提交上架。
      */
+    @Transactional
+    public ProductView createWorkspace(long actorUserId,
+                                       ProductListing listing,
+                                       ProductMedia media,
+                                       List<WorkspaceSkuCommand> skus,
+                                       boolean submit) {
+        Merchant merchant = workspace.requireActiveMerchant(actorUserId);
+        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
+        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
+        requireUsableCategory(normalizedListing.categoryId());
+        List<WorkspaceSkuCommand> desiredSkus = skus == null ? List.of() : skus;
+        var prepared = descriptions.prepare(actorUserId, normalizedListing, null);
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                prepared.listing(),
+                normalizedMedia,
+                desiredSkus.stream().map(WorkspaceSkuCommand::imageUrl).toList(),
+                null);
+        Product draft = Product.draft(merchant.id(), prepared.listing(), normalizedMedia);
+        draft.replaceSkus(toSpecifications(desiredSkus));
+        if (submit) {
+            draft.submitForListing(runtimeSettings.requireProductReview(), clock.instant());
+        }
+        Product saved = products.save(draft);
+        descriptions.sync(saved.id(), prepared);
+        mediaAssets.sync(saved.id(), preparedMedia);
+        return ProductViews.of(saved);
+    }
+
+    /**
+     * 一体化更新商品工作台：在同一事务内同步商品图文、规格集合及可选上架动作。
+     *
+     * <p>若商品当前已在售且图文内容（标题、副标题、分类、封面、详情、图册与参数）未发生变更，
+     * 仅调整规格价格与库存不会触发重新审核。</p>
+     */
+    @Transactional
+    public ProductView updateWorkspace(long productId,
+                                       long actorUserId,
+                                       ProductListing listing,
+                                       ProductMedia media,
+                                       List<WorkspaceSkuCommand> skus,
+                                       boolean submit) {
+        Product product = loadForEdit(productId, actorUserId);
+        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
+        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
+        requireUsableCategory(normalizedListing.categoryId());
+        List<WorkspaceSkuCommand> desiredSkus = skus == null ? List.of() : skus;
+        var prepared = descriptions.prepare(actorUserId, normalizedListing, product.listing());
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                prepared.listing(),
+                normalizedMedia,
+                desiredSkus.stream().map(WorkspaceSkuCommand::imageUrl).toList(),
+                product);
+
+        boolean contentChanged = !Objects.equals(prepared.listing(), product.listing())
+                || !Objects.equals(normalizedMedia, product.media());
+        product.replaceSkus(toSpecifications(desiredSkus));
+        if (contentChanged || product.status() != ProductStatus.LISTED) {
+            product.editByMerchant(prepared.listing(), normalizedMedia, runtimeSettings.requireProductReview());
+        }
+        if (submit && product.status().merchantMayList()) {
+            product.submitForListing(runtimeSettings.requireProductReview(), clock.instant());
+        }
+
+        Product saved = products.save(product);
+        descriptions.sync(saved.id(), prepared);
+        mediaAssets.sync(saved.id(), preparedMedia);
+        return ProductViews.of(saved);
+    }
+
+    /** 发起商品上架；根据站点审核开关进入待审或直接在售状态。 */
     @Transactional
     public ProductView submitForListing(long productId, long actorUserId) {
         Product product = loadForEdit(productId, actorUserId);
@@ -99,7 +209,7 @@ public class MerchantProductService {
         return ProductViews.of(products.save(product));
     }
 
-    /** 商户自行下架。可自行重新上架，与管理员的强制下架不同。 */
+    /** 商户主动下架在售商品。 */
     @Transactional
     public ProductView delist(long productId, long actorUserId) {
         Product product = loadForEdit(productId, actorUserId);
@@ -108,14 +218,29 @@ public class MerchantProductService {
     }
 
     /**
-     * 新增或修改一条规格。
+     * 物理删除非在售商品。
      *
-     * <p>合成一个方法而不是拆成"改名/改价/改库存"三个：商户后台就是一张表单，
-     * 拆开会让前端为了保存一次改动发三个请求，还得自己处理部分成功。</p>
+     * <p>要求商品处于草稿、已下架或审核驳回状态，且不存在未办结的订单或处理中的售后申请。</p>
      */
+    @Transactional
+    public void deleteMine(long productId, long actorUserId) {
+        Product product = loadForEdit(productId, actorUserId);
+        product.requireMerchantDeletable();
+        if (transactionGuard.hasUnclosedTransactions(productId)) {
+            throw new BusinessException(409, "commerce.product.has_open_orders",
+                    "该商品存在未完结的订单或售后，请处理完毕后再删除");
+        }
+        products.deleteById(productId);
+    }
+
+    /** 新增或修改单条商品规格。 */
     @Transactional
     public ProductView saveSku(long productId, long actorUserId, SkuCommand command) {
         Product product = loadForEdit(productId, actorUserId);
+        Product snapshotBefore = Product.rehydrate(
+                product.id(), product.merchantId(), product.listing(), product.media(),
+                product.status(), product.reviewerUserId(), product.reviewNote(),
+                product.reviewedAt(), product.listedAt(), product.skus());
         SkuPricing pricing = new SkuPricing(command.priceAmount(), command.pricePoints(), command.originalAmount());
         if (command.skuId() == null) {
             product.addSku(ProductSku.create(command.skuCode(), command.displayName(), pricing,
@@ -127,10 +252,18 @@ public class MerchantProductService {
             product.repriceSku(skuId, pricing);
             product.restockSku(skuId, command.stockQuantity());
         }
-        return ProductViews.of(products.save(product));
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                product.listing(),
+                product.media(),
+                product.skus().stream().map(ProductSku::imageUrl).toList(),
+                snapshotBefore);
+        Product saved = products.save(product);
+        mediaAssets.sync(saved.id(), preparedMedia);
+        return ProductViews.of(saved);
     }
 
-    /** 启用/停用一条规格。 */
+    /** 启用或停用单条规格。 */
     @Transactional
     public ProductView changeSkuActive(long productId, long actorUserId, long skuId, boolean active) {
         Product product = loadForEdit(productId, actorUserId);
@@ -138,38 +271,43 @@ public class MerchantProductService {
         return ProductViews.of(products.save(product));
     }
 
-    /** 删除一条规格。 */
+    /** 删除单条规格。 */
     @Transactional
     public ProductView removeSku(long productId, long actorUserId, long skuId) {
         Product product = loadForEdit(productId, actorUserId);
+        Product snapshotBefore = Product.rehydrate(
+                product.id(), product.merchantId(), product.listing(), product.media(),
+                product.status(), product.reviewerUserId(), product.reviewNote(),
+                product.reviewedAt(), product.listedAt(), product.skus());
         product.removeSku(skuId);
-        return ProductViews.of(products.save(product));
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                product.listing(),
+                product.media(),
+                product.skus().stream().map(ProductSku::imageUrl).toList(),
+                snapshotBefore);
+        Product saved = products.save(product);
+        mediaAssets.sync(saved.id(), preparedMedia);
+        return ProductViews.of(saved);
     }
 
-    /** 商户后台的"我的商品"。 */
+    /** 分页查询当前商户的商品列表。 */
     @Transactional(readOnly = true)
     public PageResult<ProductView> listMine(long actorUserId, ProductStatus status, PageWindow window) {
         return products.findByMerchant(workspace.requireMerchant(actorUserId).id(), status, window)
                 .map(ProductViews::of);
     }
 
-    /** 商户查看自家某件商品。 */
+    /** 查询当前商户指定的单件商品详情。 */
     @Transactional(readOnly = true)
     public ProductView getMine(long productId, long actorUserId) {
         return ProductViews.of(loadOwned(productId, workspace.requireMerchant(actorUserId)));
     }
 
-    /** 取出要改动的商品：店铺得在营业，商品得是这家店的。 */
     private Product loadForEdit(long productId, long actorUserId) {
         return loadOwned(productId, workspace.requireActiveMerchant(actorUserId));
     }
 
-    /**
-     * 取出商品并确认它属于这家店。
-     *
-     * <p>不存在与无权访问都返回 404 而不是 403：返回 403 等于告诉外部
-     * "这个 id 确实存在，只是不属于你"，那是一条可以用来枚举他人商品的信息通道。</p>
-     */
     private Product loadOwned(long productId, Merchant merchant) {
         Product product = products.findById(productId).orElseThrow(this::productNotFound);
         if (product.merchantId() != merchant.id()) {
@@ -178,10 +316,6 @@ public class MerchantProductService {
         return product;
     }
 
-    /**
-     * 分类必须存在且启用中。不在这里拦的话，填错的 categoryId 要到落库时才撞外键，
-     * 商户看到的就是一个莫名其妙的 500；停用的分类则连外键都拦不住。
-     */
     private void requireUsableCategory(Long categoryId) {
         if (categoryId == null) return;
         boolean usable = categories.findById(categoryId)
@@ -192,17 +326,32 @@ public class MerchantProductService {
         }
     }
 
+    private static ProductListing withFallbackCover(ProductListing listing, ProductMedia media) {
+        if (listing.coverUrl() != null || media == null || media.imageUrls().isEmpty()) {
+            return listing;
+        }
+        return new ProductListing(listing.title(), listing.subtitle(), listing.description(),
+                media.imageUrls().getFirst(), listing.categoryId());
+    }
+
+    private static List<Product.SkuSpecification> toSpecifications(List<WorkspaceSkuCommand> commands) {
+        return commands.stream()
+                .map(cmd -> new Product.SkuSpecification(
+                        cmd.skuId(),
+                        cmd.skuCode(),
+                        cmd.displayName(),
+                        new SkuPricing(cmd.priceAmount(), cmd.pricePoints(), cmd.originalAmount()),
+                        cmd.stockQuantity(),
+                        cmd.imageUrl(),
+                        cmd.active()))
+                .toList();
+    }
+
     private BusinessException productNotFound() {
         return new BusinessException(404, "commerce.product.not_found", "商品不存在");
     }
 
-    /**
-     * 一条规格的完整表单。
-     *
-     * @param skuId         为 null 表示新增
-     * @param stockQuantity 库存数量，必填
-     * @param imageUrl      规格图，可空
-     */
+    /** 单条规格保存命令。 */
     public record SkuCommand(
             Long skuId,
             String skuCode,
@@ -213,6 +362,20 @@ public class MerchantProductService {
             Integer stockQuantity,
             int position,
             String imageUrl
+    ) {
+    }
+
+    /** 一体化商品工作台的规格行命令。 */
+    public record WorkspaceSkuCommand(
+            Long skuId,
+            String skuCode,
+            String displayName,
+            BigDecimal priceAmount,
+            Long pricePoints,
+            BigDecimal originalAmount,
+            Integer stockQuantity,
+            String imageUrl,
+            boolean active
     ) {
     }
 }

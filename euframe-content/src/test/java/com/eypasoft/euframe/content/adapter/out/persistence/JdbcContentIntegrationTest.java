@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.query.CachedContentArticleDetails;
@@ -99,21 +101,24 @@ class JdbcContentIntegrationTest {
                 mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class),
                 new CachedContentArticleDetails(articleReader, views),
                 new ContentBodyAccessService(new JsoupContentBodyPolicy(),
-                        (workId, userId) -> false, user -> java.util.Optional.empty()));
+                        (workId, userId) -> false, user -> java.util.Optional.empty()),
+                ContentPolicyTestFixture.allowingReads());
         ContentArticleDetailView detail = detailService.getPublicDetail(ARTICLE_ID).orElseThrow();
         var detailVideo = (ContentArticleDetailView.VideoContentView) detail.content();
         assertEquals("https://cdn.example/video/one.mp4", detailVideo.episodes().getFirst().source().url());
         assertEquals("zh-CN", detailVideo.episodes().getFirst().subtitles().getFirst().languageTag());
         assertTrue(new JdbcPublicVideoEpisodeAccessQuery(
                 new NamedParameterJdbcTemplate(jdbc.getDataSource())
-        ).isPubliclyAccessible(9_120_001L, ContentRating.GENERAL));
+        ,
+                ContentPolicyTestFixture.allowingReads()).isPubliclyAccessible(9_120_001L, ContentRating.GENERAL));
     }
 
     @Test
     void episodeAccessAppliesTheOwningArticleRating() {
         var access = new JdbcPublicVideoEpisodeAccessQuery(
                 new NamedParameterJdbcTemplate(jdbc.getDataSource())
-        );
+        ,
+                ContentPolicyTestFixture.allowingReads());
 
         jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", ARTICLE_ID);
 

@@ -1,0 +1,224 @@
+package com.eypasoft.euframe.config;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
+
+import com.eypasoft.euframe.common.exception.ApiMessageAdvice;
+import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.security.AuthenticatedSession;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.user.api.AccessSessionVerifier;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+import java.util.Optional;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 验证维护模式、游客浏览开关与功能模块开关三个过滤器的端到端门禁契约。
+ */
+class RuntimePolicyAuthorizationTest {
+
+    @Test
+    void policyReadFailureReturnsServiceUnavailableInsteadOfOpeningTheSite() throws Exception {
+        when(settings.maintenance()).thenThrow(new BusinessException(503, "Policy unavailable"));
+        mvc.perform(get("/api/content/feed"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.code").value(503));
+    }
+
+    private AnnotationConfigWebApplicationContext context;
+    private MockMvc mvc;
+    private RuntimeSettingsProvider settings;
+
+    @BeforeEach
+    void setUp() {
+        context = new AnnotationConfigWebApplicationContext();
+        context.setServletContext(new MockServletContext());
+        TestPropertyValues.of(
+                "jwt.secret=0123456789abcdef0123456789abcdef",
+                "jwt.expiration=60000",
+                "jwt.issuer=euframe",
+                "jwt.audience=euframe-web"
+        ).applyTo(context);
+        context.register(TestConfiguration.class);
+        context.refresh();
+        settings = context.getBean(RuntimeSettingsProvider.class);
+        resetDefaultStubs(settings);
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class))
+                .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+        if (context != null) context.close();
+    }
+
+    @Test
+    void maintenanceModeBlocksGuestsUsersAndEditorsWhileAllowingPublicSettingsAuthAndAdmins() throws Exception {
+        when(settings.maintenance()).thenReturn(new RuntimeSettingsProvider.MaintenanceSettings(true, "凌晨两点数据库升级"));
+
+        mvc.perform(as("ANONYMOUS", get("/api/content/feed")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"))
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MAINTENANCE_MODE))
+                .andExpect(jsonPath("$.message").value("凌晨两点数据库升级"));
+
+        mvc.perform(as("USER", get("/api/content/feed"))).andExpect(status().isServiceUnavailable());
+        mvc.perform(as("EDITOR", get("/api/admin/dashboard/stats"))).andExpect(status().isServiceUnavailable());
+
+        // 已登录普通用户仍可读取 /api/users/me，便于前台维护页识别当前账号并提供切换账号入口
+        mvc.perform(as("USER", get("/api/users/me"))).andExpect(status().isOk());
+
+        // 公开系统设置与登录刷新通道在维护期保持畅通
+        mvc.perform(as("ANONYMOUS", get("/api/system/settings"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", post("/api/auth/login"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", post("/api/auth/refresh"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", post("/api/commerce/payments/epay/notify"))).andExpect(status().isOk());
+
+        // 携带会话提示 Cookie 访问管理端接口时交由入口点返回 40101，使管理员过期令牌可静默刷新恢复
+        mvc.perform(get("/api/admin/dashboard/stats").cookie(new Cookie("euframe_session_hint", "1")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.ACCESS_EXPIRED));
+
+        // 超级管理员在维护模式下畅行全站与后台
+        mvc.perform(as("ADMIN", get("/api/content/feed"))).andExpect(status().isOk());
+        mvc.perform(as("ADMIN", get("/api/admin/dashboard/stats"))).andExpect(status().isOk());
+    }
+
+    @Test
+    void guestBrowseAndCommunityGuestSwitchesRedirectAnonymousCallersToSignIn() throws Exception {
+        when(settings.allowGuestBrowse()).thenReturn(false);
+
+        mvc.perform(as("ANONYMOUS", get("/api/content/feed")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+        mvc.perform(get("/api/content/feed").cookie(new Cookie("euframe_session_hint", "1")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.ACCESS_EXPIRED));
+
+        // 登录注册所需的公开配置与协议文档仍允许匿名读取
+        mvc.perform(as("ANONYMOUS", get("/api/system/settings"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/content/documents/terms"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/content/feed"))).andExpect(status().isOk());
+
+        // 全站开放游客浏览，但单独关闭论坛游客浏览
+        when(settings.allowGuestBrowse()).thenReturn(true);
+        when(settings.communityPolicy()).thenReturn(
+                new RuntimeSettingsProvider.CommunityPolicy(true, false, false, 0, 0));
+
+        mvc.perform(as("ANONYMOUS", get("/api/content/feed"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/forum/boards"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("USER", get("/api/forum/boards"))).andExpect(status().isOk());
+    }
+
+    @Test
+    void featureModuleFilterBlocksDisabledPublicRoutesWithoutBlockingBackoffice() throws Exception {
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                false, true, true, true, true, false, true, false));
+
+        mvc.perform(as("USER", get("/api/forum/boards")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
+        mvc.perform(as("USER", get("/api/search/overview")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
+        mvc.perform(as("USER", get("/api/content/video-episodes/12/danmaku")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
+
+        // 后台治理接口不受前台模块停用影响
+        mvc.perform(as("EDITOR", get("/api/admin/forum/topics"))).andExpect(status().isOk());
+    }
+
+    private static void resetDefaultStubs(RuntimeSettingsProvider settings) {
+        when(settings.allowGuestBrowse()).thenReturn(true);
+        when(settings.communityPolicy()).thenReturn(RuntimeSettingsProvider.CommunityPolicy.DEFAULTS);
+        when(settings.featureModules()).thenReturn(RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        when(settings.maintenance()).thenReturn(RuntimeSettingsProvider.MaintenanceSettings.DISABLED);
+        when(settings.logoUrl()).thenReturn("");
+        when(settings.faviconUrl()).thenReturn("");
+    }
+
+    private MockHttpServletRequestBuilder as(String role, MockHttpServletRequestBuilder request) {
+        request.header(CookieCsrfFilter.HEADER_NAME, "1");
+        if (!"ANONYMOUS".equals(role)) {
+            when(context.getBean(IdentityAccountDirectory.class).findById(42L))
+                    .thenReturn(Optional.of(new IdentityAccountView(42L, "operator", "Operator", "", "", role, 1, 3L, 1)));
+            request.header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L));
+        }
+        return request;
+    }
+
+    @RestController
+    static class StubPublicEndpoints {
+        @GetMapping("/api/content/feed") Result<String> feed() { return Result.success("ok"); }
+        @GetMapping("/api/content/documents/terms") Result<String> docs() { return Result.success("ok"); }
+        @GetMapping("/api/content/video-episodes/12/danmaku") Result<String> danmaku() { return Result.success("ok"); }
+        @GetMapping("/api/system/settings") Result<String> system() { return Result.success("ok"); }
+        @GetMapping("/api/forum/boards") Result<String> forum() { return Result.success("ok"); }
+        @GetMapping("/api/search/overview") Result<String> search() { return Result.success("ok"); }
+        @GetMapping("/api/users/me") Result<String> me() { return Result.success("ok"); }
+        @PostMapping("/api/auth/login") Result<String> login() { return Result.success("ok"); }
+        @PostMapping("/api/auth/refresh") Result<String> refresh() { return Result.success("ok"); }
+        @PostMapping("/api/commerce/payments/epay/notify") String epay() { return "success"; }
+    }
+
+    @RestController
+    @PreAuthorize("hasRole('EDITOR')")
+    static class StubAdminEndpoints {
+        @GetMapping("/api/admin/dashboard/stats") Result<String> stats() { return Result.success("ok"); }
+        @GetMapping("/api/admin/forum/topics") Result<String> forumTopics() { return Result.success("ok"); }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+            StubPublicEndpoints.class, StubAdminEndpoints.class, GlobalExceptionHandler.class, ApiMessageAdvice.class})
+    static class TestConfiguration {
+        @Bean JwtUtil jwtUtil() { return new JwtUtil(); }
+        @Bean IdentityAccountDirectory accounts() { return mock(IdentityAccountDirectory.class); }
+        @Bean AccessSessionVerifier sessions(IdentityAccountDirectory accounts) {
+            var verifier = mock(AccessSessionVerifier.class);
+            when(verifier.authenticate(42L, 10L, 3L)).thenAnswer(call -> accounts.findById(42L)
+                    .map(account -> new AuthenticatedSession(account, 10L)));
+            return verifier;
+        }
+        @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
+        @Bean RuntimeSettingsProvider runtimeSettings() { return mock(RuntimeSettingsProvider.class); }
+    }
+}

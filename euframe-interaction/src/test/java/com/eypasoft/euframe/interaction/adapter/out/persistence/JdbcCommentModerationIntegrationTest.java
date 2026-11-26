@@ -11,6 +11,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import com.eypasoft.euframe.common.exception.BusinessException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -86,6 +92,48 @@ class JdbcCommentModerationIntegrationTest {
     }
 
     @Test
+    void replyCheckedBeforeDeletionCannotCommitAfterItsRootWasDeleted() throws Exception {
+        var root = comments.createComment(ARTICLE_ID, AUTHOR_ID, null, null, "Root", "", List.of());
+        var checked = new CountDownLatch(1);
+        var deleted = new CountDownLatch(1);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource()));
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var insertion = executor.submit(() -> tx.execute(status -> {
+                assertTrue(comments.findVisibleComment(ARTICLE_ID, root.id()).isPresent());
+                checked.countDown();
+                try { assertTrue(deleted.await(10, TimeUnit.SECONDS)); }
+                catch (InterruptedException exception) { throw new IllegalStateException(exception); }
+                assertThrows(BusinessException.class, () -> comments.createComment(
+                        ARTICLE_ID, REPLIER_ID, root.id(), AUTHOR_ID, "Late reply", "", List.of()));
+                return null;
+            }));
+            assertTrue(checked.await(10, TimeUnit.SECONDS));
+            tx.executeWithoutResult(status -> moderation.deleteThread(root.id(), MODERATOR_ID, "Concurrent moderation"));
+            deleted.countDown();
+            insertion.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(0L, commentCount(ARTICLE_ID));
+        assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM interaction.comment WHERE parent_id=?", Long.class, root.id()));
+    }
+
+    @Test
+    void replyPreviewAndContinuationStayBoundedWithoutSkippingRows() {
+        var root = comments.createComment(ARTICLE_ID, AUTHOR_ID, null, null, "Root", "", List.of());
+        for (int index = 0; index < 25; index++) {
+            comments.createComment(ARTICLE_ID, REPLIER_ID, root.id(), AUTHOR_ID, "Reply " + index, "", List.of());
+        }
+        var preview = comments.findComments(ARTICLE_ID, AUTHOR_ID, null, 1, false).roots().getFirst();
+        assertEquals(3, preview.children().size());
+        assertEquals(25, preview.childCount());
+        var next = comments.findChildren(ARTICLE_ID, root.id(), AUTHOR_ID, preview.children().getLast().id(), 20);
+        assertEquals(20, next.roots().size());
+        assertTrue(next.hasMore());
+        var last = comments.findChildren(ARTICLE_ID, root.id(), AUTHOR_ID, next.nextCursor(), 20);
+        assertEquals(2, last.roots().size());
+        assertTrue(!last.hasMore());
+    }
+
+    @Test
     void deletingAReplyLeavesTheRestOfTheThread() {
         var root = comments.createComment(ARTICLE_ID, AUTHOR_ID, null, null, "根评论", "", List.of());
         var reply = comments.createComment(ARTICLE_ID, REPLIER_ID, root.id(), AUTHOR_ID, "广告", "", List.of());
@@ -101,6 +149,10 @@ class JdbcCommentModerationIntegrationTest {
         assertEquals(Status.DELETED, removed.status());
         assertEquals(MODERATOR_ID, removed.deletedBy());
         assertEquals(root.id(), removed.parentId());
+        assertEquals(AUTHOR_ID, removed.replyTarget().parentUserId());
+        assertEquals(AUTHOR_ID, removed.replyTarget().replyToUserId());
+        assertEquals("根评论", removed.replyTarget().parentExcerpt());
+        assertEquals(Status.VISIBLE, removed.replyTarget().parentStatus());
     }
 
     @Test

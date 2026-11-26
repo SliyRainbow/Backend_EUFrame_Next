@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -299,5 +300,34 @@ class StompInboundSecurityTest {
         assertThat(security.authorizeSend(sendAccessor("/app/private-message", "42"))).isFalse();
         assertThat(security.authorizeSubscribe(subscribeAccessor("/user/exchange/amq.direct/messages", "42", null)))
                 .isFalse();
+    }
+
+    @Test
+    void respectsMaintenanceModeGuestBrowseAndDanmakuRuntimeSwitches() {
+        var settings = mock(com.eypasoft.euframe.common.service.RuntimeSettingsProvider.class);
+        var governed = new StompInboundSecurity(jwtUtil, sessions, new RealtimeSessionRegistry(), rateLimiter,
+                Optional.of(episodeAccessGuard), settings);
+        when(episodeAccessGuard.canAccess(any(), anyLong())).thenReturn(true);
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
+
+        when(settings.allowGuestBrowse()).thenReturn(false);
+        when(settings.featureModules()).thenReturn(
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        when(settings.maintenance()).thenReturn(
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.MaintenanceSettings.DISABLED);
+        assertThat(governed.authorizeSubscribe(subscribeAccessor("/topic/video-episode.1", null, null))).isFalse();
+        assertThat(governed.authorizeSubscribe(subscribeAccessor("/topic/video-episode.1", "42", "USER"))).isTrue();
+
+        when(settings.allowDanmaku()).thenReturn(false);
+        assertThat(governed.authorizeSend(sendAccessor("/app/video-episode.send.1", "42"))).isFalse();
+        when(settings.allowDanmaku()).thenReturn(true);
+        assertThat(governed.authorizeSend(sendAccessor("/app/video-episode.send.1", "42"))).isTrue();
+
+        when(settings.maintenance()).thenReturn(
+                new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.MaintenanceSettings(true, "维护中"));
+        assertThat(governed.authorizeSubscribe(subscribeAccessor("/user/exchange/amq.direct/messages", "42", "USER")))
+                .isFalse();
+        assertThat(governed.authorizeSend(sendAccessor("/app/private-message", "42"))).isFalse();
+        assertThat(governed.authorizeSubscribe(subscribeAccessor("/topic/admin.reports", "43", "ADMIN"))).isTrue();
     }
 }

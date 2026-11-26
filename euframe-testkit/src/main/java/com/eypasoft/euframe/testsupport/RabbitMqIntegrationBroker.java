@@ -5,7 +5,7 @@ import org.testcontainers.utility.DockerImageName;
 
 /** Shared disposable RabbitMQ broker used by integration tests. */
 public final class RabbitMqIntegrationBroker {
-    private static final DockerImageName IMAGE = DockerImageName.parse("rabbitmq:4.1-management-alpine");
+    private static final DockerImageName IMAGE = DockerImageName.parse(MiddlewareImages.RABBITMQ);
     private static final RabbitMQContainer RABBITMQ = new RabbitMQContainer(IMAGE);
 
     private RabbitMqIntegrationBroker() {

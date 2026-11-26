@@ -1,16 +1,21 @@
-# Test fixture only. Preserve RELEASE.2024-12-18T13-15-44Z by its upstream commit.
-# Community MinIO is source-only; do not depend on its former image registries.
-FROM golang:1.23.4-bookworm AS build
+ARG MINIO_BUILD_IMAGE
+FROM ${MINIO_BUILD_IMAGE} AS build
 
+ARG MINIO_COMMIT
+ARG MINIO_RELEASE
+RUN apk add --no-cache git ca-certificates
 WORKDIR /src/minio
 RUN git init . \
     && git remote add origin https://github.com/minio/minio.git \
-    && git fetch --depth=1 origin 16f8cf1c52f0a77eeb8f7565aaf7f7df12454583 \
+    && git fetch --depth=1 origin "${MINIO_COMMIT}" \
     && git checkout --detach FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = "16f8cf1c52f0a77eeb8f7565aaf7f7df12454583"
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -tags kqueue -ldflags="-s -w" -o /out/minio .
+    && test "$(git rev-parse HEAD)" = "${MINIO_COMMIT}"
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -tags kqueue \
+    -ldflags="-s -w -X github.com/minio/minio/cmd.ReleaseTag=${MINIO_RELEASE} -X github.com/minio/minio/cmd.CommitID=${MINIO_COMMIT}" \
+    -o /out/minio .
 
-FROM debian:bookworm-slim
+# S3 tests need only the static server, trusted certificates and upstream license notices.
+FROM scratch
 
 COPY --from=build /out/minio /usr/local/bin/minio
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

@@ -17,9 +17,35 @@ public interface ModerateEvaluationUseCase {
     /** 评价列表，新的在前；平台视图带出作者，匿名只对公众匿名。 */
     PageResult<EvaluationModerationView> list(EvaluationVisibility visibility, PageWindow window);
 
+    /** 带重点分档、关键词、商品或买家维度的组合检索。 */
+    default PageResult<EvaluationModerationView> list(Query query, PageWindow window) {
+        return list(query == null ? EvaluationVisibility.ALL : query.visibility(), window);
+    }
+
     /** 屏蔽。理由必填：被屏蔽的买家会来问为什么，平台复核时也要知道当初的依据。 */
     EvaluationModerationView hide(long evaluationId, long adminUserId, String reason);
 
     /** 解除屏蔽，误判时恢复公开。 */
     EvaluationModerationView unhide(long evaluationId);
+
+    /** 处置台常用快速巡检分档：全部、1–2 星差评、带晒图评价。 */
+    enum ModerationFocus {
+        ALL,
+        NEGATIVE,
+        WITH_IMAGES
+    }
+
+    record Query(
+            EvaluationVisibility visibility,
+            ModerationFocus focus,
+            String keyword,
+            Long productId,
+            Long authorUserId
+    ) {
+        public Query {
+            visibility = visibility == null ? EvaluationVisibility.ALL : visibility;
+            focus = focus == null ? ModerationFocus.ALL : focus;
+            keyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        }
+    }
 }

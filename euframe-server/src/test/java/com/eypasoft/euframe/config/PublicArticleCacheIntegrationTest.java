@@ -1,5 +1,11 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.testsupport.MiddlewareImages;
+
+import org.mockito.Mockito;
+
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+
 import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.query.CachedContentArticleDetails;
@@ -19,7 +25,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.interceptor.CacheResolver;
-import org.springframework.cache.interceptor.SimpleCacheResolver;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,14 +55,17 @@ class PublicArticleCacheIntegrationTest {
     void unpublishedOrMissingArticlesReturnEmptyWithoutCacheErrorsOrDuplicateSourceReads() {
         try (var context = new AnnotationConfigApplicationContext(CacheTestConfiguration.class)) {
             var reader = context.getBean(ContentArticleReader.class);
-            when(reader.findPubliclyReadable(42L)).thenReturn(Optional.empty());
+            when(reader.findPublishedSnapshot(42L)).thenReturn(Optional.empty());
             var query = context.getBean(GetContentArticleDetailUseCase.class);
             assertThat(query.getPublicDetail(42L)).isEmpty();
-            verify(reader).findPubliclyReadable(42L);
+            verify(reader).findPublishedSnapshot(42L);
             assertThat(query.getPublicDetail(42L)).isEmpty();
-            verify(reader, times(2)).findPubliclyReadable(42L);
+            verify(reader, times(2)).findPublishedSnapshot(42L);
             var redis = new StringRedisTemplate(context.getBean(LettuceConnectionFactory.class));
-            assertThat(redis.hasKey("euframe:cache:v1:content-article:42")).isFalse();
+            String cacheKey = "euframe:cache:v1:content-article:r" + new org.springframework.jdbc.core.JdbcTemplate(
+                    PostgresIntegrationDatabase.dataSource()).queryForObject(
+                    "SELECT revision FROM system.cache_revision WHERE cache_name='content-article'", Long.class) + ":42";
+            assertThat(redis.hasKey(cacheKey)).isFalse();
 
             // Publishing after an empty read must become visible immediately; subsequent reads use Redis.
             var article = mock(ContentArticle.class);
@@ -62,31 +76,32 @@ class PublicArticleCacheIntegrationTest {
                     List.of(), List.of(), null, new ContentArticleDetailView.AuthorView("7", "Author", null),
                     new ContentArticleDetailView.StatisticsView(0L, 0L, 0L, 0L),
                     new ContentArticleDetailView.VideoContentView("VIDEO", List.of()));
-            when(reader.findPubliclyReadable(42L)).thenReturn(Optional.of(article));
+            when(reader.findPublishedSnapshot(42L)).thenReturn(Optional.of(article));
             when(context.getBean(ArticleDetailViewAssembler.class).assemblePublic(article)).thenReturn(detail);
             assertThat(query.getPublicDetail(42L)).contains(detail);
-            assertThat(redis.hasKey("euframe:cache:v1:content-article:42")).isTrue();
+            assertThat(redis.hasKey(cacheKey)).isTrue();
             assertThat(query.getPublicDetail(42L)).contains(detail);
-            verify(reader, times(3)).findPubliclyReadable(42L);
+            verify(reader, times(3)).findPublishedSnapshot(42L);
 
             // The same Redis entry serves all viewers, but no unlocked HTML crosses identities.
-            context.getBean(CacheManager.class).getCache("content-article").clear();
+            redis.delete(cacheKey);
             when(context.getBean(ArticleDetailViewAssembler.class).assemblePublic(article)).thenReturn(
                     detail.withBodyHtml("<p>Public</p><div data-hide='pass'><p>private-token</p></div>"));
             assertThat(query.getPublicDetail(42L, 7L).orElseThrow().bodyHtml()).contains("private-token");
             assertThat(query.getPublicDetail(42L).orElseThrow().bodyHtml()).doesNotContain("private-token");
             assertThat(query.getPublicDetail(42L, 8L).orElseThrow().bodyHtml()).doesNotContain("private-token");
-            verify(reader, times(4)).findPubliclyReadable(42L);
+            verify(reader, times(4)).findPublishedSnapshot(42L);
         }
     }
 
     @Configuration(proxyBeanMethods = false)
-    @EnableCaching
+    @EnableCaching(order = org.springframework.core.Ordered.LOWEST_PRECEDENCE - 1)
+    @EnableTransactionManagement
     @Import(RedisCacheConfig.class)
     static class CacheTestConfiguration {
         @Bean(destroyMethod = "stop")
         GenericContainer<?> redisServer() {
-            var container = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+            var container = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
             container.start();
             return container;
         }
@@ -97,9 +112,14 @@ class PublicArticleCacheIntegrationTest {
         }
 
         @Bean
-        CacheResolver revisionCacheResolver(CacheManager cacheManager) {
-            // Namespace revision behavior has separate PostgreSQL tests; this probe targets null cache values.
-            return new SimpleCacheResolver(cacheManager);
+        CacheResolver revisionCacheResolver(ObjectProvider<CacheManager> cacheManagers) {
+            return new RevisionCacheResolver(cacheManagers,
+                    new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager() {
+            return new DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource());
         }
 
         @Bean
@@ -119,7 +139,7 @@ class PublicArticleCacheIntegrationTest {
             return new ContentArticleDetailQueryService(reader, detailViews,
                     mock(ArticleRevisionPort.class), mock(ArticleRevisionViewAssembler.class), cached,
                 new ContentBodyAccessService(new JsoupContentBodyPolicy(),
-                        (article, user) -> false, user -> java.util.Optional.empty()));
+                        (article, user) -> false, user -> java.util.Optional.empty()), Mockito.mock(ContentAccessPolicy.class));
         }
     }
 }

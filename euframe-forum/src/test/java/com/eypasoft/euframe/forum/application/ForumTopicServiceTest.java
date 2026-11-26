@@ -100,6 +100,16 @@ class ForumTopicServiceTest {
     }
 
     private ForumTopicService service(boolean reviewBeforePublish, ForumModeratorPersistencePort moderators) {
+        return service(reviewBeforePublish, moderators,
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS, null);
+    }
+
+    private ForumTopicService service(
+            boolean reviewBeforePublish,
+            ForumModeratorPersistencePort moderators,
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings,
+            com.eypasoft.euframe.user.api.IdentityAccountDirectory accounts
+    ) {
         // 未被禁言：SpeechGuard 拿到 empty 即放行
         var authority = new ForumModeratorAuthority(moderators);
         var views = new ForumTopicViews(authors, tags, replies, polls, new JsoupForumContentSanitizer(), authority);
@@ -107,7 +117,7 @@ class ForumTopicServiceTest {
                 new JsoupForumContentSanitizer(), growth, notifications,
                 new ForumMentionNotifier(authors, notifications), sanctions,
                 authority, mock(ForumTopicScorePersistencePort.class),
-                businessClock(), reviewBeforePublish);
+                businessClock(), reviewBeforePublish, runtimeSettings, accounts);
     }
 
     private static ScheduledTaskRunner runImmediatelyTaskLock() {
@@ -153,6 +163,48 @@ class ForumTopicServiceTest {
 
         assertEquals("PUBLISHED", detail.status());
         verify(growth).fireTask(AUTHOR_ID, ForumGrowthPort.TASK_POST);
+    }
+
+    @Test
+    void enforcesCommunityPolicySwitchesLevelThresholdDailyCapAndSensitiveWords() {
+        stubBoard();
+        var runtime = mock(com.eypasoft.euframe.common.service.RuntimeSettingsProvider.class);
+        var accounts = mock(com.eypasoft.euframe.user.api.IdentityAccountDirectory.class);
+        var moderators = mock(ForumModeratorPersistencePort.class);
+
+        when(runtime.communityPolicy()).thenReturn(
+                new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.CommunityPolicy(false, false, true, 0, 0));
+        var closedService = service(false, moderators, runtime, accounts);
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+
+        stubInsertReturning("PUBLISHED");
+        assertEquals("PUBLISHED", closedService.createTopic(new Viewer(AUTHOR_ID, false, true), createCommand(false)).status());
+
+        when(runtime.communityPolicy()).thenReturn(
+                new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.CommunityPolicy(true, true, true, 2, 3));
+        when(accounts.findById(AUTHOR_ID)).thenReturn(Optional.of(
+                new com.eypasoft.euframe.user.api.IdentityAccountView(AUTHOR_ID, "u", "n", "", "", "USER", 1, 1L, 2)));
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+
+        when(accounts.findById(AUTHOR_ID)).thenReturn(Optional.of(
+                new com.eypasoft.euframe.user.api.IdentityAccountView(AUTHOR_ID, "u", "n", "", "", "USER", 1, 1L, 3)));
+        when(topics.countSubmittedBetween(eq(AUTHOR_ID), any(), any())).thenReturn(2L);
+        assertEquals(429, assertThrows(BusinessException.class,
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+
+        when(topics.countSubmittedBetween(eq(AUTHOR_ID), any(), any())).thenReturn(1L);
+        when(runtime.sensitiveWordMatcher()).thenReturn(
+                com.eypasoft.euframe.common.utils.SensitiveWordMatcher.compile("涉赌广告"));
+        CreateTopic dirty = new CreateTopic("chat", "正常标题", "<p>内含涉·赌·广·告</p>",
+                TopicType.DISCUSSION, null, null, List.of(), null, null, false);
+        assertEquals("content.sensitive_word_blocked", assertThrows(BusinessException.class,
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), dirty)).getMessageKey());
+
+        when(runtime.sensitiveWordMatcher()).thenReturn(com.eypasoft.euframe.common.utils.SensitiveWordMatcher.EMPTY);
+        stubInsertReturning("PENDING");
+        assertEquals("PENDING", closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false)).status());
     }
 
     @Test

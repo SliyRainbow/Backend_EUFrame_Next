@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Locale;
 
 /**
- * 商品评价的平台处置台：列出评价、屏蔽违规评价、解除屏蔽。
+ * 商品评价的平台处置台：列出评价、组合筛选、屏蔽违规评价与解除屏蔽。
  *
  * <p>只依赖 commerce 契约的入站端口，不碰它的实现——admin 是 BFF（同 {@link AdminProductController}）。
  * 没有删除与修改端点：平台对评价只有屏蔽权，改写买家原话比删掉它更糟。
@@ -49,16 +50,38 @@ public class AdminProductEvaluationController {
     }
 
     /**
-     * @param visibility all / visible / hidden
+     * @param visibility   all / visible / hidden
+     * @param focus        all / negative / with_images
+     * @param keyword      评价正文或商家回复关键词模糊匹配
+     * @param productId    限定某件商品
+     * @param authorUserId 限定某位买家
      */
     @GetMapping
     public Result<PageResult<EvaluationModerationView>> list(
             @RequestParam(defaultValue = "all") @Size(max = 16) String visibility,
+            @RequestParam(defaultValue = "all") @Size(max = 16) String focus,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
+            @RequestParam(required = false) @Positive Long productId,
+            @RequestParam(required = false) @Positive Long authorUserId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return Result.success(evaluations.list(parseVisibility(visibility), new PageWindow(page - 1, size)));
+        EvaluationVisibility parsedVisibility = parseVisibility(visibility);
+        ModerateEvaluationUseCase.ModerationFocus parsedFocus = parseFocus(focus);
+        PageWindow window = new PageWindow(page - 1, size);
+        String trimmedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        if (parsedFocus == ModerateEvaluationUseCase.ModerationFocus.ALL
+                && trimmedKeyword == null
+                && productId == null
+                && authorUserId == null) {
+            return Result.success(evaluations.list(parsedVisibility, window));
+        }
+        return Result.success(evaluations.list(
+                new ModerateEvaluationUseCase.Query(
+                        parsedVisibility, parsedFocus, trimmedKeyword, productId, authorUserId
+                ),
+                window
+        ));
     }
 
     @PostMapping("/{evaluationId}/hide")
@@ -76,6 +99,14 @@ public class AdminProductEvaluationController {
     private static EvaluationVisibility parseVisibility(String raw) {
         try {
             return EvaluationVisibility.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
+        }
+    }
+
+    private static ModerateEvaluationUseCase.ModerationFocus parseFocus(String raw) {
+        try {
+            return ModerateEvaluationUseCase.ModerationFocus.valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
         }

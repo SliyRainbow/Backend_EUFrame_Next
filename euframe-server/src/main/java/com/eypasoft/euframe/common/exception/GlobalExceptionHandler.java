@@ -40,6 +40,11 @@ public class GlobalExceptionHandler {
         if (Integer.valueOf(ApiBusinessCode.ACCESS_EXPIRED).equals(e.getCode())
                 || Integer.valueOf(ApiBusinessCode.REFRESH_REJECTED).equals(e.getCode())) {
             status = HttpStatus.UNAUTHORIZED;
+        } else if (Integer.valueOf(ApiBusinessCode.MODULE_DISABLED).equals(e.getCode())
+                || Integer.valueOf(ApiBusinessCode.RATING_RESTRICTED).equals(e.getCode())) {
+            status = HttpStatus.FORBIDDEN;
+        } else if (Integer.valueOf(ApiBusinessCode.MAINTENANCE_MODE).equals(e.getCode())) {
+            status = HttpStatus.SERVICE_UNAVAILABLE;
         }
         if (status == null || (!status.is4xxClientError() && !status.is5xxServerError())) {
             status = HttpStatus.BAD_REQUEST;

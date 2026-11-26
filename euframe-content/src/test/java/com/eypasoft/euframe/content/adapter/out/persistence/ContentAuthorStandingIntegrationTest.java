@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
@@ -52,7 +54,6 @@ class ContentAuthorStandingIntegrationTest {
     private JdbcContentRecommendationReader recommendation;
     private JdbcCreatorRankingReader ranking;
     private JdbcContentMetricsReader metrics;
-    private JdbcArticleActionPolicyQuery actions;
     private JdbcPublicVideoEpisodeAccessQuery episodes;
     private MediaAssetAccessReader media;
     private long episodeId;
@@ -63,23 +64,27 @@ class ContentAuthorStandingIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         var named = new NamedParameterJdbcTemplate(dataSource);
         feed = new ContentFeedQueryService(
-                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE),
+                new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads()),
                 new JdbcMediaAssetReader(named, new ObjectMapper()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-09-25T01:00:00Z"))),
                 new JdbcTaxonomyCatalogAdapter(named),
                 Optional.empty(), FeedTestClock.INSTANCE);
-        search = new JdbcContentSearchReader(named);
+        search = new JdbcContentSearchReader(named,
+                ContentPolicyTestFixture.allowingReads());
         articles = new JdbcContentArticleReader(named);
-        recommendation = new JdbcContentRecommendationReader(named, FeedTestClock.INSTANCE);
+        recommendation = new JdbcContentRecommendationReader(named, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads());
         ranking = new JdbcCreatorRankingReader(named);
         metrics = new JdbcContentMetricsReader(named);
-        actions = new JdbcArticleActionPolicyQuery(named);
-        episodes = new JdbcPublicVideoEpisodeAccessQuery(named);
+        episodes = new JdbcPublicVideoEpisodeAccessQuery(named,
+                ContentPolicyTestFixture.allowingReads());
         media = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(named),
                 new JsoupContentBodyPolicy(),
                 new ContentBodyAccessService(new JsoupContentBodyPolicy(),
-                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named));
+                        (article, user) -> false, user -> java.util.Optional.empty()), new JdbcContentDownloadReader(named),
+                ContentPolicyTestFixture.allowingReads());
         cleanup();
         seed();
     }
@@ -110,16 +115,14 @@ class ContentAuthorStandingIntegrationTest {
     void linksToABannedAuthorsWorkStopOpeningButTheOwnerStillReadsItForEditing() {
         ban(AUTHOR);
 
-        assertThat(articles.findPubliclyReadable(ARTICLE)).isEmpty();
-        assertThat(articles.findPubliclyReadable(UNLISTED_ARTICLE)).isEmpty();
+        assertThat(articles.findPublishedSnapshot(ARTICLE)).isEmpty();
+        assertThat(articles.findPublishedSnapshot(UNLISTED_ARTICLE)).isEmpty();
         assertThat(articles.findById(ARTICLE)).isPresent();
-        assertThat(actions.isPubliclyActionable(ARTICLE)).isFalse();
         assertThat(episodes.isPubliclyAccessible(episodeId, ContentRating.ADULT)).isFalse();
         assertThat(media.isReadableAt(VIDEO_ASSET, ContentRating.ADULT)).isFalse();
         assertThat(favoriteIds(COLLECTOR)).containsExactly(OTHER_ARTICLE);
         // 别人的作品不受牵连
-        assertThat(articles.findPubliclyReadable(OTHER_ARTICLE)).isPresent();
-        assertThat(actions.isPubliclyActionable(OTHER_ARTICLE)).isTrue();
+        assertThat(articles.findPublishedSnapshot(OTHER_ARTICLE)).isPresent();
     }
 
     @Test
@@ -131,9 +134,8 @@ class ContentAuthorStandingIntegrationTest {
         assertThat(searchIds()).containsExactlyInAnyOrder(ARTICLE, OTHER_ARTICLE);
         assertThat(search.findByAuthor(AUTHOR, null, new PageWindow(0, 20), ContentRating.GENERAL).totalElements()).isEqualTo(1);
         assertThat(metrics.getUserMetrics(AUTHOR).videoCount()).isEqualTo(1);
-        assertThat(articles.findPubliclyReadable(ARTICLE)).isPresent();
-        assertThat(articles.findPubliclyReadable(UNLISTED_ARTICLE)).isPresent();
-        assertThat(actions.isPubliclyActionable(ARTICLE)).isTrue();
+        assertThat(articles.findPublishedSnapshot(ARTICLE)).isPresent();
+        assertThat(articles.findPublishedSnapshot(UNLISTED_ARTICLE)).isPresent();
         assertThat(episodes.isPubliclyAccessible(episodeId, ContentRating.ADULT)).isTrue();
         assertThat(media.isReadableAt(VIDEO_ASSET, ContentRating.ADULT)).isTrue();
     }

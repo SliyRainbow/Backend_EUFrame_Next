@@ -3,7 +3,13 @@ package com.eypasoft.euframe.content.application.port.in;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -13,6 +19,12 @@ import java.util.List;
 public interface ManageContentUseCase {
     /** @param keyword 标题模糊搜索；null/空白表示不筛选。 */
     PageResult<ContentAdministrationView.Item> list(ArticleStatus status, String keyword, int page, int size);
+
+    default PageResult<ContentAdministrationView.Item> list(
+            ArticleType type, ArticleStatus status, String keyword, int page, int size
+    ) {
+        return list(status, keyword, page, size);
+    }
 
     /**
      * 审核现在待审的内容：送审的作品本身，或已发布作品的修订稿（由作品当前的情况决定，不用调用方指明）。
@@ -34,10 +46,54 @@ public interface ManageContentUseCase {
     ContentAdministrationView.DashboardCounts dashboardCounts();
 
     enum ReviewDecision { APPROVE, REJECT }
+
     record ReviewRevision(String title, String summary, String bodyHtml, Long coverAssetId,
-                          List<String> tags, List<ReviewAttachment> attachments,
-                          List<MediaReplacement> mediaReplacements, String internalNote,
-                          long expectedVersion) { }
+                          ContentRating rating, ArticleVisibility visibility,
+                          List<String> tags, List<Long> taxonomyTermIds,
+                          List<ReviewAttachment> attachments,
+                          List<MediaReplacement> mediaReplacements,
+                          List<ChapterRevision> chapters, GameMetadataRevision gameMetadata,
+                          MusicMetadataRevision musicMetadata, String galleryLayout,
+                          ContentDownloadSettings downloads,
+                          List<GameLinkPolicyRevision> gameLinkPolicies,
+                          String internalNote, long expectedVersion) {
+        public ReviewRevision {
+            chapters = chapters == null ? List.of() : List.copyOf(chapters);
+            gameLinkPolicies = gameLinkPolicies == null ? List.of() : List.copyOf(gameLinkPolicies);
+        }
+
+        public ReviewRevision(String title, String summary, String bodyHtml, Long coverAssetId,
+                              ContentRating rating,
+                              List<String> tags, List<ReviewAttachment> attachments,
+                              List<MediaReplacement> mediaReplacements,
+                              List<ChapterRevision> chapters, GameMetadataRevision gameMetadata,
+                              String internalNote, long expectedVersion) {
+            this(title, summary, bodyHtml, coverAssetId, rating, null, tags, null, attachments, mediaReplacements,
+                    chapters, gameMetadata, null, null, null, List.of(), internalNote, expectedVersion);
+        }
+
+        public ReviewRevision(String title, String summary, String bodyHtml, Long coverAssetId,
+                              List<String> tags, List<ReviewAttachment> attachments,
+                              List<MediaReplacement> mediaReplacements,
+                              List<ChapterRevision> chapters, GameMetadataRevision gameMetadata,
+                              String internalNote, long expectedVersion) {
+            this(title, summary, bodyHtml, coverAssetId, null, tags, attachments, mediaReplacements,
+                    chapters, gameMetadata, internalNote, expectedVersion);
+        }
+
+        public ReviewRevision(String title, String summary, String bodyHtml, Long coverAssetId,
+                              List<String> tags, List<ReviewAttachment> attachments,
+                              List<MediaReplacement> mediaReplacements, String internalNote,
+                              long expectedVersion) {
+            this(title, summary, bodyHtml, coverAssetId, null, tags, attachments, mediaReplacements,
+                    List.of(), null, internalNote, expectedVersion);
+        }
+    }
+
     record ReviewAttachment(long assetId, String role, String caption) { }
     record MediaReplacement(long oldAssetId, long newAssetId) { }
+    record ChapterRevision(long chapterId, String title, String bodyHtml) { }
+    record GameMetadataRevision(String developer, String engine, LocalDate releaseDate) { }
+    record MusicMetadataRevision(String albumTitle, String albumArtist, LocalDate releaseDate) { }
+    record GameLinkPolicyRevision(long linkId, DownloadPolicy downloadPolicy) { }
 }

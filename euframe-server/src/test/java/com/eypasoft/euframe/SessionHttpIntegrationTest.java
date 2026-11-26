@@ -19,8 +19,9 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     void walletHttpKeepsLargeDecimalValuesExact(@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         var mapper = new ObjectMapper();
         var client = HttpClient.newHttpClient();
-        post(client, "/api/auth/register", "",
+        var registration = post(client, "/api/auth/register", "",
                 "{\"username\":\"walletprecision\",\"email\":\"walletprecision@example.test\",\"password\":\"Password1234\"}");
+        assertThat(registration.statusCode()).as(registration.body()).isEqualTo(200);
         var login = post(client, "/api/auth/login", "", "{\"account\":\"walletprecision\",\"password\":\"Password1234\"}");
         assertThat(login.statusCode()).isEqualTo(200);
         long id = mapper.readTree(login.body()).path("data").path("id").asLong();

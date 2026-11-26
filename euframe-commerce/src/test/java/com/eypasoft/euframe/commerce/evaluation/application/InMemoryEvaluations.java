@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
+import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
@@ -110,6 +111,35 @@ final class InMemoryEvaluations implements ProductEvaluationStoragePort {
                     case ALL -> true;
                     case VISIBLE -> e.isVisible();
                     case HIDDEN -> !e.isVisible();
+                })
+                .toList(), NEWEST_FIRST, window);
+    }
+
+    @Override
+    public PageResult<ProductEvaluation> findForModeration(
+            ModerateEvaluationUseCase.Query query, PageWindow window
+    ) {
+        String needle = query.keyword() == null ? null : query.keyword().toLowerCase(java.util.Locale.ROOT);
+        return page(stored.values().stream()
+                .filter(e -> switch (query.visibility()) {
+                    case ALL -> true;
+                    case VISIBLE -> e.isVisible();
+                    case HIDDEN -> !e.isVisible();
+                })
+                .filter(e -> switch (query.focus()) {
+                    case ALL -> true;
+                    case NEGATIVE -> e.score() <= 2;
+                    case WITH_IMAGES -> !e.images().isEmpty();
+                })
+                .filter(e -> query.productId() == null || e.productId() == query.productId())
+                .filter(e -> query.authorUserId() == null || e.authorUserId() == query.authorUserId())
+                .filter(e -> {
+                    if (needle == null) return true;
+                    boolean contentHit = e.content() != null
+                            && e.content().toLowerCase(java.util.Locale.ROOT).contains(needle);
+                    boolean replyHit = e.reply() != null && e.reply().content() != null
+                            && e.reply().content().toLowerCase(java.util.Locale.ROOT).contains(needle);
+                    return contentHit || replyHit;
                 })
                 .toList(), NEWEST_FIRST, window);
     }

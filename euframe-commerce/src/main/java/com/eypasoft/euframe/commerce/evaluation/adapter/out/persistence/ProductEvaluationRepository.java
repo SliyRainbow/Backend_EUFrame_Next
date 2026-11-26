@@ -3,6 +3,7 @@ package com.eypasoft.euframe.commerce.evaluation.adapter.out.persistence;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -17,7 +18,8 @@ import java.util.List;
  * 执行计划也各自稳定。店面与商户的排序键是 {@code (is_system_default, created_at DESC, id DESC)}——
  * 买家亲手写的评价排在系统默认好评前面，与 {@code idx_product_evaluation_product} 对齐。</p>
  */
-interface ProductEvaluationRepository extends JpaRepository<ProductEvaluationEntity, Long> {
+interface ProductEvaluationRepository
+        extends JpaRepository<ProductEvaluationEntity, Long>, JpaSpecificationExecutor<ProductEvaluationEntity> {
 
     /** 公开展示 = 未被屏蔽。店面三个查询共用，避免哪一条忘了滤屏蔽。 */
     String VISIBLE_OF_PRODUCT = " WHERE e.productId = :productId AND e.hiddenAt IS NULL";

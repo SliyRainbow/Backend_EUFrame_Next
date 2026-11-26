@@ -136,10 +136,22 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     @Query("SELECT p.id AS id, p.title AS title FROM ProductEntity p WHERE p.id IN :ids")
     List<ProductTitle> findTitlesByIdIn(@Param("ids") Collection<Long> ids);
 
+    @Query("SELECT p.id AS id, p.title AS title, p.coverUrl AS coverUrl FROM ProductEntity p WHERE p.id IN :ids")
+    List<ProductBriefRow> findBriefsByIdIn(@Param("ids") Collection<Long> ids);
+
     /** {@link #findTitlesByIdIn} 的投影。 */
     interface ProductTitle {
         Long getId();
 
         String getTitle();
+    }
+
+    /** {@link #findBriefsByIdIn} 的投影。 */
+    interface ProductBriefRow {
+        Long getId();
+
+        String getTitle();
+
+        String getCoverUrl();
     }
 }

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.system.service;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +18,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class RuntimeSettingsProviderImplTest {
+
+    @Test
+    void accessPolicyReadFailuresAreUnavailableInsteadOfPermissiveDefaults() {
+        when(configs.getConfig(org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("test unavailable"));
+        for (Runnable read : List.<Runnable>of(provider::communityPolicy, provider::featureModules, provider::maintenance)) {
+            assertThatThrownBy(read::run).isInstanceOfSatisfying(BusinessException.class,
+                    failure -> assertThat(failure.getCode()).isEqualTo(503));
+        }
+    }
 
     private final SysConfigService configs = mock(SysConfigService.class);
     private final RuntimeSettingsProviderImpl provider = new RuntimeSettingsProviderImpl(configs, mock(SystemConfigurationSecrets.class));
@@ -271,5 +283,64 @@ class RuntimeSettingsProviderImplTest {
         when(configs.getConfig("upload_policy")).thenReturn(null);
         assertThatThrownBy(provider::uploadPolicy).isInstanceOfSatisfying(BusinessException.class,
                 failure -> assertThat(failure.getCode()).isEqualTo(503));
+    }
+
+    @Test
+    void cachesCompiledSensitiveWordMatcherUntilWordListChanges() {
+        when(configs.getConfig("content_policy")).thenReturn(Map.of("sensitiveWords", "违禁词一\n违禁词二", "commentRequireReview", true));
+
+        var first = provider.sensitiveWordMatcher();
+        var second = provider.sensitiveWordMatcher();
+        assertThat(first).isSameAs(second);
+        assertThat(first.containsSensitiveWord("包含违禁词一")).isTrue();
+        assertThat(provider.commentRequireReview()).isTrue();
+
+        when(configs.getConfig("content_policy")).thenReturn(Map.of("sensitiveWords", "新违禁词"));
+        var updated = provider.sensitiveWordMatcher();
+        assertThat(updated).isNotSameAs(first);
+        assertThat(updated.containsSensitiveWord("包含违禁词一")).isFalse();
+        assertThat(updated.containsSensitiveWord("包含新违禁词")).isTrue();
+    }
+
+    @Test
+    void exposesUserCommunityModuleMallAndMaintenancePolicies() {
+        when(configs.getConfig("user_policy")).thenReturn(Map.of(
+                "allowGuestBrowse", false,
+                "allowChangeUsername", false,
+                "defaultRole", "EDITOR",
+                "usernameMinLength", 6,
+                "passwordMinLength", 12
+        ));
+        when(configs.getConfig("community_policy")).thenReturn(Map.of(
+                "allowNewThreads", false,
+                "threadRequireReview", true,
+                "allowGuestView", false,
+                "dailyPostLimit", 15,
+                "minLevelToPost", 3
+        ));
+        when(configs.getConfig("feature_modules")).thenReturn(Map.of(
+                "video", false,
+                "market", false,
+                "search", false
+        ));
+        when(configs.getConfig("mall_policy")).thenReturn(Map.of("mallEnabled", true));
+        when(configs.getConfig("announcement")).thenReturn(Map.of(
+                "maintenanceMode", true,
+                "maintenanceNotice", "  系统升级中  "
+        ));
+
+        assertThat(provider.allowGuestBrowse()).isFalse();
+        assertThat(provider.allowChangeUsername()).isFalse();
+        assertThat(provider.defaultRole()).isEqualTo("EDITOR");
+        assertThat(provider.usernameMinLength()).isEqualTo(6);
+        assertThat(provider.passwordMinLength()).isEqualTo(12);
+        assertThat(provider.communityPolicy()).isEqualTo(
+                new RuntimeSettingsProvider.CommunityPolicy(false, true, false, 15, 3));
+        assertThat(provider.featureModules().video()).isFalse();
+        assertThat(provider.featureModules().music()).isTrue();
+        assertThat(provider.featureModules().search()).isFalse();
+        assertThat(provider.mallEnabled()).isFalse();
+        assertThat(provider.maintenance().enabled()).isTrue();
+        assertThat(provider.maintenance().notice()).isEqualTo("系统升级中");
     }
 }

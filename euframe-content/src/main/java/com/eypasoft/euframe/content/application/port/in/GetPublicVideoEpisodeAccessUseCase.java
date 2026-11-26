@@ -8,5 +8,9 @@ public interface GetPublicVideoEpisodeAccessUseCase {
      * Episode-level endpoints must enforce the same content policy as the
      * article and media endpoints.
      */
-    boolean isPubliclyAccessible(long episodeId, ContentRating viewerRating);
+    default boolean isPubliclyAccessible(long episodeId, ContentRating viewerRating) {
+        return isPubliclyAccessible(episodeId, viewerRating, null);
+    }
+
+    boolean isPubliclyAccessible(long episodeId, ContentRating viewerRating, Long viewerId);
 }

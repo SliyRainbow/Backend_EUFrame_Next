@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.model.AuthorSummary;
@@ -18,6 +20,7 @@ import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.Cacheable;
@@ -52,6 +55,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
     private final TaxonomyCatalogPort taxonomyCatalog;
     private final Optional<ArticleAuthorPort> authors;
     private final BusinessClock clock;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public ContentFeedQueryService(
             ContentFeedReader reader,
@@ -61,26 +65,36 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
             Optional<ArticleAuthorPort> authors,
             BusinessClock clock
     ) {
+        this(reader, assets, delivery, taxonomyCatalog, authors, clock,
+                RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public ContentFeedQueryService(
+            ContentFeedReader reader,
+            MediaAssetReader assets,
+            MediaDeliveryPort delivery,
+            TaxonomyCatalogPort taxonomyCatalog,
+            Optional<ArticleAuthorPort> authors,
+            BusinessClock clock,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
         this.reader = reader;
         this.assets = assets;
         this.delivery = delivery;
         this.taxonomyCatalog = taxonomyCatalog;
         this.authors = authors;
         this.clock = clock;
+        this.runtimeSettings = runtimeSettings == null
+                ? RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettings;
     }
 
-    /**
-     * 缓存键必须含查看者分级（{@code cacheKey} 的第四段）。这是安全约束而非优化细节：
-     * 键里没有分级时，一个持 ADULT 通行证的用户先访问会把含成人内容的首页预热进缓存，
-     * 随后的游客将直接命中同一个键拿到这份数据——门禁在缓存层被绕过。
-     *
-     * <p>只缓存第一页；「换一换」（带种子）每次都是新的顺序，也不缓存。</p>
-     */
     @Override
     @Transactional(readOnly = true)
     @Cacheable(
             cacheNames = "content-feed",
-            key = "T(com.eypasoft.euframe.content.application.query.ContentFeedQueryService).cacheKey(#type, #sort, #size, #viewerRating, #category)",
+            key = "#root.target.feedCacheKey(#type, #sort, #size, #viewerRating, #category)",
             condition = "(#cursor == null || #cursor.isBlank()) && #seed == null",
             sync = true
     )
@@ -88,9 +102,20 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
             String type, String sort, String cursor, int size, ContentRating viewerRating, String category, Long seed
     ) {
         ArticleType articleType = normalizeType(type);
+        var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
+        if (articleType != null && !modules.allowsArticleType(articleType.name())) {
+            throw new BusinessException(
+                    com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED,
+                    "content.module_disabled",
+                    "该内容分区暂未开放"
+            );
+        }
         ContentFeedReader.FeedSort feedSort = normalizeSort(sort);
         if (seed != null && feedSort != ContentFeedReader.FeedSort.TRENDING) {
             throw new BusinessException("只有热度排序支持换一换");
+        }
+        if (feedSort == ContentFeedReader.FeedSort.CURATED && cursor != null && !cursor.isBlank()) {
+            throw new BusinessException("精选排序不支持游标翻页");
         }
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         String normalizedCategory = normalizeCategory(category);
@@ -106,6 +131,15 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
                     return new ContentFeedView.Page(List.of(), null, false, pageSize);
                 }
             }
+        }
+        if (feedSort == ContentFeedReader.FeedSort.CURATED) {
+            List<ContentFeedReader.FeedRow> curatedRows = reader.read(
+                    new ContentFeedReader.FeedRequest(
+                            articleType, feedSort, null, pageSize, effective(viewerRating),
+                            termIds, List.of(), null, clock.today()
+                    )
+            );
+            return new ContentFeedView.Page(toItems(curatedRows), null, false, pageSize);
         }
         Anchor anchor = feedSort == ContentFeedReader.FeedSort.TRENDING
                 ? decodeTrendingCursor(cursor, articleType, normalizedCategory, seed)
@@ -125,17 +159,12 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         return new ContentFeedView.Page(toItems(rows), nextCursor, hasMore, pageSize);
     }
 
-    /**
-     * 关注动态的作品一侧。不进缓存：结果随查看者关注的人而变，按人缓存命中率低，
-     * 而且刚关注、刚取关的人必须立刻反映出来。
-     */
     @Override
     @Transactional(readOnly = true)
     public List<ContentFeedView.Item> listPublishedBy(
             Collection<Long> authorIds, TimelineBound before, int limit, ContentRating viewerRating
     ) {
         if (authorIds == null || authorIds.isEmpty() || limit <= 0) return List.of();
-        // LATEST 游标本身就是 (published_at, id) 的 keyset，上界原样换算过去
         ContentFeedReader.FeedCursor anchor = before == null
                 ? null : ContentFeedReader.FeedCursor.latest(before.at(), before.idBelow());
         return toItems(reader.read(new ContentFeedReader.FeedRequest(
@@ -144,15 +173,24 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         )));
     }
 
-    /** 不进缓存：id 组合因人而异（推荐、浏览历史），命中率接近零。 */
     @Override
     @Transactional(readOnly = true)
     public List<ContentFeedView.Item> listVisible(List<Long> articleIds, ContentRating viewerRating) {
         if (articleIds == null || articleIds.isEmpty()) return List.of();
+        var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         List<Long> requested = articleIds.stream().filter(Objects::nonNull).distinct().limit(MAX_IDS).toList();
         Map<Long, ContentFeedReader.FeedRow> visible = new HashMap<>();
-        reader.readByIds(requested, effective(viewerRating)).forEach(row -> visible.put(row.id(), row));
+        reader.readByIds(requested, effective(viewerRating)).forEach(row -> {
+            if (modules.allowsArticleType(row.type().name())) {
+                visible.put(row.id(), row);
+            }
+        });
         return toItems(requested.stream().map(visible::get).filter(Objects::nonNull).toList());
+    }
+
+    public String feedCacheKey(String type, String sort, int size, ContentRating viewerRating, String category) {
+        var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
+        return cacheKey(type, sort, size, viewerRating, category) + ':' + modules.contentMask();
     }
 
     public static String cacheKey(String type, String sort, int size, ContentRating viewerRating, String category) {
@@ -233,6 +271,9 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         }
         if ("trending".equalsIgnoreCase(value)) {
             return ContentFeedReader.FeedSort.TRENDING;
+        }
+        if ("curated".equalsIgnoreCase(value)) {
+            return ContentFeedReader.FeedSort.CURATED;
         }
         throw new BusinessException("不支持的内容排序");
     }

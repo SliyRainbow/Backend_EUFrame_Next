@@ -3,9 +3,11 @@ package com.eypasoft.euframe.content.application.port.out;
 import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
-/** 按章读正文：读者读一章，以及作者编辑、审核员审稿时按需加载一章。 */
+/** 按章读正文：读者读一章，以及作者编辑、审核员审稿时按需或批量加载章节。 */
 public interface LiteratureChapterReader {
 
     /**
@@ -17,6 +19,11 @@ public interface LiteratureChapterReader {
      * 未删除作品里的一章，不看作品是否发布；作品归不归当前用户、是不是审核员，由调用方判定。
      */
     Optional<ChapterBodyRow> findBody(long articleId, long chapterId);
+
+    /**
+     * 批量读取未删除作品中指定章节的正文，按章节在作品内的目录顺序升序返回。
+     */
+    List<LiteratureChapterView.ChapterBody> findBodies(long articleId, Collection<Long> chapterIds);
 
     /**
      * @param authorId 作品作者：作者本人读自己的作品不受分级限制

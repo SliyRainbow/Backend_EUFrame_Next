@@ -19,7 +19,10 @@ import java.util.Objects;
  */
 public final class Product {
 
-    /** 未落库的新商品用它占位，避免用 0 或 -1 这种需要读注释才知道含义的魔数。 */
+    /** 单件商品允许配置的最大规格数量。 */
+    public static final int MAX_SKUS = 50;
+
+    /** 未持久化新商品的主键占位值。 */
     public static final long UNSAVED_ID = 0L;
 
     private final long id;
@@ -118,6 +121,29 @@ public final class Product {
         this.status = ProductStatus.DELISTED;
     }
 
+    /**
+     * 校验当前商品状态是否允许商户执行删除。
+     *
+     * <p>在售商品须先下架，待审商品须等待审核结论，已被平台强制下架的商品须保留违规处置记录。</p>
+     */
+    public void requireMerchantDeletable() {
+        if (status == ProductStatus.LISTED) {
+            throw new BusinessException(409, "commerce.product.delete_listed_forbidden",
+                    "在售商品不可直接删除，请先执行下架");
+        }
+        if (status == ProductStatus.IN_REVIEW) {
+            throw new BusinessException(409, "commerce.product.delete_in_review_forbidden",
+                    "审核中的商品不可删除，请等待审核结果");
+        }
+        if (status == ProductStatus.SUSPENDED) {
+            throw new BusinessException(409, "commerce.product.delete_suspended_forbidden",
+                    "已被平台强制下架的商品不可删除，请联系管理员");
+        }
+        if (!status.merchantMayDelete()) {
+            throw new BusinessException(409, "commerce.product.not_deletable", "当前状态的商品不可删除");
+        }
+    }
+
     // ------------------------------------------------------------------
     // 规格
     // ------------------------------------------------------------------
@@ -169,6 +195,71 @@ public final class Product {
                     "在售商品至少要保留一条可购买的规格");
         }
         skus.remove(sku);
+    }
+
+    /**
+     * 以整体对齐语义批量同步商品规格列表。
+     *
+     * <p>携带 {@code skuId} 的条目原地更新既有规格以保持购物车及历史订单引用连续；
+     * {@code skuId} 为 {@code null} 的条目创建新规格；未包含在目标列表中的既有规格被移除。</p>
+     *
+     * @param specifications 按期望展示顺序排列的目标规格列表
+     */
+    public void replaceSkus(List<SkuSpecification> specifications) {
+        requireMerchantEditable();
+        List<SkuSpecification> desired = specifications == null ? List.of() : specifications;
+        if (desired.size() > MAX_SKUS) {
+            throw new BusinessException(400, "commerce.product.too_many_skus",
+                    "单件商品最多配置 " + MAX_SKUS + " 条规格");
+        }
+        java.util.Set<String> seenCodes = new java.util.HashSet<>();
+        java.util.Set<Long> seenIds = new java.util.HashSet<>();
+        List<ProductSku> updated = new ArrayList<>(desired.size());
+        for (int index = 0; index < desired.size(); index++) {
+            SkuSpecification spec = Objects.requireNonNull(desired.get(index), "skuSpecification");
+            spec.pricing().requireWithinLimits();
+            if (spec.stockQuantity() == null) {
+                throw stockRequired();
+            }
+            ProductSku resolved;
+            if (spec.skuId() == null) {
+                resolved = ProductSku.create(spec.skuCode(), spec.displayName(), spec.pricing(),
+                        spec.stockQuantity(), index, spec.imageUrl());
+                resolved.changeActive(spec.active());
+            } else {
+                if (!seenIds.add(spec.skuId())) {
+                    throw new BusinessException(400, "commerce.product.duplicate_sku_id", "规格列表中存在重复的规格标识");
+                }
+                resolved = requireSku(spec.skuId());
+                resolved.describe(spec.skuCode(), spec.displayName(), spec.imageUrl(), index);
+                resolved.reprice(spec.pricing());
+                resolved.changeStock(spec.stockQuantity());
+                resolved.changeActive(spec.active());
+            }
+            if (resolved.skuCode() != null && !seenCodes.add(resolved.skuCode())) {
+                throw new BusinessException(400, "commerce.product.duplicate_sku_code",
+                        "同一商品下的规格编码不能重复：" + resolved.skuCode());
+            }
+            updated.add(resolved);
+        }
+        if (status.isPurchasable() && updated.stream().noneMatch(ProductSku::isActive)) {
+            throw new BusinessException(409, "commerce.product.last_active_sku",
+                    "在售商品至少要保留一条可购买的规格");
+        }
+        skus.clear();
+        skus.addAll(updated);
+    }
+
+    /** 整体同步规格时的目标规格定义。 */
+    public record SkuSpecification(
+            Long skuId,
+            String skuCode,
+            String displayName,
+            SkuPricing pricing,
+            Integer stockQuantity,
+            String imageUrl,
+            boolean active
+    ) {
     }
 
     // ------------------------------------------------------------------

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
@@ -77,7 +79,7 @@ class StorefrontQueryIntegrationTest {
                 transactional(repositories.getRepository(ProductSkuRepository.class), transactions),
                 transactional(repositories.getRepository(ProductImageRepository.class), transactions),
                 transactional(repositories.getRepository(ProductAttributeRepository.class), transactions),
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC), new NamedParameterJdbcTemplate(source));
 
         executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                 + " updated_at, username, version, token_version)"

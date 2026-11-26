@@ -65,6 +65,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         seedSecurityFlows(auth, settings, redis);
         boolean r2Smoke = "true".equals(System.getenv("EUFRAME_R2_SMOKE"));
         String browserSpec = System.getProperty("euframe.browser-spec");
+        if ("content-review-regression.spec.ts".equals(browserSpec)) new ContentReviewBrowserFixture(auth, settings, jdbc);
         CommerceBrowserFixture commerce = !r2Smoke && (browserSpec == null || browserSpec.equals("commerce-lifecycle.spec.ts"))
                 ? new CommerceBrowserFixture(auth, wallets, jdbc) : null;
         AccountBrowserFixture accounts = !r2Smoke && (browserSpec == null || browserSpec.equals("account-lifecycle.spec.ts"))

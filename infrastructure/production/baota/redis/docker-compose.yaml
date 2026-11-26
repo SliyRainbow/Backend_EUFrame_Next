@@ -1,0 +1,33 @@
+name: eypa_redis
+services:
+  redis:
+    image: ${EUFRAME_REDIS_IMAGE:?Set the verified middleware image}
+    container_name: eypa_redis
+    restart: unless-stopped
+    command: [redis-server, /usr/local/etc/redis/redis.conf]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - /www/dk_project/eypa_redis/data:/data
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./users.acl:/usr/local/etc/redis/users.acl:ro
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 768M
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+    labels: {createdBy: bt_apps}
+    networks: [baota_net]
+networks:
+  baota_net:
+    external: true

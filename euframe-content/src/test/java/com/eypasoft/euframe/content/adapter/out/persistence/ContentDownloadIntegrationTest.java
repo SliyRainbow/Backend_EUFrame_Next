@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.port.out.ArticleParticipationPort;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
@@ -41,7 +43,8 @@ class ContentDownloadIntegrationTest {
         reader = new JdbcContentDownloadReader(named);
         var bodies = new JsoupContentBodyPolicy();
         access = new MediaAssetAccessService(new JdbcMediaAssetVisibilityReader(named), bodies,
-                new ContentBodyAccessService(bodies, comments, passes), reader);
+                new ContentBodyAccessService(bodies, comments, passes), reader,
+                ContentPolicyTestFixture.allowingReads());
         cleanup();
         jdbc.update("""
                 INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at)

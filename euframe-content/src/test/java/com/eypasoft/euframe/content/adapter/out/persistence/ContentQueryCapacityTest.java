@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -31,8 +33,10 @@ class ContentQueryCapacityTest {
         var source = PostgresIntegrationDatabase.dataSource();
         var jdbc = new JdbcTemplate(source);
         var capturing = new CapturingJdbc(source);
-        var search = new JdbcContentSearchReader(capturing);
-        var feed = new JdbcContentFeedReader(capturing, FeedTestClock.INSTANCE);
+        var search = new JdbcContentSearchReader(capturing,
+                ContentPolicyTestFixture.allowingReads());
+        var feed = new JdbcContentFeedReader(capturing, FeedTestClock.INSTANCE,
+                ContentPolicyTestFixture.allowingReads());
         long owner = 9799001;
         long base = 9799001000L;
         var report = new LinkedHashMap<String, Object>();

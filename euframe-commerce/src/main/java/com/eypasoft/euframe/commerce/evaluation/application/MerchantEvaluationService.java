@@ -7,6 +7,8 @@ import com.eypasoft.euframe.commerce.product.application.port.out.ProductStorage
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,20 +32,34 @@ public class MerchantEvaluationService {
     private final ProductStoragePort products;
     private final MerchantWorkspaceService workspace;
     private final EvaluationViewAssembler views;
+    private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    @Autowired
     MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views) {
-        this(evaluations, products, workspace, views, Clock.systemUTC());
+        this(evaluations, products, workspace, views, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
     MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views, Clock clock) {
+        this(evaluations, products, workspace, views, RuntimeSettingsProvider.DEFAULTS, clock);
+    }
+
+    @Autowired
+    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+                              MerchantWorkspaceService workspace, EvaluationViewAssembler views,
+                              RuntimeSettingsProvider runtimeSettings) {
+        this(evaluations, products, workspace, views, runtimeSettings, Clock.systemUTC());
+    }
+
+    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+                              MerchantWorkspaceService workspace, EvaluationViewAssembler views,
+                              RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.evaluations = evaluations;
         this.products = products;
         this.workspace = workspace;
         this.views = views;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
         this.clock = clock;
     }
 
@@ -63,6 +79,7 @@ public class MerchantEvaluationService {
     @Transactional
     public EvaluationView reply(long userId, long evaluationId, String content) {
         long merchantId = workspace.requireActiveMerchant(userId).id();
+        SensitiveWordMatcher.of(runtimeSettings).requireClean(content, "评价回复");
         ProductEvaluation evaluation = evaluations.findById(evaluationId)
                 .filter(ProductEvaluation::isVisible)
                 .filter(candidate -> belongsTo(candidate, merchantId))

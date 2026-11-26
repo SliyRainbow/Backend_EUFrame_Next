@@ -11,6 +11,7 @@ import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,20 +35,34 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
 
     private final MerchantApplicationStoragePort applications;
     private final MerchantStoragePort merchants;
+    private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    @Autowired
     public MerchantOnboardingService(MerchantApplicationStoragePort applications,
                                      MerchantStoragePort merchants) {
-        // 仓库不注册 Clock bean：生产走系统时钟，测试用另一个构造器注入固定时钟。
-        this(applications, merchants, Clock.systemUTC());
+        this(applications, merchants, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
     MerchantOnboardingService(MerchantApplicationStoragePort applications,
                               MerchantStoragePort merchants,
                               Clock clock) {
+        this(applications, merchants, RuntimeSettingsProvider.DEFAULTS, clock);
+    }
+
+    @Autowired
+    public MerchantOnboardingService(MerchantApplicationStoragePort applications,
+                                     MerchantStoragePort merchants,
+                                     RuntimeSettingsProvider runtimeSettings) {
+        this(applications, merchants, runtimeSettings, Clock.systemUTC());
+    }
+
+    MerchantOnboardingService(MerchantApplicationStoragePort applications,
+                              MerchantStoragePort merchants,
+                              RuntimeSettingsProvider runtimeSettings,
+                              Clock clock) {
         this.applications = applications;
         this.merchants = merchants;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
         this.clock = clock;
     }
 
@@ -61,6 +76,9 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
      */
     @Transactional
     public MerchantApplicationView submit(long applicantUserId, ShopProfile profile, Map<String, Object> extraFields) {
+        if (!runtimeSettings.mallEnabled()) {
+            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
+        }
         if (merchants.existsByOwner(applicantUserId)) {
             throw new BusinessException(409, "commerce.merchant.already_onboarded", "你已经开通过店铺了");
         }

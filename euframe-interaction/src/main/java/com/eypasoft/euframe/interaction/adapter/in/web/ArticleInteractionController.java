@@ -10,7 +10,10 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -72,16 +75,34 @@ public class ArticleInteractionController {
         return Result.success(interactions.getComments(articleId, userId(user), cursor, size, sortMode));
     }
 
+    @GetMapping("/{articleId}/comments/{rootId}/replies")
+    public Result<ArticleInteractionUseCase.CommentPage> replies(
+            @PathVariable @Positive long articleId, @PathVariable @Positive long rootId,
+            @RequestParam(required = false) @Positive Long cursor,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return Result.success(interactions.getChildren(articleId, rootId, userId(user), cursor, size));
+    }
+
+    @GetMapping("/{articleId}/comments/{commentId}/thread")
+    public Result<ArticleInteractionUseCase.CommentView> thread(
+            @PathVariable @Positive long articleId, @PathVariable @Positive long commentId,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return Result.success(interactions.getThreadContaining(articleId, commentId, userId(user)));
+    }
+
     @PostMapping("/{articleId}/comments")
     public Result<ArticleInteractionUseCase.CommentView> createComment(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody CreateCommentRequest request
     ) {
+        boolean bypassReview = hasModerationAuthority(SecurityContextHolder.getContext().getAuthentication());
         return Result.success(interactions.createComment(
                 articleId, requireUserId(user),
                 new ArticleInteractionUseCase.CreateComment(
-                        request.content(), request.parentId(), request.replyToUserId(), request.mentionUserIds())
+                        request.content(), request.parentId(), request.replyToUserId(),
+                        request.mentionUserIds(), bypassReview)
         ));
     }
 
@@ -111,6 +132,17 @@ public class ArticleInteractionController {
         Long id = userId(user);
         if (id == null || id <= 0) throw new BusinessException(401, "请先登录");
         return id;
+    }
+
+    private static boolean hasModerationAuthority(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) return false;
+        for (GrantedAuthority authority : authentication.getAuthorities()) {
+            String name = authority.getAuthority();
+            if ("ROLE_ADMIN".equals(name) || "ROLE_EDITOR".equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public record CreateCommentRequest(
