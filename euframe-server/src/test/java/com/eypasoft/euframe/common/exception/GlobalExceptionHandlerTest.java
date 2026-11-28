@@ -1,7 +1,10 @@
 package com.eypasoft.euframe.common.exception;
 
-import org.springframework.http.ResponseEntity;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.ResponseEntity;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpMethod;
@@ -13,12 +16,23 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.lang.reflect.Method;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GlobalExceptionHandlerTest {
+
+    @BeforeEach
+    void useChineseRequestLocale() {
+        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+    }
+
+    @AfterEach
+    void clearRequestLocale() {
+        LocaleContextHolder.resetLocaleContext();
+    }
 
     @Test
     void refreshRejectionUsesUnauthorizedHttpStatusAndKeepsBusinessCode() {
