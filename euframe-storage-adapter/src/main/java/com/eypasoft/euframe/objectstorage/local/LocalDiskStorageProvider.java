@@ -61,6 +61,7 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
                 "",
                 com.eypasoft.euframe.objectstorage.UploadStrategy.PROXY_MULTIPART,
                 Set.of(
+                        StorageCapability.LOCAL_BYTES,
                         StorageCapability.LIST_PARTS,
                         StorageCapability.ABORT_UPLOAD,
                         StorageCapability.HEAD_OBJECT,

@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.mock.web.MockFilterChain;
@@ -97,7 +98,7 @@ class JwtAuthenticationFilterTest {
         MockHttpServletRequest request = request(expired);
         filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
 
-        // 过期 ≠ 无效：请求按游客放行（公开 URL 不受影响），但留下 40101 信号。
+        // 过期 ≠ 无效：请求按游客放行（公开 URL 不受影响），但留下 auth.access_expired 信号。
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         assertThat(request.getAttribute(JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE))
                 .isEqualTo(Boolean.TRUE);
@@ -123,9 +124,7 @@ class JwtAuthenticationFilterTest {
     }
 
     private void run(String token) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader("Authorization", "Bearer " + token);
-        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+        filter.doFilter(request(token), new MockHttpServletResponse(), new MockFilterChain());
     }
 
     @Test
@@ -138,7 +137,7 @@ class JwtAuthenticationFilterTest {
         filter.doFilter(request, response, chain);
 
         assertThat(response.getStatus()).isEqualTo(503);
-        assertThat(response.getContentAsString()).contains("\"code\":503").doesNotContain("private connection detail");
+        assertThat(response.getContentAsString()).contains("\"status\":503").doesNotContain("private connection detail");
         assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
         assertThat(response.getHeader("Retry-After")).isEqualTo("5");
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
@@ -195,8 +194,19 @@ class JwtAuthenticationFilterTest {
 
     private MockHttpServletRequest request(String token) {
         var request = new MockHttpServletRequest();
-        request.addHeader("Authorization", "Bearer " + token);
+        request.setCookies(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token));
         return request;
+    }
+
+    @Test
+    void sessionCredentialsAreAcceptedOnlyFromTheirIssuingChannel() throws Exception {
+        var bearer = new MockHttpServletRequest();
+        bearer.addHeader("Authorization", "Bearer " + jwtUtil.generateToken(42L, 3L, 10L));
+        filter.doFilter(bearer, new MockHttpServletResponse(), new MockFilterChain());
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        filter.doFilter(request(jwtUtil.generateNativeToken(42L, 3L, 10L)), new MockHttpServletResponse(), new MockFilterChain());
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(sessions, blacklist);
     }
 
     private IdentityAccountView account(long tokenVersion) {

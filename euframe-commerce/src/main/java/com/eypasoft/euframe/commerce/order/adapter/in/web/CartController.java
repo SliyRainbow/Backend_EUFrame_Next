@@ -2,12 +2,13 @@ package com.eypasoft.euframe.commerce.order.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.order.application.CartService;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PathVariable;
 
@@ -28,7 +30,7 @@ import java.util.List;
  * 就等于把「这是谁的购物车」交给调用方声明。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/cart")
+@RequestMapping("/api/v1/commerce/cart")
 @Validated
 public class CartController {
 
@@ -38,30 +40,30 @@ public class CartController {
         this.cartService = cartService;
     }
 
-    @GetMapping
-    public Result<List<CartService.CartItemView>> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(cartService.list(requireLogin(user)));
+    @GetMapping(produces = "application/json")
+    public ApiData<List<CartService.CartItemView>> list(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(cartService.list(requireLogin(user)));
     }
 
     /** 加购。同一规格已在购物车时数量合并。 */
-    @PostMapping("/items")
-    public Result<CartService.CartItemView> add(@Valid @RequestBody AddItemRequest request,
+    @PostMapping(value = "/items", produces = "application/json")
+    public ApiData<CartService.CartItemView> add(@Valid @RequestBody AddItemRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(cartService.add(requireLogin(user), request.skuId(), request.quantity()));
+        return new ApiData<>(cartService.add(requireLogin(user), request.skuId(), request.quantity()));
     }
 
-    @PutMapping("/items/{itemId}")
-    public Result<CartService.CartItemView> changeQuantity(@PathVariable long itemId,
+    @PutMapping(value = "/items/{itemId}", produces = "application/json")
+    public ApiData<CartService.CartItemView> changeQuantity(@PathVariable long itemId,
                                                            @Valid @RequestBody ChangeQuantityRequest request,
                                                            @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(cartService.changeQuantity(requireLogin(user), itemId, request.quantity()));
+        return new ApiData<>(cartService.changeQuantity(requireLogin(user), itemId, request.quantity()));
     }
 
     @DeleteMapping("/items")
-    public Result<Void> remove(@Valid @RequestBody RemoveItemsRequest request,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void remove(@Valid @RequestBody RemoveItemsRequest request,
                                @AuthenticationPrincipal AuthenticatedUser user) {
         cartService.remove(requireLogin(user), request.itemIds());
-        return Result.success(null);
     }
 
     private static long requireLogin(AuthenticatedUser user) {

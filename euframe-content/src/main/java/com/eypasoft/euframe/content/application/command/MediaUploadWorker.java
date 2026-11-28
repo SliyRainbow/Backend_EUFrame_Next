@@ -61,7 +61,7 @@ public class MediaUploadWorker {
                 work.resumeUploading(claim);
                 throw new BusinessException(409, "上传分片不完整或大小不一致");
             }
-            if (failure instanceof BusinessException validation && Integer.valueOf(400).equals(validation.getCode())) work.reject(claim, "CONTENT_REJECTED");
+            if (failure instanceof BusinessException validation && validation.getStatus() == 400) work.reject(claim, "CONTENT_REJECTED");
             else work.retry(claim, "PROCESSING_UNAVAILABLE");
             throw failure instanceof BusinessException ? failure : new BusinessException(503, "媒体处理暂不可用，已保留恢复任务");
         }

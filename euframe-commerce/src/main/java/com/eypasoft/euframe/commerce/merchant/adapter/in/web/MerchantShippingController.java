@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.merchant.adapter.in.web;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantShippingService;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -22,7 +22,7 @@ import java.math.BigDecimal;
  * 运费是卖价的一部分：暂停或关闭的店只能看不能改（与改商品同一规则）。
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/shipping-policy")
+@RequestMapping("/api/v1/commerce/merchant/shipping")
 @Validated
 public class MerchantShippingController {
 
@@ -32,15 +32,15 @@ public class MerchantShippingController {
         this.shipping = shipping;
     }
 
-    @GetMapping
-    public Result<ShippingPolicy> mine(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shipping.mine(requireLogin(user)));
+    @GetMapping(produces = "application/json")
+    public ApiData<ShippingPolicy> mine(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(shipping.mine(requireLogin(user)));
     }
 
-    @PutMapping
-    public Result<ShippingPolicy> save(@Valid @RequestBody ShippingPolicyRequest request,
+    @PutMapping(produces = "application/json")
+    public ApiData<ShippingPolicy> save(@Valid @RequestBody ShippingPolicyRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shipping.save(requireLogin(user), request.toPolicy()));
+        return new ApiData<>(shipping.save(requireLogin(user), request.toPolicy()));
     }
 
     private static long requireLogin(AuthenticatedUser user) {

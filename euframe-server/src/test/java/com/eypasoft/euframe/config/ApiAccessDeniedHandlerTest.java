@@ -27,16 +27,16 @@ class ApiAccessDeniedHandlerTest {
         LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
         var response = new MockHttpServletResponse();
 
-        new ApiAccessDeniedHandler().handle(new MockHttpServletRequest("GET", "/api/admin/users"), response,
+        new ApiAccessDeniedHandler().handle(new MockHttpServletRequest("GET", "/api/v1/admin/users"), response,
                 new AccessDeniedException("Access is denied"));
 
         assertThat(response.getStatus()).isEqualTo(403);
-        assertThat(response.getContentType()).startsWith("application/json");
+        assertThat(response.getContentType()).startsWith("application/problem+json");
         String raw = response.getContentAsString(StandardCharsets.UTF_8);
         assertThat(raw).doesNotContain("Access is denied");
         JsonNode body = new ObjectMapper().readTree(raw);
-        assertThat(body.get("code").asInt()).isEqualTo(403);
-        assertThat(body.get("messageKey").asText()).isEqualTo("api.forbidden");
-        assertThat(body.get("message").asText()).isEqualTo("无权执行当前操作");
+        assertThat(body.get("status").asInt()).isEqualTo(403);
+        assertThat(body.get("code").asText()).isEqualTo("api.forbidden");
+        assertThat(body.get("detail").asText()).isEqualTo("无权执行当前操作");
     }
 }

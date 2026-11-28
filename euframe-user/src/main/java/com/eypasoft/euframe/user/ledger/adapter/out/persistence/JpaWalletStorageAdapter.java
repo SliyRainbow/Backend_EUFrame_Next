@@ -91,7 +91,7 @@ public class JpaWalletStorageAdapter implements WalletStoragePort {
 
     @Override
     public PageResult<WalletHistoryEntry> history(long userId, WalletAsset asset, PageWindow window) {
-        window.offset(); // The legacy PageRequest adapter must preserve the shared depth bound.
+        window.offset(); // The Spring Data adapter preserves the shared pagination depth bound.
         Page<WalletEntry> page = entries.findByUserIdAndAssetTypeOrderByCreatedAtDescIdDesc(
                 userId, asset.name(), PageRequest.of(window.number(), window.size()));
         return PageResult.of(page.getContent().stream().map(JpaWalletStorageAdapter::toHistoryEntry).toList(),

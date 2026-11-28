@@ -87,12 +87,12 @@ class EmailVerificationServiceTest {
     void refusesWhenMailCannotBeSentOrTheMailboxWasJustSentOne() {
         when(mail.available()).thenReturn(false);
         assertEquals(503, assertThrows(BusinessException.class,
-                () -> service.send(EmailVerificationPurpose.REGISTER, "reader@example.test", null, null)).getCode());
+                () -> service.send(EmailVerificationPurpose.REGISTER, "reader@example.test", null, null)).getStatus());
 
         when(mail.available()).thenReturn(true);
         when(rateLimiter.tryAcquire(eq("auth:email-code:register:reader@example.test:minute"), eq(1), anyLong())).thenReturn(false);
         assertEquals(429, assertThrows(BusinessException.class,
-                () -> service.send(EmailVerificationPurpose.REGISTER, "reader@example.test", null, null)).getCode());
+                () -> service.send(EmailVerificationPurpose.REGISTER, "reader@example.test", null, null)).getStatus());
         verify(store, never()).save(any(), any(), any(), any(), any());
     }
 
@@ -104,7 +104,7 @@ class EmailVerificationServiceTest {
         BusinessException failure = assertThrows(BusinessException.class,
                 () -> service.send(EmailVerificationPurpose.REGISTER, "reader@example.test", null, null));
 
-        assertEquals(503, failure.getCode());
+        assertEquals(503, failure.getStatus());
         assertThat(failure.getMessage()).doesNotContain("Connection refused");
     }
 

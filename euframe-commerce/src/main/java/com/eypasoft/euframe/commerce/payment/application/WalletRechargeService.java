@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
+
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
@@ -73,9 +75,9 @@ public class WalletRechargeService {
         this.clock = clock;
     }
 
-    /** 发起充值：建充值单，返回跳转 URL。 */
+    /** 发起充值：建充值单，返回签名表单。 */
     @Transactional
-    public RechargeInitiation initiate(long userId, BigDecimal amount) {
+    public RechargeInitiation initiate(long userId, BigDecimal amount, OnlinePaymentChannel channel) {
         if (amount == null || amount.signum() <= 0 || !hasAtMostTwoDecimals(amount)) {
             throw new BusinessException(400, "commerce.payment.invalid_amount", "充值金额必须是大于 0 的两位小数金额");
         }
@@ -86,17 +88,18 @@ public class WalletRechargeService {
         EpaySettings settings = runtimeSettings.epay();
         String siteUrl = runtimeSettings.siteUrl();
         // siteUrl 也在内：回调地址必须是绝对地址，缺了它通知永远打不回来
-        if (!settings.configured() || siteUrl.isBlank()) {
+        if (!settings.acceptsNewPayments() || siteUrl.isBlank()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "充值暂未配置");
         }
 
+        EpayPaymentForms.requireChannel(settings, channel);
         WalletRecharge recharge = createRecharge(userId, amount.setScale(2, RoundingMode.UNNECESSARY));
-        String payUrl = EpayPayUrls.buildPayUrl(settings,
+        PaymentForm payment = EpayPaymentForms.build(settings,
                 siteUrl + "/api/commerce/payments/epay/notify",
                 // 单个参数即可定位充值；避免网关对嵌套回跳 URL 中的 & 再做 HTML 转义。
                 siteUrl + "/account/wallet?payNo=" + recharge.payNo(),
-                recharge.payNo(), "账户充值", recharge.amount());
-        return new RechargeInitiation(recharge.payNo(), payUrl, recharge.amount());
+                recharge.payNo(), "账户充值", recharge.amount(), channel);
+        return new RechargeInitiation(recharge.payNo(), payment, recharge.amount());
     }
 
     /**
@@ -105,13 +108,21 @@ public class WalletRechargeService {
      */
     @Transactional
     public String handleVerifiedNotify(Map<String, String> params) {
-        WalletRecharge recharge = recharges.findByPayNo(params.get("out_trade_no")).orElse(null);
+        WalletRecharge recharge = recharges.findByPayNoForUpdate(params.get("out_trade_no")).orElse(null);
         if (recharge == null) {
             log.warn("epay notify rejected reason=unknown_payment");
             return "fail";
         }
         if (!"EPAY".equals(recharge.channel()) || recharge.status() == WalletRechargeStatus.REFUNDED
                 || recharge.status() == WalletRechargeStatus.CLOSED) return "fail";
+        if (!EpayPaymentForms.amountMatches(recharge.amount(), params.get("money"))) {
+            log.warn("epay recharge notify rejected payNo={} reason=amount_mismatch", recharge.payNo());
+            if (!recharge.isPaid()) {
+                recharge.recordNotify(new LinkedHashMap<>(params));
+                recharges.save(recharge);
+            }
+            return "fail";
+        }
         if (recharge.isPaid()) {
             // 渠道重发是常态，记过的流水直接确认。同一单号的另一笔成功流水是第二笔钱（个别易支付实现
             // 允许同一 out_trade_no 重复下单）：充值单只记得下一笔，告警后由人工按流水号退回
@@ -122,18 +133,13 @@ public class WalletRechargeService {
             }
             return "success";
         }
-        if (!EpayPayUrls.amountMatches(recharge.amount(), params.get("money"))) {
-            log.warn("epay recharge notify rejected payNo={} reason=amount_mismatch", recharge.payNo());
-            recharge.recordNotify(new LinkedHashMap<>(params));
-            recharges.save(recharge);
-            return "fail";
-        }
         if (!"TRADE_SUCCESS".equals(params.get("trade_status"))) {
             recharge.recordNotify(new LinkedHashMap<>(params));
             recharges.save(recharge);
             return "success";
         }
         settleRecharge(recharge, params.get("trade_no"), new LinkedHashMap<>(params));
+        log.info("epay recharge applying credit payNo={} source=NOTIFY", recharge.payNo());
         return "success";
     }
 
@@ -159,14 +165,17 @@ public class WalletRechargeService {
 
         EpayClient.EpayOrderQueryResult result = epayClient.queryOrder(settings, payNo);
         if (!result.paid()) return recharge;
-        if (!EpayPayUrls.amountMatches(recharge.amount(), Objects.toString(result.raw().get("money"), null))) {
+        if (!EpayPaymentForms.amountMatches(recharge.amount(), Objects.toString(result.raw().get("money"), null))) {
             log.warn("epay recharge sync rejected payNo={} reason=amount_mismatch", recharge.payNo());
             throw new BusinessException(502, "commerce.payment.query_failed", "充值金额校验失败，请联系客服核实");
         }
         return transactions.execute(status -> {
             // 事务里重读：查单期间通知可能已经把这笔入了账
-            WalletRecharge current = recharges.findByPayNo(payNo).orElseThrow();
-            if (current.status() == WalletRechargeStatus.CREATED) settleRecharge(current, result.tradeNo(), result.raw());
+            WalletRecharge current = recharges.findByPayNoForUpdate(payNo).orElseThrow();
+            if (current.status() == WalletRechargeStatus.CREATED) {
+                settleRecharge(current, result.tradeNo(), result.raw());
+                log.info("epay recharge applying credit payNo={} source=QUERY", current.payNo());
+            }
             return recharges.findByPayNo(payNo).orElseThrow();
         });
     }
@@ -194,14 +203,9 @@ public class WalletRechargeService {
     }
 
     private static boolean hasAtMostTwoDecimals(BigDecimal amount) {
-        try {
-            amount.setScale(2, RoundingMode.UNNECESSARY);
-            return true;
-        } catch (ArithmeticException tooPrecise) {
-            return false;
-        }
+        return amount.scale() <= 2 || amount.stripTrailingZeros().scale() <= 2;
     }
 
     /** 充值的发起结果。 */
-    public record RechargeInitiation(String payNo, String payUrl, BigDecimal amount) { }
+    public record RechargeInitiation(String payNo, PaymentForm payment, BigDecimal amount) { }
 }

@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.user.identity.application.query.AccountSummary;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -55,10 +55,13 @@ class AuthRegistrationSecurityTest {
         body.setEmail("private@example.com");
         body.setPassword("password1");
 
-        Result<LoginResponse> result = controller.register(body, new MockHttpServletRequest());
+        var created = controller.register(body, new MockHttpServletRequest());
+        assertEquals(201, created.getStatusCode().value());
+        assertEquals("/api/v1/users/7", created.getHeaders().getLocation().toString());
+        ApiData<LoginResponse> result = created.getBody();
         String json = new ObjectMapper().writeValueAsString(result);
 
-        assertEquals(7L, result.getData().getId());
+        assertEquals(7L, result.data().getId());
         assertTrue(json.contains("new_user"));
         assertFalse(json.contains("bcrypt-hash"));
         assertFalse(json.contains("private@example.com"));

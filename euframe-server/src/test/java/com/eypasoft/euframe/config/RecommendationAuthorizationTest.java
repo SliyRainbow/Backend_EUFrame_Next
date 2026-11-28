@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -13,10 +14,8 @@ import com.eypasoft.euframe.recommendation.engine.application.port.in.ExplainRec
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRecommendationsUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRelatedContentUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
-import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordHomeFeedClickUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordRecommendationExposureUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
-import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.feedback.adapter.in.web.RecommendationFeedbackController;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.ManageRecommendationFeedbackUseCase;
 import com.eypasoft.euframe.recommendation.history.adapter.in.web.ViewHistoryController;
@@ -97,34 +96,35 @@ class RecommendationAuthorizationTest {
 
     @Test
     void guestsMayReadRecommendationsButNothingPersonal() throws Exception {
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations"))).andExpect(status().isOk());
 
-        mvc.perform(as("ANONYMOUS", get("/api/view-history"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", put("/api/view-history/5"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", delete("/api/view-history/5"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", delete("/api/view-history"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/privacy-setting"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", json(put("/api/recommendations/privacy-setting"),
+        mvc.perform(as("ANONYMOUS", get("/api/v1/me/history"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", put("/api/v1/me/history/5"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", delete("/api/v1/me/history/5"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", delete("/api/v1/me/history"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/privacy"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", json(put("/api/v1/recommendations/privacy"),
                 "{\"historyEnabled\":false,\"personalizedEnabled\":false}"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", put("/api/recommendations/feedback/articles/5"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/feedback/tags"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/interests"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", json(put("/api/recommendations/interests"), "{\"tagIds\":[3]}")))
+        mvc.perform(as("ANONYMOUS", put("/api/v1/recommendations/feedback/articles/5"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/feedback/tags"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/interests"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", json(put("/api/v1/recommendations/interests"), "{\"tagIds\":[3]}")))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/interest-profile"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/feedback-targets/5"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", json(post("/api/recommendations/clicks"), "{\"articleId\":5,\"reason\":\"SIMILAR\"}")))
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/profile"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/targets/5"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", json(post("/api/v1/recommendations/exposures"),
+                "{\"batchId\":\"11111111-1111-4111-8111-111111111111\",\"articleIds\":[5],\"clicked\":true}")))
                 .andExpect(status().isUnauthorized());
         // 相关推荐放行的是精确的一段：多一段就不是它了
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/related/5/extra"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/recommendations/related/5"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/related/5/extra"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/recommendations/related/5"))).andExpect(status().isOk());
 
         verifyNoInteractions(context.getBean(ManageViewHistoryUseCase.class),
                 context.getBean(ManagePrivacySettingUseCase.class),
                 context.getBean(ManageRecommendationFeedbackUseCase.class),
                 context.getBean(ManageInterestsUseCase.class),
                 context.getBean(ExplainRecommendationsUseCase.class),
-                context.getBean(RecordHomeFeedClickUseCase.class));
+                context.getBean(RecordRecommendationExposureUseCase.class));
         verify(context.getBean(GetRelatedContentUseCase.class)).related(null, 5L, 8, ContentRating.TEEN);
         ArgumentCaptor<RecommendationViewer> viewer = ArgumentCaptor.forClass(RecommendationViewer.class);
         verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), any(), eq(ContentScope.ALL));
@@ -133,7 +133,7 @@ class RecommendationAuthorizationTest {
 
     @Test
     void theViewerIsTakenFromTheLoginRatherThanTheRequest() throws Exception {
-        mvc.perform(as("USER", get("/api/recommendations").param("seed", "5"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/recommendations").param("seed", "5"))).andExpect(status().isOk());
 
         ArgumentCaptor<RecommendationViewer> viewer = ArgumentCaptor.forClass(RecommendationViewer.class);
         verify(context.getBean(GetRecommendationsUseCase.class)).page(viewer.capture(), any(), anyInt(), eq(5L), eq(ContentScope.ALL));
@@ -142,13 +142,13 @@ class RecommendationAuthorizationTest {
 
     @Test
     void recommendationScopesAreValidatedAndPassedToTheUseCase() throws Exception {
-        mvc.perform(as("USER", get("/api/recommendations").param("type", "video").param("category", "animations")))
+        mvc.perform(as("USER", get("/api/v1/recommendations").param("type", "video").param("category", "animations")))
                 .andExpect(status().isOk());
         verify(context.getBean(GetRecommendationsUseCase.class)).page(any(), any(), anyInt(), any(),
                 eq(ContentScope.parse("VIDEO", "animations")));
-        mvc.perform(get("/api/recommendations").param("category", "animations")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/recommendations").param("type", "unknown")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/recommendations").param("type", "video").param("category", "../music"))
+        mvc.perform(get("/api/v1/recommendations").param("category", "animations")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/recommendations").param("type", "unknown")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/recommendations").param("type", "video").param("category", "../music"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -156,10 +156,10 @@ class RecommendationAuthorizationTest {
     void historyRequestsOnlyEverActOnTheSignedInAccount() throws Exception {
         ManageViewHistoryUseCase history = context.getBean(ManageViewHistoryUseCase.class);
 
-        mvc.perform(as("USER", put("/api/view-history/5"))).andExpect(status().isOk());
-        mvc.perform(as("USER", get("/api/view-history"))).andExpect(status().isOk());
-        mvc.perform(as("USER", delete("/api/view-history/5"))).andExpect(status().isOk());
-        mvc.perform(as("USER", delete("/api/view-history"))).andExpect(status().isOk());
+        mvc.perform(as("USER", put("/api/v1/me/history/5"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/me/history"))).andExpect(status().isOk());
+        mvc.perform(as("USER", delete("/api/v1/me/history/5"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", delete("/api/v1/me/history"))).andExpect(status().isOk());
 
         verify(history).record(42L, 5L, ContentRating.TEEN);
         verify(history).page(eq(42L), any(), anyInt(), eq(ContentRating.TEEN));
@@ -173,21 +173,22 @@ class RecommendationAuthorizationTest {
         ManageInterestsUseCase interests = context.getBean(ManageInterestsUseCase.class);
         ExplainRecommendationsUseCase explanations = context.getBean(ExplainRecommendationsUseCase.class);
 
-        mvc.perform(as("USER", put("/api/recommendations/feedback/articles/5"))).andExpect(status().isOk());
-        mvc.perform(as("USER", delete("/api/recommendations/feedback/articles/5"))).andExpect(status().isOk());
-        mvc.perform(as("USER", delete("/api/recommendations/feedback/articles"))).andExpect(status().isOk());
-        mvc.perform(as("USER", put("/api/recommendations/feedback/authors/9"))).andExpect(status().isOk());
-        mvc.perform(as("USER", put("/api/recommendations/feedback/tags/3"))).andExpect(status().isOk());
-        mvc.perform(as("USER", json(put("/api/recommendations/interests"), "{\"tagIds\":[3,4]}")))
+        mvc.perform(as("USER", put("/api/v1/recommendations/feedback/articles/5"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", delete("/api/v1/recommendations/feedback/articles/5"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", delete("/api/v1/recommendations/feedback/articles"))).andExpect(status().isOk());
+        mvc.perform(as("USER", put("/api/v1/recommendations/feedback/authors/9"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", put("/api/v1/recommendations/feedback/tags/3"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", json(put("/api/v1/recommendations/interests"), "{\"tagIds\":[3,4]}")))
                 .andExpect(status().isOk());
-        mvc.perform(as("USER", put("/api/recommendations/interests/onboarding"))).andExpect(status().isOk());
-        mvc.perform(as("USER", delete("/api/recommendations/interests/3"))).andExpect(status().isOk());
-        mvc.perform(as("USER", get("/api/recommendations/interest-profile"))).andExpect(status().isOk());
-        mvc.perform(as("USER", get("/api/recommendations/feedback-targets/5"))).andExpect(status().isOk());
-        mvc.perform(as("USER", get("/api/recommendations/related/5").param("size", "4"))).andExpect(status().isOk());
+        mvc.perform(as("USER", put("/api/v1/recommendations/interests/onboarding"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", delete("/api/v1/recommendations/interests/3"))).andExpect(status().isNoContent());
+        mvc.perform(as("USER", get("/api/v1/recommendations/profile"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/recommendations/targets/5"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/recommendations/related/5").param("size", "4"))).andExpect(status().isOk());
         // 前端把 id 当字符串传（雪花 id 超出 JS 的安全整数）
-        mvc.perform(as("USER", json(post("/api/recommendations/clicks"), "{\"articleId\":\"5\",\"reason\":\"TITLE\"}")))
-                .andExpect(status().isOk());
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"),
+                "{\"batchId\":\"11111111-1111-4111-8111-111111111111\",\"articleIds\":[\"5\"],\"clicked\":true}")))
+                .andExpect(status().isNoContent());
 
         verify(feedback).dismissArticle(42L, 5L, ContentRating.TEEN);
         verify(feedback).restoreArticle(42L, 5L);
@@ -200,35 +201,40 @@ class RecommendationAuthorizationTest {
         verify(explanations).interestProfile(42L, ContentRating.TEEN);
         verify(explanations).feedbackTargets(42L, 5L, ContentRating.TEEN);
         verify(context.getBean(GetRelatedContentUseCase.class)).related(42L, 5L, 4, ContentRating.TEEN);
-        verify(context.getBean(RecordHomeFeedClickUseCase.class)).recordClick(42L, 5L, RecallChannel.TITLE);
+        verify(context.getBean(RecordRecommendationExposureUseCase.class)).record(
+                RecommendationViewer.member(42L, ContentRating.TEEN), "11111111-1111-4111-8111-111111111111",
+                ContentScope.ALL, List.of(5L), true);
     }
 
     @Test
     void malformedIdsAndPartialSettingsAreRejected() throws Exception {
-        mvc.perform(as("USER", put("/api/view-history/0"))).andExpect(status().isBadRequest());
-        mvc.perform(as("USER", put("/api/view-history/abc"))).andExpect(status().isBadRequest());
-        mvc.perform(as("USER", get("/api/recommendations").param("seed", "-1"))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", put("/api/v1/me/history/0"))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", put("/api/v1/me/history/abc"))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", get("/api/v1/recommendations").param("seed", "-1"))).andExpect(status().isBadRequest());
         // 两项都要给：漏传一项不能被当成「关掉」或「打开」
-        mvc.perform(as("USER", json(put("/api/recommendations/privacy-setting"), "{\"historyEnabled\":false}")))
+        mvc.perform(as("USER", json(put("/api/v1/recommendations/privacy"), "{\"historyEnabled\":false}")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(as("USER", put("/api/recommendations/feedback/articles/0"))).andExpect(status().isBadRequest());
-        mvc.perform(as("USER", json(put("/api/recommendations/interests"), "{\"tagIds\":[0]}")))
+        mvc.perform(as("USER", put("/api/v1/recommendations/feedback/articles/0"))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", json(put("/api/v1/recommendations/interests"), "{\"tagIds\":[0]}")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(as("USER", json(put("/api/recommendations/interests"), "{}"))).andExpect(status().isBadRequest());
-        mvc.perform(as("USER", get("/api/recommendations/related/5").param("size", "21")))
+        mvc.perform(as("USER", json(put("/api/v1/recommendations/interests"), "{}"))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", get("/api/v1/recommendations/related/5").param("size", "21")))
                 .andExpect(status().isBadRequest());
         // 认不出的理由、缺了理由、非正数的作品 id：不记
-        mvc.perform(as("USER", json(post("/api/recommendations/clicks"), "{\"articleId\":5,\"reason\":\"HACKED\"}")))
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"),
+                "{\"articleId\":5,\"reason\":\"HACKED\"}")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(as("USER", json(post("/api/recommendations/clicks"), "{\"articleId\":5}")))
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"),
+                "{\"articleId\":5}")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(as("USER", json(post("/api/recommendations/clicks"), "{\"articleId\":0,\"reason\":\"TITLE\"}")))
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"),
+                "{\"articleId\":0,\"reason\":\"TITLE\"}")))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(context.getBean(ManageRecommendationFeedbackUseCase.class),
                 context.getBean(ManageInterestsUseCase.class), context.getBean(GetRelatedContentUseCase.class),
-                context.getBean(RecordHomeFeedClickUseCase.class));
+                context.getBean(RecordRecommendationExposureUseCase.class));
 
-        mvc.perform(as("USER", json(put("/api/recommendations/privacy-setting"),
+        mvc.perform(as("USER", json(put("/api/v1/recommendations/privacy"),
                 "{\"historyEnabled\":false,\"personalizedEnabled\":true}"))).andExpect(status().isOk());
         verify(context.getBean(ManagePrivacySettingUseCase.class)).update(42L, new PrivacySetting(false, true));
     }
@@ -240,13 +246,13 @@ class RecommendationAuthorizationTest {
     @Test
     void exposureRequiresLoginAndAcceptsOnlyBoundedValidArticleIds() throws Exception {
         String body = "{\"batchId\":\"11111111-1111-4111-8111-111111111111\",\"type\":\"game\",\"articleIds\":[5],\"clicked\":false}";
-        mvc.perform(as("ANONYMOUS", json(post("/api/recommendations/exposures"), body))).andExpect(status().isUnauthorized());
-        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", json(post("/api/v1/recommendations/exposures"), body))).andExpect(status().isUnauthorized());
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body))).andExpect(status().isNoContent());
         verify(context.getBean(RecordRecommendationExposureUseCase.class)).record(
                 eq(RecommendationViewer.member(42L, ContentRating.TEEN)), eq("11111111-1111-4111-8111-111111111111"),
                 eq(new ContentScope(com.eypasoft.euframe.content.domain.model.ArticleType.GAME, null)), eq(List.of(5L)), eq(false));
-        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body.replace("[5]", "[]")))).andExpect(status().isBadRequest());
-        mvc.perform(as("USER", json(post("/api/recommendations/exposures"), body.replace("[5]", "[-1]")))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body.replace("[5]", "[]")))).andExpect(status().isBadRequest());
+        mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body.replace("[5]", "[-1]")))).andExpect(status().isBadRequest());
     }
 
     private MockHttpServletRequestBuilder as(String role, MockHttpServletRequestBuilder request) {
@@ -254,14 +260,14 @@ class RecommendationAuthorizationTest {
         if (!role.equals("ANONYMOUS")) {
             when(context.getBean(IdentityAccountDirectory.class).findById(42L))
                     .thenReturn(Optional.of(new IdentityAccountView(42L, "viewer", "Viewer", "", "", role, 1, 3L, 1)));
-            request.header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L));
+            request.cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L)));
         }
         return request;
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class,
             RecommendationController.class, ViewHistoryController.class, PrivacySettingController.class,
             RecommendationFeedbackController.class, InterestController.class, RecommendationExplanationController.class,
             RelatedContentController.class})
@@ -284,7 +290,6 @@ class RecommendationAuthorizationTest {
                     .thenReturn(new RecommendationPage(List.of(), null, false, 20, null, false, List.of()));
             return useCase;
         }
-        @Bean RecordHomeFeedClickUseCase clicks() { return mock(RecordHomeFeedClickUseCase.class); }
         @Bean RecordRecommendationExposureUseCase exposures() { return mock(RecordRecommendationExposureUseCase.class); }
         @Bean ManageViewHistoryUseCase history() {
             var useCase = mock(ManageViewHistoryUseCase.class);

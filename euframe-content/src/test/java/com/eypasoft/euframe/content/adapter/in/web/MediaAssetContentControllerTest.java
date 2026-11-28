@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.content.application.query.MediaAssetAuthorizationService;
+import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.security.ClientIpResolver;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
@@ -38,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -62,8 +67,28 @@ class MediaAssetContentControllerTest {
     private final DownloadRateGuard guard = mock(DownloadRateGuard.class);
     private final MediaDownloadTickets downloadTickets = mock(MediaDownloadTickets.class);
     private final MediaAssetContentController controller = new MediaAssetContentController(
-            assets, access, viewerRatings(), providers, delivery, new ClientIpResolver("127.0.0.1,::1"), guard,
+            new MediaAssetAuthorizationService(assets, access, viewerRatings()), providers, delivery,
             new MediaSessionCookies(true, java.util.Optional::empty), new MediaRequestPolicy(List.of(SITE)), downloadTickets);
+
+    private final MediaAccessGrantController grants = new MediaAccessGrantController(
+            new MediaAssetAuthorizationService(assets, access, viewerRatings()), delivery, guard,
+            new ClientIpResolver("127.0.0.1,::1"), new MediaSessionCookies(true, java.util.Optional::empty), downloadTickets, mock(JwtUtil.class));
+
+    private org.springframework.http.ResponseEntity<com.eypasoft.euframe.common.response.ApiData<MediaAccessGrantController.Grant>> preview(long id) {
+        return grants.issue(id, new MediaAccessGrantController.Request(MediaAccessGrantController.Purpose.PREVIEW, null),
+                account(), new MockHttpServletRequest(), new MockHttpServletResponse());
+    }
+
+    private org.springframework.http.ResponseEntity<com.eypasoft.euframe.common.response.ApiData<MediaAccessGrantController.Grant>> download(
+            long id, Long articleId, MockHttpServletRequest request, MockHttpServletResponse response) {
+        return grants.issue(id, new MediaAccessGrantController.Request(MediaAccessGrantController.Purpose.DOWNLOAD, articleId),
+                account(), request, response);
+    }
+
+    private AuthenticatedAccount account() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getPrincipal() instanceof AuthenticatedAccount user ? user : null;
+    }
 
     @AfterEach
     void clearSecurityContext() {
@@ -71,18 +96,18 @@ class MediaAssetContentControllerTest {
     }
 
     @Test
-    void accessUrlGivesThePreviewAddressAPageMayEmbed() {
+    void previewGrantGivesTheAddressAPageMayEmbed() {
         MediaAsset asset = asset();
         Instant expiresAt = Instant.parse("2026-07-19T01:00:00Z");
         readable(asset);
-        when(delivery.preview(asset)).thenReturn(new MediaDeliveryPort.AccessGrant("/api/content/media-assets/55/content", expiresAt));
+        when(delivery.preview(asset)).thenReturn(new MediaDeliveryPort.AccessGrant("/api/v1/media/55/content", expiresAt));
 
-        var response = controller.accessUrl(55);
+        var response = preview(55);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals("/api/content/media-assets/55/content", response.getBody().getData().url());
-        assertEquals(expiresAt, response.getBody().getData().expiresAt());
+        assertEquals("/api/v1/media/55/content", response.getBody().data().url());
+        assertTrue(response.getBody().data().expiresAt().isAfter(Instant.now()));
         assertEquals("no-referrer", response.getHeaders().getFirst("Referrer-Policy"));
         assertEquals("no-store", response.getHeaders().getCacheControl());
     }
@@ -101,10 +126,13 @@ class MediaAssetContentControllerTest {
 
     @Test
     void browsersWithoutFetchMetadataPassWithTheSiteAsReferrer() {
-        readable(legacyAsset("https://legacy.example.test/c.jpg"));
+        var asset = asset();
+        readable(asset);
+        var provider = streamingProvider(asset, "0123456789");
+        when(providers.require(asset.storageLocationCode())).thenReturn(provider);
         MockHttpServletRequest oldBrowser = new MockHttpServletRequest();
         oldBrowser.addHeader("Referer", SITE + "/gallery/1");
-        assertEquals(HttpStatus.TEMPORARY_REDIRECT,
+        assertEquals(HttpStatus.OK,
                 controller.content(55, "inline", null, null, oldBrowser, new MockHttpServletResponse()).getStatusCode());
         MockHttpServletRequest elsewhere = new MockHttpServletRequest();
         elsewhere.addHeader("Referer", "https://elsewhere.example/");
@@ -165,8 +193,8 @@ class MediaAssetContentControllerTest {
         when(assets.findById(asset.id())).thenReturn(Optional.of(asset));
         // A draft: only its owner (user 9) may see it, a guest may not.
         when(access.isReadableAt(eq(asset.id()), any(ContentRating.class))).thenReturn(false);
-        com.eypasoft.euframe.common.security.AuthenticatedUser owner =
-                mock(com.eypasoft.euframe.common.security.AuthenticatedUser.class);
+        com.eypasoft.euframe.common.security.AuthenticatedAccount owner =
+                mock(AuthenticatedAccount.class);
         when(owner.getId()).thenReturn(9L);
         SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(owner, null, List.of()));
@@ -185,7 +213,7 @@ class MediaAssetContentControllerTest {
     }
 
     @Test
-    void gatewayAssetsAreDownloadedOnlyThroughDownloadUrl() {
+    void gatewayAssetsAreDownloadedOnlyThroughGrants() {
         MediaAsset asset = gatewayAsset();
         readable(asset);
         when(delivery.deliversThroughGateway(asset)).thenReturn(true);
@@ -198,7 +226,7 @@ class MediaAssetContentControllerTest {
     }
 
     @Test
-    void downloadUrlBindsGatewayDownloadsToThisBrowser() {
+    void downloadGrantBindsGatewayDownloadsToThisBrowser() {
         MediaAsset asset = gatewayAsset();
         readable(asset);
         when(delivery.deliversThroughGateway(asset)).thenReturn(true);
@@ -206,26 +234,26 @@ class MediaAssetContentControllerTest {
                 .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.eqmemory.cn/v2/o/abc?d=1", Instant.parse("2026-07-19T01:00:00Z")));
         MockHttpServletResponse servlet = new MockHttpServletResponse();
 
-        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), servlet);
+        var response = download(55, null, new MockHttpServletRequest(), servlet);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
-        assertEquals("https://file.eqmemory.cn/v2/o/abc?d=1", response.getBody().getData().url());
+        assertEquals("https://file.eqmemory.cn/v2/o/abc?d=1", response.getBody().data().url());
         assertTrue(servlet.getHeader("Set-Cookie").startsWith("euframe_media="));
         verify(guard).enforce(any(), any());
-        verify(delivery, never()).download(any());
+        verify(delivery, never()).directRead(any(), any());
     }
 
     @Test
-    void downloadUrlKeepsOtherLocationsOnTheirOwnDownloads() {
+    void downloadGrantKeepsOtherLocationsOnTheirOwnDownloads() {
         MediaAsset asset = asset();
         readable(asset);
-        when(delivery.download(asset)).thenReturn(new MediaDeliveryPort.AccessGrant(
-                "https://download.example.test/attach", Instant.parse("2026-07-19T01:00:00Z")));
+        when(delivery.directRead(asset, MediaDeliveryPort.Disposition.ATTACHMENT)).thenReturn(Optional.of(new MediaDeliveryPort.AccessGrant(
+                "https://download.example.test/attach", Instant.parse("2026-07-19T01:00:00Z"))));
         MockHttpServletResponse servlet = new MockHttpServletResponse();
 
-        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), servlet);
+        var response = download(55, null, new MockHttpServletRequest(), servlet);
 
-        assertEquals("https://download.example.test/attach", response.getBody().getData().url());
+        assertEquals("https://download.example.test/attach", response.getBody().data().url());
         assertEquals("no-store", response.getHeaders().getCacheControl());
         assertNull(servlet.getHeader("Set-Cookie"), "no media session without the gateway");
         verify(guard).enforce(any(), any());
@@ -234,8 +262,12 @@ class MediaAssetContentControllerTest {
     @Test
     void missingPhysicalObjectReturns404BeforeSelectingABinaryResponse() {
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
+        var descriptor = mock(ProviderDescriptor.class);
+        when(provider.describe()).thenReturn(descriptor);
+        when(descriptor.supports(StorageCapability.LOCAL_BYTES)).thenReturn(true);
+
         readable(asset());
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
         when(provider.headObject(any())).thenReturn(Optional.empty());
 
         var response = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse());
@@ -250,7 +282,7 @@ class MediaAssetContentControllerTest {
         MediaAsset asset = asset();
         ObjectStorageProvider provider = streamingProvider(asset, "0123456789");
         readable(asset);
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
 
         var response = controller.content(55, "inline", "bytes=2-5", null, embedded(), new MockHttpServletResponse());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -268,12 +300,13 @@ class MediaAssetContentControllerTest {
         ProviderDescriptor descriptor = mock(ProviderDescriptor.class);
         when(provider.describe()).thenReturn(descriptor);
         when(descriptor.supports(StorageCapability.RANGE_READ)).thenReturn(true);
+        when(descriptor.supports(StorageCapability.LOCAL_BYTES)).thenReturn(true);
         long size = 5L * 1024 * 1024 * 1024;
         ObjectStat stat = new ObjectStat(size, "video/mp4", "etag", null);
         when(provider.headObject(any())).thenReturn(Optional.of(stat));
         when(provider.openObjectRange(any(), any())).thenReturn(new ByteArrayInputStream(new byte[]{7, 8, 9}));
         readable(asset);
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
 
         var response = controller.content(55, "inline", "bytes=-3", null, embedded(), new MockHttpServletResponse());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -299,14 +332,16 @@ class MediaAssetContentControllerTest {
 
     @Test
     void redirectsOutsideHotlinksWithoutResolvingAStorageProvider() {
-        readable(legacyAsset("https://legacy.example.test/covers/6907.jpg"));
+        var asset = legacyAsset("https://legacy.example.test/covers/6907.jpg");
+        readable(asset);
+        when(delivery.directRead(asset, MediaDeliveryPort.Disposition.INLINE)).thenReturn(Optional.of(
+                new MediaDeliveryPort.AccessGrant(asset.storageKey(), Instant.now().plusSeconds(300))));
 
         var response = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse());
 
         assertEquals(HttpStatus.TEMPORARY_REDIRECT, response.getStatusCode());
         assertEquals(URI.create("https://legacy.example.test/covers/6907.jpg"), response.getHeaders().getLocation());
-        assertEquals("no-cache, must-revalidate, private", response.getHeaders().getCacheControl());
-        assertEquals("\"s" + "a".repeat(64) + "-i\"", response.getHeaders().getETag());
+        assertEquals("no-store", response.getHeaders().getCacheControl());
         verifyNoInteractions(providers);
         verify(delivery, never()).gatewayLink(any(), any(), any(), any());
     }
@@ -316,7 +351,7 @@ class MediaAssetContentControllerTest {
         MediaAsset asset = asset();
         ObjectStorageProvider provider = streamingProvider(asset, "0123456789");
         readable(asset);
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
 
         var response = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse());
 
@@ -351,11 +386,14 @@ class MediaAssetContentControllerTest {
 
     @Test
     void distinguishesInlineAndAttachmentRepresentationsInEntityTag() {
-        readable(legacyAsset("https://legacy.example.test/c.jpg"));
+        var asset = asset();
+        readable(asset);
+        var provider = streamingProvider(asset, "0123456789");
+        when(providers.require(asset.storageLocationCode())).thenReturn(provider);
         MockHttpServletRequest navigation = request("same-origin", "document", "navigate");
         navigation.setCookies(new Cookie("euframe_media", SESSION));
-        navigation.addParameter("ticket", "ticket-for-this-test");
-        when(downloadTickets.consume(eq(55L), any(), eq("ticket-for-this-test"))).thenReturn(true);
+        navigation.addParameter("ticket", "T".repeat(43));
+        when(downloadTickets.consume(eq(55L), any(), eq("T".repeat(43)))).thenReturn(true);
 
         String inlineTag = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
         String attachmentTag = controller.content(55, "attachment", null, null, navigation, new MockHttpServletResponse()).getHeaders().getETag();
@@ -363,7 +401,7 @@ class MediaAssetContentControllerTest {
         assertEquals("\"s" + "a".repeat(64) + "-i\"", inlineTag);
         assertEquals("\"s" + "a".repeat(64) + "-a\"", attachmentTag);
         // 用 inline 的 ETag 请求 attachment 表示，不能命中 304。
-        assertEquals(HttpStatus.TEMPORARY_REDIRECT,
+        assertEquals(HttpStatus.OK,
                 controller.content(55, "attachment", null, inlineTag, navigation, new MockHttpServletResponse()).getStatusCode());
     }
 
@@ -381,8 +419,8 @@ class MediaAssetContentControllerTest {
     void aDownloadRequestCannotUseAnotherWorksPermissionForItsArticleContext() {
         readable(asset());
         when(access.isDownloadableBy(55, ContentRating.GENERAL, null, 678L)).thenReturn(false);
-        assertEquals(HttpStatus.NOT_FOUND,
-                controller.downloadUrl(55, 678L, new MockHttpServletRequest(), new MockHttpServletResponse()).getStatusCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> download(55, 678L, new MockHttpServletRequest(), new MockHttpServletResponse())).getStatus());
         var navigation = request("same-origin", "document", "navigate");
         navigation.addParameter("articleId", "678");
         assertEquals(HttpStatus.NOT_FOUND,
@@ -391,17 +429,16 @@ class MediaAssetContentControllerTest {
     }
 
     @Test
-    void localDownloadUrlContainsASessionBoundTicketIssuedAfterTheRateGuard() {
+    void localDownloadGrantContainsASessionBoundTicketIssuedAfterTheRateGuard() {
         MediaAsset asset = asset();
         readable(asset);
-        when(delivery.download(asset)).thenReturn(new MediaDeliveryPort.AccessGrant(
-                "/api/content/media-assets/55/content?disposition=attachment", Instant.now().plusSeconds(300)));
+        when(delivery.directRead(asset, MediaDeliveryPort.Disposition.ATTACHMENT)).thenReturn(Optional.empty());
         Instant expires = Instant.parse("2026-10-18T12:00:00Z");
         when(downloadTickets.issue(eq(55L), any())).thenReturn(new MediaDownloadTickets.Grant("unique-ticket", expires));
-        var response = controller.downloadUrl(55, null, new MockHttpServletRequest(), new MockHttpServletResponse());
-        assertEquals("/api/content/media-assets/55/content?disposition=attachment&ticket=unique-ticket",
-                response.getBody().getData().url());
-        assertEquals(expires, response.getBody().getData().expiresAt());
+        var response = download(55, null, new MockHttpServletRequest(), new MockHttpServletResponse());
+        assertEquals("/api/v1/media/55/content?disposition=attachment&ticket=unique-ticket",
+                response.getBody().data().url());
+        assertEquals(expires, response.getBody().data().expiresAt());
         var order = org.mockito.Mockito.inOrder(guard, downloadTickets);
         order.verify(guard).enforce(any(), any());
         order.verify(downloadTickets).issue(eq(55L), any());
@@ -413,7 +450,8 @@ class MediaAssetContentControllerTest {
         readable(new MediaAsset(55, 9, "r2-legacy", "wordpress", "uploads/game.zip", null, "game.zip",
                 MediaKind.ARCHIVE, "application/zip", 100, "a".repeat(64), null, null, null,
                 MediaAssetStatus.READY, Map.of(), now, now, 0));
-        assertEquals(HttpStatus.FORBIDDEN, controller.accessUrl(55).getStatusCode());
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> preview(55)).getStatus());
         assertEquals(HttpStatus.FORBIDDEN,
                 controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse()).getStatusCode());
         verifyNoInteractions(delivery, providers);
@@ -426,11 +464,11 @@ class MediaAssetContentControllerTest {
         String content = "[Script Info]\nTitle: subtitle\n";
         readable(asset);
         ObjectStorageProvider provider = streamingProvider(asset, content);
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
         when(delivery.preview(asset)).thenReturn(new MediaDeliveryPort.AccessGrant(
-                "/api/content/media-assets/55/content", Instant.now().plusSeconds(300)));
+                "/api/v1/media/55/content", Instant.now().plusSeconds(300)));
 
-        assertEquals(HttpStatus.OK, controller.accessUrl(55).getStatusCode());
+        assertEquals(HttpStatus.OK, preview(55).getStatusCode());
         var response = controller.content(55, "inline", null, null,
                 request("same-origin", "empty", "cors"), new MockHttpServletResponse());
         assertEquals(HttpStatus.OK, response.getStatusCode());
@@ -463,7 +501,8 @@ class MediaAssetContentControllerTest {
         when(assets.findById(55)).thenReturn(Optional.of(textAsset("text/plain")));
         when(access.isReadableAt(eq(55L), any(ContentRating.class))).thenReturn(false);
 
-        assertEquals(HttpStatus.NOT_FOUND, controller.accessUrl(55).getStatusCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> preview(55)).getStatus());
         assertEquals(HttpStatus.NOT_FOUND, controller.content(55, "inline", null, null,
                 request("same-origin", "empty", "cors"), new MockHttpServletResponse()).getStatusCode());
         verifyNoInteractions(delivery, providers);
@@ -474,7 +513,8 @@ class MediaAssetContentControllerTest {
             "application/javascript", "application/octet-stream", "invalid"})
     void refusesActiveDocumentsAndUnknownTypesAsInlineText(String mimeType) {
         readable(textAsset(mimeType));
-        assertEquals(HttpStatus.FORBIDDEN, controller.accessUrl(55).getStatusCode());
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> preview(55)).getStatus());
         assertEquals(HttpStatus.FORBIDDEN, controller.content(55, "inline", null, null,
                 request("same-origin", "empty", "cors"), new MockHttpServletResponse()).getStatusCode());
         verifyNoInteractions(delivery, providers);
@@ -485,7 +525,7 @@ class MediaAssetContentControllerTest {
         MediaAsset asset = asset();
         ObjectStorageProvider provider = streamingProvider(asset, "0123456789");
         readable(asset);
-        when(providers.require("PAN123")).thenReturn(provider);
+        when(providers.require("local")).thenReturn(provider);
 
         // 播放器拖动时会同时带 Range 与 If-None-Match；206 的表示是"某一段"，
         // 用完整表示的 ETag 判定会错误地回 304，导致视频卡住。
@@ -500,7 +540,10 @@ class MediaAssetContentControllerTest {
 
     @Test
     void rejectsUnsafeLegacyRemoteContentUrl() {
-        readable(legacyAsset("file:///etc/passwd"));
+        var asset = legacyAsset("file:///etc/passwd");
+        readable(asset);
+        when(delivery.directRead(asset, MediaDeliveryPort.Disposition.INLINE)).thenReturn(Optional.of(
+                new MediaDeliveryPort.AccessGrant(asset.storageKey(), Instant.now().plusSeconds(300))));
 
         org.junit.jupiter.api.Assertions.assertThrows(
                 org.springframework.web.server.ResponseStatusException.class,
@@ -519,6 +562,9 @@ class MediaAssetContentControllerTest {
         when(assets.findById(56)).thenReturn(Optional.of(placeholderDigestAsset(56, updatedAt)));
         when(access.isReadableAt(any(Long.class), any(ContentRating.class))).thenReturn(true);
 
+        var provider = streamingProvider(placeholderDigestAsset(55, updatedAt), "0123456789");
+        when(providers.require("local")).thenReturn(provider);
+        when(provider.headObject(any())).thenReturn(Optional.of(new ObjectStat(10L, "video/mp4", null, null)));
         String first = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
         String second = controller.content(56, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
 
@@ -549,6 +595,9 @@ class MediaAssetContentControllerTest {
         Instant updatedAt = Instant.parse("2026-07-19T00:00:00Z");
         readable(missingDigestAsset(55, 1, updatedAt));
         readable(missingDigestAsset(56, 1, updatedAt));
+        var provider = streamingProvider(missingDigestAsset(55, 1, updatedAt), "0123456789");
+        when(providers.require("local")).thenReturn(provider);
+        when(provider.headObject(any())).thenReturn(Optional.of(new ObjectStat(10L, "video/mp4", null, null)));
         String first = controller.content(55, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
         String second = controller.content(56, "inline", null, null, embedded(), new MockHttpServletResponse()).getHeaders().getETag();
         assertNotEquals(first, second);
@@ -564,7 +613,7 @@ class MediaAssetContentControllerTest {
     }
 
     private MediaAsset missingDigestAsset(long id, long version, Instant updatedAt) {
-        return new MediaAsset(id, 9, "legacy-remote", "", "https://legacy.example.test/" + id, null,
+        return new MediaAsset(id, 9, "local", "", "media/" + id, null,
                 "video.mp4", MediaKind.VIDEO, "video/mp4", 5L * 1024 * 1024 * 1024, null, null, null, null,
                 MediaAssetStatus.READY, Map.of(), updatedAt, updatedAt, version);
     }
@@ -578,7 +627,9 @@ class MediaAssetContentControllerTest {
         byte[] content = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         StorageObjectRef object = new StorageObjectRef(asset.storageKey(), asset.providerObjectId());
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
-        when(provider.describe()).thenReturn(mock(ProviderDescriptor.class));
+        var descriptor = mock(ProviderDescriptor.class);
+        when(descriptor.supports(StorageCapability.LOCAL_BYTES)).thenReturn(true);
+        when(provider.describe()).thenReturn(descriptor);
         when(provider.headObject(object)).thenReturn(Optional.of(new ObjectStat(content.length, "video/mp4", null, null)));
         when(provider.openObjectForInspection(object)).thenReturn(new ByteArrayInputStream(content));
         return provider;
@@ -604,7 +655,7 @@ class MediaAssetContentControllerTest {
 
     private MediaAsset placeholderDigestAsset(long id, Instant updatedAt) {
         return new MediaAsset(
-                id, 9, "legacy-remote", "", "https://legacy.example.test/a/" + id + ".jpg", null, "cover.jpg",
+                id, 9, "local", "", "a/" + id + ".jpg", null, "cover.jpg",
                 MediaKind.IMAGE, "image/jpeg", 100, "0".repeat(64), null, null, null,
                 MediaAssetStatus.READY, Map.of(), Instant.parse("2026-07-18T00:00:00Z"), updatedAt, 0
         );
@@ -613,7 +664,7 @@ class MediaAssetContentControllerTest {
     private MediaAsset asset() {
         Instant now = Instant.parse("2026-07-19T00:00:00Z");
         return new MediaAsset(
-                55, 9, "PAN123", "0", "content/9/video.mp4", "123456", "video.mp4",
+                55, 9, "local", "0", "content/9/video.mp4", "123456", "video.mp4",
                 MediaKind.VIDEO, "video/mp4", 100, "a".repeat(64), null, null, 1_000L,
                 MediaAssetStatus.READY, Map.of(), now, now, 0
         );
@@ -630,7 +681,7 @@ class MediaAssetContentControllerTest {
 
     private MediaAsset textAsset(String mimeType) {
         Instant now = Instant.parse("2026-07-19T00:00:00Z");
-        return new MediaAsset(55, 9, "PAN123", "0", "content/9/subtitle.ass", null, "subtitle.ass",
+        return new MediaAsset(55, 9, "local", "0", "content/9/subtitle.ass", null, "subtitle.ass",
                 MediaKind.SUBTITLE, mimeType, 0, "0".repeat(64), null, null, null,
                 MediaAssetStatus.READY, Map.of(), now, now, 0);
     }

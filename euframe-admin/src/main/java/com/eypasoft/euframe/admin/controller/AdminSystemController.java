@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.model.UploadCategory;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
 import com.eypasoft.euframe.system.service.MailTestService;
 import com.eypasoft.euframe.system.service.StorageLocationAdminService;
@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Arrays;
@@ -28,7 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 @RestController
-@RequestMapping("/api/admin/system")
+@RequestMapping("/api/v1/admin/system")
 @PreAuthorize("hasRole('EDITOR')")
 @Validated
 public class AdminSystemController {
@@ -48,26 +50,27 @@ public class AdminSystemController {
         this.mailTest = mailTest;
     }
 
-    @GetMapping("/configs")
-    public Result<List<SysConfigDTO.View>> listConfigs(Authentication authentication) {
+    @GetMapping(value = "/configs", produces = "application/json")
+    public ApiData<List<SysConfigDTO.View>> listConfigs(Authentication authentication) {
         List<SysConfigDTO.View> configs = sysConfigService.listMaskedConfigs();
-        if (isAdministrator(authentication)) return Result.success(configs);
-        return Result.success(configs.stream()
+        if (isAdministrator(authentication)) return new ApiData<>(configs);
+        return new ApiData<>(configs.stream()
                 .filter(view -> EDITOR_CONFIG_KEYS.contains(view.configKey()))
                 .map(this::filterEditorFields)
                 .toList());
     }
 
-    @GetMapping("/config/{key}")
-    public Result<SysConfigDTO.View> getConfig(
+    @GetMapping(value = "/config/{key}", produces = "application/json")
+    public ApiData<SysConfigDTO.View> getConfig(
             @PathVariable @Size(max = 64) String key, Authentication authentication) {
         assertCanAccessConfig(authentication, key);
         SysConfigDTO.View view = sysConfigService.getMaskedConfig(key);
-        return Result.success(isAdministrator(authentication) || view == null ? view : filterEditorFields(view));
+        return new ApiData<>(isAdministrator(authentication) || view == null ? view : filterEditorFields(view));
     }
 
     @PostMapping("/config")
-    public Result<Void> saveConfig(
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void saveConfig(
             @Valid @RequestBody SysConfigDTO.SaveRequest request, Authentication authentication) {
         assertCanAccessConfig(authentication, request.configKey());
         Map<String, Object> value = request.configValue();
@@ -78,14 +81,13 @@ public class AdminSystemController {
         }
         // The service merges patches while holding the configuration row lock.
         sysConfigService.saveConfig(request.configKey(), request.configName(), value, request.description());
-        return Result.success(null);
     }
 
     /** 全局格式名单的分类清单，以及各媒体大小的缺省与上限；站内图片共用 IMAGE，不另设大小。 */
-    @GetMapping("/upload-policy/catalog")
+    @GetMapping(value = "/uploads/policy/catalog", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<UploadCategoryView>> uploadCategories() {
-        return Result.success(Arrays.stream(UploadCategory.values()).filter(category -> category != UploadCategory.SITE_IMAGE)
+    public ApiData<List<UploadCategoryView>> uploadCategories() {
+        return new ApiData<>(Arrays.stream(UploadCategory.values()).filter(category -> category != UploadCategory.SITE_IMAGE)
                 .map(UploadCategoryView::of).toList());
     }
 
@@ -97,44 +99,44 @@ public class AdminSystemController {
         }
     }
 
-    @GetMapping("/storage/adapters")
+    @GetMapping(value = "/storage/adapters", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<StorageLocationAdminService.AdapterView>> storageAdapters() {
-        return Result.success(storageLocations.adapters());
+    public ApiData<List<StorageLocationAdminService.AdapterView>> storageAdapters() {
+        return new ApiData<>(storageLocations.adapters());
     }
 
     /** 交付方式与各自要填的设置（媒体网关的域名、密钥编号与密钥）；适配器只列它能用哪几种 */
-    @GetMapping("/storage/delivery-modes")
+    @GetMapping(value = "/storage/delivery", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<StorageLocationAdminService.DeliveryModeView>> storageDeliveryModes() {
-        return Result.success(storageLocations.deliveryModes());
+    public ApiData<List<StorageLocationAdminService.DeliveryModeView>> storageDeliveryModes() {
+        return new ApiData<>(storageLocations.deliveryModes());
     }
 
-    @GetMapping("/storage/locations")
+    @GetMapping(value = "/storage/locations", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<List<StorageLocationAdminService.LocationView>> storageLocations() {
-        return Result.success(storageLocations.listViews());
+    public ApiData<List<StorageLocationAdminService.LocationView>> storageLocations() {
+        return new ApiData<>(storageLocations.listViews());
     }
 
-    @PostMapping("/storage/locations")
+    @PostMapping(value = "/storage/locations", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<StorageLocationAdminService.LocationView> saveStorageLocation(
+    public ApiData<StorageLocationAdminService.LocationView> saveStorageLocation(
             @RequestBody StorageLocationAdminService.SaveLocation request) {
-        return Result.success(storageLocations.save(request));
+        return new ApiData<>(storageLocations.save(request));
     }
 
     @PostMapping("/storage/locations/{code}/test")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<Void> testStorageLocation(@PathVariable @Size(max = 64) String code) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void testStorageLocation(@PathVariable @Size(max = 64) String code) {
         storageLocations.testConnection(code);
-        return Result.success(null, "存储连接测试成功");
     }
 
     /** 用已保存的邮件设置真的发一封；发不出去也返回 200，结果里说明卡在哪一步 */
-    @PostMapping("/mail/test")
+    @PostMapping(value = "/mail/test", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<MailTestService.Result> testMail(@Valid @RequestBody MailTestRequest request) {
-        return Result.success(mailTest.sendTest(request.recipient()));
+    public ApiData<MailTestService.Result> testMail(@Valid @RequestBody MailTestRequest request) {
+        return new ApiData<>(mailTest.sendTest(request.recipient()));
     }
 
     public record MailTestRequest(

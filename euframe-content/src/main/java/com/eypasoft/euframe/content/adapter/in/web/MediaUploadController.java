@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +25,7 @@ import java.util.UUID;
 
 /** 投稿媒体分片上传 REST 入口。 */
 @RestController
-@RequestMapping("/api/content/media-upload-sessions")
+@RequestMapping("/api/v1/media/uploads")
 public class MediaUploadController {
 
     private final MediaUploadUseCase useCase;
@@ -34,48 +34,48 @@ public class MediaUploadController {
         this.useCase = useCase;
     }
 
-    @PostMapping
-    public ResponseEntity<Result<MediaUploadUseCase.UploadSession>> createSession(
+    @PostMapping(produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.UploadSession>> createSession(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestHeader("Idempotency-Key") UUID idempotencyKey,
             @Valid @RequestBody CreateMediaUploadSessionRequest request
     ) {
         MediaUploadUseCase.UploadSession session = useCase.createSession(
                 requireActor(user), idempotencyKey, request.toCommand());
-        Result<MediaUploadUseCase.UploadSession> body = Result.success(session);
+        ApiData<MediaUploadUseCase.UploadSession> body = new ApiData<>(session);
         if (session.replayed()) return ResponseEntity.ok(body);
         return ResponseEntity.created(URI.create(
-                "/api/content/media-upload-sessions/" + session.sessionId())).body(body);
+                "/api/v1/media/uploads/" + session.sessionId())).body(body);
     }
 
-    @GetMapping("/{sessionId}")
-    public ResponseEntity<Result<MediaUploadUseCase.UploadSession>> getSession(
+    @GetMapping(value = "/{sessionId}", produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.UploadSession>> getSession(
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(Result.success(useCase.getSession(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.getSession(sessionId, requireActor(user))));
     }
 
-    @GetMapping("/{sessionId}/parts")
-    public ResponseEntity<Result<List<MediaUploadUseCase.UploadedPart>>> listParts(
+    @GetMapping(value = "/{sessionId}/parts", produces = "application/json")
+    public ResponseEntity<ApiData<List<MediaUploadUseCase.UploadedPart>>> listParts(
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(Result.success(useCase.listParts(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.listParts(sessionId, requireActor(user))));
     }
 
-    @PostMapping("/{sessionId}/parts/{partNumber}/authorization")
-    public ResponseEntity<Result<MediaUploadUseCase.PartAuthorization>> authorizePart(
+    @PostMapping(value = "/{sessionId}/parts/{partNumber}/authorization", produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.PartAuthorization>> authorizePart(
             @PathVariable UUID sessionId,
             @PathVariable int partNumber,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(Result.success(
+        return ResponseEntity.ok(new ApiData<>(
                 useCase.authorizePart(sessionId, requireActor(user), partNumber)));
     }
 
-    @PutMapping("/{sessionId}/parts/{partNumber}")
-    public ResponseEntity<Result<MediaUploadUseCase.UploadedPart>> uploadProxyPart(
+    @PutMapping(value = "/{sessionId}/parts/{partNumber}", produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.UploadedPart>> uploadProxyPart(
             @PathVariable UUID sessionId,
             @PathVariable int partNumber,
             @AuthenticationPrincipal AuthenticatedUser user,
@@ -84,24 +84,24 @@ public class MediaUploadController {
             HttpServletRequest request
     ) throws IOException {
         if (contentLength == null) throw new BusinessException("分片上传必须携带 Content-Length");
-        return ResponseEntity.ok(Result.success(useCase.uploadProxyPart(
+        return ResponseEntity.ok(new ApiData<>(useCase.uploadProxyPart(
                 sessionId, requireActor(user), partNumber, contentType, contentLength, request.getInputStream())));
     }
 
-    @PostMapping("/{sessionId}/complete")
-    public ResponseEntity<Result<MediaUploadUseCase.CompletionResult>> complete(
+    @PostMapping(value = "/{sessionId}/complete", produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.CompletionResult>> complete(
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(Result.success(useCase.complete(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.complete(sessionId, requireActor(user))));
     }
 
-    @DeleteMapping("/{sessionId}")
-    public ResponseEntity<Result<MediaUploadUseCase.UploadSession>> abort(
+    @DeleteMapping(value = "/{sessionId}", produces = "application/json")
+    public ResponseEntity<ApiData<MediaUploadUseCase.UploadSession>> abort(
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(Result.success(useCase.abort(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.abort(sessionId, requireActor(user))));
     }
 
     private static long requireActor(AuthenticatedUser user) {

@@ -39,7 +39,7 @@ class AdminSystemControllerTest {
                         "maintenanceMode", true))
         ));
 
-        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_EDITOR")).getData();
+        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_EDITOR")).data();
 
         assertEquals(List.of("announcement"),
                 result.stream().map(SysConfigDTO.View::configKey).toList());
@@ -69,7 +69,7 @@ class AdminSystemControllerTest {
         when(configs.listMaskedConfigs()).thenReturn(List.of(
                 view("mail_config", Map.of("smtpHost", "smtp.example.com"))));
 
-        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_ADMIN")).getData();
+        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_ADMIN")).data();
 
         assertEquals("mail_config", result.getFirst().configKey());
     }
@@ -88,7 +88,7 @@ class AdminSystemControllerTest {
     /** 上传设置页只能在服务端清单里勾选，清单、缺省与上限都由这里给出 */
     @Test
     void describesEveryUploadCategoryWithItsFormatsDefaultAndCeiling() {
-        List<AdminSystemController.UploadCategoryView> categories = controller.uploadCategories().getData();
+        List<AdminSystemController.UploadCategoryView> categories = controller.uploadCategories().data();
 
         assertEquals(List.of("image", "video", "audio", "subtitle", "lyrics", "archive", "document"),
                 categories.stream().map(AdminSystemController.UploadCategoryView::key).toList());

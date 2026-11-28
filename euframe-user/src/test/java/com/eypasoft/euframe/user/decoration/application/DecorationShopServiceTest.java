@@ -192,7 +192,7 @@ class DecorationShopServiceTest {
 
     private CatalogItem frame(String name, Long points, BigDecimal amount, Integer days, boolean listed, int sortOrder) {
         return store.save(new CatalogItem(CatalogItem.UNSAVED_ID, DecorationKind.AVATAR_FRAME, name, null,
-                new DecorationLook.AvatarFrame("/api/content/media-assets/" + (900 + sortOrder) + "/content"),
+                new DecorationLook.AvatarFrame("/api/v1/media/" + (900 + sortOrder) + "/content"),
                 new WalletPrice(points, amount), days, listed, sortOrder));
     }
 
@@ -208,7 +208,7 @@ class DecorationShopServiceTest {
 
     private static void assertRefused(Runnable action, int status, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(status);
+            assertThat(e.getStatus()).isEqualTo(status);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

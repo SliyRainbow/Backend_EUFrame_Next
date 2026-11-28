@@ -16,7 +16,7 @@ import java.util.Locale;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 没登录的请求一律 HTTP 401 + 标准信封：令牌过期、或浏览器还留着会话提示的回 40101 让客户端刷新，其余回 401「请先登录」。
+ * 没登录的请求一律 HTTP 401 + 标准信封：令牌过期、或浏览器还留着会话提示的回 auth.access_expired 让客户端刷新，其余回 401「请先登录」。
  * 不能回 403——前端把 403 当成「无权操作」，游客会看到「权限不足」。
  */
 class ApiAuthenticationEntryPointTest {
@@ -36,13 +36,13 @@ class ApiAuthenticationEntryPointTest {
         var response = commence(new MockHttpServletRequest());
 
         assertThat(response.getStatus()).isEqualTo(401);
-        assertThat(response.getContentType()).startsWith("application/json");
+        assertThat(response.getContentType()).startsWith("application/problem+json");
         assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
         JsonNode body = body(response);
-        assertThat(body.get("code").asInt()).isEqualTo(401);
-        assertThat(body.get("messageKey").asText()).isEqualTo("api.authentication_required");
-        assertThat(body.get("message").asText()).isEqualTo("请先登录");
-        assertThat(body.has("data")).isTrue();
+        assertThat(body.get("status").asInt()).isEqualTo(401);
+        assertThat(body.get("code").asText()).isEqualTo("api.authentication_required");
+        assertThat(body.get("detail").asText()).isEqualTo("请先登录");
+        assertThat(body.has("data")).isFalse();
     }
 
     @Test
@@ -53,7 +53,7 @@ class ApiAuthenticationEntryPointTest {
         var response = commence(request);
 
         assertThat(response.getStatus()).isEqualTo(401);
-        assertThat(body(response).get("code").asInt()).isEqualTo(40101);
+        assertThat(body(response).get("code").asText()).isEqualTo("auth.access_expired");
     }
 
     /** 访问令牌的 cookie 先到期被浏览器丢了，刷新令牌还在：照样让客户端去刷新，但不给任何身份 */
@@ -65,7 +65,7 @@ class ApiAuthenticationEntryPointTest {
         var response = commence(request);
 
         assertThat(response.getStatus()).isEqualTo(401);
-        assertThat(body(response).get("code").asInt()).isEqualTo(40101);
+        assertThat(body(response).get("code").asText()).isEqualTo("auth.access_expired");
     }
 
     @Test
@@ -74,7 +74,7 @@ class ApiAuthenticationEntryPointTest {
 
         var response = commence(new MockHttpServletRequest());
 
-        assertThat(body(response).get("message").asText()).isEqualTo("Please sign in");
+        assertThat(body(response).get("detail").asText()).isEqualTo("Please sign in");
         assertThat(response.getHeaders("Vary")).contains("Accept-Language");
     }
 

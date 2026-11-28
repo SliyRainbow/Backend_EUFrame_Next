@@ -3,7 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.interaction.application.port.in.ModerateCommentsUseCase;
 import jakarta.validation.Valid;
@@ -32,7 +32,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/comments")
+@RequestMapping("/api/v1/admin/comments")
 @Validated
 public class AdminCommentController {
 
@@ -43,8 +43,8 @@ public class AdminCommentController {
     }
 
     /** @param status visible（默认）或 deleted */
-    @GetMapping
-    public Result<PageResult<ModerateCommentsUseCase.Item>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<ModerateCommentsUseCase.Item>> list(
             @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(required = false) @Positive Long articleId,
             @RequestParam(required = false) @Positive Long userId,
@@ -52,28 +52,28 @@ public class AdminCommentController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(comments.list(
+        return new ApiData<>(comments.list(
                 new ModerateCommentsUseCase.Query(keyword, articleId, userId, parseStatus(status)),
                 new PageWindow(page - 1, size)));
     }
 
-    @PostMapping("/{id}/approve")
-    public Result<ModerateCommentsUseCase.Approval> approve(
+    @PostMapping(value = "/{id}/approve", produces = "application/json")
+    public ApiData<ModerateCommentsUseCase.Approval> approve(
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return Result.success(comments.approve(id, operator.getId()));
+        return new ApiData<>(comments.approve(id, operator.getId()));
     }
 
-    @PostMapping("/{id}/delete")
-    public Result<ModerateCommentsUseCase.Deletion> delete(
+    @PostMapping(value = "/{id}/delete", produces = "application/json")
+    public ApiData<ModerateCommentsUseCase.Deletion> delete(
             @PathVariable @Positive long id,
             @Valid @RequestBody DeleteRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return Result.success(comments.delete(id, request.reason(), operator.getId()));
+        return new ApiData<>(comments.delete(id, request.reason(), operator.getId()));
     }
 
     private static ModerateCommentsUseCase.Status parseStatus(String raw) {

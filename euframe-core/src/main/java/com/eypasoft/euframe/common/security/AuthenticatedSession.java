@@ -1,7 +1,12 @@
 package com.eypasoft.euframe.common.security;
 
 /** Request identity plus the server-side login session that authenticated it. */
-public record AuthenticatedSession(AuthenticatedAccount account, Long sessionId) implements AuthenticatedAccount {
+public record AuthenticatedSession(AuthenticatedAccount account, Long sessionId, boolean nativeClient) implements AuthenticatedAccount {
+    public AuthenticatedSession(AuthenticatedAccount account, Long sessionId) {
+        this(account, sessionId, false);
+    }
+
+    @Override public boolean isNativeClient() { return nativeClient; }
     @Override public Long getId() { return account.getId(); }
     @Override public String getUsername() { return account.getUsername(); }
     @Override public String getNickname() { return account.getNickname(); }

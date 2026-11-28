@@ -40,8 +40,8 @@ class DeleteContentArticleServiceTest {
     void othersCannotDeleteItAndAStaleVersionIsAConflict() {
         state(ArticleStatus.DRAFT);
 
-        assertEquals(403, assertThrows(BusinessException.class, () -> service.delete(7, 10, 3)).getCode());
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(7, 9, 2)).getCode());
+        assertEquals(403, assertThrows(BusinessException.class, () -> service.delete(7, 10, 3)).getStatus());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(7, 9, 2)).getStatus());
         verify(articles, never()).softDelete(anyLong(), eq(10L), anyLong());
         verifyNoInteractions(revisions);
     }

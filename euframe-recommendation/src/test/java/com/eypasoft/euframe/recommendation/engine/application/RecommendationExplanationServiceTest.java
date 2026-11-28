@@ -111,7 +111,7 @@ class RecommendationExplanationServiceTest {
                 new RecommendationExplanationView.FeedbackTargets(6,
                         new RecommendationExplanationView.Author(100, "作者 100"), List.of()));
         assertThatThrownBy(() -> service.feedbackTargets(USER, 8, ContentRating.GENERAL))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
     }
 
     private static ContentFeatures work(long id, long authorId, Long... tagIds) {

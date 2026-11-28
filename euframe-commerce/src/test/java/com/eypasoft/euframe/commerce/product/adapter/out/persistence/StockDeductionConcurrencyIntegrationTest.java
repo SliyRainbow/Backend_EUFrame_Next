@@ -229,7 +229,7 @@ class StockDeductionConcurrencyIntegrationTest {
         var shipping = mock(MerchantShippingService.class);
         when(shipping.policiesOf(any())).thenReturn(Map.of(merchantId, new ShippingPolicy(BigDecimal.ZERO, 0L, null, null)));
         var service = new CheckoutService(mock(CartStoragePort.class), new InMemoryOrders(Clock.systemUTC()), products,
-                inventory, mock(MerchantDirectory.class), mock(MerchantSalePolicy.class), shipping,
+                inventory, mock(MerchantSalePolicy.class), shipping,
                 mock(SpendDiscountService.class), mock(ProductDiscountService.class), addresses, settings);
         var created = service.checkout(21L, List.of(new CheckoutService.Item(first, 1), new CheckoutService.Item(second, 1)),
                 null, null, "stock-order-probe", null);

@@ -37,12 +37,12 @@ class RealtimeEventConsumerTest {
     }
 
     @Test
-    void keepsLegacyReadReceiptsCompatibleAndEmitsNewWatermarksAsExactStrings() {
+    void rejectsLegacyReadReceiptsAndEmitsWatermarksAsExactStrings() {
         var legacy = objectMapper.createObjectNode().put("senderId", 42L);
         legacy.putArray("messageIds").add(Long.MAX_VALUE);
-        consumer.consume(new RealtimeEvent(UUID.randomUUID(), RealtimeEventConsumer.PRIVATE_CONVERSATION_READ, legacy));
-        verify(messages).convertAndSendToUser("42", "/exchange/amq.direct/read-bulk", java.util.List.of("9223372036854775807"));
-        var next = new RealtimeEventPayloads.ConversationRead(42L, java.util.List.of(), 7L, Long.MAX_VALUE);
+        assertThrows(IllegalArgumentException.class, () ->
+                consumer.consume(new RealtimeEvent(UUID.randomUUID(), RealtimeEventConsumer.PRIVATE_CONVERSATION_READ, legacy)));
+        var next = new RealtimeEventPayloads.ConversationRead(42L, 7L, Long.MAX_VALUE);
         consumer.consume(new RealtimeEvent(UUID.randomUUID(), RealtimeEventConsumer.PRIVATE_CONVERSATION_READ, objectMapper.valueToTree(next)));
         verify(messages).convertAndSendToUser("42", "/exchange/amq.direct/read-bulk",
                 java.util.Map.of("readerId", "7", "readThroughId", "9223372036854775807"));

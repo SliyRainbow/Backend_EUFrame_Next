@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase;
 import jakarta.validation.Valid;
@@ -19,20 +19,20 @@ import java.util.List;
 
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/forum/highlights")
+@RequestMapping("/api/v1/admin/forum/highlights")
 public class AdminForumHighlightsController {
     private final ForumHighlightsUseCase highlights;
 
     public AdminForumHighlightsController(ForumHighlightsUseCase highlights) { this.highlights = highlights; }
 
-    @GetMapping
-    public Result<List<ForumHighlightsUseCase.Slot>> list() { return Result.success(highlights.listSlots()); }
+    @GetMapping(produces = "application/json")
+    public ApiData<List<ForumHighlightsUseCase.Slot>> list() { return new ApiData<>(highlights.listSlots()); }
 
-    @PutMapping
-    public Result<List<ForumHighlightsUseCase.Slot>> replace(@Valid @RequestBody WriteRequest request,
+    @PutMapping(produces = "application/json")
+    public ApiData<List<ForumHighlightsUseCase.Slot>> replace(@Valid @RequestBody WriteRequest request,
             @AuthenticationPrincipal AuthenticatedUser editor) {
         if (editor == null || editor.getId() == null) throw new BusinessException(401, "请先登录");
-        return Result.success(highlights.replace(request.slots(), editor.getId()));
+        return new ApiData<>(highlights.replace(request.slots(), editor.getId()));
     }
 
     public record WriteRequest(@NotNull @Size(min = 5, max = 5) List<ForumHighlightsUseCase.WriteSlot> slots) { }

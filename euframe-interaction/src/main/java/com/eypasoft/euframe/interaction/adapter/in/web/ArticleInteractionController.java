@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.interaction.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
 import jakarta.validation.Valid;
@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,12 +24,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/interaction/articles")
+@RequestMapping("/api/v1/interaction/articles")
 @Validated
 public class ArticleInteractionController {
     private final ArticleInteractionUseCase interactions;
@@ -37,32 +39,32 @@ public class ArticleInteractionController {
         this.interactions = interactions;
     }
 
-    @GetMapping("/{articleId}/status")
-    public Result<ArticleInteractionUseCase.ArticleStatus> status(
+    @GetMapping(value = "/{articleId}/status", produces = "application/json")
+    public ApiData<ArticleInteractionUseCase.ArticleStatus> status(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(interactions.getArticleStatus(articleId, userId(user)));
+        return new ApiData<>(interactions.getArticleStatus(articleId, userId(user)));
     }
 
-    @PutMapping("/{articleId}/reactions/like")
-    public Result<Boolean> like(
+    @PutMapping(value = "/{articleId}/reactions/like", produces = "application/json")
+    public ApiData<Boolean> like(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(interactions.addArticleLike(articleId, requireUserId(user)));
+        return new ApiData<>(interactions.addArticleLike(articleId, requireUserId(user)));
     }
 
-    @DeleteMapping("/{articleId}/reactions/like")
-    public Result<Boolean> unlike(
+    @DeleteMapping(value = "/{articleId}/reactions/like", produces = "application/json")
+    public ApiData<Boolean> unlike(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(interactions.removeArticleLike(articleId, requireUserId(user)));
+        return new ApiData<>(interactions.removeArticleLike(articleId, requireUserId(user)));
     }
 
-    @GetMapping("/{articleId}/comments")
-    public Result<ArticleInteractionUseCase.CommentPage> comments(
+    @GetMapping(value = "/{articleId}/comments", produces = "application/json")
+    public ApiData<ArticleInteractionUseCase.CommentPage> comments(
             @PathVariable @Positive long articleId,
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
@@ -72,33 +74,34 @@ public class ArticleInteractionController {
         ArticleInteractionUseCase.CommentSort sortMode = "hot".equalsIgnoreCase(sort)
                 ? ArticleInteractionUseCase.CommentSort.HOT
                 : ArticleInteractionUseCase.CommentSort.LATEST;
-        return Result.success(interactions.getComments(articleId, userId(user), cursor, size, sortMode));
+        return new ApiData<>(interactions.getComments(articleId, userId(user), cursor, size, sortMode));
     }
 
-    @GetMapping("/{articleId}/comments/{rootId}/replies")
-    public Result<ArticleInteractionUseCase.CommentPage> replies(
+    @GetMapping(value = "/{articleId}/comments/{rootId}/replies", produces = "application/json")
+    public ApiData<ArticleInteractionUseCase.CommentPage> replies(
             @PathVariable @Positive long articleId, @PathVariable @Positive long rootId,
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(interactions.getChildren(articleId, rootId, userId(user), cursor, size));
+        return new ApiData<>(interactions.getChildren(articleId, rootId, userId(user), cursor, size));
     }
 
-    @GetMapping("/{articleId}/comments/{commentId}/thread")
-    public Result<ArticleInteractionUseCase.CommentView> thread(
+    @GetMapping(value = "/{articleId}/comments/{commentId}/thread", produces = "application/json")
+    public ApiData<ArticleInteractionUseCase.CommentView> thread(
             @PathVariable @Positive long articleId, @PathVariable @Positive long commentId,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(interactions.getThreadContaining(articleId, commentId, userId(user)));
+        return new ApiData<>(interactions.getThreadContaining(articleId, commentId, userId(user)));
     }
 
-    @PostMapping("/{articleId}/comments")
-    public Result<ArticleInteractionUseCase.CommentView> createComment(
+    @PostMapping(value = "/{articleId}/comments", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiData<ArticleInteractionUseCase.CommentView> createComment(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody CreateCommentRequest request
     ) {
         boolean bypassReview = hasModerationAuthority(SecurityContextHolder.getContext().getAuthentication());
-        return Result.success(interactions.createComment(
+        return new ApiData<>(interactions.createComment(
                 articleId, requireUserId(user),
                 new ArticleInteractionUseCase.CreateComment(
                         request.content(), request.parentId(), request.replyToUserId(),
@@ -106,22 +109,22 @@ public class ArticleInteractionController {
         ));
     }
 
-    @PutMapping("/{articleId}/comments/{commentId}/reactions/like")
-    public Result<Boolean> likeComment(
+    @PutMapping(value = "/{articleId}/comments/{commentId}/reactions/like", produces = "application/json")
+    public ApiData<Boolean> likeComment(
             @PathVariable @Positive long articleId,
             @PathVariable @Positive long commentId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(interactions.addCommentLike(articleId, commentId, requireUserId(user)));
+        return new ApiData<>(interactions.addCommentLike(articleId, commentId, requireUserId(user)));
     }
 
-    @DeleteMapping("/{articleId}/comments/{commentId}/reactions/like")
-    public Result<Boolean> unlikeComment(
+    @DeleteMapping(value = "/{articleId}/comments/{commentId}/reactions/like", produces = "application/json")
+    public ApiData<Boolean> unlikeComment(
             @PathVariable @Positive long articleId,
             @PathVariable @Positive long commentId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(interactions.removeCommentLike(articleId, commentId, requireUserId(user)));
+        return new ApiData<>(interactions.removeCommentLike(articleId, commentId, requireUserId(user)));
     }
 
     private static Long userId(AuthenticatedUser user) {

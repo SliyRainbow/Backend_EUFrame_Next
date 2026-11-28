@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserPrivacyUseCase;
 import com.eypasoft.euframe.user.identity.application.privacy.UserPrivacyChange;
@@ -14,20 +14,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/users/me/privacy")
+@RequestMapping("/api/v1/me/privacy")
 public class UserPrivacyController {
     private final ManageUserPrivacyUseCase settings;
 
     public UserPrivacyController(ManageUserPrivacyUseCase settings) { this.settings = settings; }
 
-    @GetMapping
-    public Result<UserPrivacySettings> get(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(settings.get(ownerId(user)));
+    @GetMapping(produces = "application/json")
+    public ApiData<UserPrivacySettings> get(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(settings.get(ownerId(user)));
     }
 
-    @PatchMapping
-    public Result<UserPrivacySettings> update(@AuthenticationPrincipal AuthenticatedUser user, @RequestBody UserPrivacyChange change) {
-        return Result.success(settings.update(ownerId(user), change));
+    @PatchMapping(produces = "application/json")
+    public ApiData<UserPrivacySettings> update(@AuthenticationPrincipal AuthenticatedUser user, @RequestBody UserPrivacyChange change) {
+        return new ApiData<>(settings.update(ownerId(user), change));
     }
 
     private static long ownerId(AuthenticatedUser user) {

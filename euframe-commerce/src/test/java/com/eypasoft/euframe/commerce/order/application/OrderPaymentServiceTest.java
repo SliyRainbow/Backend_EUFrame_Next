@@ -115,7 +115,7 @@ class OrderPaymentServiceTest {
         });
 
         assertThatThrownBy(() -> service.payWithBalance(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409))
                 .hasMessageContaining("请勿重复付款");
         verify(wallet, never()).debitBalance(anyLong(), org.mockito.ArgumentMatchers.any(), anyString(),
                 anyString(), anyString());
@@ -128,7 +128,7 @@ class OrderPaymentServiceTest {
         cashPayments.channelSays(RecordingCashPayments.Channel.UNREACHABLE);
 
         assertThatThrownBy(() -> service.payWithPoints(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(502));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(502));
         verify(wallet, never()).debitPoints(anyLong(), anyLong(), anyString(), anyString(), anyString());
         assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
     }

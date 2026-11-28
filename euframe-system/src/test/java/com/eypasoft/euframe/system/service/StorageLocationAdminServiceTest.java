@@ -52,6 +52,22 @@ class StorageLocationAdminServiceTest {
     }
 
     @Test
+    void aServerTransitPluginCannotBecomeTheDefaultUploadLocation() {
+        var factory = mock(com.eypasoft.euframe.objectstorage.ObjectStorageProviderFactory.class);
+        when(factory.descriptor()).thenReturn(new com.eypasoft.euframe.objectstorage.StorageAdapterDescriptor(
+                "relay", "Relay upload", "Test plugin", List.of(), List.of(DeliveryMode.PROVIDER_PRESIGN), false, true));
+        var relayService = new StorageLocationAdminService(repository, cipher,
+                new com.eypasoft.euframe.objectstorage.StorageAdapterRegistry(List.of(factory)),
+                mock(StorageLocationCatalog.class), List.of(), settings);
+        assertThat(relayService.adapters()).singleElement().satisfies(adapter -> assertThat(adapter.serverUploadTransit()).isTrue());
+        assertThatThrownBy(() -> relayService.save(new SaveLocation(
+                "cloud-relay", "Cloud relay", "relay", true, true, "provider-presign", "", Map.of(), Map.of())))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("上传需要服务器转传");
+        verify(repository, never()).clearDefaultUpload();
+        verify(repository, never()).save(any());
+    }
+
+    @Test
     void aGatewayLocationIsSavedWithItsSecretSealed() {
         var view = service.save(gateway(false, "https://file.example.test"));
 

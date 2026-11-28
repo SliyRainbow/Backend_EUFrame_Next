@@ -85,7 +85,7 @@ class MerchantAdministrationServiceTest {
 
         // 关了就是终态
         assertThatThrownBy(() -> service.reactivate(12L, ADMIN, null))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
         assertThat(service.events(12L)).extracting(event -> event.action()).containsExactly("REACTIVATE", "CLOSE");
     }
 
@@ -105,11 +105,11 @@ class MerchantAdministrationServiceTest {
     @Test
     void anUnknownTierOrShopIsRejected() {
         assertThatThrownBy(() -> service.changeTier(MERCHANT, ADMIN, "GOLD", null))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
         assertThatThrownBy(() -> service.suspend(999L, ADMIN, "不存在的店"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
         assertThatThrownBy(() -> service.events(999L))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 
     @Test

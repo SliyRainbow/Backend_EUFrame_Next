@@ -40,9 +40,9 @@ class FollowingFeedControllerTest {
                 account -> ContentRating.GENERAL);
 
         assertThatThrownBy(() -> controller.timeline(null, 20, null, null, null))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(401));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
         assertThatThrownBy(() -> controller.suggestedCreators(8, null))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(401));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
     }
 
     private static AuthenticatedAccount account(Long id, String role) {

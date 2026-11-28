@@ -32,7 +32,7 @@ class VideoEpisodeDanmakuRestControllerTest {
 
         var result = new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer, "", 200, null, null);
 
-        assertSame(history, result.getData());
+        assertSame(history, result.data());
         verify(access).canAccess(42L, 11L);
         verify(danmaku).historyPage(11L, "", 200);
     }
@@ -61,7 +61,7 @@ class VideoEpisodeDanmakuRestControllerTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> new VideoEpisodeDanmakuRestController(danmaku, access).history(11L, viewer, "", 200, null, null));
 
-        assertEquals(404, error.getCode());
+        assertEquals(404, error.getStatus());
         verifyNoInteractions(danmaku);
     }
 }

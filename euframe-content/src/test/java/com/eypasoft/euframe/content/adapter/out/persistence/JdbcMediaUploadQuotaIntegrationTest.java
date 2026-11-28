@@ -126,7 +126,7 @@ class JdbcMediaUploadQuotaIntegrationTest {
         assertTrue(replay.replayed());
         BusinessException conflict = assertThrows(BusinessException.class,
                 () -> uploads.create(newSession(UUID.randomUUID(), key, 2048), limits()));
-        assertEquals(409, conflict.getCode());
+        assertEquals(409, conflict.getStatus());
         assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM content.media_upload_session WHERE owner_id = ? AND idempotency_key = ?",
                 Integer.class, USER_ID, key));
@@ -161,7 +161,7 @@ class JdbcMediaUploadQuotaIntegrationTest {
 
         BusinessException hidden = assertThrows(BusinessException.class,
                 () -> uploads.get(id, OTHER_USER_ID));
-        assertEquals(404, hidden.getCode());
+        assertEquals(404, hidden.getStatus());
 
         work.requestCleanup(id, USER_ID, true, "USER_ABORTED");
         var first = uploads.get(id, USER_ID);

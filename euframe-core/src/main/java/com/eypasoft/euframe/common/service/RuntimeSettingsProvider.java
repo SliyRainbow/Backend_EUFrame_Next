@@ -25,7 +25,7 @@ public interface RuntimeSettingsProvider {
         @Override public BigDecimal minWithdrawAmount() { return BigDecimal.valueOf(100); }
         @Override public QqOAuthSettings qqOAuth() { return new QqOAuthSettings(false, "", "", ""); }
         @Override public String siteUrl() { return ""; }
-        @Override public EpaySettings epay() { return new EpaySettings(false, "", "", ""); }
+        @Override public EpaySettings epay() { return new EpaySettings(false, "", "", "", "", false, false); }
         @Override public DownloadPolicy downloadPolicy() {
             return new DownloadPolicy(true, new DownloadPolicy.Tier(20, 200),
                     new DownloadPolicy.Tier(60, 600), 400, java.util.List.of());
@@ -137,13 +137,30 @@ public interface RuntimeSettingsProvider {
     EpaySettings epay();
 
     /**
-     * 易支付通道配置。四项齐全且网关安全时 {@link #configured()} 为 {@code true}。
+     * 易支付 V2 配置。商户信息、RSA 密钥齐全且网关安全时 {@link #configured()} 为 {@code true}。
      */
-    record EpaySettings(boolean enabled, String gateway, String pid, String key) {
+    record EpaySettings(boolean enabled, String gateway,
+                        String pid, String merchantPrivateKey, String platformPublicKey, boolean alipayEnabled, boolean wechatEnabled) {
+        public java.util.List<com.eypasoft.euframe.common.model.OnlinePaymentChannel> channels() {
+            if (!acceptsNewPayments()) return java.util.List.of();
+            var result = new java.util.ArrayList<com.eypasoft.euframe.common.model.OnlinePaymentChannel>();
+            if (alipayEnabled) result.add(com.eypasoft.euframe.common.model.OnlinePaymentChannel.ALIPAY);
+            if (wechatEnabled) result.add(com.eypasoft.euframe.common.model.OnlinePaymentChannel.WECHAT);
+            return java.util.List.copyOf(result);
+        }
+
+        @Override public String toString() { return "EpaySettings[enabled=" + enabled + "]"; }
+
+
+        /** 停止新收款后，既有交易仍须使用原商户配置查单、验签和退款。 */
+        public boolean acceptsNewPayments() {
+            return enabled && configured();
+        }
 
         public boolean configured() {
-            return enabled && isSecureGateway(gateway)
-                    && pid != null && !pid.isBlank() && key != null && !key.isBlank();
+            return isSecureGateway(gateway)
+                    && pid != null && !pid.isBlank() && merchantPrivateKey != null && !merchantPrivateKey.isBlank()
+                    && platformPublicKey != null && !platformPublicKey.isBlank();
         }
 
         public String endpoint(String script) {

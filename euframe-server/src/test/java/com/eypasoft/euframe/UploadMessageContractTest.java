@@ -27,12 +27,12 @@ class UploadMessageContractTest {
             var handler = new GlobalExceptionHandler();
             var response = handler.handleBusinessException(format);
             assertThat(response.getStatusCode().value()).isEqualTo(400);
-            assertThat(response.getBody().getMessageKey()).isEqualTo("upload.extension_disabled");
-            assertThat(response.getBody().getMessage()).contains("exe", "png");
-            assertThat(handler.handleBusinessException(size).getBody().getMessage()).contains("1 MB");
+            assertThat(response.getBody().code()).isEqualTo("upload.extension_disabled");
+            assertThat(response.getBody().detail()).contains("exe", "png");
+            assertThat(handler.handleBusinessException(size).getBody().detail()).contains("1 MB");
             var unavailable = handler.handleBusinessException(new BusinessException(503, "upload.policy_unavailable", "unavailable"));
             assertThat(unavailable.getStatusCode().value()).isEqualTo(503);
-            assertThat(unavailable.getBody().getMessage()).isNotEqualTo("unavailable");
+            assertThat(unavailable.getBody().detail()).isNotEqualTo("unavailable");
         }
     }
 }

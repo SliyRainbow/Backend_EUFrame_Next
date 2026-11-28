@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.admin.controller;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminContentService;
 import org.junit.jupiter.api.Test;
@@ -17,9 +18,8 @@ class AdminContentControllerTest {
         AdminDTO.ReviewRequest request = new AdminDTO.ReviewRequest();
         request.setAction("approve");
 
-        var result = controller.reviewContent(9L, request, null);
-
-        assertThat(result.getCode()).isEqualTo(401);
+        var error = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> controller.reviewContent(9L, request, null));
+        assertThat(error.getStatus()).isEqualTo(401);
         verifyNoInteractions(service);
     }
 }

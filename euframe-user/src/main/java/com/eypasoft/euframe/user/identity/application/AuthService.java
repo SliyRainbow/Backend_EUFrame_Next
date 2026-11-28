@@ -12,6 +12,7 @@ import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseC
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.identity.application.query.AccountSummary;
 import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -121,6 +122,16 @@ public class AuthService implements AuthenticationUseCase {
     @Transactional
     @Override
     public LoginResult login(PasswordLoginCommand req) {
+        return authenticate(req, SessionChannel.WEB);
+    }
+
+    @Override
+    @Transactional
+    public LoginResult loginNative(PasswordLoginCommand req) {
+        return authenticate(req, SessionChannel.NATIVE);
+    }
+
+    private LoginResult authenticate(PasswordLoginCommand req, SessionChannel channel) {
         IdentityAccount user = accounts.lockByLogin(req.account()).orElse(null);
 
         // Missing accounts and incorrect passwords share the same public failure.
@@ -132,11 +143,11 @@ public class AuthService implements AuthenticationUseCase {
                     "$2a$10$0000000000000000000000.0000000000000000000000000000000000000");
         }
         if (!passwordOk) {
-            throw new BusinessException(400, "auth.invalid_credentials", "账号或密码错误");
+            throw new BusinessException(401, "auth.invalid_credentials", "账号或密码错误");
         }
 
         if (user.getStatus() != 1) {
-            throw new BusinessException(400, "auth.account_disabled", "账号已被封禁，请联系管理员");
+            throw new BusinessException(403, "auth.account_disabled", "账号已被封禁，请联系管理员");
         }
 
         if (passwordEncoder.upgradeEncoding(user.getPassword())) {
@@ -152,8 +163,11 @@ public class AuthService implements AuthenticationUseCase {
         IdentityAccount updatedUser = accounts.findById(user.getId()).orElse(user);
 
         // 访问令牌绑定本次刷新会话的 ID，撤销会话后访问令牌也随之失效。
-        var refresh = refreshSessions.openSession(updatedUser.getId(), tokenVersion(updatedUser));
-        String token = jwtUtil.generateToken(updatedUser.getId(), tokenVersion(updatedUser), refresh.sessionId());
+        long version = tokenVersion(updatedUser);
+        long userId = updatedUser.getId();
+        var refresh = refreshSessions.openSession(userId, version, channel);
+        String token = channel == SessionChannel.NATIVE ? jwtUtil.generateNativeToken(userId, version, refresh.sessionId())
+                : jwtUtil.generateToken(userId, version, refresh.sessionId());
 
         return new LoginResult(token, AccountSummary.from(updatedUser), refresh);
     }

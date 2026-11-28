@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -42,6 +46,10 @@ public class AuthSession {
     /** 刷新令牌查询键，43 字符 base64url；客户端持有「selector.verifier」。 */
     @Column(name = "refresh_selector", nullable = false, updatable = false, length = 43)
     private String refreshSelector;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "client_channel", nullable = false, updatable = false, length = 16)
+    private SessionChannel clientChannel = SessionChannel.WEB;
 
     /** SHA-256(verifier) 十六进制；不存明文 verifier。 */
     @Column(name = "refresh_verifier_hash", nullable = false, updatable = false, length = 64)

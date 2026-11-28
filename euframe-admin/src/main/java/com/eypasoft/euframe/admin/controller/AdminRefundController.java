@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.domain.RefundStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -34,7 +34,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/refunds")
+@RequestMapping("/api/v1/admin/commerce/refunds")
 @Validated
 public class AdminRefundController {
 
@@ -45,29 +45,29 @@ public class AdminRefundController {
     }
 
     /** 默认列结果不明的（最要紧：钱可能已经退了，也可能没有）；FAILED 是没退成、钱没动的。 */
-    @GetMapping
-    public Result<PageResult<RefundView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<RefundView>> list(
             @RequestParam(defaultValue = "UNKNOWN") @Size(max = 16) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(afterSales.refunds(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(afterSales.refunds(parseStatus(status), new PageWindow(page - 1, size)));
     }
 
     /** 记下人工核对的结论：refunded 为 true 是钱已退回（含在通道后台手工退掉的），false 是确实没退。 */
-    @PostMapping("/{refundId}/resolve")
-    public Result<RefundView> resolve(@PathVariable long refundId,
+    @PostMapping(value = "/{refundId}/resolve", produces = "application/json")
+    public ApiData<RefundView> resolve(@PathVariable long refundId,
                                       @Valid @RequestBody ResolveRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(afterSales.resolveRefund(refundId, requireAdmin(admin),
+        return new ApiData<>(afterSales.resolveRefund(refundId, requireAdmin(admin),
                 request.refunded(), request.note()));
     }
 
     /** 手动退回一笔没能入账的现金（系统自动退回失败、核对清楚之后）。 */
-    @PostMapping("/unapplied-payments/{payNo}")
-    public Result<RefundView> returnUnapplied(@PathVariable @Size(max = 64) String payNo,
+    @PostMapping(value = "/payments/{payNo}", produces = "application/json")
+    public ApiData<RefundView> returnUnapplied(@PathVariable @Size(max = 64) String payNo,
                                               @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(afterSales.refundUnappliedCash(payNo, requireAdmin(admin)));
+        return new ApiData<>(afterSales.refundUnappliedCash(payNo, requireAdmin(admin)));
     }
 
     private static long requireAdmin(AuthenticatedUser admin) {

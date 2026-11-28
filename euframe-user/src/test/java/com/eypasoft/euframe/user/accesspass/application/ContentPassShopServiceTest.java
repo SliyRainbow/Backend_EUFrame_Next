@@ -207,7 +207,7 @@ class ContentPassShopServiceTest {
 
     private static void assertRefused(Runnable action, int status, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(status);
+            assertThat(e.getStatus()).isEqualTo(status);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

@@ -72,13 +72,13 @@ class MediaUploadOrphanReconcilerTest {
     @Test
     void providerLocalOrphanRecoveryRunsForEveryProviderAndToleratesFailures() {
         runDirectlyUnderTheLease();
-        ObjectStorageProvider healthy = provider("pan123");
+        ObjectStorageProvider healthy = provider("fixture-vendor");
         ObjectStorageProvider broken = provider("s3");
         doThrow(new IllegalStateException("boom")).when(broken).recoverOrphanedUploads(any(), any());
-        when(providers.recoveryLocationCodes()).thenReturn(List.of("disabled-broken", "s3", "pan123"));
+        when(providers.recoveryLocationCodes()).thenReturn(List.of("disabled-broken", "s3", "fixture-vendor"));
         when(providers.require("disabled-broken")).thenThrow(new IllegalStateException("construction failed"));
         when(providers.require("s3")).thenReturn(broken);
-        when(providers.require("pan123")).thenReturn(healthy);
+        when(providers.require("fixture-vendor")).thenReturn(healthy);
 
         reconciler.reconcile();
 

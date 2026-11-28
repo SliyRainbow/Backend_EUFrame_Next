@@ -8,7 +8,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** Common HTTP safety bound also covers legacy Spring Data endpoints during port migration. */
+/** Bounds the requested pagination depth before executing any business query. */
 @Configuration(proxyBeanMethods = false)
 public class InteractivePaginationGuard implements WebMvcConfigurer {
     @Override
@@ -25,8 +25,8 @@ public class InteractivePaginationGuard implements WebMvcConfigurer {
                 long page = Long.parseLong(requested);
                 long size = request.getParameter("size") == null ? 20 : Long.parseLong(request.getParameter("size"));
                 // Use the largest allowed size for the route; both 0-based and 1-based
-                // legacy pages are covered conservatively without silently clamping.
-                long bound = request.getRequestURI().startsWith("/api/admin/") ? 100 : 50;
+                // page contracts are bounded conservatively without silently clamping.
+                long bound = request.getRequestURI().startsWith("/api/v1/admin/") ? 100 : 50;
                 long offset = Math.multiplyExact(Math.max(0, page), size < 1 ? 20 : Math.min(size, bound));
                 OffsetPaginationPolicy.requireBounded(offset);
             } catch (NumberFormatException | ArithmeticException invalid) {

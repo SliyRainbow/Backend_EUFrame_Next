@@ -15,9 +15,9 @@ class DecorationLookTest {
     @Test
     void eachKindTakesOnlyItsOwnFieldsAndFlattensBack() {
         DecorationLook frame = DecorationLook.of(DecorationKind.AVATAR_FRAME,
-                " /api/content/media-assets/9001/content ", "残留的头衔", "#FFFFFF");
-        assertThat(frame).isEqualTo(new DecorationLook.AvatarFrame("/api/content/media-assets/9001/content"));
-        assertThat(frame.fields()).isEqualTo(new DecorationLook.Fields("/api/content/media-assets/9001/content", null, null));
+                " /api/v1/media/9001/content ", "残留的头衔", "#FFFFFF");
+        assertThat(frame).isEqualTo(new DecorationLook.AvatarFrame("/api/v1/media/9001/content"));
+        assertThat(frame.fields()).isEqualTo(new DecorationLook.Fields("/api/v1/media/9001/content", null, null));
 
         DecorationLook title = DecorationLook.of(DecorationKind.USER_TITLE, "https://cdn.example.com/x.png", " 元老 ", "#C27C00");
         assertThat(title.kind()).isEqualTo(DecorationKind.USER_TITLE);
@@ -61,7 +61,7 @@ class DecorationLookTest {
 
     private static void assertRejected(Runnable action, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(400);
+            assertThat(e.getStatus()).isEqualTo(400);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

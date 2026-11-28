@@ -37,7 +37,7 @@ class ContentBodyAccessTest {
     private static final String BODY = """
             <p>Public credit</p><div data-hide="signin"><p>Signed in</p>
             <div data-hide="reply"><p>Comment secret</p></div></div>
-            <div data-hide="pass"><a href="/api/content/media-assets/42/content">Pass secret</a></div>
+            <div data-hide="pass"><a href="/api/v1/media/42/content">Pass secret</a></div>
             """;
 
     @Test
@@ -91,7 +91,7 @@ class ContentBodyAccessTest {
 
     @Test
     void hiddenOnlyImagesAreNotReadableByGuessingTheirAssetId() {
-        String image = "<div data-hide='reply'><div data-hide='pass'><img src='/api/content/media-assets/42/content'></div></div>";
+        String image = "<div data-hide='reply'><div data-hide='pass'><img src='/api/v1/media/42/content'></div></div>";
         var media = new MediaAssetAccessService((id, rating) -> List.of(
                 new MediaAssetVisibilityPort.Reference(1, 9, false, image)), policy, access, downloads,
                 ContentPolicyTestFixture.allowingReads());

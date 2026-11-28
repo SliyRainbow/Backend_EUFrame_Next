@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -74,8 +75,8 @@ class FollowingFeedAuthorizationTest {
 
     @Test
     void anonymousCallersAreTurnedAwayBeforeAnyQueryRuns() throws Exception {
-        mvc.perform(as("ANONYMOUS", get("/api/feed/following"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("ANONYMOUS", get("/api/feed/following/suggested-creators"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/feed/following"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/feed/following/suggestions"))).andExpect(status().isUnauthorized());
 
         verifyNoInteractions(context.getBean(GetFollowingTimelineUseCase.class),
                 context.getBean(SuggestCreatorsUseCase.class));
@@ -84,13 +85,13 @@ class FollowingFeedAuthorizationTest {
     @ParameterizedTest
     @ValueSource(strings = {"USER", "VIP", "MERCHANT", "EDITOR", "ADMIN"})
     void anySignedInAccountMayReadItsOwnFollowingFeed(String role) throws Exception {
-        mvc.perform(as(role, get("/api/feed/following"))).andExpect(status().isOk());
-        mvc.perform(as(role, get("/api/feed/following/suggested-creators"))).andExpect(status().isOk());
+        mvc.perform(as(role, get("/api/v1/feed/following"))).andExpect(status().isOk());
+        mvc.perform(as(role, get("/api/v1/feed/following/suggestions"))).andExpect(status().isOk());
     }
 
     @Test
     void theViewerIsTakenFromTheLoginRatherThanTheRequest() throws Exception {
-        mvc.perform(as("VIP", get("/api/feed/following"))).andExpect(status().isOk());
+        mvc.perform(as("VIP", get("/api/v1/feed/following"))).andExpect(status().isOk());
 
         var captor = org.mockito.ArgumentCaptor.forClass(FollowingViewer.class);
         org.mockito.Mockito.verify(context.getBean(GetFollowingTimelineUseCase.class))
@@ -102,22 +103,22 @@ class FollowingFeedAuthorizationTest {
 
     @Test
     void theSourceFilterBindsToTheTimelineSourcesAndRejectsAnythingElse() throws Exception {
-        mvc.perform(as("USER", get("/api/feed/following").param("source", "FORUM_TOPIC"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/feed/following").param("source", "FORUM_TOPIC"))).andExpect(status().isOk());
         org.mockito.Mockito.verify(context.getBean(GetFollowingTimelineUseCase.class))
                 .timeline(any(), any(), anyInt(), org.mockito.ArgumentMatchers.eq(new FollowingTimelineFilter(
                         com.eypasoft.euframe.feed.following.domain.TimelineSource.FORUM_TOPIC, null)));
 
-        mvc.perform(as("USER", get("/api/feed/following").param("source", "EVERYTHING")))
+        mvc.perform(as("USER", get("/api/v1/feed/following").param("source", "EVERYTHING")))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void theAuthorFilterBindsToAnAccountIdAndRejectsAnythingElse() throws Exception {
-        mvc.perform(as("USER", get("/api/feed/following").param("author", "11"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/feed/following").param("author", "11"))).andExpect(status().isOk());
         org.mockito.Mockito.verify(context.getBean(GetFollowingTimelineUseCase.class))
                 .timeline(any(), any(), anyInt(), org.mockito.ArgumentMatchers.eq(new FollowingTimelineFilter(null, 11L)));
 
-        mvc.perform(as("USER", get("/api/feed/following").param("author", "someone")))
+        mvc.perform(as("USER", get("/api/v1/feed/following").param("author", "someone")))
                 .andExpect(status().isBadRequest());
     }
 
@@ -126,7 +127,7 @@ class FollowingFeedAuthorizationTest {
         if (!role.equals("ANONYMOUS")) {
             when(context.getBean(IdentityAccountDirectory.class).findById(42L))
                     .thenReturn(Optional.of(account(role)));
-            request.header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L));
+            request.cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L)));
         }
         return request;
     }
@@ -137,7 +138,7 @@ class FollowingFeedAuthorizationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             FollowingFeedController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

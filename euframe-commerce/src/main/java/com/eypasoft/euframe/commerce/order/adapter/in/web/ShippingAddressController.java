@@ -4,11 +4,13 @@ import com.eypasoft.euframe.commerce.order.adapter.in.web.dto.ShippingAddressRes
 import com.eypasoft.euframe.commerce.order.application.ShippingAddressService;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,8 +19,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
 import java.util.List;
 
 /**
@@ -28,7 +32,7 @@ import java.util.List;
  * 随后任何一处漏校验都是越权。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/addresses")
+@RequestMapping("/api/v1/commerce/addresses")
 public class ShippingAddressController {
 
     private final ShippingAddressService addresses;
@@ -38,40 +42,43 @@ public class ShippingAddressController {
     }
 
     /** 我的全部地址：默认地址在前。地址簿是十几条量级，不分页。 */
-    @GetMapping
-    public Result<List<ShippingAddressResponse>> listMine(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(addresses.listMine(requireLogin(user)).stream()
+    @GetMapping(produces = "application/json")
+    public ApiData<List<ShippingAddressResponse>> listMine(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(addresses.listMine(requireLogin(user)).stream()
                 .map(ShippingAddressResponse::of)
                 .toList());
     }
 
-    @PostMapping
-    public Result<ShippingAddressResponse> create(@Valid @RequestBody AddressRequest request,
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ShippingAddressResponse>> create(@Valid @RequestBody AddressRequest request,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ShippingAddressResponse.of(addresses.create(
-                requireLogin(user), request.toConsignee(), request.makeDefault())));
+        var address = ShippingAddressResponse.of(addresses.create(
+                requireLogin(user), request.toConsignee(), request.makeDefault()));
+        return ResponseEntity.created(URI.create("/api/v1/commerce/addresses/" + address.id()))
+                .body(new ApiData<>(address));
     }
 
-    @PutMapping("/{addressId}")
-    public Result<ShippingAddressResponse> update(@PathVariable long addressId,
+    @PutMapping(value = "/{addressId}", produces = "application/json")
+    public ApiData<ShippingAddressResponse> update(@PathVariable long addressId,
                                                   @Valid @RequestBody AddressRequest request,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ShippingAddressResponse.of(addresses.update(
+        return new ApiData<>(ShippingAddressResponse.of(addresses.update(
                 requireLogin(user), addressId, request.toConsignee(), request.makeDefault())));
     }
 
-    @PostMapping("/{addressId}/default")
-    public Result<ShippingAddressResponse> markDefault(@PathVariable long addressId,
+    @PostMapping(value = "/{addressId}/default", produces = "application/json")
+    public ApiData<ShippingAddressResponse> markDefault(@PathVariable long addressId,
                                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ShippingAddressResponse.of(
+        return new ApiData<>(ShippingAddressResponse.of(
                 addresses.markDefault(requireLogin(user), addressId)));
     }
 
     @DeleteMapping("/{addressId}")
-    public Result<Void> delete(@PathVariable long addressId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long addressId,
                                @AuthenticationPrincipal AuthenticatedUser user) {
         addresses.delete(requireLogin(user), addressId);
-        return Result.success(null);
     }
 
     private static long requireLogin(AuthenticatedUser user) {

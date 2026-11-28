@@ -78,7 +78,7 @@ class ForumModeratorAdminServiceTest {
         when(people.findByIds(any())).thenReturn(Map.of());
 
         assertEquals(404, assertThrows(BusinessException.class,
-                () -> service.grant(BOARD_ID, USER_ID, OPERATOR_ID)).getCode());
+                () -> service.grant(BOARD_ID, USER_ID, OPERATOR_ID)).getStatus());
         verify(moderators, never()).grant(anyLong(), anyLong(), anyLong());
     }
 
@@ -87,7 +87,7 @@ class ForumModeratorAdminServiceTest {
         when(boards.findAnyById(404L)).thenReturn(Optional.empty());
 
         assertEquals(404, assertThrows(BusinessException.class,
-                () -> service.grant(404L, USER_ID, OPERATOR_ID)).getCode());
+                () -> service.grant(404L, USER_ID, OPERATOR_ID)).getStatus());
     }
 
     @Test

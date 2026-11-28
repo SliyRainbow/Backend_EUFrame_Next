@@ -6,6 +6,8 @@ import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
+import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
@@ -48,6 +50,9 @@ class UploadedMediaInspectorTest {
 
     private MediaUploadSessionPort.StoredMediaObject inspect(byte[] content, UploadPurpose purpose) {
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
+        var descriptor = mock(ProviderDescriptor.class);
+        when(provider.describe()).thenReturn(descriptor);
+        when(descriptor.supports(StorageCapability.LOCAL_BYTES)).thenReturn(true);
         StorageObjectRef object = StorageObjectRef.ofKey("content/9/2026/10/13/a.png");
         when(provider.headObject(object)).thenReturn(Optional.of(new ObjectStat(content.length, "image/png", "etag", Instant.EPOCH)));
         when(provider.openObjectForInspection(any())).thenAnswer(invocation -> new ByteArrayInputStream(content));

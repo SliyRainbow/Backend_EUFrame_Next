@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+
+import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
+
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
@@ -49,7 +53,7 @@ class PaymentServiceTest {
     private static final String KEY = "test-merchant-key";
     private static final String TRADE_NO = FakeEpayClient.TRADE_NO;
     private static final EpaySettings CONFIGURED =
-            new EpaySettings(true, "https://pay.example.com/", "1001", KEY);
+            new EpaySettings(true, "https://pay.example.com/", "1001", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true);
 
     private InMemoryOrders orders;
     private InMemoryPaymentAttempts attempts;
@@ -108,8 +112,10 @@ class PaymentServiceTest {
         params.put("trade_no", tradeNo);
         params.put("trade_status", status);
         params.put("money", money);
-        params.put("sign", EpaySigner.sign(params, KEY));
-        params.put("sign_type", "MD5");
+        params.put("timestamp", Long.toString(java.time.Instant.now().getEpochSecond()));
+        params.put("sign_type", "RSA");
+        params.put("sign", EpaySigner.sign(params, PaymentTestKeys.PLATFORM_PRIVATE));
+        params.put("sign_type", "RSA");
         return params;
     }
 
@@ -122,19 +128,31 @@ class PaymentServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void initiatingCreatesAnAttemptAndASignedPayUrl() {
+    void disabledOrMissingChannelsCannotCreatePaymentAttempts() {
+        ShopOrder order = cashOrder();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), null))
+                .isInstanceOf(com.eypasoft.euframe.common.exception.BusinessException.class);
+        when(settings.epay()).thenReturn(new EpaySettings(true, "https://pay.example.com", "1001",
+                PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, false));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.WECHAT))
+                .isInstanceOf(com.eypasoft.euframe.common.exception.BusinessException.class);
+        assertThat(attempts.findByOrder(order.id())).isEmpty();
+    }
+
+    @Test
+    void initiatingCreatesAnAttemptAndASignedPostForm() {
         ShopOrder order = cashOrder();
 
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         assertThat(initiation.payNo()).startsWith(order.orderNo() + "-");
-        // 网关末尾的斜杠不会拼出 //submit.php
-        assertThat(initiation.payUrl()).startsWith("https://pay.example.com/submit.php?");
-        assertThat(initiation.payUrl()).contains("out_trade_no=" + initiation.payNo());
-        assertThat(initiation.payUrl()).contains("money=39.90");
-        assertThat(initiation.payUrl()).contains("sign_type=MD5");
-        // 密钥只参与签名，绝不出现在跳转链接里
-        assertThat(initiation.payUrl()).doesNotContain(KEY);
+        // 网关末尾的斜杠不会拼出 //api/pay/submit
+        assertThat(initiation.payment().action()).isEqualTo("https://pay.example.com/api/pay/submit");
+        assertThat(initiation.payment().method()).isEqualTo("POST");
+        assertThat(initiation.payment().fields()).containsEntry("out_trade_no", initiation.payNo())
+                .containsEntry("money", "39.90").containsEntry("sign_type", "RSA").containsEntry("type", "alipay");
+        assertThat(EpaySigner.verifyMessage(initiation.payment().fields(), PaymentTestKeys.MERCHANT_PUBLIC)).isTrue();
+        assertThat(initiation.payment().fields()).doesNotContainValue(PaymentTestKeys.MERCHANT_PRIVATE);
         // 开链接时锁了订单行：与落账、取消、并发的第二次发起排队
         assertThat(orders.lockedOrderIds()).contains(order.id());
         // 第一次发起没有旧链接要核实
@@ -144,8 +162,8 @@ class PaymentServiceTest {
     @Test
     void everyInitiationOpensAFreshLinkAndTheOldOneStillCounts() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation first = service.initiateCash(BUYER, order.id());
-        PaymentService.CashPaymentInitiation second = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation first = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
+        PaymentService.CashPaymentInitiation second = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         // 易支付同一个 out_trade_no 只收一次下单：再点「去支付」必须换单号，否则通道拒收
         assertThat(second.payNo()).isNotEqualTo(first.payNo());
@@ -162,12 +180,12 @@ class PaymentServiceTest {
     @Test
     void anOldLinkAlreadyPaidIsSettledInsteadOfOpeningAnother() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation first = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation first = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         // 付完了、通知还在路上，买家又点了一次「去支付」
         channel.paid(first.payNo(), "39.90");
 
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409))
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409))
                 .hasMessageContaining("已支付");
         // 不开第二个链接：否则买家会为同一张单付两次钱
         assertThat(attempts.ofOrder(order.id())).hasSize(1);
@@ -177,12 +195,12 @@ class PaymentServiceTest {
     @Test
     void noNewLinkWhileTheOldOneCannotBeChecked() {
         ShopOrder order = cashOrder();
-        service.initiateCash(BUYER, order.id());
+        service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         channel.goesDown();
 
         // 查不到旧链接付没付，就不开新的：宁可让买家稍后再试，也不冒两次付款的险
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(502));
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(502));
         assertThat(attempts.ofOrder(order.id())).hasSize(1);
     }
 
@@ -191,7 +209,7 @@ class PaymentServiceTest {
         ShopOrder order = cashOrder();
         List<String> payNos = new ArrayList<>();
         for (int i = 0; i <= PaymentService.MAX_OPEN_ATTEMPTS; i++) {
-            payNos.add(service.initiateCash(BUYER, order.id()).payNo());
+            payNos.add(service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY).payNo());
         }
 
         // 每次发起都要逐一核实旧链接：留得越多查得越多，所以最早的被挤掉
@@ -202,9 +220,9 @@ class PaymentServiceTest {
     @Test
     void moneyPaidOnACrowdedOutLinkStillSettlesThePendingOrder() {
         ShopOrder order = cashOrder();
-        String oldest = service.initiateCash(BUYER, order.id()).payNo();
+        String oldest = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY).payNo();
         for (int i = 0; i < PaymentService.MAX_OPEN_ATTEMPTS; i++) {
-            service.initiateCash(BUYER, order.id());
+            service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         }
 
         // 被挤掉只是不再主动核对：钱是按订单金额收的，订单还待付就照样结清
@@ -217,21 +235,22 @@ class PaymentServiceTest {
 
     @Test
     void initiatingWithoutConfigurationIsA503() {
-        when(settings.epay()).thenReturn(new EpaySettings(false, "", "", ""));
+        when(settings.epay()).thenReturn(new EpaySettings(false, "", "", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true));
         ShopOrder order = cashOrder();
 
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("暂未配置");
     }
 
     @Test
     void aPlainHttpGatewayCountsAsNotConfigured() {
-        // 查单协议把商户密钥放进请求地址：http 就是明文，宁可不收款也不能这样发
-        when(settings.epay()).thenReturn(new EpaySettings(true, "http://pay.example.com", "1001", KEY));
+        // 生产网关必须使用 HTTPS。
+        when(settings.epay()).thenReturn(new EpaySettings(true, "http://pay.example.com", "1001",
+                PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true));
         ShopOrder order = cashOrder();
 
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("暂未配置");
         assertThat(service.handleNotify(signedNotify("any", "39.90"))).isEqualTo("fail");
@@ -241,7 +260,7 @@ class PaymentServiceTest {
     void anOrderWithAPointsOnlyLineCannotBePaidByCash() {
         ShopOrder order = pendingOrder(null, 500L);
 
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("不支持现金支付");
     }
@@ -252,7 +271,7 @@ class PaymentServiceTest {
         order.cancel("买家主动取消", NOW);
         orders.save(order);
 
-        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id()))
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("不能支付");
         assertThat(attempts.ofOrder(order.id())).isEmpty();
@@ -262,7 +281,7 @@ class PaymentServiceTest {
     void someoneElsesOrderLooksLikeItDoesNotExist() {
         ShopOrder order = cashOrder();
 
-        assertThatThrownBy(() -> service.initiateCash(STRANGER, order.id()))
+        assertThatThrownBy(() -> service.initiateCash(STRANGER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("订单不存在");
         assertThatThrownBy(() -> service.syncCashPayment(STRANGER, order.id()))
@@ -277,7 +296,7 @@ class PaymentServiceTest {
     @Test
     void aDifferentChannelCannotBeSettledByTheCurrentGatewaysCallbackOrQuery() {
         ShopOrder order = cashOrder();
-        var initiation = service.initiateCash(BUYER, order.id());
+        var initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         PaymentAttempt original = attempt(initiation.payNo());
         attempts.save(PaymentAttempt.rehydrate(original.id(), original.payNo(), original.orderId(), "ALIPAY",
                 original.amount(), original.status(), null, null, 0, null));
@@ -293,7 +312,7 @@ class PaymentServiceTest {
     @Test
     void aValidNotifySettlesTheOrder() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleNotify(signedNotify(initiation.payNo(), "39.90"));
 
@@ -313,7 +332,7 @@ class PaymentServiceTest {
     @Test
     void aBadSignatureWritesNothing() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         Map<String, String> params = signedNotify(initiation.payNo(), "39.90");
         params.put("money", "0.01"); // 签名之后改金额：验签必须失败
 
@@ -327,10 +346,12 @@ class PaymentServiceTest {
     @Test
     void aNotifyFromAnotherMerchantAccountIsRejected() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         Map<String, String> params = new LinkedHashMap<>(signedNotify(initiation.payNo(), "39.90"));
         params.put("pid", "9999");
-        params.put("sign", EpaySigner.sign(params, KEY));
+        params.put("timestamp", Long.toString(java.time.Instant.now().getEpochSecond()));
+        params.put("sign_type", "RSA");
+        params.put("sign", EpaySigner.sign(params, PaymentTestKeys.PLATFORM_PRIVATE));
 
         assertThat(service.handleNotify(params)).isEqualTo("fail");
         assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -339,7 +360,7 @@ class PaymentServiceTest {
     @Test
     void aMismatchedAmountIsRecordedButNotSettled() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleNotify(signedNotify(initiation.payNo(), "0.01"));
 
@@ -355,7 +376,7 @@ class PaymentServiceTest {
     @Test
     void aNotYetSuccessfulTradeIsAcknowledgedButNotSettled() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleNotify(signedNotify(initiation.payNo(), "39.90", "T0", "TRADE_NOTPAY"));
 
@@ -367,7 +388,7 @@ class PaymentServiceTest {
     @Test
     void aDuplicateNotifyIsAcknowledgedWithoutSettlingTwice() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         service.handleNotify(signedNotify(initiation.payNo(), "39.90"));
 
         // 渠道重发：直接确认，不重复结算、不多留事件
@@ -380,7 +401,7 @@ class PaymentServiceTest {
     @Test
     void aSecondTradeOnTheSamePayNoIsFlaggedForRefundNotSettledAgain() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         service.handleNotify(signedNotify(initiation.payNo(), "39.90"));
 
         // 个别易支付实现允许同一单号重复下单：同一个链接又成交了一笔，流水号不同
@@ -406,11 +427,11 @@ class PaymentServiceTest {
     @Test
     void aStrayNotifyAfterPaymentKeepsTheReceiptIntact() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         service.handleNotify(signedNotify(initiation.payNo(), "39.90"));
 
         // 收款之后又来一条金额不对的通知：计数，但收款报文是对账与退款的凭证，不能被盖掉
-        assertThat(service.handleNotify(signedNotify(initiation.payNo(), "0.01", "T-NOISE", "TRADE_SUCCESS")))
+        assertThat(service.handleNotify(signedNotify(initiation.payNo(), "0.01", TRADE_NO, "TRADE_SUCCESS")))
                 .isEqualTo("fail");
 
         PaymentAttempt paid = attempt(initiation.payNo());
@@ -422,7 +443,7 @@ class PaymentServiceTest {
     @Test
     void aLateNotifyForACancelledOrderIsRecordedForRefundAndDoesNotResurrectIt() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         // 取消时关掉了进行中的支付，买家却还在旧支付页付了款
         order.cancel("超时未支付，系统自动取消", NOW);
         orders.save(order);
@@ -449,7 +470,7 @@ class PaymentServiceTest {
     void cashArrivingAfterTheOrderWasPaidByBalanceIsRecordedForRefund() {
         // 开发库里真实发生过的一幕：先扫了码没付，改用余额付清，再回去把码付了
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         order.markPaid(PaymentMethod.BALANCE, NOW);
         orders.save(order);
 
@@ -471,7 +492,7 @@ class PaymentServiceTest {
     @Test
     void syncSettlesWhenTheChannelSaysPaid() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         channel.everythingPaid("39.90");
 
         OrderView synced = service.syncCashPayment(BUYER, order.id());
@@ -484,8 +505,8 @@ class PaymentServiceTest {
     @Test
     void syncChecksEveryLinkTheBuyerMightHavePaid() {
         ShopOrder order = cashOrder();
-        String first = service.initiateCash(BUYER, order.id()).payNo();
-        service.initiateCash(BUYER, order.id());
+        String first = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY).payNo();
+        service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         // 付的是第一个链接，不是最新的那个
         channel.paid(first, "39.90");
 
@@ -498,7 +519,7 @@ class PaymentServiceTest {
     @Test
     void syncLeavesTheOrderAloneWhenUnpaid() {
         ShopOrder order = cashOrder();
-        service.initiateCash(BUYER, order.id());
+        service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
 
         assertThat(service.syncCashPayment(BUYER, order.id()).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(service.syncCashPayment(BUYER, order.id()).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -515,7 +536,7 @@ class PaymentServiceTest {
     @Test
     void syncRejectsAnIncorrectAmountWithoutSettling() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         channel.answerEverything(new EpayClient.EpayOrderQueryResult(true, "T1", Map.of("money", "0.01")));
 
         assertThatThrownBy(() -> service.syncCashPayment(BUYER, order.id()))
@@ -528,7 +549,7 @@ class PaymentServiceTest {
     @Test
     void syncPreservesNullableGatewayEvidenceAndDuplicateSyncDoesNotSettleAgain() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         var raw = new LinkedHashMap<String, Object>();
         raw.put("money", "39.90");
         raw.put("param", null);
@@ -547,7 +568,7 @@ class PaymentServiceTest {
     @Test
     void syncFindsCashPaidOnAClosedAttemptAndRecordsItForRefund() {
         ShopOrder order = cashOrder();
-        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id());
+        PaymentService.CashPaymentInitiation initiation = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY);
         order.markPaid(PaymentMethod.BALANCE, NOW);
         orders.save(order);
         PaymentAttempt closed = attempt(initiation.payNo());
@@ -570,7 +591,7 @@ class PaymentServiceTest {
     @Test
     void aNotifyForARechargePayNoRoutesToTheRechargeBranch() {
         // 充值单由 WalletRechargeService 建（R 前缀单号），通知走同一个入口进来
-        var initiation = rechargeService.initiate(BUYER, new BigDecimal("50.00"));
+        var initiation = rechargeService.initiate(BUYER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleNotify(signedNotify(initiation.payNo(), "50.00"));
 
@@ -579,6 +600,30 @@ class PaymentServiceTest {
         verify(wallet).creditBalance(eq(BUYER), eq(new BigDecimal("50.00")), eq("WALLET_RECHARGE"),
                 eq(initiation.payNo()), anyString());
         assertThat(recharges.findByPayNo(initiation.payNo()).orElseThrow().isPaid()).isTrue();
+    }
+
+    @Test
+    void disablingNewPaymentsStillReconcilesExistingTransactions() {
+        var recharge = rechargeService.initiate(BUYER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
+        var order = cashOrder();
+        var initiated = service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.WECHAT);
+        when(settings.epay()).thenReturn(new EpaySettings(false, CONFIGURED.gateway(), CONFIGURED.pid(),
+                CONFIGURED.merchantPrivateKey(), CONFIGURED.platformPublicKey(), false, false));
+
+        assertThat(service.availableChannels()).isEmpty();
+        assertThatThrownBy(() -> rechargeService.initiate(BUYER, BigDecimal.ONE, OnlinePaymentChannel.ALIPAY))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.initiateCash(BUYER, order.id(), OnlinePaymentChannel.WECHAT))
+                .isInstanceOf(BusinessException.class);
+        var notification = signedNotify(recharge.payNo(), "50.00");
+        assertThat(service.handleNotify(notification)).isEqualTo("success");
+        assertThat(service.handleNotify(notification)).isEqualTo("success");
+        verify(wallet).creditBalance(eq(BUYER), eq(new BigDecimal("50.00")), eq("WALLET_RECHARGE"),
+                eq(recharge.payNo()), anyString());
+
+        channel.answerEverything(new EpayClient.EpayOrderQueryResult(true, TRADE_NO, Map.of("money", "39.90")));
+        assertThat(service.syncCashPayment(BUYER, order.id()).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(initiated.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
     }
 
     @Test

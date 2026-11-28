@@ -1,5 +1,8 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+import com.eypasoft.euframe.user.identity.application.AuthService;
+
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import com.eypasoft.euframe.testsupport.MiddlewareImages;
 
@@ -53,7 +56,7 @@ class PaymentHttpIntegrationTest {
     private static final GenericContainer<?> REDIS = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
-    private static final String KEY = "payment-integration-test-key";
+    private static final String KEY = PaymentTestKeys.PLATFORM_PRIVATE;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<String, GatewayOrder> GATEWAY_ORDERS = new ConcurrentHashMap<>();
     private static HttpServer gateway;
@@ -77,11 +80,12 @@ class PaymentHttpIntegrationTest {
         properties.add("stomp.relay.login", RABBIT::getAdminUsername);
         properties.add("stomp.relay.passcode", RABBIT::getAdminPassword);
         gateway = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        gateway.createContext("/api.php", exchange -> {
-            var query = queryParams(exchange.getRequestURI());
+        gateway.createContext("/api/pay/query", exchange -> {
+            var query = queryParams(URI.create("http://fixture/?" + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            assertThat(EpaySigner.verifyMessage(query, PaymentTestKeys.MERCHANT_PUBLIC)).isTrue();
             var order = GATEWAY_ORDERS.get(query.get("out_trade_no"));
             Map<String, Object> response = new LinkedHashMap<>();
-            response.put("code", order == null ? -1 : 1);
+            response.put("code", order == null ? -1 : 0);
             if (order != null) {
                 response.put("pid", "1000");
                 response.put("out_trade_no", query.get("out_trade_no"));
@@ -91,6 +95,11 @@ class PaymentHttpIntegrationTest {
                 response.put("param", null);
                 response.put("payurl", null);
             }
+            response.put("timestamp", Long.toString(java.time.Instant.now().getEpochSecond()));
+            response.put("sign_type", "RSA");
+            Map<String, String> signed = new LinkedHashMap<>();
+            response.forEach((key, value) -> signed.put(key, value == null ? null : value.toString()));
+            response.put("sign", EpaySigner.sign(signed, KEY));
             byte[] bytes = JSON.writeValueAsBytes(response);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
@@ -106,22 +115,49 @@ class PaymentHttpIntegrationTest {
 
     @LocalServerPort int port;
     private final SysConfigService settings;
+    private final AuthService auth;
     private final JdbcTemplate jdbc;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     @Autowired
-    PaymentHttpIntegrationTest(SysConfigService settings, JdbcTemplate jdbc) {
+    PaymentHttpIntegrationTest(SysConfigService settings, JdbcTemplate jdbc, AuthService auth) {
+        this.auth = auth;
         this.settings = settings;
         this.jdbc = jdbc;
+    }
+
+    @Test
+    void onlineChannelsAreExplicitAndSignedBeforeRedirectingToTheProvider() throws Exception {
+        Session buyer = login("channelprobe");
+        configureGateway();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/commerce/payments/channels"))
+                .header("Cookie", buyer.cookie()).GET().build();
+        var available = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(available.body()).contains("ALIPAY", "WECHAT").doesNotContain("PrivateKey", "PublicKey", "gateway");
+        assertThat(post("/api/v1/commerce/payments/recharges", buyer.cookie(), "{\"amount\":\"0.10\"}").statusCode()).isEqualTo(400);
+        for (String channel : java.util.List.of("ALIPAY", "WECHAT")) {
+            var created = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(),
+                    "{\"amount\":\"0.10\",\"channel\":\"" + channel + "\"}"));
+            JsonNode payment = created.path("payment");
+            assertThat(created.has("payUrl")).isFalse();
+            assertThat(URI.create(payment.path("action").asText()).getPath()).isEqualTo("/api/pay/submit");
+            assertThat(payment.path("method").asText()).isEqualTo("POST");
+            Map<String, String> params = new LinkedHashMap<>();
+            payment.path("fields").properties().forEach(entry -> params.put(entry.getKey(), entry.getValue().asText()));
+            assertThat(params).containsEntry("type", channel.equals("ALIPAY") ? "alipay" : "wxpay");
+            assertThat(EpaySigner.verifyMessage(params, PaymentTestKeys.MERCHANT_PUBLIC)).isTrue();
+            params.put("type", "tampered");
+            assertThat(EpaySigner.verifyMessage(params, PaymentTestKeys.MERCHANT_PUBLIC)).isFalse();
+        }
     }
 
     @Test
     void rechargeReturnCreditsOnceAndSerializesTheBuyerContract() throws Exception {
         Session buyer = login("rechargeprobe");
         configureGateway();
-        JsonNode initiated = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"));
+        JsonNode initiated = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(), "{\"amount\":\"0.10\",\"channel\":\"ALIPAY\"}"));
         String payNo = initiated.path("payNo").asText();
-        String syncPath = "/api/commerce/payments/wallet-recharge/" + payNo + "/sync";
+        String syncPath = "/api/v1/commerce/payments/recharges/" + payNo + "/sync";
         GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", false));
         JsonNode pending = data(post(syncPath, buyer.cookie(), "{}"));
         assertThat(pending.path("status").asText()).isEqualTo("CREATED");
@@ -154,23 +190,24 @@ class PaymentHttpIntegrationTest {
                 + " VALUES ('payment-http-order', ?, ?, 0.10) RETURNING id", Long.class, buyer.id(), merchantId);
         jdbc.update("INSERT INTO commerce.order_line(order_id, product_title, sku_name, unit_price_amount, quantity, line_total_amount)"
                 + " VALUES (?, 'Payment test item', 'Default', 0.10, 1, 0.10)", orderId);
-        String orderPath = "/api/commerce/orders/" + orderId;
+        String orderPath = "/api/v1/commerce/orders/" + orderId;
         var detailResponse = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + orderPath))
                 .header("Cookie", buyer.cookie()).GET().build(), HttpResponse.BodyHandlers.ofString());
         var orderDetail = data(detailResponse).path("order");
         assertThat(orderDetail.hasNonNull("createdAt")).isTrue();
         assertThat(orderDetail.path("merchantName").asText()).isEqualTo("Payment test shop");
-        String payUrl = data(post(orderPath + "/pay", buyer.cookie(), "{\"method\":\"CASH\"}")).path("payUrl").asText();
-        String payNo = queryParams(URI.create(payUrl)).get("out_trade_no");
+        JsonNode payment = data(post(orderPath + "/pay", buyer.cookie(),
+                "{\"method\":\"CASH\",\"channel\":\"ALIPAY\"}")).path("payment");
+        String payNo = payment.path("fields").path("out_trade_no").asText();
 
         // An unknown gateway order is a query error, not an unpaid result or a successful payment.
-        assertThat(post(orderPath + "/sync-payment", buyer.cookie(), "{}").statusCode()).isEqualTo(502);
+        assertThat(post(orderPath + "/payment/sync", buyer.cookie(), "{}").statusCode()).isEqualTo(502);
         assertThat(jdbc.queryForObject("SELECT status FROM commerce.shop_order WHERE id = ?", String.class, orderId))
                 .isEqualTo("PENDING_PAYMENT");
         GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", true));
-        assertThat(data(post(orderPath + "/sync-payment", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(data(post(orderPath + "/payment/sync", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
         assertThat(notifyPaid(payNo, "0.10").body()).isEqualTo("success");
-        assertThat(data(post(orderPath + "/sync-payment", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
+        assertThat(data(post(orderPath + "/payment/sync", buyer.cookie(), "{}")).path("status").asText()).isEqualTo("PAID");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.order_event WHERE order_id = ? AND to_status = 'PAID'",
                 Integer.class, orderId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT status FROM commerce.payment_attempt WHERE pay_no = ?", String.class, payNo))
@@ -182,9 +219,9 @@ class PaymentHttpIntegrationTest {
         Session buyer = login("notifyprobe");
         Session other = login("otherpayprobe");
         configureGateway();
-        String payNo = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"))
+        String payNo = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(), "{\"amount\":\"0.10\",\"channel\":\"ALIPAY\"}"))
                 .path("payNo").asText();
-        String path = "/api/commerce/payments/wallet-recharge/" + payNo + "/sync";
+        String path = "/api/v1/commerce/payments/recharges/" + payNo + "/sync";
         assertThat(post(path, other.cookie(), "{}").statusCode()).isEqualTo(404);
         assertThat(notifyPaid(payNo, "0.01").body()).isEqualTo("fail");
         assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id = ?",
@@ -200,7 +237,7 @@ class PaymentHttpIntegrationTest {
     void gatewayNotificationRequiresValidSignatureAndCreditsOnlyOnce(String method) throws Exception {
         Session buyer = login("callback" + method.toLowerCase(java.util.Locale.ROOT));
         configureGateway();
-        String payNo = data(post("/api/commerce/payments/wallet-recharge", buyer.cookie(), "{\"amount\":\"0.10\"}"))
+        String payNo = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(), "{\"amount\":\"0.10\",\"channel\":\"ALIPAY\"}"))
                 .path("payNo").asText();
         Map<String, String> params = paidNotification(payNo, "0.10");
         String signature = params.put("sign", "0".repeat(32));
@@ -224,8 +261,10 @@ class PaymentHttpIntegrationTest {
     }
 
     private void configureGateway() {
-        settings.saveConfig("mall_payment", "Payment test", Map.of("epayEnabled", true,
-                "epayGateway", "http://127.0.0.1:" + gateway.getAddress().getPort(), "epayPid", "1000", "epayKey", KEY), null);
+        settings.saveConfig("mall_payment", "Payment test", Map.of("epayEnabled", true, "epayAlipayEnabled", true, "epayWechatEnabled", true,
+                "epayGateway", "http://127.0.0.1:" + gateway.getAddress().getPort(), "epayPid", "1000",
+                "epayMerchantPrivateKey", PaymentTestKeys.MERCHANT_PRIVATE,
+                "epayPlatformPublicKey", PaymentTestKeys.PLATFORM_PUBLIC), null);
         settings.saveConfig("site_basic", "Site", Map.of("siteUrl", "http://localhost:" + port), null);
     }
 
@@ -245,8 +284,8 @@ class PaymentHttpIntegrationTest {
                 VALUES('refunded-recharge',?,12.34,'REFUNDED','EPAY_WECHAT',now(),'purchase-fixture'),
                       ('paid-recharge',?,5.00,'PAID','EPAY',now(),NULL)
                 """, buyer.id(), buyer.id());
-        String passes = "/api/users/me/content-pass/purchases";
-        String recharges = "/api/commerce/payments/wallet-recharge";
+        String passes = "/api/v1/me/pass/purchases";
+        String recharges = "/api/v1/commerce/payments/recharges";
         var passPage = data(get(passes, buyer.cookie()));
         assertThat(passPage.path("totalElements").asInt()).isEqualTo(1);
         assertThat(passPage.path("content").get(0).path("paymentMethod").asText()).isEqualTo("REDEMPTION");
@@ -264,6 +303,88 @@ class PaymentHttpIntegrationTest {
                 Integer.class, buyer.id())).isZero();
     }
 
+    @Test
+    void onlyVerifiedNotificationsCanCreditWithoutAnyBuyerReturnOrSync() throws Exception {
+        Session buyer = login("notifysecurity");
+        configureGateway();
+        var initiated = post("/api/v1/commerce/payments/recharges", buyer.cookie(),
+                "{\"amount\":\"0.10\",\"channel\":\"ALIPAY\"}");
+        assertThat(initiated.headers().firstValue("Cache-Control")).contains("no-store");
+        String payNo = createdData(initiated).path("payNo").asText();
+        for (String field : java.util.List.of("money", "out_trade_no", "trade_no", "pid", "trade_status", "timestamp")) {
+            Map<String, String> tampered = paidNotification(payNo, "0.10");
+            tampered.put(field, field.equals("money") ? "999.00" : "tampered");
+            assertThat(notify(tampered, "GET").body()).as(field).isEqualTo("fail");
+        }
+        var merchantSigned = paidNotification(payNo, "0.10");
+        merchantSigned.put("sign", EpaySigner.sign(merchantSigned, PaymentTestKeys.MERCHANT_PRIVATE));
+        assertThat(notify(merchantSigned, "POST").body()).isEqualTo("fail");
+        String duplicated = paidNotification(payNo, "0.10").entrySet().stream()
+                .map(entry -> entry.getKey() + "=" + URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8))
+                .collect(Collectors.joining("&")) + "&money=999.00";
+        var duplicateRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/commerce/payments/epay/notify"))
+                .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(duplicated)).build();
+        assertThat(http.send(duplicateRequest, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("fail");
+        for (String field : java.util.List.of("pid", "money", "trade_no", "timestamp")) {
+            Map<String, String> malformed = paidNotification(payNo, "0.10");
+            malformed.put(field, switch (field) {
+                case "pid" -> "1001";
+                case "money" -> "1e-1";
+                case "trade_no" -> "' OR 1=1 --";
+                default -> Long.toString(java.time.Instant.now().minusSeconds(600).getEpochSecond());
+            });
+            malformed.put("sign", EpaySigner.sign(malformed, KEY));
+            assertThat(notify(malformed, "POST").body()).as(field).isEqualTo("fail");
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key=?", Integer.class, payNo)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM commerce.wallet_recharge WHERE pay_no=?", String.class, payNo)).isEqualTo("CREATED");
+        var valid = paidNotification(payNo, "0.10");
+        valid.put("extension", "><script>alert(1)</script>&opaque=value");
+        valid.put("sign", EpaySigner.sign(valid, KEY));
+        assertThat(notify(valid, "GET").body()).isEqualTo("success");
+        assertThat(notify(paidNotification(payNo, "0.01"), "GET").body()).isEqualTo("fail");
+        assertThat(jdbc.queryForObject("SELECT status FROM commerce.wallet_recharge WHERE pay_no=?", String.class, payNo)).isEqualTo("PAID");
+        assertThat(jdbc.queryForObject("SELECT raw_notify->>'trade_status' FROM commerce.wallet_recharge WHERE pay_no=?", String.class, payNo))
+                .isEqualTo("TRADE_SUCCESS");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key=?", Integer.class, payNo)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id=?", java.math.BigDecimal.class, buyer.id()))
+                .isEqualByComparingTo("0.10");
+    }
+
+    @Test
+    void concurrentNotificationsAndBuyerSyncCreditExactlyOnce() throws Exception {
+        Session buyer = login("notifyrace");
+        configureGateway();
+        String payNo = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(),
+                "{\"amount\":\"0.10\",\"channel\":\"ALIPAY\"}")).path("payNo").asText();
+        GATEWAY_ORDERS.put(payNo, new GatewayOrder("0.10", true));
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<HttpResponse<String>>>();
+            for (int i = 0; i < 12; i++) {
+                final boolean sync = i % 3 == 0;
+                tasks.add(executor.submit(() -> {
+                    start.await();
+                    return sync ? post("/api/v1/commerce/payments/recharges/" + payNo + "/sync", buyer.cookie(), "{}")
+                            : notify(paidNotification(payNo, "0.10"), "POST");
+                }));
+            }
+            start.countDown();
+            for (int i = 0; i < tasks.size(); i++) {
+                var response = tasks.get(i).get(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (i % 3 == 0) assertThat(data(response).path("status").asText()).isEqualTo("PAID");
+                else {
+                    assertThat(response.statusCode()).isEqualTo(200);
+                    assertThat(response.body()).isEqualTo("success");
+                }
+            }
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key=?", Integer.class, payNo)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id=?", java.math.BigDecimal.class, buyer.id()))
+                .isEqualByComparingTo("0.10");
+        assertThat(jdbc.queryForObject("SELECT status FROM commerce.wallet_recharge WHERE pay_no=?", String.class, payNo)).isEqualTo("PAID");
+    }
+
     private HttpResponse<String> get(String path, String cookie) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20));
         if (!cookie.isEmpty()) request.header("Cookie", cookie);
@@ -271,9 +392,12 @@ class PaymentHttpIntegrationTest {
     }
 
     private Session login(String username) throws Exception {
-        data(post("/api/auth/register", "", JSON.writeValueAsString(Map.of("username", username,
-                "email", username + "@example.test", "password", "Password1234"))));
-        var response = post("/api/auth/login", "", JSON.writeValueAsString(Map.of("account", username, "password", "Password1234")));
+        var registration = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+        registration.setUsername(username);
+        registration.setEmail(username + "@example.test");
+        registration.setPassword("Password1234");
+        auth.register(registration.toCommand());
+        var response = post("/api/v1/auth/login", "", JSON.writeValueAsString(Map.of("account", username, "password", "Password1234")));
         long userId = data(response).path("id").asLong();
         String cookie = response.headers().allValues("set-cookie").stream().map(value -> value.split(";", 2)[0])
                 .collect(Collectors.joining("; "));
@@ -292,8 +416,10 @@ class PaymentHttpIntegrationTest {
         params.put("trade_no", "T-" + payNo);
         params.put("money", amount);
         params.put("trade_status", "TRADE_SUCCESS");
+        params.put("timestamp", Long.toString(java.time.Instant.now().getEpochSecond()));
+        params.put("sign_type", "RSA");
         params.put("sign", EpaySigner.sign(params, KEY));
-        params.put("sign_type", "MD5");
+        params.put("sign_type", "RSA");
         return params;
     }
 
@@ -319,10 +445,18 @@ class PaymentHttpIntegrationTest {
         return http.send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private static JsonNode createdData(HttpResponse<String> response) throws Exception {
+        return data(response, 201);
+    }
+
     private static JsonNode data(HttpResponse<String> response) throws Exception {
-        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return data(response, 200);
+    }
+
+    private static JsonNode data(HttpResponse<String> response, int expectedStatus) throws Exception {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(expectedStatus);
         JsonNode body = JSON.readTree(response.body());
-        assertThat(body.path("code").asInt()).as(response.body()).isEqualTo(200);
+        assertThat(body.has("data")).as(response.body()).isTrue();
         return body.path("data");
     }
 

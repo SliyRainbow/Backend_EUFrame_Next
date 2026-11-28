@@ -19,10 +19,10 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     void walletHttpKeepsLargeDecimalValuesExact(@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
         var mapper = new ObjectMapper();
         var client = HttpClient.newHttpClient();
-        var registration = post(client, "/api/auth/register", "",
+        var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"walletprecision\",\"email\":\"walletprecision@example.test\",\"password\":\"Password1234\"}");
-        assertThat(registration.statusCode()).as(registration.body()).isEqualTo(200);
-        var login = post(client, "/api/auth/login", "", "{\"account\":\"walletprecision\",\"password\":\"Password1234\"}");
+        assertThat(registration.statusCode()).as(registration.body()).isEqualTo(201);
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"walletprecision\",\"password\":\"Password1234\"}");
         assertThat(login.statusCode()).isEqualTo(200);
         long id = mapper.readTree(login.body()).path("data").path("id").asLong();
         String exact = "99999999999999999.99";
@@ -41,12 +41,15 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(profile.path("balance").isTextual()).isTrue();
         assertThat(profile.path("balance").asText()).isEqualTo(exact);
         assertThat(profile.path("points").asText()).isEqualTo("123");
-        var history = request(client, "/api/users/me/wallet/history?type=BALANCE&page=1&size=20", "euframe_token=" + token);
+        var history = request(client, "/api/v1/me/wallet/history?type=BALANCE&page=1&size=20", "euframe_token=" + token);
         assertThat(history.statusCode()).as(history.body()).isEqualTo(200);
-        var entry = mapper.readTree(history.body()).path("data").path("content").get(0);
-        assertThat(entry.path("amount").isTextual()).isTrue();
-        assertThat(entry.path("amount").asText()).isEqualTo(exact);
-        assertThat(entry.path("balanceAfter").asText()).isEqualTo(exact);
+        var entries = mapper.readTree(history.body()).path("data").path("content");
+        assertThat(entries.valueStream().filter(entry -> "wallet-precision".equals(entry.path("businessKey").asText())).toList())
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.path("amount").isTextual()).isTrue();
+                    assertThat(entry.path("amount").asText()).isEqualTo(exact);
+                    assertThat(entry.path("balanceAfter").asText()).isEqualTo(exact);
+                });
     }
 
     @Test
@@ -70,23 +73,43 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         var mapper = new ObjectMapper();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         String probeAccount = "{\"username\":\"sessionprobe\",\"email\":\"sessionprobe@example.test\",\"password\":\"Password1234\"}";
-        assertThat(post(client, "/api/auth/register", "", probeAccount).statusCode()).isEqualTo(200);
-        var login = post(client, "/api/auth/login", "", "{\"account\":\"sessionprobe\",\"password\":\"Password1234\"}");
+        assertThat(post(client, "/api/v1/auth/register", "", probeAccount).statusCode()).isEqualTo(201);
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"sessionprobe\",\"password\":\"Password1234\"}");
         assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
         Map<String, String> first = cookies(login);
         assertThat(first).containsKeys("euframe_token", "euframe_refresh", "euframe_session_hint");
         assertThat(get(client, first.get("euframe_token")).statusCode()).isEqualTo(200);
-        var refreshed = post(client, "/api/auth/refresh", "euframe_refresh=" + first.get("euframe_refresh"), "{}");
+        var refreshed = post(client, "/api/v1/auth/refresh", "euframe_refresh=" + first.get("euframe_refresh"), "{}");
         assertThat(refreshed.statusCode()).as(refreshed.body()).isEqualTo(200);
         var next = cookies(refreshed);
         assertThat(next.get("euframe_refresh")).isNotEqualTo(first.get("euframe_refresh"));
-        assertThat(post(client, "/api/auth/logout", "euframe_refresh=" + next.get("euframe_refresh")
-                + "; euframe_token=" + next.get("euframe_token"), "{}").statusCode()).isEqualTo(200);
+        assertThat(post(client, "/api/v1/auth/logout", "euframe_refresh=" + next.get("euframe_refresh")
+                + "; euframe_token=" + next.get("euframe_token"), "{}").statusCode()).isEqualTo(204);
         assertThat(get(client, first.get("euframe_token")).statusCode()).isEqualTo(401);
         assertThat(get(client, next.get("euframe_token")).statusCode()).isEqualTo(401);
-        var rejected = post(client, "/api/auth/refresh", "euframe_refresh=" + next.get("euframe_refresh"), "{}");
+        var rejected = post(client, "/api/v1/auth/refresh", "euframe_refresh=" + next.get("euframe_refresh"), "{}");
         assertThat(rejected.statusCode()).isEqualTo(401);
-        assertThat(mapper.readTree(rejected.body()).get("code").asInt()).isEqualTo(40102);
+        assertThat(mapper.readTree(rejected.body()).get("code").asText()).isEqualTo("auth.refresh_rejected");
+    }
+
+    @Test
+    void registeredQqCallbackReceivesOnlyTheOriginatingBrowserProof(
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
+        configureQq(settings);
+        var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        var start = request(client, "/api/v1/auth/qq/start", null);
+        assertThat(start.statusCode()).isEqualTo(302);
+        String redirect = start.headers().firstValue("Location").orElseThrow();
+        var target = org.springframework.web.util.UriComponentsBuilder.fromUriString(redirect).build().getQueryParams();
+        assertThat(java.net.URLDecoder.decode(target.getFirst("redirect_uri"), java.nio.charset.StandardCharsets.UTF_8))
+                .isEqualTo("http://localhost:" + port + "/oauth/qq/callback");
+        assertThat(start.headers().allValues("Set-Cookie")).anySatisfy(cookie ->
+                assertThat(cookie).contains("euframe_qq_state=", "Path=/oauth/qq/callback", "HttpOnly"));
+
+        var rejected = request(client, "/oauth/qq/callback?code=fixture&state=" + target.getFirst("state"), null);
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(new ObjectMapper().readTree(rejected.body()).path("code").asText()).isEqualTo("api.invalid_request");
+        assertThat(cookies(rejected)).doesNotContainKeys("euframe_token", "euframe_refresh");
     }
 
     @Test
@@ -97,9 +120,9 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         configureQq(settings);
         var mapper = new ObjectMapper();
         var client = HttpClient.newHttpClient();
-        var registration = post(client, "/api/auth/register", "",
+        var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"qqbindingprobe\",\"email\":\"qqbinding@example.test\",\"password\":\"Password1234\"}");
-        assertThat(registration.statusCode()).isEqualTo(200);
+        assertThat(registration.statusCode()).isEqualTo(201);
         long userId = mapper.readTree(registration.body()).path("data").path("id").asLong();
         String ticket = "b".repeat(64);
         String browserState = "c".repeat(64);
@@ -108,14 +131,14 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         String body = mapper.writeValueAsString(Map.of("ticket", ticket, "account", "qqbindingprobe", "password", "Password1234"));
 
         for (String cookie : java.util.List.of("", "euframe_qq_state=" + "d".repeat(64))) {
-            var rejected = post(client, "/api/auth/qq/bind", cookie, body);
+            var rejected = post(client, "/api/v1/auth/qq/bind", cookie, body);
             assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
             assertThat(cookies(rejected)).doesNotContainKey("euframe_token");
             assertThat(redis.hasKey(key)).isTrue();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.external_account WHERE user_id = ?", Integer.class, userId)).isZero();
         }
 
-        var bound = post(client, "/api/auth/qq/bind", "euframe_qq_state=" + browserState, body);
+        var bound = post(client, "/api/v1/auth/qq/bind", "euframe_qq_state=" + browserState, body);
         assertThat(bound.statusCode()).as(bound.body()).isEqualTo(200);
         assertThat(cookies(bound)).containsKeys("euframe_token", "euframe_refresh");
         assertThat(bound.headers().allValues("Set-Cookie")).anySatisfy(cookie ->
@@ -123,7 +146,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(redis.hasKey(key)).isFalse();
         assertThat(jdbc.queryForObject("SELECT provider_user_id FROM identity.external_account WHERE user_id = ?",
                 String.class, userId)).isEqualTo("qq-binding-fixture");
-        assertThat(post(client, "/api/auth/qq/bind", "euframe_qq_state=" + browserState, body).statusCode()).isEqualTo(400);
+        assertThat(post(client, "/api/v1/auth/qq/bind", "euframe_qq_state=" + browserState, body).statusCode()).isEqualTo(400);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.auth_session WHERE user_id = ?", Integer.class, userId)).isEqualTo(1);
     }
 
@@ -135,9 +158,9 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         configureQq(settings);
         var mapper = new ObjectMapper();
         var client = HttpClient.newHttpClient();
-        var registration = post(client, "/api/auth/register", "",
+        var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"qqhandoffprobe\",\"email\":\"qqhandoff@example.test\",\"password\":\"Password1234\"}");
-        assertThat(registration.statusCode()).isEqualTo(200);
+        assertThat(registration.statusCode()).isEqualTo(201);
         long userId = mapper.readTree(registration.body()).path("data").path("id").asLong();
         String ticket = "e".repeat(64);
         String state = "f".repeat(64);
@@ -145,10 +168,10 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         redis.opsForValue().set(key, state + ":" + userId + ":0", Duration.ofMinutes(2));
         String body = mapper.writeValueAsString(Map.of("ticket", ticket));
 
-        var rejected = post(client, "/api/auth/qq/complete", "euframe_qq_state=" + "a".repeat(64), body);
+        var rejected = post(client, "/api/v1/auth/qq/complete", "euframe_qq_state=" + "a".repeat(64), body);
         assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(400);
         assertThat(redis.hasKey(key)).isTrue();
-        var exchange = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/qq/complete"))
+        var exchange = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/qq/complete"))
                 .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json").header("X-EUFrame-CSRF", "1")
                 .header("Cookie", "euframe_qq_state=" + state).POST(HttpRequest.BodyPublishers.ofString(body)).build();
         var first = client.sendAsync(exchange, HttpResponse.BodyHandlers.ofString());
@@ -158,13 +181,13 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         var completed = results.stream().filter(response -> response.statusCode() == 200).findFirst().orElseThrow();
         assertThat(get(client, cookies(completed).get("euframe_token")).statusCode()).isEqualTo(200);
         assertThat(redis.hasKey(key)).isFalse();
-        assertThat(post(client, "/api/auth/qq/complete", "euframe_qq_state=" + state, body).statusCode()).isEqualTo(400);
+        assertThat(post(client, "/api/v1/auth/qq/complete", "euframe_qq_state=" + state, body).statusCode()).isEqualTo(400);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM identity.auth_session WHERE user_id = ?", Integer.class, userId)).isEqualTo(1);
     }
 
     private void configureQq(com.eypasoft.euframe.system.service.SysConfigService settings) {
         settings.saveConfig("oauth_config", "QQ integration fixture", Map.of("qqEnabled", true, "qqAppId", "fixture-app",
-                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://localhost:" + port + "/api/auth/qq/callback"), null);
+                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://localhost:" + port + "/oauth/qq/callback"), null);
     }
 
     @Test
@@ -172,14 +195,14 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             @Autowired org.springframework.messaging.simp.SimpMessagingTemplate messages) throws Exception {
         var mapper = new ObjectMapper();
         var client = HttpClient.newHttpClient();
-        post(client, "/api/auth/register", "", "{\"username\":\"socketprobe\",\"email\":\"socketprobe@example.test\",\"password\":\"Password1234\"}");
-        var recipient = post(client, "/api/auth/register", "",
+        post(client, "/api/v1/auth/register", "", "{\"username\":\"socketprobe\",\"email\":\"socketprobe@example.test\",\"password\":\"Password1234\"}");
+        var recipient = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"recipient\",\"email\":\"recipient@example.test\",\"password\":\"Password1234\"}");
         String recipientId = mapper.readTree(recipient.body()).path("data").path("id").asText();
-        var login = post(client, "/api/auth/login", "", "{\"account\":\"socketprobe\",\"password\":\"Password1234\"}");
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"socketprobe\",\"password\":\"Password1234\"}");
         var cookie = cookies(login);
         String senderId = mapper.readTree(login.body()).path("data").path("id").asText();
-        var ticket = post(client, "/api/auth/ws-ticket", "euframe_token=" + cookie.get("euframe_token"), "{}");
+        var ticket = post(client, "/api/v1/auth/socket/ticket", "euframe_token=" + cookie.get("euframe_token"), "{}");
         assertThat(ticket.statusCode()).isEqualTo(200);
         var stomp = new org.springframework.web.socket.messaging.WebSocketStompClient(
                 new org.springframework.web.socket.client.standard.StandardWebSocketClient());
@@ -192,7 +215,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         var received = new java.util.concurrent.LinkedBlockingQueue<Map<?, ?>>();
         org.springframework.messaging.simp.stomp.StompSession session = null;
         try {
-            session = stomp.connectAsync("ws://127.0.0.1:" + port + "/ws/websocket", new org.springframework.web.socket.WebSocketHttpHeaders(), headers,
+            session = stomp.connectAsync("ws://127.0.0.1:" + port + "/api/ws/websocket", new org.springframework.web.socket.WebSocketHttpHeaders(), headers,
                     new org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter() {}).get(15, java.util.concurrent.TimeUnit.SECONDS);
             session.setAutoReceipt(true);
             var subscribed = new java.util.concurrent.CompletableFuture<Void>();
@@ -208,7 +231,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             assertThat(echo).isNotNull();
             assertThat(echo.get("content")).isEqualTo("socket probe");
             assertThat(echo.get("id")).isInstanceOf(String.class);
-            assertThat(post(client, "/api/auth/logout", "euframe_refresh=" + cookie.get("euframe_refresh"), "{}").statusCode()).isEqualTo(200);
+            assertThat(post(client, "/api/v1/auth/logout", "euframe_refresh=" + cookie.get("euframe_refresh"), "{}").statusCode()).isEqualTo(204);
             messages.convertAndSendToUser(senderId, "/exchange/amq.direct/messages", Map.of("content", "must not arrive"));
             assertThat(received.poll(800, java.util.concurrent.TimeUnit.MILLISECONDS)).isNull();
         } finally {
@@ -224,39 +247,42 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         var mapper = new ObjectMapper();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-        var visitor = request(client, "/api/users/me", null);
+        var visitor = request(client, "/api/v1/me/profile", null);
         assertThat(visitor.statusCode()).isEqualTo(401);
-        assertThat(visitor.headers().firstValue("Content-Type").orElse("")).startsWith("application/json");
+        assertThat(visitor.headers().firstValue("Content-Type").orElse("")).startsWith("application/problem+json");
         var visitorBody = mapper.readTree(visitor.body());
-        assertThat(visitorBody.get("code").asInt()).isEqualTo(401);
-        assertThat(visitorBody.get("messageKey").asText()).isEqualTo("api.authentication_required");
-        assertThat(request(client, "/api/admin/dashboard/stats", null).statusCode()).isEqualTo(401);
+        assertThat(visitorBody.get("status").asInt()).isEqualTo(401);
+        assertThat(visitorBody.get("code").asText()).isEqualTo("api.authentication_required");
+        assertThat(request(client, "/api/v1/admin/dashboard/stats", null).statusCode()).isEqualTo(401);
         // 访问令牌的 cookie 到期被丢了、刷新令牌还在：让客户端去刷新
-        var hinted = request(client, "/api/users/me", "euframe_session_hint=1");
-        assertThat(hinted.statusCode()).isEqualTo(401);
-        assertThat(mapper.readTree(hinted.body()).get("code").asInt()).isEqualTo(40101);
+        for (String path : java.util.List.of("/api/v1/me/profile", "/api/v1/content/games/links/1",
+                "/api/v1/forum/topics/mine", "/api/v1/forum/topics/favorites", "/api/v1/forum/moderation/queue")) {
+            var hinted = request(client, path, "euframe_session_hint=1");
+            assertThat(hinted.statusCode()).as(path).isEqualTo(401);
+            assertThat(mapper.readTree(hinted.body()).get("code").asText()).as(path).isEqualTo("auth.access_expired");
+        }
 
         String account = "{\"username\":\"roleprobe\",\"email\":\"roleprobe@example.test\",\"password\":\"Password1234\"}";
-        assertThat(post(client, "/api/auth/register", "", account).statusCode()).isEqualTo(200);
-        var login = post(client, "/api/auth/login", "", "{\"account\":\"roleprobe\",\"password\":\"Password1234\"}");
-        var refused = request(client, "/api/admin/dashboard/stats", "euframe_token=" + cookies(login).get("euframe_token"));
+        assertThat(post(client, "/api/v1/auth/register", "", account).statusCode()).isEqualTo(201);
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"roleprobe\",\"password\":\"Password1234\"}");
+        var refused = request(client, "/api/v1/admin/dashboard/stats", "euframe_token=" + cookies(login).get("euframe_token"));
         assertThat(refused.statusCode()).isEqualTo(403);
         var refusedBody = mapper.readTree(refused.body());
-        assertThat(refusedBody.get("code").asInt()).isEqualTo(403);
-        assertThat(refusedBody.get("messageKey").asText()).isEqualTo("api.forbidden");
+        assertThat(refusedBody.get("status").asInt()).isEqualTo(403);
+        assertThat(refusedBody.get("code").asText()).isEqualTo("api.forbidden");
     }
 
     /** 找回密码与注册验证码是没登录的人用的：放行到业务层，邮件没配好时如实说「暂不可用」而不是 401/403 */
     @Test
     void accountRecoveryIsOpenToVisitorsAndSaysSoWhenMailIsNotSetUp() throws Exception {
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        var code = post(client, "/api/auth/password-reset/email-code", "", "{\"email\":\"nobody@example.test\"}");
+        var code = post(client, "/api/v1/auth/password/reset/code", "", "{\"email\":\"nobody@example.test\"}");
         assertThat(code.statusCode()).as(code.body()).isEqualTo(503);
-        var reset = post(client, "/api/auth/password-reset", "",
+        var reset = post(client, "/api/v1/auth/password/reset", "",
                 "{\"email\":\"nobody@example.test\",\"code\":\"123456\",\"password\":\"Password1234\"}");
         assertThat(reset.statusCode()).as(reset.body()).isEqualTo(400);
         // 后台没要求注册验证邮箱时不发注册验证码
-        var register = post(client, "/api/auth/register/email-code", "", "{\"email\":\"visitor@example.test\"}");
+        var register = post(client, "/api/v1/auth/register/code", "", "{\"email\":\"visitor@example.test\"}");
         assertThat(register.statusCode()).as(register.body()).isEqualTo(400);
     }
 
@@ -278,7 +304,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         auth.register(registration.toCommand());
         var client = HttpClient.newHttpClient();
         var mapper = new ObjectMapper();
-        var login = post(client, "/api/auth/login", "", "{\"account\":\"forumgateprobe\",\"password\":\"Password1234\"}");
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"forumgateprobe\",\"password\":\"Password1234\"}");
         assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
         String cookie = "euframe_token=" + cookies(login).get("euframe_token");
         long userId = mapper.readTree(login.body()).path("data").path("id").asLong();
@@ -286,22 +312,22 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
                 INSERT INTO forum.board(slug,name,post_access) VALUES ('gate-probe','Gate probe','SIGNIN') RETURNING id
                 """, Long.class);
         jdbc.update("INSERT INTO forum.board(slug,name,post_access) VALUES ('staff-gate-probe','Staff gate probe','MODERATOR')");
-        var created = post(client, "/api/forum/topics", cookie,
+        var created = post(client, "/api/v1/forum/topics", cookie,
                 "{\"board\":\"gate-probe\",\"title\":\"Draft gate probe\",\"content\":\"<p>Draft body</p>\",\"draft\":true}");
-        assertThat(created.statusCode()).as(created.body()).isEqualTo(200);
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
         String topicId = mapper.readTree(created.body()).path("data").path("id").asText();
-        var move = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/forum/topics/" + topicId))
+        var move = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/forum/topics/" + topicId))
                 .timeout(Duration.ofSeconds(15)).header("Cookie", cookie).header("Content-Type", "application/json")
                 .header("X-EUFrame-CSRF", "1").PUT(HttpRequest.BodyPublishers.ofString("{\"board\":\"staff-gate-probe\"}")).build();
         assertThat(client.send(move, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
         assertThat(jdbc.queryForObject("SELECT board_id FROM forum.topic WHERE id=?", Long.class, Long.parseLong(topicId))).isEqualTo(boardId);
         jdbc.update("UPDATE forum.board SET post_access='VIP' WHERE id=?", boardId);
-        assertThat(post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
+        assertThat(post(client, "/api/v1/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
         jdbc.update("UPDATE forum.board SET post_access='SIGNIN' WHERE id=?", boardId);
         jdbc.update("INSERT INTO moderation.user_sanction(user_id,issued_by,reason) VALUES (?,?,'integration mute')", userId, userId);
-        assertThat(post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
+        assertThat(post(client, "/api/v1/forum/topics/" + topicId + "/publish", cookie, "{}").statusCode()).isEqualTo(403);
         jdbc.update("UPDATE moderation.user_sanction SET revoked_at=now(),revoked_by=? WHERE user_id=?", userId, userId);
-        var published = post(client, "/api/forum/topics/" + topicId + "/publish", cookie, "{}");
+        var published = post(client, "/api/v1/forum/topics/" + topicId + "/publish", cookie, "{}");
         assertThat(published.statusCode()).as(published.body()).isEqualTo(200);
         assertThat(mapper.readTree(published.body()).path("data").path("status").asText()).isEqualTo("PUBLISHED");
     }
@@ -325,12 +351,12 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             int secondPort = ((org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext) second).getWebServer().getPort();
             var mapper = new ObjectMapper();
             var client = HttpClient.newHttpClient();
-            post(client, "/api/auth/register", "", "{\"username\":\"twonodeprobe\",\"email\":\"twonode@example.test\",\"password\":\"Password1234\"}");
-            var login = post(client, "/api/auth/login", "", "{\"account\":\"twonodeprobe\",\"password\":\"Password1234\"}");
+            post(client, "/api/v1/auth/register", "", "{\"username\":\"twonodeprobe\",\"email\":\"twonode@example.test\",\"password\":\"Password1234\"}");
+            var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"twonodeprobe\",\"password\":\"Password1234\"}");
             assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
             var cookie = cookies(login);
             String userId = mapper.readTree(login.body()).path("data").path("id").asText();
-            var ticket = post(client, "/api/auth/ws-ticket", "euframe_token=" + cookie.get("euframe_token"), "{}");
+            var ticket = post(client, "/api/v1/auth/socket/ticket", "euframe_token=" + cookie.get("euframe_token"), "{}");
             var stomp = new org.springframework.web.socket.messaging.WebSocketStompClient(
                     new org.springframework.web.socket.client.standard.StandardWebSocketClient());
             stomp.setMessageConverter(new org.springframework.messaging.converter.MappingJackson2MessageConverter());
@@ -342,7 +368,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             var received = new java.util.concurrent.LinkedBlockingQueue<Map<?, ?>>();
             org.springframework.messaging.simp.stomp.StompSession session = null;
             try {
-                session = stomp.connectAsync("ws://127.0.0.1:" + secondPort + "/ws/websocket",
+                session = stomp.connectAsync("ws://127.0.0.1:" + secondPort + "/api/ws/websocket",
                         new org.springframework.web.socket.WebSocketHttpHeaders(), headers,
                         new org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter() {}).get(15, java.util.concurrent.TimeUnit.SECONDS);
                 session.setAutoReceipt(true);
@@ -356,7 +382,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
                 var crossNodeMessage = received.poll(15, java.util.concurrent.TimeUnit.SECONDS);
                 assertThat(crossNodeMessage).isNotNull();
                 assertThat(crossNodeMessage.get("content")).isEqualTo("cross-instance");
-                assertThat(post(client, "/api/auth/logout", "euframe_refresh=" + cookie.get("euframe_refresh"), "{}").statusCode()).isEqualTo(200);
+                assertThat(post(client, "/api/v1/auth/logout", "euframe_refresh=" + cookie.get("euframe_refresh"), "{}").statusCode()).isEqualTo(204);
                 firstNode.convertAndSendToUser(userId, "/exchange/amq.direct/messages", Map.of("content", "revoked"));
                 assertThat(received.poll(1, java.util.concurrent.TimeUnit.SECONDS)).isNull();
             } finally {
@@ -375,7 +401,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     }
 
     private HttpResponse<String> get(HttpClient client, String token) throws Exception {
-        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/users/me"))
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me/profile"))
                 .timeout(Duration.ofSeconds(15)).header("Cookie", "euframe_token=" + token).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 

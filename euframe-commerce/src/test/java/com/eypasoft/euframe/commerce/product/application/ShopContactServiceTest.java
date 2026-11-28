@@ -61,7 +61,7 @@ class ShopContactServiceTest {
         assertThat(service.contact(31L, 11, 101L).product().id()).isEqualTo("101");
         for (long productId : List.of(102L, 103L, 404L)) {
             assertThatThrownBy(() -> service.contact(31L, 11, productId))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
         }
     }
 
@@ -70,25 +70,25 @@ class ShopContactServiceTest {
         merchants.withShop(12, 22, MerchantStatus.SUSPENDED).withShop(13, 23, MerchantStatus.CLOSED);
         for (long merchantId : List.of(12L, 13L, 404L)) {
             assertThatThrownBy(() -> shops.get(merchantId)).isInstanceOfSatisfying(BusinessException.class,
-                    e -> assertThat(e.getCode()).isEqualTo(404));
+                    e -> assertThat(e.getStatus()).isEqualTo(404));
             assertThatThrownBy(() -> service.contact(31L, merchantId, null)).isInstanceOfSatisfying(BusinessException.class,
-                    e -> assertThat(e.getCode()).isEqualTo(404));
+                    e -> assertThat(e.getStatus()).isEqualTo(404));
         }
     }
 
     @Test
     void requiresAuthenticationAnOpenMallAndAnActiveSupportAccount() {
         assertThatThrownBy(() -> service.contact(null, 11, null)).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(401));
+                e -> assertThat(e.getStatus()).isEqualTo(401));
         when(accounts.findById(21L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.contact(31L, 11, null)).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(409));
+                e -> assertThat(e.getStatus()).isEqualTo(409));
         when(accounts.findById(21L)).thenReturn(Optional.of(new IdentityAccountView(21L, "owner", "店主", null,
                 null, "USER", 0, 0L, 1)));
         assertThatThrownBy(() -> service.contact(31L, 11, null)).isInstanceOf(BusinessException.class);
         when(settings.mallEnabled()).thenReturn(false);
         assertThatThrownBy(() -> shops.get(11)).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(403));
+                e -> assertThat(e.getStatus()).isEqualTo(403));
     }
 
     private void seed(long id, long merchantId, ProductStatus status) {

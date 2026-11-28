@@ -50,15 +50,15 @@ class ConfiguredMediaDeliveryAdapterTest {
         MediaAsset asset = asset("s3", null, MediaKind.VIDEO);
         when(providers.require("s3")).thenReturn(provider);
         when(provider.createReadGrant(org.mockito.ArgumentMatchers.any())).thenReturn(
-                new ReadGrant("https://s3.example.test/signed", NOW.plusSeconds(3600)));
+                new ReadGrant("https://s3.example.test/signed", NOW.plusSeconds(600)));
 
-        var grant = adapter(providers, locations(DeliveryMode.PROVIDER_PRESIGN, "")).preview(asset);
+        var grant = adapter(providers, locations(DeliveryMode.PROVIDER_PRESIGN, "")).directRead(asset, MediaDeliveryPort.Disposition.INLINE).orElseThrow();
 
         assertEquals("https://s3.example.test/signed", grant.url());
         ArgumentCaptor<ReadGrantCommand> command = ArgumentCaptor.forClass(ReadGrantCommand.class);
         verify(provider).createReadGrant(command.capture());
         assertEquals(ReadGrantCommand.Disposition.INLINE, command.getValue().disposition());
-        assertEquals(Duration.ofHours(1), command.getValue().ttl());
+        assertEquals(Duration.ofMinutes(10), command.getValue().ttl());
         assertEquals(asset.storageKey(), command.getValue().object().storageKey());
     }
 
@@ -66,16 +66,17 @@ class ConfiguredMediaDeliveryAdapterTest {
     void signsFiveMinuteAttachmentProviderReadGrant() {
         ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
         ObjectStorageProvider provider = provider(Set.of(StorageCapability.TEMPORARY_READ_URL));
-        when(providers.require("123pan")).thenReturn(provider);
+        when(providers.require("fixture-vendor")).thenReturn(provider);
         when(provider.createReadGrant(org.mockito.ArgumentMatchers.any())).thenReturn(
                 new ReadGrant("https://pan.example.test/signed", NOW.plusSeconds(300)));
 
-        adapter(providers, locations(DeliveryMode.PROVIDER_PRESIGN, "")).download(asset("123pan", "123456", MediaKind.VIDEO));
+        adapter(providers, locations(DeliveryMode.PROVIDER_PRESIGN, ""))
+                .directRead(asset("fixture-vendor", "123456", MediaKind.VIDEO), MediaDeliveryPort.Disposition.ATTACHMENT).orElseThrow();
 
         ArgumentCaptor<ReadGrantCommand> command = ArgumentCaptor.forClass(ReadGrantCommand.class);
         verify(provider).createReadGrant(command.capture());
         assertEquals(ReadGrantCommand.Disposition.ATTACHMENT, command.getValue().disposition());
-        assertEquals(Duration.ofMinutes(5), command.getValue().ttl());
+        assertEquals(Duration.ofMinutes(10), command.getValue().ttl());
         assertEquals("123456", command.getValue().object().providerObjectId());
     }
 
@@ -83,10 +84,11 @@ class ConfiguredMediaDeliveryAdapterTest {
     void keepsLocalAndLegacyAssetsOnCompatibleUrls() {
         ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
         ConfiguredMediaDeliveryAdapter adapter = adapter(providers, locations(DeliveryMode.APPLICATION_STREAM, ""));
+        var disk = provider(Set.of(StorageCapability.LOCAL_BYTES));
+        when(providers.require("local")).thenReturn(disk);
 
-        assertEquals("/api/content/media-assets/55/content", adapter.publicUrl(asset("LOCAL", null, MediaKind.VIDEO)));
-        assertEquals("/api/content/media-assets/55/content?disposition=attachment",
-                adapter.download(asset("local", null, MediaKind.VIDEO)).url());
+        assertEquals("/api/v1/media/55/content", adapter.publicUrl(asset("LOCAL", null, MediaKind.VIDEO)));
+        assertTrue(adapter.directRead(asset("local", null, MediaKind.VIDEO), MediaDeliveryPort.Disposition.ATTACHMENT).isEmpty());
         assertFalse(adapter.deliversThroughGateway(asset("local", null, MediaKind.VIDEO)));
         MediaAsset outside = asset("legacy-remote", null, MediaKind.IMAGE, "https://legacy.example.test/a.png");
         assertEquals("https://legacy.example.test/a.png", adapter.publicUrl(outside));
@@ -100,8 +102,7 @@ class ConfiguredMediaDeliveryAdapterTest {
         MediaAsset image = asset("r2-legacy", null, MediaKind.IMAGE);
 
         assertTrue(adapter.deliversThroughGateway(image));
-        assertEquals("/api/content/media-assets/55/content", adapter.publicUrl(image));
-        assertThrows(IllegalStateException.class, () -> adapter.download(image), "gateway downloads are browser-bound");
+        assertEquals("/api/v1/media/55/content", adapter.publicUrl(image));
         // Signing needs no storage credential: the Worker reads the bucket itself.
         adapter.gatewayLink(image, MediaDeliveryPort.Disposition.INLINE, SESSION, MediaDeliveryPort.Exposure.PUBLIC);
         verifyNoInteractions(providers);
@@ -124,7 +125,7 @@ class ConfiguredMediaDeliveryAdapterTest {
         // A player asks the same link for more ranges for as long as the film plays, whoever may see it.
         MediaDeliveryPort.AccessGrant film = adapter.gatewayLink(asset("r2-legacy", null, MediaKind.VIDEO),
                 MediaDeliveryPort.Disposition.INLINE, SESSION, MediaDeliveryPort.Exposure.RESTRICTED);
-        assertLifetimeBetween(film, Duration.ofHours(6), Duration.ofHours(7));
+        assertLifetimeBetween(film, Duration.ofMinutes(20), Duration.ofMinutes(30));
 
         MediaDeliveryPort.AccessGrant download = adapter.gatewayLink(asset("r2-legacy", null, MediaKind.VIDEO),
                 MediaDeliveryPort.Disposition.ATTACHMENT, SESSION, MediaDeliveryPort.Exposure.PUBLIC);
@@ -137,7 +138,7 @@ class ConfiguredMediaDeliveryAdapterTest {
     void refusesGatewayLinksForProviderIdsAndForOtherDeliveryModes() {
         ObjectStorageProviderRegistry providers = mock(ObjectStorageProviderRegistry.class);
         assertThrows(IllegalStateException.class, () -> adapter(providers, locations(DeliveryMode.WORKER_GATEWAY, "https://file.example.test"))
-                .gatewayLink(asset("123pan", "123456", MediaKind.VIDEO), MediaDeliveryPort.Disposition.INLINE, SESSION,
+                .gatewayLink(asset("fixture-vendor", "123456", MediaKind.VIDEO), MediaDeliveryPort.Disposition.INLINE, SESSION,
                         MediaDeliveryPort.Exposure.PUBLIC));
         assertThrows(IllegalStateException.class, () -> adapter(providers, locations(DeliveryMode.APPLICATION_STREAM, ""))
                 .gatewayLink(asset("local", null, MediaKind.VIDEO), MediaDeliveryPort.Disposition.INLINE, SESSION,

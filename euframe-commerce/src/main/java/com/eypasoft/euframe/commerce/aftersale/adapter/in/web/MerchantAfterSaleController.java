@@ -10,7 +10,7 @@ import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -35,10 +35,10 @@ import java.util.Locale;
  * 店主处理本店的售后：同意、拒绝、确认收到退货，以及查看；还有本店的退货地址（同意退货时买家照着它寄回）。
  *
  * <p>与订单接口一样不接受 merchantId 入参，哪家店由登录者决定。平台裁定不在这里，
- * 它属于 {@code /api/admin/commerce}。</p>
+ * 它属于 {@code /api/v1/admin/commerce}。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/merchant")
+@RequestMapping("/api/v1/commerce/merchant")
 @Validated
 public class MerchantAfterSaleController {
 
@@ -52,57 +52,57 @@ public class MerchantAfterSaleController {
     }
 
     /** 不传状态即全部；待答复的是 REQUESTED，待确认收到退货的是 RETURN_SHIPPED。 */
-    @GetMapping("/after-sales")
-    public Result<PageResult<AfterSaleView>> list(@RequestParam(required = false) @Size(max = 24) String status,
+    @GetMapping(value = "/claims", produces = "application/json")
+    public ApiData<PageResult<AfterSaleView>> list(@RequestParam(required = false) @Size(max = 24) String status,
                                                   @RequestParam(defaultValue = "1") @Min(1) int page,
                                                   @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.list(requireLogin(user), parseStatus(status),
+        return new ApiData<>(afterSales.list(requireLogin(user), parseStatus(status),
                 new PageWindow(page - 1, size)));
     }
 
-    @GetMapping("/after-sales/{afterSaleId}")
-    public Result<AfterSaleDetail> get(@PathVariable long afterSaleId,
+    @GetMapping(value = "/claims/{afterSaleId}", produces = "application/json")
+    public ApiData<AfterSaleDetail> get(@PathVariable long afterSaleId,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.get(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.get(requireLogin(user), afterSaleId));
     }
 
-    @GetMapping("/orders/{orderId}/after-sales")
-    public Result<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
+    @GetMapping(value = "/orders/{orderId}/claims", produces = "application/json")
+    public ApiData<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.ofOrder(requireLogin(user), orderId));
+        return new ApiData<>(afterSales.ofOrder(requireLogin(user), orderId));
     }
 
-    @PostMapping("/after-sales/{afterSaleId}/approve")
-    public Result<AfterSaleView> approve(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/approve", produces = "application/json")
+    public ApiData<AfterSaleView> approve(@PathVariable long afterSaleId,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.approve(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.approve(requireLogin(user), afterSaleId));
     }
 
-    @PostMapping("/after-sales/{afterSaleId}/reject")
-    public Result<AfterSaleView> reject(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/reject", produces = "application/json")
+    public ApiData<AfterSaleView> reject(@PathVariable long afterSaleId,
                                         @Valid @RequestBody RejectRequest request,
                                         @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.reject(requireLogin(user), afterSaleId, request.note()));
+        return new ApiData<>(afterSales.reject(requireLogin(user), afterSaleId, request.note()));
     }
 
-    @PostMapping("/after-sales/{afterSaleId}/receive-return")
-    public Result<AfterSaleView> receiveReturn(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/receipt", produces = "application/json")
+    public ApiData<AfterSaleView> receiveReturn(@PathVariable long afterSaleId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.receiveReturn(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.receiveReturn(requireLogin(user), afterSaleId));
     }
 
     /** 本店的退货地址；还没设时 data 为 null。 */
-    @GetMapping("/return-address")
-    public Result<ReturnAddressResponse> returnAddress(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(returnAddresses.get(requireLogin(user)).map(ReturnAddressResponse::of).orElse(null));
+    @GetMapping(value = "/returns/address", produces = "application/json")
+    public ApiData<ReturnAddressResponse> returnAddress(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(returnAddresses.get(requireLogin(user)).map(ReturnAddressResponse::of).orElse(null));
     }
 
     /** 整份替换。已经同意了的退货不受影响：售后单里存的是同意那一刻的快照。 */
-    @PutMapping("/return-address")
-    public Result<ReturnAddressResponse> saveReturnAddress(@Valid @RequestBody ReturnAddressRequest request,
+    @PutMapping(value = "/returns/address", produces = "application/json")
+    public ApiData<ReturnAddressResponse> saveReturnAddress(@Valid @RequestBody ReturnAddressRequest request,
                                                            @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ReturnAddressResponse.of(
+        return new ApiData<>(ReturnAddressResponse.of(
                 returnAddresses.save(requireLogin(user), request.toConsignee())));
     }
 

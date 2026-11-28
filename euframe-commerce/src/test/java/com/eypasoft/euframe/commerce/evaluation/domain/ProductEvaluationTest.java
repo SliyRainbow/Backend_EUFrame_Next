@@ -61,7 +61,7 @@ class ProductEvaluationTest {
         // 买家看过之后再改写回复，等于事后修改一场已经发生的对话
         assertThatThrownBy(() -> evaluation.reply("改一下措辞", NOW))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode())
+                .extracting(error -> ((BusinessException) error).getStatus())
                 .isEqualTo(409);
     }
 
@@ -144,7 +144,7 @@ class ProductEvaluationTest {
         // 买家什么也没说，回复无从谈起；放行的话它会永远挂在商户的「待回复」里
         assertThatThrownBy(() -> evaluation.reply("谢谢支持", NOW))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(409);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(409);
         assertThat(evaluation.reply()).isNull();
     }
 }

@@ -46,7 +46,7 @@ class OrderOversightServiceTest {
             Collection<Long> ids = invocation.getArgument(0);
             return ids.contains(21L)
                     ? Map.of(21L, new IdentityAccountView(21L, "pipbuck", "小皮",
-                            "/api/content/media-assets/9001/content", null, "USER", 1, 1L, 3))
+                            "/api/v1/media/9001/content", null, "USER", 1, 1L, 3))
                     : Map.of();
         });
         service = new OrderOversightService(orders, merchants.directory(), accounts);
@@ -74,7 +74,7 @@ class OrderOversightServiceTest {
             // 店铺名片与买家名片均按页一次批量取，随订单下发
             assertThat(view.merchantName()).isEqualTo(MerchantStorageStub.DISPLAY_NAME);
             assertThat(view.buyerName()).isEqualTo("小皮");
-            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/content/media-assets/9001/content");
+            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/v1/media/9001/content");
         });
     }
 
@@ -85,7 +85,7 @@ class OrderOversightServiceTest {
         assertThat(service.findByOrderNo(" 202610030003 ")).hasValueSatisfying(view -> {
             assertThat(view.id()).isEqualTo(order.id());
             assertThat(view.buyerName()).isEqualTo("小皮");
-            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/content/media-assets/9001/content");
+            assertThat(view.buyerAvatarUrl()).isEqualTo("/api/v1/media/9001/content");
         });
         assertThat(service.findByOrderNo("202610039999")).isEmpty();
         assertThat(service.findByOrderNo("  ")).isEmpty();
@@ -113,8 +113,8 @@ class OrderOversightServiceTest {
     @Test
     void anUnknownOrderIsA404() {
         assertThatThrownBy(() -> service.get(999L))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
         assertThatThrownBy(() -> service.timeline(999L))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 }

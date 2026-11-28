@@ -1,9 +1,7 @@
 package com.eypasoft.euframe.objectstorage.autoconfigure;
 
 import com.eypasoft.euframe.objectstorage.local.LocalStorageProviderFactory;
-import com.eypasoft.euframe.objectstorage.pan123.Pan123StorageProviderFactory;
 import com.eypasoft.euframe.objectstorage.s3.S3StorageProviderFactory;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -28,9 +26,4 @@ public class BuiltInStorageAdaptersAutoConfiguration {
         return new LocalStorageProviderFactory();
     }
 
-    @Bean
-    @ConditionalOnMissingBean(Pan123StorageProviderFactory.class)
-    Pan123StorageProviderFactory pan123StorageProviderFactory(ObjectMapper objectMapper) {
-        return new Pan123StorageProviderFactory(objectMapper);
-    }
 }

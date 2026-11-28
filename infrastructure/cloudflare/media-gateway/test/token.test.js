@@ -7,9 +7,12 @@ import { SESSION, signedUrl, testEnv } from './support.js';
 const VECTOR_NOW = 1767225000;
 const VECTOR_INLINE = 'https://file.eqmemory.cn/v2/o/dXBsb2Fkcy8yMDIzLzEwL-ekuuS-iyDlm77niYcuanBn'
   + '?e=1767225600&b=NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg&k=k1&s=BFsE1frgafzDI9DPu_VUzvDFK6DgzSaw26-AL-_-fxQ';
-const VECTOR_ATTACHMENT = 'https://file.eqmemory.cn/v2/o/dXBsb2Fkcy8yMDIzLzEwL-ekuuS-iyDlm77niYcuanBn'
+const LEGACY_ATTACHMENT = 'https://file.eqmemory.cn/v2/o/dXBsb2Fkcy8yMDIzLzEwL-ekuuS-iyDlm77niYcuanBn'
   + '?e=1767225600&b=NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg&k=k1&d=1&n=56S65L6LIOWbvueJhy5qcGc'
   + '&s=9ZmJPL6bzXdDCLQR61a0PcuUqDsPv0BwUc5fN6kOYY0';
+
+const VECTOR_ATTACHMENT = LEGACY_ATTACHMENT.replace('&s=9ZmJPL6bzXdDCLQR61a0PcuUqDsPv0BwUc5fN6kOYY0',
+  '&j=AAECAwQFBgcICQoLDA0ODw&s=cdJ0lVUTlB6_50AUTwpGpP-e-V2qZSQhKB9EMwQRB_8');
 
 test('the shared vector verifies and names the object it grants', async () => {
   assert.equal(await sessionBinding(SESSION), 'NeeRJJ3aM8cReaxOkX4cMl4ST_AIQfY5Ci6_msSfkpg');
@@ -27,19 +30,18 @@ test('the shared vector verifies and names the object it grants', async () => {
   assert.equal(attachment.filename, '示例 图片.jpg');
 });
 
-test('download nonces are signed and mandatory after the backend rollout', async () => {
-  const env = testEnv(undefined, { MEDIA_REQUIRE_DOWNLOAD_NONCE: 'true' });
+test('download nonces are signed and mandatory', async () => {
+  const env = testEnv();
   const url = new URL(signedUrl('uploads/file.zip', { filename: 'file.zip' }));
   assert.ok((await verifyMediaToken(url, env)).downloadId);
   url.searchParams.set('j', 'AQECAwQFBgcICQoLDA0ODw');
   await assert.rejects(verifyMediaToken(url, env), /invalid signature/);
-  await rejects(VECTOR_ATTACHMENT, 'download nonce required', env);
+  await rejects(LEGACY_ATTACHMENT, 'download nonce required', env);
 });
 
 test('the v3 download vector matches WorkerGatewaySignerTest in Java', async () => {
-  const url = VECTOR_ATTACHMENT.replace('&s=9ZmJPL6bzXdDCLQR61a0PcuUqDsPv0BwUc5fN6kOYY0',
-    '&j=AAECAwQFBgcICQoLDA0ODw&s=cdJ0lVUTlB6_50AUTwpGpP-e-V2qZSQhKB9EMwQRB_8');
-  const grant = await verifyMediaToken(new URL(url), testEnv(undefined, { MEDIA_REQUIRE_DOWNLOAD_NONCE: 'true' }), VECTOR_NOW);
+  const url = VECTOR_ATTACHMENT;
+  const grant = await verifyMediaToken(new URL(url), testEnv(), VECTOR_NOW);
   assert.equal(grant.disposition, 'attachment');
   assert.equal(grant.filename, '示例 图片.jpg');
 });
@@ -64,6 +66,7 @@ test('any change to a signed field breaks the signature', async () => {
   // Turning an inline link into a download is a different signed statement.
   const asDownload = new URL(VECTOR_INLINE);
   asDownload.searchParams.set('d', '1');
+  asDownload.searchParams.set('j', 'AAECAwQFBgcICQoLDA0ODw');
   asDownload.searchParams.set('n', '56S65L6LIOWbvueJhy5qcGc');
   await rejects(asDownload, 'invalid signature');
 });

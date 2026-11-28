@@ -16,7 +16,7 @@ public interface ForumReplyUseCase {
 
     /** 楼中楼分页：展开某个主楼下的更多回复。 */
     ChildPage listChildren(long topicId, long parentReplyId, Long cursor, int size, Long viewerId);
-    ReactionStatus toggleReplyReaction(long topicId, long replyId, long userId);
+    ReactionStatus setReplyReaction(long topicId, long replyId, long userId, boolean active);
     /** 作者删除自己的回复（软删；主楼级联其楼中楼，同步帖子/版块计数）。已采纳回复不可删。 */
     void deleteOwnReply(long topicId, long replyId, long actorId);
 

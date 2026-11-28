@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.account.adapter.in.web.AccountRecordsController;
 import com.eypasoft.euframe.account.application.AccountRecordsService;
@@ -67,16 +68,16 @@ class ContentPassAuthorizationTest {
     @Test
     void unifiedAccountRecordsUseOnlyTheAuthenticatedOwner() throws Exception {
         var records = context.getBean(AccountRecordsService.class);
-        mvc.perform(anonymous(get("/api/users/me/orders"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(get("/api/users/me/wallet/records"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(get("/api/v1/me/orders"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(get("/api/v1/me/wallet/records"))).andExpect(status().isUnauthorized());
         verifyNoInteractions(records);
         when(records.orders(eq(VIEWER), any(), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
         when(records.wallet(eq(VIEWER), eq("BALANCE"), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
-        mvc.perform(signedIn(get("/api/users/me/orders").param("userId", "99"))).andExpect(status().isOk());
-        mvc.perform(signedIn(get("/api/users/me/wallet/records").param("userId", "99"))).andExpect(status().isOk());
+        mvc.perform(signedIn(get("/api/v1/me/orders").param("userId", "99"))).andExpect(status().isOk());
+        mvc.perform(signedIn(get("/api/v1/me/wallet/records").param("userId", "99"))).andExpect(status().isOk());
         verify(records).orders(VIEWER, null, new PageWindow(0, 20));
         verify(records).wallet(VIEWER, "BALANCE", new PageWindow(0, 20));
-        mvc.perform(signedIn(get("/api/users/me/orders").param("size", "1000"))).andExpect(status().isBadRequest());
+        mvc.perform(signedIn(get("/api/v1/me/orders").param("size", "1000"))).andExpect(status().isBadRequest());
     }
 
     @BeforeEach
@@ -100,8 +101,8 @@ class ContentPassAuthorizationTest {
 
     @Test
     void visitorsCanNeitherSeeNorBuyAPass() throws Exception {
-        mvc.perform(anonymous(get("/api/users/me/content-pass"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "k")
+        mvc.perform(anonymous(get("/api/v1/me/pass"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(post("/api/v1/me/pass/purchases").header("Idempotency-Key", "k")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
                 .andExpect(status().isUnauthorized());
 
@@ -112,7 +113,7 @@ class ContentPassAuthorizationTest {
     void theOverviewIsTheSignedInAccountsOwn() throws Exception {
         when(shop().overviewOf(VIEWER)).thenReturn(new PassOverview(null, List.of()));
 
-        mvc.perform(signedIn(get("/api/users/me/content-pass")))
+        mvc.perform(signedIn(get("/api/v1/me/pass")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.plans").isArray());
 
@@ -124,12 +125,12 @@ class ContentPassAuthorizationTest {
         when(shop().purchase(eq(VIEWER), any())).thenReturn(new PassPurchaseReceipt("P20261005080000abcd1234", 3L,
                 PassRating.ADULT, PassChange.UPGRADE, WalletAsset.POINTS, 500L, null, Instant.parse("2026-11-04T08:00:00Z")));
 
-        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-1")
+        mvc.perform(signedIn(post("/api/v1/me/pass/purchases").header("Idempotency-Key", "click-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(purchaseBody(",\"acceptShorterPass\":true,\"ageAttested\":true"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.change").value("UPGRADE"));
-        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-2")
+        mvc.perform(signedIn(post("/api/v1/me/pass/purchases").header("Idempotency-Key", "click-2")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
                 .andExpect(status().isOk());
 
@@ -139,10 +140,10 @@ class ContentPassAuthorizationTest {
 
     @Test
     void aPurchaseWithoutAKeyOrAConfirmedPriceIsRefused() throws Exception {
-        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases")
+        mvc.perform(signedIn(post("/api/v1/me/pass/purchases")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody(""))))
                 .andExpect(status().isBadRequest());
-        mvc.perform(signedIn(post("/api/users/me/content-pass/purchases").header("Idempotency-Key", "click-1")
+        mvc.perform(signedIn(post("/api/v1/me/pass/purchases").header("Idempotency-Key", "click-1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"planId\":3,\"paymentMethod\":\"POINTS\"}")))
                 .andExpect(status().isBadRequest());
 
@@ -165,12 +166,12 @@ class ContentPassAuthorizationTest {
         when(context.getBean(IdentityAccountDirectory.class).findById(VIEWER)).thenReturn(Optional.of(
                 new IdentityAccountView(VIEWER, "buyer", "Buyer", "", "", "USER", 1, 3L, 1)));
         return anonymous(request)
-                .header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L));
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L)));
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             MyContentPassController.class, AccountRecordsController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

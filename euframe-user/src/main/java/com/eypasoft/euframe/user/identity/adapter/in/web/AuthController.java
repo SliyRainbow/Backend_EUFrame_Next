@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -25,6 +25,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import java.net.URI;
@@ -36,8 +37,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -45,14 +46,13 @@ import jakarta.validation.constraints.Pattern;
 import java.util.Locale;
 
 @RestController
-@RequestMapping("/api/auth")
 public class AuthController {
 
     /**
      * Cookie 名要跟 euframe-server 里 JwtAuthenticationFilter#AUTH_COOKIE_NAME 保持一致。
      */
     public static final String AUTH_COOKIE_NAME = "euframe_token";
-    /** 刷新令牌 cookie：与 access cookie 分开，path 限定 /api/auth，缩小暴露面。 */
+    /** 刷新令牌 cookie：与 access cookie 分开，path 限定 /api/v1/auth，缩小暴露面。 */
     public static final String REFRESH_COOKIE_NAME = "euframe_refresh";
     /**
      * 会话存在性提示 cookie：非 HttpOnly、无任何敏感值，仅标记"浏览器里有刷新会话"。
@@ -95,8 +95,9 @@ public class AuthController {
         this.cookieSecure = cookieSecure;
     }
 
-    @PostMapping("/register")
-    public Result<LoginResponse> register(@Valid @RequestBody RegisterRequest request,
+    @PostMapping(value = "/api/v1/auth/register", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<LoginResponse>> register(@Valid @RequestBody RegisterRequest request,
                                           HttpServletRequest httpRequest) {
         // IP 限流：同一 IP 1 小时最多注册 10 个账号，防止批量注册滥用
         String ip = clientIpResolver.resolve(httpRequest);
@@ -109,18 +110,19 @@ public class AuthController {
         response.setUsername(user.username());
         response.setNickname(user.nickname());
         response.setAvatar(user.avatar());
-        return Result.success(response, "注册成功，快去登录吧！");
+        return ResponseEntity.created(URI.create("/api/v1/users/" + user.id()))
+                .body(new ApiData<>(response));
     }
 
     /** 注册前发邮箱验证码：同一 IP 一小时最多 10 次，同一邮箱的频率由验证码服务再管一道 */
-    @PostMapping("/register/email-code")
-    public Result<Void> sendRegistrationCode(@Valid @RequestBody EmailCodeRequest request, HttpServletRequest httpRequest) {
+    @PostMapping("/api/v1/auth/register/code")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void sendRegistrationCode(@Valid @RequestBody EmailCodeRequest request, HttpServletRequest httpRequest) {
         String ip = clientIpResolver.resolve(httpRequest);
         if (!rateLimiter.tryAcquire("auth:register-code:ip:" + ip, 10, 3600)) {
             throw new BusinessException(429, "获取验证码过于频繁，请稍后再试");
         }
         authService.sendRegistrationCode(request.email());
-        return Result.success(null, "验证码已发送，请查收邮件");
     }
 
     public record EmailCodeRequest(
@@ -133,39 +135,26 @@ public class AuthController {
      * 浏览器登录：长期 JWT 仅写入 HttpOnly cookie，响应体只返回用户摘要。
      * 非浏览器 token 能力如需保留，必须使用独立且显式的 endpoint/契约。
      */
-    @PostMapping("/login")
-    public Result<LoginResponse> login(
+    @PostMapping(value = "/api/v1/auth/login", produces = "application/json")
+    public ApiData<LoginResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse response
     ) {
-        // 双维度限流：
-        //   1) 同一 IP 1 分钟最多 15 次登录尝试 —— 拦肉鸡 / 单机暴力破解
-        //   2) 同一账号 1 分钟最多 5 次失败请求 —— 拦分布式撞库（不同 IP 怼同一账号）
-        // 注意：账号维度计数即使登录成功也增加，是有意为之 —— 攻击者可能用 1-2 次正确登录
-        // 间隔大量错误尝试来"重置"统计，固定窗口下计数即使登录成功也要保留。
-        String ip = clientIpResolver.resolve(httpRequest);
-        if (!rateLimiter.tryAcquire("auth:login:ip:" + ip, 15, 60)) {
-            throw new BusinessException(429, "登录过于频繁，请稍后再试");
-        }
-        String account = request.getAccount();
-        if (account != null && !account.isBlank()
-                && !rateLimiter.tryAcquire("auth:login:acc:" + account.trim().toLowerCase(Locale.ROOT), 5, 60)) {
-            throw new BusinessException(429, "登录过于频繁，请稍后再试");
-        }
+        PasswordLoginLimit.check(rateLimiter, clientIpResolver.resolve(httpRequest), request.getAccount());
         LoginResult login = authService.login(request.toCommand());
         writeSessionCookies(response, login);
-        return Result.success(LoginResponse.from(login.response()), "登录成功");
+        return new ApiData<>(LoginResponse.from(login.response()));
     }
 
     /**
      * 使用 HttpOnly 刷新 Cookie 轮换会话并签发新的访问令牌。
      *
      * <p>该入口不要求有效访问令牌，但受浏览器 CSRF 请求头校验保护。
-     * 刷新令牌重用导致整族撤销并返回 40102；拒绝时清除会话提示 Cookie。</p>
+     * 刷新令牌重用导致整族撤销并返回 auth.refresh_rejected；拒绝时清除会话提示 Cookie。</p>
      */
-    @PostMapping("/refresh")
-    public Result<Map<String, Object>> refresh(HttpServletRequest httpRequest, HttpServletResponse response) {
+    @PostMapping(value = "/api/v1/auth/refresh", produces = "application/json")
+    public ApiData<Map<String, Object>> refresh(HttpServletRequest httpRequest, HttpServletResponse response) {
         String ip = clientIpResolver.resolve(httpRequest);
         if (!rateLimiter.tryAcquire("auth:refresh:ip:" + ip, 30, 60)) {
             throw new BusinessException(429, "刷新过于频繁，请稍后再试");
@@ -173,7 +162,7 @@ public class AuthController {
         String presented = readCookie(httpRequest, REFRESH_COOKIE_NAME);
         if (presented == null) {
             clearSessionHint(response);
-            throw new BusinessException(ApiBusinessCode.REFRESH_REJECTED, "登录状态已失效，请重新登录");
+            throw new BusinessException(FailureReason.REFRESH_REJECTED, "登录状态已失效，请重新登录");
         }
         try {
             // token_version 以数据库当前值为准：改密/封禁后旧会话的刷新立即失效。
@@ -182,10 +171,10 @@ public class AuthController {
             String accessToken = jwtUtil.generateToken(rotated.userId(), rotated.tokenVersion(), rotated.next().sessionId());
             writeAccessCookie(response, accessToken);
             writeRefreshCookie(response, rotated.next());
-            // refreshed 字段是给客户端的显式契约；拒绝路径以 40102 业务码抛出，不进本分支。
-            return Result.success(Map.of("refreshed", true), null);
+            // refreshed 字段是给客户端的显式契约；拒绝路径以 auth.refresh_rejected 业务码抛出，不进本分支。
+            return new ApiData<>(Map.of("refreshed", true));
         } catch (BusinessException rejection) {
-            if (rejection.getCode() != null && rejection.getCode() == ApiBusinessCode.REFRESH_REJECTED) {
+            if (FailureReason.REFRESH_REJECTED.equals(rejection.getReason())) {
                 clearSessionHint(response);
             }
             throw rejection;
@@ -201,8 +190,9 @@ public class AuthController {
      *
      * <p>撤销依赖不可用时返回 503，保留客户端重试机会。</p>
      */
-    @PostMapping("/logout")
-    public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+    @PostMapping("/api/v1/auth/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = readCookie(request, REFRESH_COOKIE_NAME);
         try {
             if (refreshToken != null) refreshSessions.revokeByRefreshToken(refreshToken);
@@ -211,7 +201,7 @@ public class AuthController {
                     && account.getSessionId() != null) {
                 refreshSessions.revokeByAccessSession(account.getId(), account.getSessionId());
             }
-            String token = readCurrentToken(request);
+            String token = readCookie(request, AUTH_COOKIE_NAME);
             if (token != null) {
                 String jti = null;
                 long expiresAt = 0;
@@ -230,22 +220,6 @@ public class AuthController {
         response.addHeader(HttpHeaders.SET_COOKIE, buildAuthCookie("", 0).toString());
         response.addHeader(HttpHeaders.SET_COOKIE, buildRefreshCookie("", 0).toString());
         response.addHeader(HttpHeaders.SET_COOKIE, buildHintCookie(0).toString());
-        return Result.success(null, "已退出登录");
-    }
-
-    private String readCurrentToken(HttpServletRequest request) {
-        Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
-            for (Cookie c : cookies) {
-                if (AUTH_COOKIE_NAME.equals(c.getName())) {
-                    String v = c.getValue();
-                    if (v != null && !v.isEmpty()) return v;
-                }
-            }
-        }
-        String h = request.getHeader("Authorization");
-        if (h != null && h.startsWith("Bearer ")) return h.substring(7);
-        return null;
     }
 
     /**
@@ -258,31 +232,33 @@ public class AuthController {
      *
      * 鉴权来源：cookie（已经登录的用户才能拿 ticket）。filter 已经把 user 注入 SecurityContext。
      */
-    @PostMapping("/ws-ticket")
-    public Result<Map<String, String>> issueWebSocketTicket() {
+    @PostMapping(value = "/api/v1/auth/socket/ticket", produces = "application/json")
+    public ApiData<Map<String, String>> issueWebSocketTicket() {
         Object principal = SecurityContextHolder.getContext().getAuthentication() != null
                 ? SecurityContextHolder.getContext().getAuthentication().getPrincipal()
                 : null;
         if (!(principal instanceof AuthenticatedAccount user)) {
-            return Result.error(401, "未登录");
+            throw new BusinessException(401, "未登录");
         }
         String ticket = jwtUtil.generateShortLivedTicket(
                 user.getId(), user.getTokenVersion() == null ? 0L : user.getTokenVersion(), user.getSessionId()
         );
-        return Result.success(Map.of("ticket", ticket));
+        return new ApiData<>(Map.of("ticket", ticket));
     }
 
-    @GetMapping("/qq/start")
+    @GetMapping("/api/v1/auth/qq/start")
+    @ResponseStatus(HttpStatus.FOUND)
     public ResponseEntity<Void> qqStart(@RequestParam(required = false) String returnTo, HttpServletResponse response) {
         String authorizationUrl = qqOAuthService.authorizationUrl(returnTo);
         String state = org.springframework.web.util.UriComponentsBuilder.fromUriString(authorizationUrl)
                 .build().getQueryParams().getFirst("state");
         if (state == null || state.isBlank()) throw new IllegalStateException("OAuth state is missing");
-        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 300).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 300, "/oauth/qq/callback").toString());
         return ResponseEntity.status(302).location(URI.create(authorizationUrl)).build();
     }
 
-    @GetMapping("/qq/callback")
+    @GetMapping("/oauth/qq/callback")
+    @ResponseStatus(HttpStatus.FOUND)
     public ResponseEntity<Void> qqCallback(@RequestParam String code, @RequestParam String state,
                                          HttpServletRequest request, HttpServletResponse response) {
         String expected = readCookie(request, QQ_STATE_COOKIE_NAME);
@@ -293,32 +269,34 @@ public class AuthController {
         QqOAuthUseCase.CallbackResult result = qqOAuthService.callback(code, state);
         response.setHeader("Referrer-Policy", "no-referrer");
         response.setHeader("Cache-Control", "no-store");
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0, "/oauth/qq/callback").toString());
         if (result.loginTicket() != null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 300, "/api/v1/auth/qq").toString());
             String target = "/auth/qq/complete?ticket=" + URLEncoder.encode(result.loginTicket(), StandardCharsets.UTF_8)
                     + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
             return ResponseEntity.status(302).location(URI.create(target)).build();
         }
         // Binding requires the same browser proof throughout the ten-minute handoff.
-        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 600).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie(state, 600, "/api/v1/auth/qq").toString());
         String target = "/auth/qq/bind?ticket=" + URLEncoder.encode(result.ticket(), StandardCharsets.UTF_8)
                 + "&returnTo=" + URLEncoder.encode(result.returnTo(), StandardCharsets.UTF_8);
         return ResponseEntity.status(302).location(URI.create(target)).build();
     }
 
-    @PostMapping("/qq/complete")
-    public Result<LoginResponse> qqComplete(@Valid @RequestBody QqCompleteRequest command,
+    @PostMapping(value = "/api/v1/auth/qq/complete", produces = "application/json")
+    public ApiData<LoginResponse> qqComplete(@Valid @RequestBody QqCompleteRequest command,
                                             HttpServletRequest request, HttpServletResponse response) {
         LoginResult login = qqOAuthService.completeLogin(command.ticket(), readCookie(request, QQ_STATE_COOKIE_NAME));
-        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0, "/api/v1/auth/qq").toString());
         writeSessionCookies(response, login);
-        return Result.success(LoginResponse.from(login.response()));
+        return new ApiData<>(LoginResponse.from(login.response()));
     }
 
     record QqCompleteRequest(@NotBlank
                              @Pattern(regexp = "[a-f0-9]{64}") String ticket) { }
 
-    @PostMapping("/qq/bind")
-    public Result<LoginResponse> qqBind(@Valid @RequestBody QqBindRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
+    @PostMapping(value = "/api/v1/auth/qq/bind", produces = "application/json")
+    public ApiData<LoginResponse> qqBind(@Valid @RequestBody QqBindRequest request, HttpServletRequest httpRequest, HttpServletResponse response) {
         String ip = clientIpResolver.resolve(httpRequest);
         if (!rateLimiter.tryAcquire("auth:qq:bind:ip:" + ip, 10, 300)
                 || !rateLimiter.tryAcquire("auth:qq:bind:acc:" + request.getAccount().trim().toLowerCase(Locale.ROOT), 5, 300)) {
@@ -326,9 +304,9 @@ public class AuthController {
         }
         LoginResult login = qqOAuthService.bind(request.getTicket(), readCookie(httpRequest, QQ_STATE_COOKIE_NAME),
                 request.getAccount(), request.getPassword());
-        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0).toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, qqStateCookie("", 0, "/api/v1/auth/qq").toString());
         writeSessionCookies(response, login);
-        return Result.success(LoginResponse.from(login.response()), "绑定并登录成功");
+        return new ApiData<>(LoginResponse.from(login.response()));
     }
 
     /** 登录/绑定/QQ 回调的统一出口：access 与刷新令牌各写一条 HttpOnly cookie。 */
@@ -361,9 +339,9 @@ public class AuthController {
                 .build();
     }
 
-    private ResponseCookie qqStateCookie(String value, long maxAge) {
+    private ResponseCookie qqStateCookie(String value, long maxAge, String path) {
         return ResponseCookie.from(QQ_STATE_COOKIE_NAME, value).httpOnly(true).secure(cookieSecure)
-                .sameSite("Lax").path("/api/auth/qq").maxAge(maxAge).build();
+                .sameSite("Lax").path(path).maxAge(maxAge).build();
     }
 
     private String readCookie(HttpServletRequest request, String name) {
@@ -392,7 +370,7 @@ public class AuthController {
 
     /**
      * 刷新令牌 cookie。与 access cookie 的差异：
-     * - path 限定 /api/auth——只有认证端点会携带，缩小刷新令牌的传输面；
+     * - path 限定 /api/v1/auth——只有认证端点会携带，缩小刷新令牌的传输面；
      *   access cookie 必须保持 path=/（SSR 页面请求需要登录态，见上），两者不能混用。
      * - maxAge 与服务端 auth_session.expires_at 对齐，过期后浏览器自行删除。
      */
@@ -401,7 +379,7 @@ public class AuthController {
                 .httpOnly(true)
                 .secure(cookieSecure)
                 .sameSite("Lax")
-                .path("/api/auth")
+                .path("/api/v1/auth")
                 .maxAge(maxAgeSeconds)
                 .build();
     }

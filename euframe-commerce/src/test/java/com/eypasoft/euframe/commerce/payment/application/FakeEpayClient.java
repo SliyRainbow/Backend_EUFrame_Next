@@ -44,7 +44,7 @@ public final class FakeEpayClient implements EpayClient {
     }
 
     @Override
-    public EpayRefundResult refund(EpaySettings settings, String tradeNo, BigDecimal money) {
+    public EpayRefundResult refund(EpaySettings settings, String tradeNo, BigDecimal money, String refundNo) {
         refundRequests.add(new RefundRequest(tradeNo, money));
         return refundAnswer;
     }

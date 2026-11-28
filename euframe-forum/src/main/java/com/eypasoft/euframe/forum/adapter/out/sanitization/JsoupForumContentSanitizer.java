@@ -35,7 +35,7 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
             .addAttributes("span", "data-mention", "data-spoiler")
             .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https")
-            // 站内图片是相对地址（/api/content/media-assets/…）。不保留相对链接的话，Jsoup 会把它
+            // 站内图片是相对地址（/api/v1/media/…）。不保留相对链接的话，Jsoup 会把它
             // 按空 baseUri 解析成空串、再被协议白名单判掉——自家图片一贴就消失。
             // 相对地址天然带不了 javascript: 这类协议；精确规则由 SafeHtmlUrls 统一把关。
             .preserveRelativeLinks(true);

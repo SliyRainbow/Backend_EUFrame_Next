@@ -34,15 +34,18 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         if (!path.startsWith("/api/")) return true;
         if ("POST".equals(request.getMethod())
-                && "/api/commerce/payments/epay/notify".equals(path)) return true;
+                && ("/api/commerce/payments/epay/notify".equals(path)
+                || "/api/oauth/token".equals(path) || "/api/oauth/revoke".equals(path))) return true;
 
         if (hasAuthenticationCookie(request)) return false;
+        if ("POST".equals(request.getMethod()) && ("/api/v1/auth/native/sessions".equals(path)
+                || "/api/v1/auth/native/sessions/refresh".equals(path) || "/api/v1/auth/native/sessions/revoke".equals(path))) return true;
 
         String authorization = request.getHeader("Authorization");
-        return authorization != null && authorization.startsWith("Bearer ");
+        return JwtAuthenticationFilter.isBearer(authorization);
     }
 
-    private static boolean hasAuthenticationCookie(HttpServletRequest request) {
+    static boolean hasAuthenticationCookie(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) return false;
         for (Cookie cookie : cookies) {
@@ -63,6 +66,6 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
             return;
         }
 
-        ApiErrorResponses.write(response, HttpStatus.FORBIDDEN, HttpStatus.FORBIDDEN.value(), "请求缺少防跨站校验头，已拒绝");
+        ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "请求缺少防跨站校验头，已拒绝");
     }
 }

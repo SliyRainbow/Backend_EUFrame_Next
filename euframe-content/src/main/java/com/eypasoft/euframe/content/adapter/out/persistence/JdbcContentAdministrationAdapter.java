@@ -186,7 +186,7 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 """, Map.of("articleId", articleId), (rs, n) -> new ContentAdministrationView.MediaItem(
                 rs.getLong("id"), rs.getString("role"), rs.getString("original_filename"), rs.getString("media_kind"),
                 rs.getString("mime_type"), rs.getLong("byte_size"), rs.getString("sha256"), rs.getString("status"),
-                (Long) rs.getObject("duration_ms"), "/api/content/media-assets/" + rs.getLong("id") + "/content",
+                (Long) rs.getObject("duration_ms"), "/api/v1/media/" + rs.getLong("id") + "/content",
                 rs.getString("caption"), rs.getBoolean("editable")));
         List<ContentAdministrationView.ReviewEvent> history = jdbc.query("""
                 SELECT e.id,e.reviewer_id,COALESCE(u.nickname,u.username) reviewer_name,e.action,e.from_status,e.to_status,
@@ -603,6 +603,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     private static String mediaUrl(Long assetId) {
-        return assetId == null ? null : "/api/content/media-assets/" + assetId + "/content";
+        return assetId == null ? null : "/api/v1/media/" + assetId + "/content";
     }
 }

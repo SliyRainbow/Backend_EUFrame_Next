@@ -30,7 +30,7 @@ class ProductDescriptionServiceTest {
 
     @Test
     void sanitizesBeforeSavingAndKeepsDescriptionImagesSeparateFromTheGallery() {
-        var saved = service.createDraft(21, html("<p onclick=\"bad()\">说明</p><img src=\"/api/content/media-assets/42/content\">"), ProductMedia.empty());
+        var saved = service.createDraft(21, html("<p onclick=\"bad()\">说明</p><img src=\"/api/v1/media/42/content\">"), ProductMedia.empty());
         assertThat(saved.description()).doesNotContain("onclick");
         assertThat(saved.imageUrls()).isEmpty();
         verify(access).requireUsable(21, Set.of(42L), Set.of());
@@ -43,7 +43,7 @@ class ProductDescriptionServiceTest {
     void rejectedImageDoesNotOverwriteExistingDescription() {
         var saved = service.createDraft(21, html("<p>1 &lt; 2<br>旧描述</p>"), ProductMedia.empty());
         doThrow(new BusinessException(403, "wrong owner")).when(access).requireUsable(21, Set.of(42L), Set.of());
-        assertThatThrownBy(() -> service.editListing(saved.id(), 21, html("<img src=\"/api/content/media-assets/42/content\">"), ProductMedia.empty()))
+        assertThatThrownBy(() -> service.editListing(saved.id(), 21, html("<img src=\"/api/v1/media/42/content\">"), ProductMedia.empty()))
                 .isInstanceOf(BusinessException.class);
         assertThat(service.getMine(saved.id(), 21).description()).isEqualTo("<p>1 &lt; 2<br>旧描述</p>");
     }

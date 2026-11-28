@@ -4,7 +4,7 @@ import com.eypasoft.euframe.commerce.merchant.adapter.in.web.dto.MerchantWorkspa
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.validation.Valid;
@@ -21,11 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 商户后台的入口：我的店铺。
  *
  * <p>前端的商户平台路由守卫靠它判断「能不能进」，页头靠它显示店名。
- * 与入驻接口（{@code /api/commerce/merchant-applications}）分属两段路径：
+ * 与入驻接口（{@code /api/v1/commerce/merchants/applications}）分属两段路径：
  * 那是「还不是商户的人」用的，这是「已经是商户的人」用的。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/shop")
+@RequestMapping("/api/v1/commerce/merchant/shop")
 public class MerchantWorkspaceController {
 
     private final MerchantWorkspaceService workspace;
@@ -40,20 +40,20 @@ public class MerchantWorkspaceController {
     /**
      * 查询当前登录用户的商户工作台信息；尚未开店时返回 {@code null}。
      */
-    @GetMapping
-    public Result<MerchantWorkspaceResponse> mine(@AuthenticationPrincipal AuthenticatedUser user) {
+    @GetMapping(produces = "application/json")
+    public ApiData<MerchantWorkspaceResponse> mine(@AuthenticationPrincipal AuthenticatedUser user) {
         boolean reviewRequired = runtimeSettings.requireProductReview();
-        return Result.success(workspace.findMine(requireLogin(user))
+        return new ApiData<>(workspace.findMine(requireLogin(user))
                 .map(found -> MerchantWorkspaceResponse.of(found, reviewRequired))
                 .orElse(null));
     }
 
     /** 更新当前商户的店铺展示资料。 */
-    @PutMapping
-    public Result<MerchantWorkspaceResponse> updateProfile(
+    @PutMapping(produces = "application/json")
+    public ApiData<MerchantWorkspaceResponse> updateProfile(
             @Valid @RequestBody UpdateShopProfileRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(MerchantWorkspaceResponse.of(
+        return new ApiData<>(MerchantWorkspaceResponse.of(
                 workspace.updateProfile(requireLogin(user), request.displayName(), request.summary(), request.logoUrl()),
                 runtimeSettings.requireProductReview()));
     }

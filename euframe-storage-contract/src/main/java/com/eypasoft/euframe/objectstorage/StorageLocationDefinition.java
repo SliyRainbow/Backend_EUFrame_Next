@@ -8,7 +8,7 @@ import java.util.Map;
  *
  * <p>{@code locationCode} 是落入上传会话和媒体资产的稳定 ID（{@code storage_location_code} 列），例如
  * {@code r2-primary}/{@code aws-archive}；{@code providerKind} 才是适配器类型，
- * 例如 {@code s3}/{@code local}/{@code 123pan}。同一个适配器可以创建任意多个位置。</p>
+ * 例如 {@code s3}/{@code local} 或独立插件声明的类型。同一个适配器可以创建任意多个位置。</p>
  *
  * <p>{@code settings}/{@code secrets} 里既有适配器的字段，也有交付方式的字段（如网关的
  * {@link WorkerGatewaySettings}），键互不重叠。</p>

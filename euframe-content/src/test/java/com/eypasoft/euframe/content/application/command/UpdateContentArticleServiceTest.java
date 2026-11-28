@@ -177,8 +177,8 @@ class UpdateContentArticleServiceTest {
     void staleVersionsAndOtherAuthorsAreRefusedBeforeWriting() {
         state(ArticleType.VIDEO, ArticleStatus.DRAFT, 4, Set.of(), false);
 
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.update(7, 9, 3, videoCommand(ArticleStatus.DRAFT))).getCode());
-        assertEquals(403, assertThrows(BusinessException.class, () -> service.update(7, 10, 4, videoCommand(ArticleStatus.DRAFT))).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.update(7, 9, 3, videoCommand(ArticleStatus.DRAFT))).getStatus());
+        assertEquals(403, assertThrows(BusinessException.class, () -> service.update(7, 10, 4, videoCommand(ArticleStatus.DRAFT))).getStatus());
         verify(updates, never()).update(anyLong(), anyLong(), anyLong(), any());
     }
 
@@ -197,7 +197,7 @@ class UpdateContentArticleServiceTest {
         when(revisions.discard(7, 9, 3)).thenReturn(OptionalLong.of(4));
 
         assertEquals(4, service.discardRevision(7, 9, 3));
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.discardRevision(7, 9, 2)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.discardRevision(7, 9, 2)).getStatus());
     }
 
     private void state(ArticleType type, ArticleStatus status, long version, Set<Long> blankChapters, boolean hasRevision) {

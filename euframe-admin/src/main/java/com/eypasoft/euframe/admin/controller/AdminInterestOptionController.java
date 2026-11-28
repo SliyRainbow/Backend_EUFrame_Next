@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestOptionsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.query.InterestOptionView;
 import jakarta.validation.Valid;
@@ -24,7 +24,7 @@ import java.util.List;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/recommendation/interest-options")
+@RequestMapping("/api/v1/admin/recommendation/interests")
 @Validated
 public class AdminInterestOptionController {
     private final ManageInterestOptionsUseCase options;
@@ -33,15 +33,15 @@ public class AdminInterestOptionController {
         this.options = options;
     }
 
-    @GetMapping
-    public Result<List<InterestOptionView>> list() {
-        return Result.success(options.listOptions());
+    @GetMapping(produces = "application/json")
+    public ApiData<List<InterestOptionView>> list() {
+        return new ApiData<>(options.listOptions());
     }
 
     /** 整份替换，列表顺序就是展示顺序。 */
-    @PutMapping
-    public Result<List<InterestOptionView>> replace(@Valid @RequestBody OptionsRequest request) {
-        return Result.success(options.replaceOptions(request.tagIds()));
+    @PutMapping(produces = "application/json")
+    public ApiData<List<InterestOptionView>> replace(@Valid @RequestBody OptionsRequest request) {
+        return new ApiData<>(options.replaceOptions(request.tagIds()));
     }
 
     record OptionsRequest(

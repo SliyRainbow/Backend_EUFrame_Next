@@ -67,7 +67,7 @@ class ShopOffersServiceTest {
     @Test
     void anUnknownShopIsNotFoundAndAClosedMallShowsNothing() {
         assertThatThrownBy(() -> offers.offersOf(404L)).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(404));
+                e -> assertThat(e.getStatus()).isEqualTo(404));
 
         when(settings.mallEnabled()).thenReturn(false);
         assertThatThrownBy(() -> offers.offersOf(MERCHANT)).isInstanceOfSatisfying(BusinessException.class,

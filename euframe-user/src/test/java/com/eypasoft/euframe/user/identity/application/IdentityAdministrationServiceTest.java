@@ -50,14 +50,14 @@ class IdentityAdministrationServiceTest {
         var roleChange = new IdentityAdministration.AccountUpdateCommand(null, null, "ADMIN", null);
         assertThatThrownBy(() -> service.updateAccount(2L, roleChange, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(403));
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
 
         var passwordChange = new IdentityAdministration.AccountUpdateCommand(
                 null, "newPassword1", "USER", null
         );
         assertThatThrownBy(() -> service.updateAccount(2L, passwordChange, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(403));
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
 
         verify(users, never()).save(target);
     }
@@ -85,7 +85,7 @@ class IdentityAdministrationServiceTest {
         var command = new IdentityAdministration.AccountUpdateCommand(null, null, "ADMIN", "BANNED");
         assertThatThrownBy(() -> service.updateAccount(2L, command, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(403));
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
         verify(users, never()).save(target);
     }
 
@@ -115,13 +115,13 @@ class IdentityAdministrationServiceTest {
                 new IdentityAdministration.AccountUpdateCommand(null, "newPassword1", "USER", null))) {
             assertThatThrownBy(() -> service.updateAccount(3L, command, operator))
                     .isInstanceOfSatisfying(BusinessException.class,
-                            exception -> assertThat(exception.getCode()).isEqualTo(409));
+                            exception -> assertThat(exception.getStatus()).isEqualTo(409));
         }
         when(users.findById(3L)).thenReturn(Optional.of(placeholder));
         var adjustment = new IdentityAdministration.WalletAdjustment(java.math.BigDecimal.TEN, null, "补偿", "key-1");
         assertThatThrownBy(() -> service.adjustWallet(3L, adjustment, operator))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(409));
+                        exception -> assertThat(exception.getStatus()).isEqualTo(409));
         assertThat(placeholder.getStatus()).isEqualTo(AccountStatus.SYSTEM.code());
         verify(users, never()).save(placeholder);
     }

@@ -2,7 +2,7 @@
  * Media gateway v2 links. The backend signs one object URL for one browser session:
  *
  *   /v2/o/<base64url(object key)>?e=<expires>&b=<binding>&k=<key id>&s=<signature>
- *   attachments add d=1 and n=<base64url(file name)>
+ *   attachments add d=1, n=<base64url(file name)> and j=<128-bit download nonce>
  *
  * b is the session binding: base64url(SHA-256("EUFRAME-MEDIA-SESSION-V1\n" + session cookie)).
  * s is base64url(HMAC-SHA256(secret[k], signingInput(...))). Both sides must stay byte-identical
@@ -15,7 +15,7 @@ const MAX_KEY_BYTES = 1024;
 const MAX_FILENAME_CHARS = 240;
 const CLOCK_SKEW_SECONDS = 60;
 const INLINE_PARAMS = 'b,e,k,s';
-const ATTACHMENT_PARAMS = 'b,d,e,k,n,s';
+const ATTACHMENT_PARAMS = 'b,d,e,j,k,n,s';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const hmacKeys = new Map();
@@ -55,9 +55,9 @@ export async function sessionBinding(sessionValue) {
 export function signingInput({ audience, path, expires, binding, filename, nonce }) {
   const attachment = filename != null;
   return [
-    nonce ? DOWNLOAD_SIGNATURE_DOMAIN : SIGNATURE_DOMAIN, audience, path, String(expires), binding,
+    attachment ? DOWNLOAD_SIGNATURE_DOMAIN : SIGNATURE_DOMAIN, audience, path, String(expires), binding,
     attachment ? 'attachment' : 'inline', attachment ? filename : '',
-    ...(nonce ? [nonce] : []),
+    ...(attachment ? [nonce] : []),
   ].join('\n');
 }
 
@@ -110,13 +110,13 @@ export async function verifyMediaToken(url, env, now = Math.floor(Date.now() / 1
   const params = singleValued(url.searchParams);
   const attachment = params.has('d');
   const nonce = params.get('j');
-  const expected = attachment ? (nonce ? 'b,d,e,j,k,n,s' : ATTACHMENT_PARAMS) : INLINE_PARAMS;
+  if (attachment && !nonce) throw new MediaTokenError('download nonce required');
+  const expected = attachment ? ATTACHMENT_PARAMS : INLINE_PARAMS;
   if ([...params.keys()].sort().join(',') !== expected) {
     throw new MediaTokenError('invalid query');
   }
   if (attachment && params.get('d') !== '1') throw new MediaTokenError('invalid disposition');
   if (nonce && (!attachment || base64UrlDecode(nonce).length !== 16)) throw new MediaTokenError('invalid nonce');
-  if (attachment && !nonce && env.MEDIA_REQUIRE_DOWNLOAD_NONCE === 'true') throw new MediaTokenError('download nonce required');
   const expiresText = params.get('e');
   if (!/^[1-9][0-9]{0,11}$/.test(expiresText)) throw new MediaTokenError('invalid expiry');
   const expires = Number(expiresText);
@@ -154,6 +154,6 @@ export async function verifyMediaToken(url, env, now = Math.floor(Date.now() / 1
   );
   if (!verified) throw new MediaTokenError('invalid signature');
   return { key, expires, binding, disposition: attachment ? 'attachment' : 'inline', filename,
-    // The signature also identifies old in-flight links during a coordinated rollout.
+    // A signature uniquely identifies this nonce-bearing authorization for atomic consumption.
     downloadId: attachment ? params.get('s') : null };
 }

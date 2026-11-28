@@ -5,7 +5,7 @@ import org.mockito.Mockito;
 import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.adapter.out.sanitization.JsoupCommentSanitizer;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase.CreateComment;
@@ -65,7 +65,7 @@ class ArticleCommentPolicyTest {
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> service.createComment(ARTICLE_ID, ACTOR, new CreateComment("hi", null, null, null)));
 
-        assertEquals(ApiBusinessCode.COMMENTS_CLOSED, rejected.getCode());
+        assertEquals(FailureReason.COMMENTS_CLOSED, rejected.getReason());
         assertEquals("interaction.comments_closed", rejected.getMessageKey());
         // 关闭状态下不应产生任何写入
         verifyNoInteractions(persistence);

@@ -103,7 +103,7 @@ class GrowthTransactionIntegrationTest {
         service.adminAdjust(USER, 3, 5, "same", "retry", null);
         service.adminAdjust(USER, 3, 5, "same", "retry", null);
         var conflict = assertThrows(BusinessException.class, () -> service.adminAdjust(USER, 4, 5, "same", "retry", null));
-        assertThat(conflict.getCode()).isEqualTo(409);
+        assertThat(conflict.getStatus()).isEqualTo(409);
         assertThat(service.getAccountSnapshot(USER).experience()).isEqualTo(5);
         assertThat(wallets.getWallet(USER).points()).isEqualTo(3);
         assertThat(rewardCount("ADMIN_ADJUST")).isEqualTo(1);
@@ -216,7 +216,7 @@ class GrowthTransactionIntegrationTest {
             service.performSignIn(USER);
             return 1;
         } catch (BusinessException alreadySigned) {
-            assertThat(alreadySigned.getCode()).isEqualTo(400);
+            assertThat(alreadySigned.getStatus()).isEqualTo(400);
             return 0;
         }
     }

@@ -96,7 +96,7 @@ class AuthServiceRuntimePolicyTest {
         when(settings.requireEmailVerification()).thenReturn(true);
         when(verification.mailAvailable()).thenReturn(false);
 
-        assertEquals(503, assertThrows(BusinessException.class, () -> service.register(request("123456").toCommand())).getCode());
+        assertEquals(503, assertThrows(BusinessException.class, () -> service.register(request("123456").toCommand())).getStatus());
         verify(users, never()).save(any());
     }
 

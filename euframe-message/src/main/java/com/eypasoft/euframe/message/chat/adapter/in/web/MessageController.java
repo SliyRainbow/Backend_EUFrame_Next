@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.chat.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/messages")
+@RequestMapping("/api/v1/messages")
 @Validated
 public class MessageController {
 
@@ -37,20 +37,20 @@ public class MessageController {
         this.messageService = messageService;
     }
 
-    @GetMapping("/conversations")
-    public Result<List<ConversationDTO>> getConversations(
+    @GetMapping(value = "/conversations", produces = "application/json")
+    public ApiData<List<ConversationDTO>> getConversations(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
-        return Result.success(messageService.listConversations(currentUserId(), page, size).stream().map(ConversationDTO::from).toList());
+        return new ApiData<>(messageService.listConversations(currentUserId(), page, size).stream().map(ConversationDTO::from).toList());
     }
 
-    @GetMapping("/unread-total")
-    public Result<Map<String, Long>> getUnreadTotal() {
-        return Result.success(Map.of("total", messageService.countUnreadTotal(currentUserId())));
+    @GetMapping(value = "/unread", produces = "application/json")
+    public ApiData<Map<String, Long>> getUnreadTotal() {
+        return new ApiData<>(Map.of("total", messageService.countUnreadTotal(currentUserId())));
     }
 
-    @GetMapping("/history")
-    public Result<MessageHistoryPageDTO> getHistory(
+    @GetMapping(value = "/history", produces = "application/json")
+    public ApiData<MessageHistoryPageDTO> getHistory(
             @RequestParam @Positive Long withUserId,
             @RequestParam(required = false) @Positive Long beforeId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
@@ -59,7 +59,7 @@ public class MessageController {
         PageResult<ChatMessageView> result = messageService.historyWithUser(currentUserId(), withUserId, page, size, beforeId);
         List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(ChatMessageDTO::from).toList());
         Collections.reverse(ordered);
-        return Result.success(new MessageHistoryPageDTO(
+        return new ApiData<>(new MessageHistoryPageDTO(
                 ordered,
                 result.number(),
                 result.size(),
@@ -68,10 +68,10 @@ public class MessageController {
         ));
     }
 
-    @PostMapping("/conversations/{otherUserId}/read")
-    public Result<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId) {
+    @PostMapping(value = "/conversations/{otherUserId}/read", produces = "application/json")
+    public ApiData<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId) {
         int affected = messageService.markConversationAsRead(currentUserId(), otherUserId);
-        return Result.success(Map.of("updated", affected));
+        return new ApiData<>(Map.of("updated", affected));
     }
 
     private Long currentUserId() {

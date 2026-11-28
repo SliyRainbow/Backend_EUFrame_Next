@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration.PlanDraft;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration.PlanView;
@@ -13,6 +13,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,9 +24,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.List;
 
 /**
@@ -34,7 +38,7 @@ import java.util.List;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/content-pass-plans")
+@RequestMapping("/api/v1/admin/passes/plans")
 @Validated
 public class AdminContentPassPlanController {
 
@@ -45,26 +49,29 @@ public class AdminContentPassPlanController {
     }
 
     /** 全部套餐（含未上架），带卖出次数。 */
-    @GetMapping
-    public Result<List<PlanView>> list() {
-        return Result.success(plans.list());
+    @GetMapping(produces = "application/json")
+    public ApiData<List<PlanView>> list() {
+        return new ApiData<>(plans.list());
     }
 
-    @PostMapping
-    public Result<PlanView> create(@Valid @RequestBody PlanRequest request) {
-        return Result.success(plans.create(request.toDraft()));
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<PlanView>> create(@Valid @RequestBody PlanRequest request) {
+        var plan = plans.create(request.toDraft());
+        return ResponseEntity.created(URI.create("/api/v1/admin/passes/plans/" + plan.id()))
+                .body(new ApiData<>(plan));
     }
 
-    @PutMapping("/{planId}")
-    public Result<PlanView> update(@PathVariable @Positive long planId, @Valid @RequestBody PlanRequest request) {
-        return Result.success(plans.update(planId, request.toDraft()));
+    @PutMapping(value = "/{planId}", produces = "application/json")
+    public ApiData<PlanView> update(@PathVariable @Positive long planId, @Valid @RequestBody PlanRequest request) {
+        return new ApiData<>(plans.update(planId, request.toDraft()));
     }
 
     /** 只能删没上架、也没卖出过的；卖出过的只能下架。 */
     @DeleteMapping("/{planId}")
-    public Result<Void> delete(@PathVariable @Positive long planId) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable @Positive long planId) {
         plans.delete(planId);
-        return Result.success(null);
     }
 
     /** 长度上限与库表列宽一致，细则（价格上限、时长）由领域校验。 */

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.search.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.search.dto.SearchResponse;
@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/search")
+@RequestMapping("/api/v1/search")
 @Validated
 public class SearchController {
 
@@ -31,27 +31,27 @@ public class SearchController {
         this.viewerRatings = viewerRatings;
     }
 
-    @GetMapping("/suggest")
-    public Result<List<String>> suggest(
+    @GetMapping(value = "/suggest", produces = "application/json")
+    public ApiData<List<String>> suggest(
             @RequestParam @Size(max = 200) String keyword,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        if (keyword == null || keyword.trim().isEmpty()) return Result.success(List.of());
-        return Result.success(searchService.getSuggestions(keyword, viewerRatings.viewerRating(viewer)));
+        if (keyword == null || keyword.trim().isEmpty()) return new ApiData<>(List.of());
+        return new ApiData<>(searchService.getSuggestions(keyword, viewerRatings.viewerRating(viewer)));
     }
 
     // 按品类概览；综合文章流使用 /result?type=ALL 的统一分页。
-    @GetMapping("/overview")
-    public Result<SearchResponse> overview(
+    @GetMapping(value = "/overview", produces = "application/json")
+    public ApiData<SearchResponse> overview(
             @RequestParam @Size(max = 200) String keyword,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        if (keyword == null || keyword.trim().isEmpty()) return Result.success(new SearchResponse());
-        return Result.success(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
+        if (keyword == null || keyword.trim().isEmpty()) return new ApiData<>(new SearchResponse());
+        return new ApiData<>(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
     }
 
-    @GetMapping("/result")
-    public Result<?> searchResult(
+    @GetMapping(value = "/result", produces = "application/json")
+    public ApiData<?> searchResult(
             @RequestParam(defaultValue = "") @Size(max = 200) String keyword,
             @RequestParam @Size(max = 32) String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -59,8 +59,8 @@ public class SearchController {
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             @RequestParam(required = false) @Size(max = 60) String tag
     ) {
-        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) return Result.success(null);
-        return Result.success(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
+        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) return new ApiData<>(null);
+        return new ApiData<>(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
     }
 
     private static ForumSearchViewer forumViewer(AuthenticatedAccount viewer) {

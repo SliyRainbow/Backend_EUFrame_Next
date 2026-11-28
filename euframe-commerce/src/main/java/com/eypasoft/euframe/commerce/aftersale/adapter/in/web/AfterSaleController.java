@@ -8,7 +8,7 @@ import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -16,6 +16,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,8 +26,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 
@@ -35,7 +39,7 @@ import java.util.Locale;
  * <p>售后单归谁只从登录身份取（看它的订单是谁买的）；不存在与不是自己的都是 404。</p>
  */
 @RestController
-@RequestMapping("/api/commerce")
+@RequestMapping("/api/v1/commerce")
 @Validated
 public class AfterSaleController {
 
@@ -45,54 +49,57 @@ public class AfterSaleController {
         this.afterSales = afterSales;
     }
 
-    @GetMapping("/after-sales")
-    public Result<PageResult<AfterSaleView>> list(@RequestParam(defaultValue = "1") @Min(1) int page,
+    @GetMapping(value = "/claims", produces = "application/json")
+    public ApiData<PageResult<AfterSaleView>> list(@RequestParam(defaultValue = "1") @Min(1) int page,
                                                   @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return Result.success(afterSales.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return new ApiData<>(afterSales.listMine(requireLogin(user), new PageWindow(page - 1, size)));
     }
 
-    @GetMapping("/after-sales/{afterSaleId}")
-    public Result<AfterSaleDetail> get(@PathVariable long afterSaleId,
+    @GetMapping(value = "/claims/{afterSaleId}", produces = "application/json")
+    public ApiData<AfterSaleDetail> get(@PathVariable long afterSaleId,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.get(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.get(requireLogin(user), afterSaleId));
     }
 
     /** 订单详情页据此显示这张单的售后进度。 */
-    @GetMapping("/orders/{orderId}/after-sales")
-    public Result<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
+    @GetMapping(value = "/orders/{orderId}/claims", produces = "application/json")
+    public ApiData<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.ofOrder(requireLogin(user), orderId));
+        return new ApiData<>(afterSales.ofOrder(requireLogin(user), orderId));
     }
 
     /** 申请售后。还没发货的只能仅退款；发了货、或确认收货后七天内，可以仅退款或退货退款。 */
-    @PostMapping("/after-sales")
-    public Result<AfterSaleView> request(@Valid @RequestBody ApplyRequest request,
+    @PostMapping(value = "/claims", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<AfterSaleView>> request(@Valid @RequestBody ApplyRequest request,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.request(requireLogin(user), request.orderId(), parseType(request.type()),
-                request.reason()));
+        var claim = afterSales.request(requireLogin(user), request.orderId(), parseType(request.type()),
+                request.reason());
+        return ResponseEntity.created(URI.create("/api/v1/commerce/claims/" + claim.id()))
+                .body(new ApiData<>(claim));
     }
 
-    @PostMapping("/after-sales/{afterSaleId}/withdraw")
-    public Result<AfterSaleView> withdraw(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/withdraw", produces = "application/json")
+    public ApiData<AfterSaleView> withdraw(@PathVariable long afterSaleId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.withdraw(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.withdraw(requireLogin(user), afterSaleId));
     }
 
     /** 不同意店主的拒绝，申请平台介入。 */
-    @PostMapping("/after-sales/{afterSaleId}/escalate")
-    public Result<AfterSaleView> escalate(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/escalate", produces = "application/json")
+    public ApiData<AfterSaleView> escalate(@PathVariable long afterSaleId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.escalate(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.escalate(requireLogin(user), afterSaleId));
     }
 
     /** 寄回退货：登记承运商与运单号。 */
-    @PostMapping("/after-sales/{afterSaleId}/return-shipment")
-    public Result<AfterSaleView> shipReturn(@PathVariable long afterSaleId,
+    @PostMapping(value = "/claims/{afterSaleId}/shipment", produces = "application/json")
+    public ApiData<AfterSaleView> shipReturn(@PathVariable long afterSaleId,
                                             @Valid @RequestBody ReturnShipmentRequest request,
                                             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(afterSales.shipReturn(requireLogin(user), afterSaleId, request.carrier(),
+        return new ApiData<>(afterSales.shipReturn(requireLogin(user), afterSaleId, request.carrier(),
                 request.trackingNo()));
     }
 

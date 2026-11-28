@@ -8,7 +8,7 @@ import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -29,7 +29,7 @@ import java.util.Locale;
  * 商户写入使用独立路径与所有权校验。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/storefront")
+@RequestMapping("/api/v1/commerce/storefront")
 @Validated
 public class StorefrontController {
 
@@ -46,8 +46,8 @@ public class StorefrontController {
      * @param keyword    按标题/副标题模糊匹配；trim 后是空串按不传处理
      * @param sort       latest / price_asc / price_desc
      */
-    @GetMapping("/products")
-    public Result<PageResult<StorefrontProductResponse>> list(
+    @GetMapping(value = "/products", produces = "application/json")
+    public ApiData<PageResult<StorefrontProductResponse>> list(
             @RequestParam(required = false) @Min(1) Long merchantId,
             @RequestParam(required = false) @Min(1) Long categoryId,
             @RequestParam(required = false) @Size(max = 60) String keyword,
@@ -59,25 +59,25 @@ public class StorefrontController {
         PageResult<StorefrontProductResponse> result = storefront
                 .list(merchantId, categoryId, blankToNull(keyword), parseSort(sort), new PageWindow(page - 1, size))
                 .map(view -> StorefrontProductResponse.of(view).withoutSkus());
-        return Result.success(result);
+        return new ApiData<>(result);
     }
 
     /** 商品详情。非在售商品对买家等同于不存在，由服务层判定并抛 404。 */
-    @GetMapping("/products/{productId}")
-    public Result<StorefrontProductResponse> get(@PathVariable long productId) {
-        return Result.success(StorefrontProductResponse.of(storefront.get(productId)));
+    @GetMapping(value = "/products/{productId}", produces = "application/json")
+    public ApiData<StorefrontProductResponse> get(@PathVariable long productId) {
+        return new ApiData<>(StorefrontProductResponse.of(storefront.get(productId)));
     }
 
     /** 首页导购：上新、活动与类目预览，使用统一的在售可见性和定价规则。 */
-    @GetMapping("/discovery")
-    public Result<StorefrontDiscoveryResponse> discovery() {
-        return Result.success(StorefrontDiscoveryResponse.of(storefront.discovery()));
+    @GetMapping(value = "/discovery", produces = "application/json")
+    public ApiData<StorefrontDiscoveryResponse> discovery() {
+        return new ApiData<>(StorefrontDiscoveryResponse.of(storefront.discovery()));
     }
 
     /** 店面筛选用的分类。 */
-    @GetMapping("/categories")
-    public Result<List<ProductCategoryResponse>> categories() {
-        return Result.success(storefront.categories().stream().map(ProductCategoryResponse::of).toList());
+    @GetMapping(value = "/categories", produces = "application/json")
+    public ApiData<List<ProductCategoryResponse>> categories() {
+        return new ApiData<>(storefront.categories().stream().map(ProductCategoryResponse::of).toList());
     }
 
     /**
@@ -86,10 +86,10 @@ public class StorefrontController {
      * <p>空关键词返回空列表而不是报错：输入框被清空时前端会照常发一次请求，
      * 那不是错误场景。</p>
      */
-    @GetMapping("/suggest")
-    public Result<List<String>> suggest(@RequestParam(required = false) @Size(max = 60) String keyword) {
+    @GetMapping(value = "/suggest", produces = "application/json")
+    public ApiData<List<String>> suggest(@RequestParam(required = false) @Size(max = 60) String keyword) {
         String trimmed = blankToNull(keyword);
-        return Result.success(trimmed == null ? List.of() : storefront.suggest(trimmed));
+        return new ApiData<>(trimmed == null ? List.of() : storefront.suggest(trimmed));
     }
 
     private static StorefrontSort parseSort(String sort) {

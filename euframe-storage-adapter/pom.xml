@@ -14,7 +14,6 @@
       对象存储 SPI 的厂商实现集合：
       - S3CompatibleStorageProvider：AWS SDK v2，覆盖 R2/S3/MinIO/OSS/COS 等 S3 兼容服务
       - LocalDiskStorageProvider：本地磁盘代理分片
-      - Pan123StorageProvider：123 云盘 OpenAPI 托管分片
       厂商 SDK 只允许存在于本模块；业务模块只依赖 euframe-storage-contract。
       装配（@Bean 注册与配置绑定）由 euframe-server 完成。
     -->
@@ -51,10 +50,11 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>url-connection-client</artifactId>
         </dependency>
-        <!-- 123 云盘实现沿用项目既有 OkHttp 栈 -->
+        <!-- HTTP clients used only by the provider contract tests. -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp-jvm</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
@@ -84,11 +84,6 @@
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>mockwebserver</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp-tls</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

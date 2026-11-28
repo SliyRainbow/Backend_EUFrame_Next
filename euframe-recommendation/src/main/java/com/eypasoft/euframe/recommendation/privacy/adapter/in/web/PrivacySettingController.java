@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.privacy.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
 import com.eypasoft.euframe.recommendation.privacy.domain.PrivacySetting;
@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 自己的推荐隐私开关。整组路由在 SecurityConfig 里要求登录。 */
 @RestController
-@RequestMapping("/api/recommendations/privacy-setting")
+@RequestMapping("/api/v1/recommendations/privacy")
 public class PrivacySettingController {
     private final ManagePrivacySettingUseCase settings;
 
@@ -24,18 +24,18 @@ public class PrivacySettingController {
         this.settings = settings;
     }
 
-    @GetMapping
-    public Result<PrivacySetting> get(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(settings.settingOf(userIdOf(viewer)));
+    @GetMapping(produces = "application/json")
+    public ApiData<PrivacySetting> get(@AuthenticationPrincipal AuthenticatedAccount viewer) {
+        return new ApiData<>(settings.settingOf(userIdOf(viewer)));
     }
 
     /**
  * 两项隐私开关均为必填，按完整配置替换。
  */
-    @PutMapping
-    public Result<PrivacySetting> update(@Valid @RequestBody UpdateRequest request,
+    @PutMapping(produces = "application/json")
+    public ApiData<PrivacySetting> update(@Valid @RequestBody UpdateRequest request,
                                          @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(settings.update(userIdOf(viewer),
+        return new ApiData<>(settings.update(userIdOf(viewer),
                 new PrivacySetting(request.historyEnabled(), request.personalizedEnabled())));
     }
 

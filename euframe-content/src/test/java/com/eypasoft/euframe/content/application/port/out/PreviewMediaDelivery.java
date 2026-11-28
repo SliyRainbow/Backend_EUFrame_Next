@@ -24,6 +24,9 @@ public final class PreviewMediaDelivery implements MediaDeliveryPort {
     }
 
     @Override
+    public Optional<AccessGrant> directRead(MediaAsset asset, Disposition disposition) { return Optional.empty(); }
+
+    @Override
     public boolean deliversThroughGateway(MediaAsset asset) {
         return false;
     }
@@ -38,8 +41,4 @@ public final class PreviewMediaDelivery implements MediaDeliveryPort {
         return Optional.empty();
     }
 
-    @Override
-    public AccessGrant download(MediaAsset asset) {
-        return previews.apply(asset);
-    }
 }

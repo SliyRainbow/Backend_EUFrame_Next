@@ -15,12 +15,18 @@ public record StorageAdapterDescriptor(
         String description,
         List<ConfigurationField> fields,
         List<DeliveryMode> deliveryModes,
-        boolean readOnly
+        boolean readOnly,
+        boolean serverUploadTransit
 ) {
     public StorageAdapterDescriptor {
         fields = fields == null ? List.of() : List.copyOf(fields);
         deliveryModes = deliveryModes == null ? List.of() : List.copyOf(deliveryModes);
         if (deliveryModes.isEmpty()) throw new IllegalArgumentException("an adapter must serve at least one delivery mode");
+    }
+
+    public StorageAdapterDescriptor(String providerKind, String displayName, String description,
+                                    List<ConfigurationField> fields, List<DeliveryMode> deliveryModes, boolean readOnly) {
+        this(providerKind, displayName, description, fields, deliveryModes, readOnly, false);
     }
 
     public StorageAdapterDescriptor(String providerKind, String displayName, String description,

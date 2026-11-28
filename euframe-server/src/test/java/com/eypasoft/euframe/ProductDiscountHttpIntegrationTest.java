@@ -38,7 +38,7 @@ class ProductDiscountHttpIntegrationTest extends ApplicationHttpTestSupport {
         long sku = sku(jdbc, product, 998);
         sku(jdbc, product, 3000);
         long otherSku = sku(jdbc, other, 1000);
-        String path = "/api/commerce/merchant/products/" + product + "/discount";
+        String path = "/api/v1/commerce/merchant/products/" + product + "/discount";
         String startsAt = Instant.now().minus(Duration.ofDays(366)).truncatedTo(ChronoUnit.SECONDS).toString();
         var promotion = Map.of("name", "消费立减", "rate", "0.50", "startsAt", startsAt);
 
@@ -51,18 +51,18 @@ class ProductDiscountHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(data(request(owner.client(), "GET", path, null))).isEqualTo(saved);
 
         var guest = HttpClient.newHttpClient();
-        JsonNode detail = data(request(guest, "GET", "/api/commerce/storefront/products/" + product, null));
+        JsonNode detail = data(request(guest, "GET", "/api/v1/commerce/storefront/products/" + product, null));
         assertThat(detail.path("productDiscount").path("name").asText()).isEqualTo("消费立减");
         assertThat(detail.path("productDiscount").path("endsAt").isNull()).isTrue();
         assertThat(detail.has("flashSale")).isFalse();
         assertThat(detail.path("minPricePoints").asLong()).isEqualTo(499L);
         assertThat(detail.path("originalPoints").asLong()).isEqualTo(998L);
-        var promoted = data(request(guest, "GET", "/api/commerce/storefront/discovery", null)).path("promotions");
+        var promoted = data(request(guest, "GET", "/api/v1/commerce/storefront/discovery", null)).path("promotions");
         assertThat(promoted).hasSize(1);
         assertThat(promoted.get(0).path("id").asLong()).isEqualTo(product);
         assertThat(promoted.get(0).path("originalPoints").asLong()).isEqualTo(998L);
         assertThat(promoted.get(0).path("skus")).isEmpty();
-        var discovery = data(request(guest, "GET", "/api/commerce/storefront/discovery", null));
+        var discovery = data(request(guest, "GET", "/api/v1/commerce/storefront/discovery", null));
         assertThat(discovery.path("arrivals")).hasSize(2);
         assertThat(discovery.path("promotions")).hasSize(1);
         assertThat(discovery.path("promotions").get(0).path("minPricePoints").asLong()).isEqualTo(499L);
@@ -70,21 +70,23 @@ class ProductDiscountHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(discovery.path("arrivals").get(0).path("description").isNull()).isTrue();
         assertThat(detail.path("skus")).extracting(row -> row.path("pricePoints").asLong()).containsExactly(499L, 1500L);
         assertThat(detail.path("skus")).extracting(row -> row.path("regularPricePoints").asLong()).containsExactly(998L, 3000L);
-        JsonNode ordinary = data(request(guest, "GET", "/api/commerce/storefront/products/" + other, null));
+        JsonNode ordinary = data(request(guest, "GET", "/api/v1/commerce/storefront/products/" + other, null));
         assertThat(ordinary.path("productDiscount").isNull()).isTrue();
         assertThat(ordinary.path("minPricePoints").asLong()).isEqualTo(1000L);
-        JsonNode cart = data(request(buyer.client(), "POST", "/api/commerce/cart/items", Map.of("skuId", sku, "quantity", 2)));
+        JsonNode cart = data(request(buyer.client(), "POST", "/api/v1/commerce/cart/items", Map.of("skuId", sku, "quantity", 2)));
         assertThat(cart.path("pricePoints").asLong()).isEqualTo(499L);
         var selection = Map.of("items", List.of(Map.of("skuId", sku, "quantity", 2), Map.of("skuId", otherSku, "quantity", 1)));
-        JsonNode quote = data(request(buyer.client(), "POST", "/api/commerce/orders/quote", selection)).get(0);
+        JsonNode quote = data(request(buyer.client(), "POST", "/api/v1/commerce/orders/quote", selection)).get(0);
         assertThat(quote.path("totalPoints").asLong()).isEqualTo(1998L);
         assertThat(jdbc.queryForObject("SELECT price_points FROM commerce.product_sku WHERE id=?", Long.class, sku)).isEqualTo(998L);
 
         assertThat(request(outsider.client(), "DELETE", path, null).statusCode()).isEqualTo(404);
-        data(request(owner.client(), "DELETE", path, null));
-        assertThat(data(request(guest, "GET", "/api/commerce/storefront/discovery", null)).path("promotions")).isEmpty();
-        assertThat(data(request(buyer.client(), "GET", "/api/commerce/cart", null)).get(0).path("pricePoints").asLong()).isEqualTo(998L);
-        var regularQuote = data(request(buyer.client(), "POST", "/api/commerce/orders/quote", selection)).get(0);
+        var cancelled = request(owner.client(), "DELETE", path, null);
+        assertThat(cancelled.statusCode()).isEqualTo(204);
+        assertThat(cancelled.body()).isEmpty();
+        assertThat(data(request(guest, "GET", "/api/v1/commerce/storefront/discovery", null)).path("promotions")).isEmpty();
+        assertThat(data(request(buyer.client(), "GET", "/api/v1/commerce/cart", null)).get(0).path("pricePoints").asLong()).isEqualTo(998L);
+        var regularQuote = data(request(buyer.client(), "POST", "/api/v1/commerce/orders/quote", selection)).get(0);
         assertThat(regularQuote.path("totalPoints").asLong()).isEqualTo(2996L);
     }
 
@@ -96,7 +98,7 @@ class ProductDiscountHttpIntegrationTest extends ApplicationHttpTestSupport {
         registration.setEmail(username + "@example.test");
         registration.setPassword("Password1234");
         long id = auth.register(registration.toCommand()).id();
-        data(request(client, "POST", "/api/auth/login", Map.of("account", username, "password", "Password1234")));
+        data(request(client, "POST", "/api/v1/auth/login", Map.of("account", username, "password", "Password1234")));
         return new Account(client, id);
     }
 

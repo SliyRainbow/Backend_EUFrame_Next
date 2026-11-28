@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
@@ -48,7 +50,8 @@ class CashPaymentSettlementTest {
         attempts = new InMemoryPaymentAttempts();
         channel = new FakeEpayClient();
         RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
-        when(settings.epay()).thenReturn(new EpaySettings(true, "https://pay.example.com", "1001", "key"));
+        when(settings.epay()).thenReturn(new EpaySettings(true, "https://pay.example.com", "1001",
+                PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true));
         settlement = new CashPaymentSettlement(orders, attempts, channel, settings,
                 new RecordingOrderNotifications().notifier(new MerchantStorageStub(11L, 31L)),
                 TransactionOperations.withoutTransaction(), clock);
@@ -105,7 +108,7 @@ class CashPaymentSettlementTest {
         channel.goesDown();
 
         assertThatThrownBy(() -> settlement.confirmUnpaid(order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(502));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(502));
     }
 
     @Test
@@ -114,7 +117,7 @@ class CashPaymentSettlementTest {
         channel.paid(attempt.payNo(), "0.01");
 
         assertThatThrownBy(() -> settlement.confirmUnpaid(order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(502));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(502));
         assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(statusOf(attempt)).isEqualTo(PaymentAttemptStatus.CREATED);
     }

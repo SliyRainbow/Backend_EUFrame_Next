@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.search.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.content.domain.model.ContentRating;
 import com.eypasoft.euframe.search.service.SearchService;
 import org.junit.jupiter.api.Test;
@@ -26,9 +26,9 @@ class SearchControllerTest {
         SearchService service = mock(SearchService.class);
         SearchController controller = new SearchController(service, viewer -> ContentRating.GENERAL);
 
-        Result<java.util.List<String>> result = controller.suggest("   ", null);
+        ApiData<java.util.List<String>> result = controller.suggest("   ", null);
 
-        assertThat(result.getData()).isEmpty();
+        assertThat(result.data()).isEmpty();
         verifyNoInteractions(service);
     }
 }

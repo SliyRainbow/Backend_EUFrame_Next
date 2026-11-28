@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.admin.controller.AdminAfterSaleController;
 import com.eypasoft.euframe.admin.controller.AdminChannelHeroPicksController;
 import com.eypasoft.euframe.admin.controller.AdminCommentController;
@@ -110,14 +111,14 @@ class AdminAuthorizationIntegrationTest {
     void roleMatrixProtectsReadAndWriteEndpoints(String role) throws Exception {
         boolean administrator = role.equals("ADMIN");
         boolean editor = administrator || role.equals("EDITOR");
-        mvc.perform(as(role, get("/api/admin/content/documents"))).andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, delete("/api/admin/content/documents/12").param("version", "3")))
-                .andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/content/documents"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, delete("/api/v1/admin/content/documents/12").param("version", "3")))
+                .andExpect(status().is(editor ? 204 : denied(role)));
         if (editor) verify(context.getBean(ManageDocumentationUseCase.class)).delete(12L, 3L);
         else verifyNoInteractions(context.getBean(ManageDocumentationUseCase.class));
-        mvc.perform(as(role, get("/api/admin/content/hero-picks").param("type", "GAME")))
+        mvc.perform(as(role, get("/api/v1/admin/content/highlights").param("type", "GAME")))
                 .andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, put("/api/admin/content/hero-picks").param("type", "GAME")
+        mvc.perform(as(role, put("/api/v1/admin/content/highlights").param("type", "GAME")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":2,\"items\":[{\"articleId\":\"9007199254740993\",\"recommendation\":\"精选推荐\"}]}")))
                 .andExpect(status().is(editor ? 200 : denied(role)));
@@ -133,17 +134,17 @@ class AdminAuthorizationIntegrationTest {
         } else {
             verifyNoInteractions(heroPicks);
         }
-        mvc.perform(as(role, get("/api/admin/dashboard/stats"))).andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/growth/levels"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/forum/moderator-applications")))
+        mvc.perform(as(role, get("/api/v1/admin/dashboard/stats"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/growth/levels"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/forum/moderators/applications")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/forum/boards/1/moderators")
+        mvc.perform(as(role, post("/api/v1/admin/forum/boards/1/moderators")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"9007199254740993\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/forum/boards/1/moderators/remove")
+        mvc.perform(as(role, post("/api/v1/admin/forum/boards/1/moderators/remove")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"9007199254740993\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/forum/moderator-applications/2/approve")))
+        mvc.perform(as(role, post("/api/v1/admin/forum/moderators/applications/2/approve")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
 
         var moderators = context.getBean(ManageForumModeratorsUseCase.class);
@@ -162,39 +163,39 @@ class AdminAuthorizationIntegrationTest {
     void editorsManageContentButNotTheShop(String role) throws Exception {
         boolean administrator = role.equals("ADMIN");
         boolean editor = administrator || role.equals("EDITOR");
-        mvc.perform(as(role, get("/api/admin/comments"))).andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/comments/5/delete")
+        mvc.perform(as(role, get("/api/v1/admin/comments"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, post("/api/v1/admin/comments/5/delete")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"广告\"}")))
                 .andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/recommendation/metrics"))).andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/commerce/evaluations"))).andExpect(status().is(editor ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/commerce/categories"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/recommendation/metrics"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/commerce/evaluations"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/commerce/categories"))).andExpect(status().is(administrator ? 200 : denied(role)));
         // 订单里有买家的收货信息：只给管理员
-        mvc.perform(as(role, get("/api/admin/commerce/orders"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/commerce/orders/refunds-due")))
+        mvc.perform(as(role, get("/api/v1/admin/commerce/orders"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/commerce/orders/refunds/pending")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
         // 暂停、关闭店铺会收回经营能力：只给管理员
-        mvc.perform(as(role, get("/api/admin/commerce/merchants"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/commerce/merchants/3/suspend")
+        mvc.perform(as(role, get("/api/v1/admin/commerce/merchants"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, post("/api/v1/admin/commerce/merchants/3/suspend")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"售假\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
         // 裁定售后、核对退款都动买家与店铺的钱：只给管理员
-        mvc.perform(as(role, get("/api/admin/commerce/after-sales"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/commerce/after-sales/4/deny")
+        mvc.perform(as(role, get("/api/v1/admin/commerce/claims"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, post("/api/v1/admin/commerce/claims/4/deny")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"签收无误\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/commerce/refunds"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/commerce/refunds/6/resolve")
+        mvc.perform(as(role, get("/api/v1/admin/commerce/refunds"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, post("/api/v1/admin/commerce/refunds/6/resolve")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"refunded\":true,\"note\":\"通道后台已退\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
         // 给店铺打款要看收款账户明文、动店铺的钱：只给管理员
-        mvc.perform(as(role, get("/api/admin/commerce/withdrawals"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/commerce/withdrawals/7/payout")))
+        mvc.perform(as(role, get("/api/v1/admin/commerce/withdrawals"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, post("/api/v1/admin/commerce/withdrawals/7/payout")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, post("/api/admin/commerce/withdrawals/7/paid")
+        mvc.perform(as(role, post("/api/v1/admin/commerce/withdrawals/7/paid")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"paymentReference\":\"2026102022001\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/commerce/merchants/3/funds")))
+        mvc.perform(as(role, get("/api/v1/admin/commerce/merchants/3/funds")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
 
         if (editor) verify(context.getBean(ModerateCommentsUseCase.class)).delete(5L, "广告", 42L);
@@ -223,9 +224,9 @@ class AdminAuthorizationIntegrationTest {
     @ValueSource(strings = {"ANONYMOUS", "USER", "EDITOR", "ADMIN"})
     void onlyAdministratorsPriceTheSystemShop(String role) throws Exception {
         boolean administrator = role.equals("ADMIN");
-        mvc.perform(as(role, get("/api/admin/decorations"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, get("/api/admin/content-pass-plans"))).andExpect(status().is(administrator ? 200 : denied(role)));
-        mvc.perform(as(role, delete("/api/admin/content-pass-plans/3"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/decorations"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/passes/plans"))).andExpect(status().is(administrator ? 200 : denied(role)));
+        mvc.perform(as(role, delete("/api/v1/admin/passes/plans/3"))).andExpect(status().is(administrator ? 204 : denied(role)));
 
         var plans = context.getBean(ContentPassPlanAdministration.class);
         if (administrator) {
@@ -237,12 +238,12 @@ class AdminAuthorizationIntegrationTest {
         }
     }
 
-    /** 测试邮件会用站点的发信账号真的发出去：只给管理员，编辑能进 /api/admin/system 也不行 */
+    /** 测试邮件会用站点的发信账号真的发出去：只给管理员，编辑能进 /api/v1/admin/system 也不行 */
     @ParameterizedTest
     @ValueSource(strings = {"USER", "EDITOR", "ADMIN"})
     void onlyAdministratorsSendTestMail(String role) throws Exception {
         boolean administrator = role.equals("ADMIN");
-        mvc.perform(as(role, post("/api/admin/system/mail/test")
+        mvc.perform(as(role, post("/api/v1/admin/system/mail/test")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"recipient\":\"support@example.test\"}")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
 
@@ -256,21 +257,21 @@ class AdminAuthorizationIntegrationTest {
      */
     @Test
     void aVisitorIsAskedToSignInWhileAnAccountWithoutTheRoleIsRefused() throws Exception {
-        mvc.perform(as("ANONYMOUS", get("/api/admin/dashboard/stats")))
+        mvc.perform(as("ANONYMOUS", get("/api/v1/admin/dashboard/stats")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(401))
-                .andExpect(jsonPath("$.messageKey").value("api.authentication_required"));
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.code").value("api.authentication_required"));
         // URL 规则拒绝
-        mvc.perform(as("USER", get("/api/admin/dashboard/stats")))
+        mvc.perform(as("USER", get("/api/v1/admin/dashboard/stats")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(403))
-                .andExpect(jsonPath("$.messageKey").value("api.forbidden"));
-        // 方法上的 @PreAuthorize 拒绝：编辑能进 /api/admin/system，测试发信只给管理员
-        mvc.perform(as("EDITOR", post("/api/admin/system/mail/test")
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.code").value("api.forbidden"));
+        // 方法上的 @PreAuthorize 拒绝：编辑能进 /api/v1/admin/system，测试发信只给管理员
+        mvc.perform(as("EDITOR", post("/api/v1/admin/system/mail/test")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"recipient\":\"support@example.test\"}")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(403))
-                .andExpect(jsonPath("$.messageKey").value("api.forbidden"));
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.code").value("api.forbidden"));
         verifyNoInteractions(context.getBean(MailTestService.class), context.getBean(AdminDashboardService.class));
     }
 
@@ -311,7 +312,7 @@ class AdminAuthorizationIntegrationTest {
         if (!role.equals("ANONYMOUS")) {
             when(context.getBean(IdentityAccountDirectory.class).findById(42L))
                     .thenReturn(Optional.of(account(role)));
-            request.header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L));
+            request.cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L)));
         }
         return request;
     }
@@ -322,7 +323,7 @@ class AdminAuthorizationIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             AdminDashboardController.class, AdminForumModeratorController.class, AdminDocumentationController.class,
             AdminChannelHeroPicksController.class,
             AdminGrowthController.class, AdminUserController.class, AdminCommentController.class,

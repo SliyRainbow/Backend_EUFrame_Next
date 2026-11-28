@@ -156,7 +156,7 @@ class SearchServiceTest {
                 true, true, true, true, true, true, true, false));
         assertThatThrownBy(() -> service.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous()))
                 .isInstanceOfSatisfying(BusinessException.class, ex ->
-                        assertThat(ex.getCode()).isEqualTo(com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED));
+                        assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
 
         when(settings.featureModules()).thenReturn(new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules(
                 false, true, true, true, true, true, true, true));
@@ -176,8 +176,8 @@ class SearchServiceTest {
 
         assertThatThrownBy(() -> service.searchByType("pony", "VIDEO", 1, 20, ContentRating.GENERAL, ForumSearchViewer.anonymous()))
                 .isInstanceOfSatisfying(BusinessException.class, ex ->
-                        assertThat(ex.getCode()).isEqualTo(com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED));
+                        assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
         assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL, ForumSearchViewer.anonymous()))
-                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getCode()).isEqualTo(401));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(401));
     }
 }

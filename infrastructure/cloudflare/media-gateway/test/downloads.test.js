@@ -18,13 +18,11 @@ test('only one of twenty concurrent replays may start transferring the same down
   for (const response of responses) await response.arrayBuffer();
 });
 
-test('legacy attachment signatures remain usable once during a coordinated backend upgrade', async () => {
-  const env = envFor({ MEDIA_REQUIRE_DOWNLOAD_NONCE: 'false' });
+test('legacy attachment signatures are rejected before reading the bucket or consuming a grant', async () => {
+  const env = envFor();
   const url = signedUrl(key, { filename: 'file.zip', nonce: null });
-  const first = await invoke(url, env);
-  assert.equal(first.status, 200);
-  await first.arrayBuffer();
-  assert.equal((await invoke(url, env)).status, 409);
+  assert.equal((await invoke(url, env)).status, 403);
+  assert.equal(env.MEDIA_DOWNLOADS.calls, 0);
 });
 
 test('HEAD and missing objects do not consume a grant; a fresh nonce permits a new authorized download', async () => {

@@ -15,4 +15,6 @@ public interface AuthenticatedAccount extends AuthenticatedUser {
     Long getTokenVersion();
 
     default Long getSessionId() { return null; }
+    /** Native user sessions cannot subscribe to operations-only event streams. */
+    default boolean isNativeClient() { return false; }
 }

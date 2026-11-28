@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.utils.RateLimiter;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -62,7 +62,7 @@ class AuthControllerSecurityTest {
         var failure = assertThrows(BusinessException.class,
                 () -> controller.login(request, new MockHttpServletRequest(), new MockHttpServletResponse()));
 
-        assertEquals(429, failure.getCode());
+        assertEquals(429, failure.getStatus());
         verify(auth, never()).login(any());
     }
 
@@ -85,7 +85,7 @@ class AuthControllerSecurityTest {
 
         var failure = assertThrows(BusinessException.class, () -> controller.qqBind(request, http, new MockHttpServletResponse()));
 
-        assertEquals(429, failure.getCode());
+        assertEquals(429, failure.getStatus());
         verify(oauth, never()).bind(anyString(), anyString(), anyString(), anyString());
     }
 
@@ -129,7 +129,11 @@ class AuthControllerSecurityTest {
         var response = new MockHttpServletResponse();
         var result = controller.qqCallback("code", "state", request, response);
         assertTrue(result.getHeaders().getLocation().getPath().equals("/auth/qq/complete"));
-        assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).isEmpty());
+        var cookies = response.getHeaders(HttpHeaders.SET_COOKIE);
+        assertEquals(2, cookies.size());
+        assertTrue(cookies.stream().allMatch(cookie -> cookie.startsWith("euframe_qq_state=") && cookie.contains("HttpOnly")));
+        assertTrue(cookies.stream().anyMatch(cookie -> cookie.contains("Path=/oauth/qq/callback") && cookie.contains("Max-Age=0")));
+        assertTrue(cookies.stream().anyMatch(cookie -> cookie.contains("Path=/api/v1/auth/qq;") && cookie.contains("Max-Age=300")));
         assertEquals("no-referrer", response.getHeader("Referrer-Policy"));
     }
 
@@ -166,10 +170,10 @@ class AuthControllerSecurityTest {
         HttpServletRequest request = new MockHttpServletRequest();
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        Result<LoginResponse> result = controller.login(requestBody, request, response);
+        ApiData<LoginResponse> result = controller.login(requestBody, request, response);
 
-        assertEquals(200, result.getCode());
-        assertEquals(42L, result.getData().getId());
+        assertNotNull(result.data());
+        assertEquals(42L, result.data().getId());
         String responseJson = new ObjectMapper().writeValueAsString(result);
         assertFalse(responseJson.contains("\"token\""), "browser response body must not contain token");
         assertFalse(responseJson.contains("verifier-value"), "refresh verifier must never be serialized");
@@ -189,7 +193,7 @@ class AuthControllerSecurityTest {
         assertTrue(accessCookie.toLowerCase().contains("httponly"));
         assertTrue(refreshCookie.contains(AuthController.REFRESH_COOKIE_NAME + "=selector-value.verifier-value"));
         assertTrue(refreshCookie.toLowerCase().contains("httponly"));
-        assertTrue(refreshCookie.contains("Path=/api/auth"),
+        assertTrue(refreshCookie.contains("Path=/api/v1/auth"),
                 "refresh cookie must be scoped to auth endpoints only");
         // 提示 cookie 刻意非 HttpOnly 且 path=/：客户端 boot 恢复要读它。
         assertTrue(hintCookie.contains(AuthController.SESSION_HINT_COOKIE_NAME + "=1"));
@@ -218,7 +222,7 @@ class AuthControllerSecurityTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> controller.refresh(new MockHttpServletRequest(), response));
 
-        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+        assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         verify(refreshSessions, never()).rotate(anyString());
         // 拒绝时清提示 cookie：客户端 boot 不再反复撞无效刷新。
         assertTrue(response.getHeaders(HttpHeaders.SET_COOKIE).stream()
@@ -253,10 +257,10 @@ class AuthControllerSecurityTest {
         request.setCookies(new Cookie(AuthController.REFRESH_COOKIE_NAME, "sel-old.ver-old"));
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        Result<Map<String, Object>> result = controller.refresh(request, response);
+        ApiData<Map<String, Object>> result = controller.refresh(request, response);
 
-        assertEquals(200, result.getCode());
-        assertEquals(Boolean.TRUE, result.getData().get("refreshed"));
+        assertNotNull(result.data());
+        assertEquals(Boolean.TRUE, result.data().get("refreshed"));
         List<String> setCookies = response.getHeaders(HttpHeaders.SET_COOKIE);
         assertTrue(setCookies.stream().anyMatch(c ->
                 c.startsWith(AuthController.AUTH_COOKIE_NAME + "=fresh-access-jwt")));

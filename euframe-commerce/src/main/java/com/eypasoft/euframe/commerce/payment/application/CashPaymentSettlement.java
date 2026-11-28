@@ -107,7 +107,7 @@ class CashPaymentSettlement implements CashPaymentPort {
         }
         EpayClient.EpayOrderQueryResult result = epayClient.queryOrder(settings, attempt.payNo());
         if (!result.paid()) return false;
-        if (!EpayPayUrls.amountMatches(attempt.amount(), Objects.toString(result.raw().get("money"), null))) {
+        if (!EpayPaymentForms.amountMatches(attempt.amount(), Objects.toString(result.raw().get("money"), null))) {
             log.warn("epay sync rejected payNo={} reason=amount_mismatch", attempt.payNo());
             throw new BusinessException(502, "commerce.payment.query_failed", "支付金额校验失败，请联系客服核实");
         }

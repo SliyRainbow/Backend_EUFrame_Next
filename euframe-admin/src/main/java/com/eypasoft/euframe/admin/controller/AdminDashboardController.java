@@ -4,7 +4,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminDashboardService;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/dashboard")
+@RequestMapping("/api/v1/admin/dashboard")
 public class AdminDashboardController {
 
     private final AdminDashboardService dashboardService;
@@ -30,8 +30,8 @@ public class AdminDashboardController {
      *
      * @return 包含多维度指标的 DashboardStats 对象
      */
-    @GetMapping("/stats")
-    public Result<AdminDTO.DashboardStats> getDashboardStats() {
-        return Result.success(dashboardService.getStats());
+    @GetMapping(value = "/stats", produces = "application/json")
+    public ApiData<AdminDTO.DashboardStats> getDashboardStats() {
+        return new ApiData<>(dashboardService.getStats());
     }
 }

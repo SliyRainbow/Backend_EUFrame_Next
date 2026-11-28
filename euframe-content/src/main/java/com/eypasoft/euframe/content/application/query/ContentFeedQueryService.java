@@ -44,7 +44,7 @@ import org.springframework.cache.annotation.CacheConfig;
 @Service
 @CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ContentFeedQueryService implements GetContentFeedUseCase, ListContentByAuthorsUseCase, ListContentByIdsUseCase {
-    /** 发布时间游标使用完整时间戳；兼容旧版毫秒游标读取。 */
+    /** 发布时间游标使用完整时间戳，仅接受当前版本。 */
     private static final String CURSOR_VERSION = "3";
     /** 热度排序的游标带排序键与种子，格式与按时间的不同，单独一个版本号。 */
     private static final String TRENDING_CURSOR_VERSION = "t2";
@@ -105,7 +105,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         if (articleType != null && !modules.allowsArticleType(articleType.name())) {
             throw new BusinessException(
-                    com.eypasoft.euframe.common.response.ApiBusinessCode.MODULE_DISABLED,
+                    com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED,
                     "content.module_disabled",
                     "该内容分区暂未开放"
             );
@@ -255,9 +255,6 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
     private static ArticleType normalizeType(String value) {
         if (value == null || value.isBlank() || "all".equalsIgnoreCase(value)) return null;
         String normalized = value.trim().toUpperCase(Locale.ROOT);
-        if ("ARTICLE".equals(normalized) || "ARTICLES".equals(normalized)) normalized = "LITERATURE";
-        if ("GALLERIES".equals(normalized) || "IMAGE".equals(normalized) || "IMAGES".equals(normalized)) normalized = "GALLERY";
-        if ("GAMES".equals(normalized)) normalized = "GAME";
         try {
             return ArticleType.valueOf(normalized);
         } catch (IllegalArgumentException exception) {
@@ -308,11 +305,11 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
             String[] parts = payload.split("\\|", -1);
             String expectedType = type == null ? "ALL" : type.name();
             String expectedCategory = category == null ? "none" : category;
-            if (parts.length != 5 || !(CURSOR_VERSION.equals(parts[0]) || "2".equals(parts[0]))
+            if (parts.length != 5 || !CURSOR_VERSION.equals(parts[0])
                     || !expectedType.equals(parts[1]) || !expectedCategory.equals(parts[2])) {
                 throw new BusinessException("内容游标与当前查询不匹配");
             }
-            Instant publishedAt = "2".equals(parts[0]) ? Instant.ofEpochMilli(Long.parseLong(parts[3])) : Instant.parse(parts[3]);
+            Instant publishedAt = Instant.parse(parts[3]);
             long id = Long.parseLong(parts[4]);
             if (id <= 0) throw new BusinessException("内容游标无效");
             return ContentFeedReader.FeedCursor.latest(publishedAt, id);

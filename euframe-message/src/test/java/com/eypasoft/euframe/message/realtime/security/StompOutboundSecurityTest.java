@@ -15,6 +15,20 @@ import static org.mockito.Mockito.when;
 
 class StompOutboundSecurityTest {
     @Test
+    void anExistingOperationsSubscriptionDoesNotReceiveNativeClientMessages() {
+        var registry = new RealtimeSessionRegistry();
+        registry.register("native", 42L, 10L, 2L);
+        var sessions = mock(AccessSessionVerifier.class);
+        when(sessions.authenticate(42L, 10L, 2L)).thenReturn(Optional.of(new com.eypasoft.euframe.common.security.AuthenticatedSession(
+                new IdentityAccountView(42L, "u", "U", null, null, "ADMIN", 1, 2L, null), 10L, true)));
+        var security = new StompOutboundSecurity(registry, sessions, Optional.empty());
+        var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setSessionId("native");
+        headers.setDestination("/topic/admin.reports");
+        assertThat(security.preSend(MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders()), null)).isNull();
+    }
+
+    @Test
     void anExistingSubscriptionStopsReceivingWhenItsSessionIsRevoked() {
         var registry = new RealtimeSessionRegistry();
         registry.register("socket", 42L, 10L, 2L);

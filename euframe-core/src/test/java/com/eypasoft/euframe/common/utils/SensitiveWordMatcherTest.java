@@ -45,7 +45,7 @@ class SensitiveWordMatcherTest {
         assertThatCode(() -> matcher.requireClean("干净的评论正文", "评论内容")).doesNotThrowAnyException();
         assertThatThrownBy(() -> matcher.requireClean("包含违-禁-词的内容", "评论内容"))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
-                    assertThat(ex.getCode()).isEqualTo(400);
+                    assertThat(ex.getStatus()).isEqualTo(400);
                     assertThat(ex.getMessageKey()).isEqualTo("content.sensitive_word_blocked");
                     assertThat(ex.getMessage()).contains("评论内容");
                 });

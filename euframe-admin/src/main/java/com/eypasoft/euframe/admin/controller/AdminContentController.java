@@ -1,9 +1,10 @@
 package com.eypasoft.euframe.admin.controller;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminContentService;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.domain.model.ArticleStatus;
@@ -35,7 +36,7 @@ import java.util.List;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/content")
+@RequestMapping("/api/v1/admin/content")
 @Validated
 public class AdminContentController {
     private final AdminContentService adminContentService;
@@ -44,15 +45,15 @@ public class AdminContentController {
         this.adminContentService = adminContentService;
     }
 
-    @GetMapping("/list")
-    public Result<PageResult<ContentAdministrationView.Item>> getContentList(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<ContentAdministrationView.Item>> getContentList(
             @RequestParam(required = false) ArticleType type,
             @RequestParam(required = false) ArticleStatus status,
             @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size
     ) {
-        return Result.success(
+        return new ApiData<>(
                 type == null
                         ? adminContentService.getContentList(status, keyword, page, size)
                         : adminContentService.getContentList(type, status, keyword, page, size)
@@ -60,78 +61,78 @@ public class AdminContentController {
     }
 
     /** 待审队列：新投稿与已发布作品的修订稿排在一起，先提交的在前 */
-    @GetMapping("/pending")
-    public Result<PageResult<ContentAdministrationView.QueueItem>> getReviewQueue(
+    @GetMapping(value = "/reviews", produces = "application/json")
+    public ApiData<PageResult<ContentAdministrationView.QueueItem>> getReviewQueue(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size
     ) {
-        return Result.success(adminContentService.getReviewQueue(page, size));
+        return new ApiData<>(adminContentService.getReviewQueue(page, size));
     }
 
-    @GetMapping("/{id}/review-detail")
-    public Result<ContentAdministrationView.ReviewDetail> getReviewDetail(@PathVariable @Positive long id) {
-        return adminContentService.getReviewDetail(id).map(Result::success)
-                .orElseGet(() -> Result.error(404, "稿件不存在或已删除"));
+    @GetMapping(value = "/{id}/review", produces = "application/json")
+    public ApiData<ContentAdministrationView.ReviewDetail> getReviewDetail(@PathVariable @Positive long id) {
+        return adminContentService.getReviewDetail(id).map(ApiData::new)
+                .orElseThrow(() -> new BusinessException(404, "稿件不存在或已删除"));
     }
 
     /** 审核台按章加载小说正文 */
-    @GetMapping("/{id}/chapters/{chapterId}")
-    public Result<ContentAdministrationView.ReviewChapter> getReviewChapter(
+    @GetMapping(value = "/{id}/chapters/{chapterId}", produces = "application/json")
+    public ApiData<ContentAdministrationView.ReviewChapter> getReviewChapter(
             @PathVariable @Positive long id, @PathVariable @Positive long chapterId
     ) {
-        return adminContentService.getReviewChapter(id, chapterId).map(Result::success)
-                .orElseGet(() -> Result.error(404, "章节不存在或作品已删除"));
+        return adminContentService.getReviewChapter(id, chapterId).map(ApiData::new)
+                .orElseThrow(() -> new BusinessException(404, "章节不存在或作品已删除"));
     }
 
     /** 审核台批量按章加载小说正文（单次最多 20 章，按目录顺序返回） */
-    @GetMapping("/{id}/chapters")
-    public Result<List<ContentAdministrationView.ReviewChapter>> getReviewChapters(
+    @GetMapping(value = "/{id}/chapters", produces = "application/json")
+    public ApiData<List<ContentAdministrationView.ReviewChapter>> getReviewChapters(
             @PathVariable @Positive long id,
             @RequestParam @NotEmpty @Size(max = 20, message = "单次最多加载 20 个章节") List<@NotNull @Positive Long> ids
     ) {
-        return Result.success(adminContentService.getReviewChapters(id, ids));
+        return new ApiData<>(adminContentService.getReviewChapters(id, ids));
     }
 
-    @PostMapping("/{id}/review")
-    public Result<String> reviewContent(
+    @PostMapping(value = "/{id}/review", produces = "application/json")
+    public ApiData<String> reviewContent(
             @PathVariable @Positive long id,
             @Valid @RequestBody AdminDTO.ReviewRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
+        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
         adminContentService.review(id, request, reviewer.getId());
-        return Result.success("内容审核状态更新成功");
+        return new ApiData<>("内容审核状态更新成功");
     }
 
-    @PostMapping("/{id}/take-down")
-    public Result<String> takeDown(
+    @PostMapping(value = "/{id}/withdraw", produces = "application/json")
+    public ApiData<String> takeDown(
             @PathVariable @Positive long id,
             @Valid @RequestBody AdminDTO.ContentActionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
+        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
         adminContentService.takeDown(id, request, reviewer.getId());
-        return Result.success("作品已下架并退回作者");
+        return new ApiData<>("作品已下架并退回作者");
     }
 
-    @PostMapping("/{id}/delete")
-    public Result<String> delete(
+    @PostMapping(value = "/{id}/delete", produces = "application/json")
+    public ApiData<String> delete(
             @PathVariable @Positive long id,
             @Valid @RequestBody AdminDTO.ContentActionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
+        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
         adminContentService.delete(id, request, reviewer.getId());
-        return Result.success("作品已删除");
+        return new ApiData<>("作品已删除");
     }
 
-    @PostMapping("/{id}/revision")
-    public Result<Long> reviseContent(
+    @PostMapping(value = "/{id}/revision", produces = "application/json")
+    public ApiData<Long> reviseContent(
             @PathVariable @Positive long id,
             @Valid @RequestBody AdminDTO.ReviewRevisionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) return Result.error(401, "请先登录");
-        return Result.success(adminContentService.revise(id, request, reviewer.getId()));
+        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
+        return new ApiData<>(adminContentService.revise(id, request, reviewer.getId()));
     }
 }

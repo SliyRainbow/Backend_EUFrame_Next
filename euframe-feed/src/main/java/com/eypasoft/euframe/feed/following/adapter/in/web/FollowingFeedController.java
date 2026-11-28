@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.feed.following.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.feed.following.application.port.in.FollowingTimelineFilter;
@@ -27,7 +27,7 @@ import java.util.List;
 
 /** 首页「关注」频道。整组路由在 SecurityConfig 里要求登录。 */
 @RestController
-@RequestMapping("/api/feed/following")
+@RequestMapping("/api/v1/feed/following")
 @Validated
 public class FollowingFeedController {
     private final GetFollowingTimelineUseCase timeline;
@@ -46,23 +46,23 @@ public class FollowingFeedController {
      * @param source 只看作品（CONTENT）或只看帖子（FORUM_TOPIC）；不传为全部
      * @param author 只看某一位关注的人；不传为全部
      */
-    @GetMapping
-    public Result<FollowingTimelineView.Page> timeline(
+    @GetMapping(produces = "application/json")
+    public ApiData<FollowingTimelineView.Page> timeline(
             @RequestParam(required = false) @Size(max = 128) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @RequestParam(required = false) TimelineSource source,
             @RequestParam(required = false) @Positive Long author,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(timeline.timeline(viewerOf(viewer), cursor, size, new FollowingTimelineFilter(source, author)));
+        return new ApiData<>(timeline.timeline(viewerOf(viewer), cursor, size, new FollowingTimelineFilter(source, author)));
     }
 
-    @GetMapping("/suggested-creators")
-    public Result<List<SuggestedCreatorView>> suggestedCreators(
+    @GetMapping(value = "/suggestions", produces = "application/json")
+    public ApiData<List<SuggestedCreatorView>> suggestedCreators(
             @RequestParam(defaultValue = "8") @Min(1) @Max(24) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(suggestions.suggest(viewerOf(viewer), size));
+        return new ApiData<>(suggestions.suggest(viewerOf(viewer), size));
     }
 
     private FollowingViewer viewerOf(AuthenticatedAccount account) {

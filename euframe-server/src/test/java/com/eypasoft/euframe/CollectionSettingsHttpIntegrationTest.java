@@ -16,7 +16,7 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CollectionSettingsHttpIntegrationTest extends ApplicationHttpTestSupport {
-    private static final String SETTINGS = "/api/collections/default/settings";
+    private static final String SETTINGS = "/api/v1/collections/default/settings";
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
@@ -26,11 +26,11 @@ class CollectionSettingsHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(request(guest, "PUT", SETTINGS, "{\"visibility\":\"PUBLIC\"}").statusCode()).isEqualTo(401);
         var cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         var owner = HttpClient.newBuilder().cookieHandler(cookies).build();
-        var registered = request(owner, "POST", "/api/auth/register",
+        var registered = request(owner, "POST", "/api/v1/auth/register",
                 "{\"username\":\"collectionowner\",\"email\":\"collectionowner@example.test\",\"password\":\"Password1234\"}");
-        assertThat(registered.statusCode()).as(registered.body()).isEqualTo(200);
+        assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);
         long ownerId = json.readTree(registered.body()).path("data").path("id").asLong();
-        assertThat(request(owner, "POST", "/api/auth/login",
+        assertThat(request(owner, "POST", "/api/v1/auth/login",
                 "{\"account\":\"collectionowner\",\"password\":\"Password1234\"}").statusCode()).isEqualTo(200);
         assertThat(visibility(owner)).isEqualTo("PRIVATE");
         long articleId = jdbc.queryForObject("""
@@ -38,8 +38,8 @@ class CollectionSettingsHttpIntegrationTest extends ApplicationHttpTestSupport {
                 VALUES (?, 'LITERATURE','PUBLISHED','PUBLIC','Favorite HTTP test','','GENERAL',CURRENT_TIMESTAMP) RETURNING id
                 """, Long.class, ownerId);
         jdbc.update("INSERT INTO content.literature_article(article_id) VALUES (?)", articleId);
-        assertThat(request(owner, "PUT", "/api/collections/default/articles/" + articleId, "{}").statusCode()).isEqualTo(200);
-        String favorites = "/api/collections/users/" + ownerId + "/articles";
+        assertThat(request(owner, "PUT", "/api/v1/collections/default/articles/" + articleId, "{}").statusCode()).isEqualTo(200);
+        String favorites = "/api/v1/collections/users/" + ownerId + "/articles";
         assertThat(total(guest, favorites)).isZero();
         assertThat(total(owner, favorites)).isEqualTo(1);
         assertThat(request(owner, "PUT", SETTINGS, "{}").statusCode()).isEqualTo(400);

@@ -10,7 +10,7 @@
 
 ## 一次访问怎么走
 
-1. 页面、正文和缓存的视图里只放站内地址 `/api/content/media-assets/{id}/content`。
+1. 页面、正文和缓存的视图里只放站内地址 `/api/v1/media/{id}/content`。
 2. 后端（`MediaAssetContentController`）先按 Fetch Metadata 拒掉直接打开、别的网站和工具，再判这个人能不能看
    （作品状态、分级与内容通行证，见 `MediaAssetAccessReader`；公开素材见 V95 的 `publicly_readable`）。
 3. 能看就 307 到网关链接。链接绑定这个浏览器的媒体会话 cookie `euframe_media`（HttpOnly、SameSite=Lax，
@@ -28,7 +28,7 @@
    新站的数据入口及缓存原点均不依赖 WordPress 的 `cdn.eqmemory.cn`。
    未配置原生缓存来源时才回退到 R2 binding + Cache API（默认缓存不超过 16 MiB 的完整对象）。
 
-下载走另一条路：`/api/content/media-assets/{id}/download-url` 要登录，并受 `DownloadRateGuard` 限流
+下载走另一条路：`/api/v1/media/{id}/grants` 要登录，并受 `DownloadRateGuard` 限流
 （阈值在后台下载策略里配，持有内容通行证的人用更宽的一档），拿到的是 30 分钟内可启动一次传输的附件链接。
 每次授权含独立的 128 位随机编号；Worker 在交付前用 `MediaDownload` Durable Object 原子核销，同一链接并发或重复
 使用返回 409。HEAD、404 和未通过鉴权的请求不消耗授权。传输开始后不按文件分块查询状态、不人为限速。
@@ -143,11 +143,11 @@ R2 CORS 需允许生产 origin 和 HTTPS 开发站 `https://nextdev.eqmemory.cn`
 - 后端「站点基本设置」的 `siteUrl` 也必须是真实线上地址（当前 `https://next.eqmemory.cn`）；只配置 Nuxt 的站点地址
   不够。旧 host-only cookie 会保留原会话值，改为共享域并删除 host-only 副本，避免双 cookie 导致网关拒绝。
 - 前端不用配：字幕和歌词用 fetch 读取，跳到网关后受 CSP 的 connect-src 管。前端服务端每分钟向后端要一次浏览器
-  要直连的存储来源（`GET /api/system/storage/browser-origins`，由启用的存储位置推出：网关的交付地址、S3 的
+  要直连的存储来源（`GET /api/v1/system/storage/origins`，由启用的存储位置推出：网关的交付地址、S3 的
   endpoint），补进每个页面的 CSP；后台改了交付地址，一分钟内的新页面就带上。
 - 新站点域名要同时加进 `MEDIA_ALLOWED_ORIGINS`（Worker）与后端的 `app.security.allowed-origins`。
 
-本地存储仍经应用服务器交付，不会因为 R2 网关直连而自动搬入 R2。其附件下载也通过 `/download-url` 的同一限流入口，
+本地存储仍经应用服务器交付，不会因为 R2 网关直连而自动搬入 R2。其附件下载也通过 `POST /api/v1/media/{id}/grants` 的同一限流入口，
 签发绑定资产与媒体会话、有效五分钟的 Redis 单次票据；直接修改 content 的 disposition 不能绕过下载治理。
 以后新增的 `provider-presign` 位置采用提供商的 bearer URL，不具备本媒体网关的会话绑定和单次核销保证；需要这些限制的
 资源应使用受控交付方式。
@@ -197,9 +197,9 @@ npm run check    # 打包 dry-run，不发布
 npx wrangler deploy
 ```
 
-协调发布：先部署兼容旧附件签名的 Worker（`MEDIA_REQUIRE_DOWNLOAD_NONCE=false`），再更新后端，确认新附件带 `j`，
-所有使用共用网关的后端都更新后可改为 true。兼容期的旧附件也只能核销一次；重新加载本地开发后端可避免同一秒重复
-领取同一个旧式链接导致的编号碰撞，新签发器每次生成不同的 `j`。
+附件许可必须携带签名随机数 `j`，不再接受缺少随机数的旧签名，也不提供兼容开关。
+发布前确认所有使用共用网关的后端均运行当前签发器；旧下载链接失效后须重新申请许可。
+本次仅修改仓库源码，实际 Worker 发布与后端切换应统一安排。
 
 需要 `wrangler dev` 时在本目录建被 Git 忽略的 `.dev.vars`，写入 `MEDIA_GATEWAY_TOKEN_SECRET`；不要拿文档里的
 示例当真实密钥。部署要用有 Workers 与 R2 权限的登录（`npx wrangler login`），只有 DNS 权限的 API Token 不够。

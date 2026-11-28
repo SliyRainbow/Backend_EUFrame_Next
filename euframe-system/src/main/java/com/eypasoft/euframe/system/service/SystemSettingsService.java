@@ -44,6 +44,11 @@ public class SystemSettingsService {
         out.put("community", buildCommunity());
         out.put("announcement", buildAnnouncement());
         out.put("upload", buildUpload());
+        var payment = runtimeSettings.epay();
+        java.util.List<String> paymentOrigins = payment != null && payment.acceptsNewPayments()
+                ? java.util.List.of(java.net.URI.create(payment.gateway().strip()).resolve("/").toString().replaceFirst("/$", ""))
+                : java.util.List.of();
+        out.put("payments", Map.of("formOrigins", paymentOrigins));
         Map<String, Object> oauthConfig = sysConfigService.getConfig("oauth_config");
         out.put("oauth", Map.of("qqEnabled", bool(oauthConfig, "qqEnabled", false)));
         return out;

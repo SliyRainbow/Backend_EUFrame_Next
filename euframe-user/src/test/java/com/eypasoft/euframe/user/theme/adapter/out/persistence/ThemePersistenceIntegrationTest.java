@@ -77,7 +77,7 @@ class ThemePersistenceIntegrationTest {
                 WHERE table_schema = 'theme' AND table_name = 'user_theme' AND column_name = 'settings'
                 """, String.class)).isEqualTo("jsonb");
         assertThat(jdbc.queryForObject("SELECT settings #>> '{background,image,url}' FROM theme.user_theme WHERE user_id = ?",
-                String.class, OWNER)).isEqualTo("/api/content/media-assets/9001/content");
+                String.class, OWNER)).isEqualTo("/api/v1/media/9001/content");
         assertThat(jdbc.queryForObject("SELECT schema_version FROM theme.user_theme WHERE user_id = ?", Integer.class, OWNER))
                 .isEqualTo(ThemeSettings.SCHEMA_VERSION);
     }
@@ -126,12 +126,12 @@ class ThemePersistenceIntegrationTest {
                 new ThemePalette("#2e7d32", "#5d4037", null, "#eceff1", ThemePalette.Contrast.HIGH),
                 ThemeSettings.Corners.LARGE, ThemeSettings.Font.SERIF, 110,
                 new ThemeBackground(ThemeBackground.Style.IMAGE, null, null,
-                        new ThemeBackground.Image("/api/content/media-assets/9001/content", ThemeBackground.Fit.TILE, ThemeBackground.Position.TOP),
+                        new ThemeBackground.Image("/api/v1/media/9001/content", ThemeBackground.Fit.TILE, ThemeBackground.Position.TOP),
                         45, 12),
                 new SidebarLayout(List.of("music", "video"), List.of("market"), true,
                         List.of(new SidebarLayout.Shortcut("水区", "/community?board=water", "star"))),
                 new TopbarLayout(List.of("cart")),
-                new HomeLayout(new HomeLayout.Hero(HomeLayout.Display.COMPACT, "/api/content/media-assets/9002/content", "我的小马站", null),
+                new HomeLayout(new HomeLayout.Hero(HomeLayout.Display.COMPACT, "/api/v1/media/9002/content", "我的小马站", null),
                         new HomeLayout.Feeds(List.of("latest", "recommended"), List.of("following"), "latest"), 5));
     }
 }

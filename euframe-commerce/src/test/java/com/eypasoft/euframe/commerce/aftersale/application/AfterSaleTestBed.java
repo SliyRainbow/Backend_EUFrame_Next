@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
@@ -99,8 +101,8 @@ final class AfterSaleTestBed {
 
     void channelConfigured(boolean configured) {
         when(settings.epay()).thenReturn(configured
-                ? new EpaySettings(true, "https://pay.example.com", "1001", "key")
-                : new EpaySettings(false, "", "", ""));
+                ? new EpaySettings(true, "https://pay.example.com", "1001", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true)
+                : new EpaySettings(false, "", "", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true));
     }
 
     /** 已付款、还没发货的单。现金付的同时记下结清它的那笔收款。 */

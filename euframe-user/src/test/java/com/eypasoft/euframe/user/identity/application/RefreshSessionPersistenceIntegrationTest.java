@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.identity.application;
 
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -123,8 +123,8 @@ class RefreshSessionPersistenceIntegrationTest {
 
         assertThatThrownBy(() -> service.rotate(rotatedOnce))
                 .isInstanceOfSatisfying(BusinessException.class, error ->
-                        assertThat(error.getCode())
-                                .isEqualTo(ApiBusinessCode.REFRESH_REJECTED));
+                        assertThat(error.getReason())
+                                .isEqualTo(FailureReason.REFRESH_REJECTED));
 
         Long openRows = executeQuery(
                 "SELECT count(*) FROM identity.auth_session WHERE family_id = " + familyId

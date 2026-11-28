@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.exception.FailureReason;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.security.ViewerKeyResolver;
@@ -28,7 +29,7 @@ import java.net.URI;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/content/articles")
+@RequestMapping("/api/v1/content/articles")
 public class ContentArticleController {
 
     /**
@@ -36,7 +37,6 @@ public class ContentArticleController {
      * 后者渲染登录/申请通行证的引导页。响应体不含标题、封面等任何文章信息——
      * 403 只承认「这个 id 上有一篇分级更高的文章」，这点信息换取引导 UX 是刻意的取舍。
      */
-    static final int RATING_RESTRICTED_CODE = ApiBusinessCode.RATING_RESTRICTED;
 
     private final GetContentArticleDetailUseCase detailUseCase;
     private final CreateContentArticleUseCase createUseCase;
@@ -75,8 +75,8 @@ public class ContentArticleController {
                 : runtimeSettings;
     }
 
-    @GetMapping("/{articleId}")
-    public ResponseEntity<Result<ContentArticleDetailView>> getDetail(
+    @GetMapping(value = "/{articleId}", produces = "application/json")
+    public ResponseEntity<ApiData<ContentArticleDetailView>> getDetail(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             HttpServletRequest request
@@ -85,19 +85,17 @@ public class ContentArticleController {
         return detailUseCase.getPublicDetail(articleId, viewerId(viewer))
                 .map(detail -> {
                     if (!readableWhenModuleEnabled(detail, viewer)) {
-                        return ResponseEntity.status(403).<Result<ContentArticleDetailView>>body(
-                                Result.error(ApiBusinessCode.MODULE_DISABLED, "该内容分区暂未开放"));
+                        throw new BusinessException(FailureReason.MODULE_DISABLED, "该内容分区暂未开放");
                     }
                     if (!readableByRating(detail, viewer)) {
-                        return ResponseEntity.status(403).<Result<ContentArticleDetailView>>body(
-                                Result.error(RATING_RESTRICTED_CODE, "该内容受内容分级限制"));
+                        throw new BusinessException(FailureReason.RATING_RESTRICTED, "该内容受内容分级限制");
                     }
                     // 计数走缓存之外的独立用例：缓存命中同样计一次；403/404 路径不计
                     viewRecorder.recordView(articleId, viewerKeys.resolve(viewerId(viewer), request));
                     return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
-                            .body(Result.success(detail));
+                            .body(new ApiData<>(detail));
                 })
-                .orElseGet(() -> ResponseEntity.status(404).body(Result.error(404, "内容不存在或不可访问")));
+                .orElseThrow(() -> new BusinessException(404, "内容不存在或不可访问"));
     }
 
     private boolean readableWhenModuleEnabled(ContentArticleDetailView detail, AuthenticatedAccount viewer) {
@@ -128,36 +126,36 @@ public class ContentArticleController {
         return viewer == null ? null : viewer.getId();
     }
 
-    @GetMapping("/{articleId}/edit")
-    public ResponseEntity<Result<EditableContentArticleView>> getEditableDetail(
+    @GetMapping(value = "/{articleId}/edit", produces = "application/json")
+    public ResponseEntity<ApiData<EditableContentArticleView>> getEditableDetail(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         if (user == null || user.getId() == null) {
-            return ResponseEntity.status(401).body(Result.error(401, "请先登录"));
+            throw new BusinessException(401, "请先登录");
         }
         return detailUseCase.getEditableDetail(articleId, user.getId())
-                .map(detail -> ResponseEntity.ok(Result.success(detail)))
-                .orElseGet(() -> ResponseEntity.status(404).body(Result.error(404, "文章不存在或无权编辑")));
+                .map(detail -> ResponseEntity.ok(new ApiData<>(detail)))
+                .orElseThrow(() -> new BusinessException(404, "文章不存在或无权编辑"));
     }
 
-    @PostMapping
-    public ResponseEntity<Result<CreatedArticleResponse>> create(
+    @PostMapping(produces = "application/json")
+    public ResponseEntity<ApiData<CreatedArticleResponse>> create(
             @RequestHeader("Idempotency-Key") UUID requestId,
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody CreateContentArticleRequest request
     ) {
         if (user == null || user.getId() == null) {
-            return ResponseEntity.status(401).body(Result.error(401, "请先登录"));
+            throw new BusinessException(401, "请先登录");
         }
         CreateContentArticleUseCase.CreatedArticle created = createUseCase.create(
                 requestId, user.getId(), request.toCommand()
         );
-        Result<CreatedArticleResponse> body = Result.success(new CreatedArticleResponse(
+        ApiData<CreatedArticleResponse> body = new ApiData<>(new CreatedArticleResponse(
                 created.articleId(), created.version(), created.replayed()
         ));
         if (created.replayed()) return ResponseEntity.ok(body);
-        return ResponseEntity.created(URI.create("/api/content/articles/" + created.articleId())).body(body);
+        return ResponseEntity.created(URI.create("/api/v1/content/articles/" + created.articleId())).body(body);
     }
 
     public record CreatedArticleResponse(String articleId, long version, boolean replayed) { }

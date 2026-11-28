@@ -62,7 +62,7 @@ class TimelinePositionTest {
                 encode("v1|x|CONTENT|1"), encode("v1|1|COMMENT|1"), encode("v1|1|CONTENT|0"))) {
             assertThatThrownBy(() -> TimelinePosition.fromCursor(cursor))
                     .as(cursor)
-                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
         }
     }
 

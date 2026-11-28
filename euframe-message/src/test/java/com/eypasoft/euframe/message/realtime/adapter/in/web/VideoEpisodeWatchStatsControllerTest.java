@@ -27,7 +27,7 @@ class VideoEpisodeWatchStatsControllerTest {
 
         var result = new VideoEpisodeWatchStatsController(stats, access).watching(11L, viewer);
 
-        assertEquals(3, result.getData().watching());
+        assertEquals(3, result.data().watching());
         verify(access).canAccess(42L, 11L);
         verify(stats).getOnlineCount("episode:11");
     }
@@ -41,7 +41,7 @@ class VideoEpisodeWatchStatsControllerTest {
 
         var result = new VideoEpisodeWatchStatsController(stats, access).watching(11L, null);
 
-        assertEquals(1, result.getData().watching());
+        assertEquals(1, result.data().watching());
         verify(access).canAccess(null, 11L);
     }
 
@@ -56,7 +56,7 @@ class VideoEpisodeWatchStatsControllerTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> new VideoEpisodeWatchStatsController(stats, access).watching(11L, viewer));
 
-        assertEquals(404, error.getCode());
+        assertEquals(404, error.getStatus());
         verifyNoInteractions(stats);
     }
 }

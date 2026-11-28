@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumBoardUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumBoardUseCase.BoardView;
@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/forum/boards")
+@RequestMapping("/api/v1/forum/boards")
 public class ForumBoardController {
     private final ForumBoardUseCase boards;
 
@@ -24,34 +24,34 @@ public class ForumBoardController {
         this.boards = boards;
     }
 
-    @GetMapping
-    public Result<List<BoardView>> listBoards(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(boards.listBoards(user == null ? null : user.getId()));
+    @GetMapping(produces = "application/json")
+    public ApiData<List<BoardView>> listBoards(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(boards.listBoards(user == null ? null : user.getId()));
     }
 
-    @GetMapping("/{slug}")
-    public Result<BoardView> getBoard(
+    @GetMapping(value = "/{slug}", produces = "application/json")
+    public ApiData<BoardView> getBoard(
             @PathVariable String slug,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(boards.getBoard(slug, user == null ? null : user.getId()));
+        return new ApiData<>(boards.getBoard(slug, user == null ? null : user.getId()));
     }
 
     /** 关注版块（幂等）。关注与取消是两个动词，不提供翻转。 */
-    @PutMapping("/{slug}/follow")
-    public Result<FollowStatus> follow(
+    @PutMapping(value = "/{slug}/follow", produces = "application/json")
+    public ApiData<FollowStatus> follow(
             @PathVariable String slug,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(boards.follow(slug, ForumTopicController.requireUserId(user)));
+        return new ApiData<>(boards.follow(slug, ForumTopicController.requireUserId(user)));
     }
 
     /** 取消关注版块（幂等）。 */
-    @DeleteMapping("/{slug}/follow")
-    public Result<FollowStatus> unfollow(
+    @DeleteMapping(value = "/{slug}/follow", produces = "application/json")
+    public ApiData<FollowStatus> unfollow(
             @PathVariable String slug,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(boards.unfollow(slug, ForumTopicController.requireUserId(user)));
+        return new ApiData<>(boards.unfollow(slug, ForumTopicController.requireUserId(user)));
     }
 }

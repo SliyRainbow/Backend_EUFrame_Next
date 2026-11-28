@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
 import com.eypasoft.euframe.common.security.ViewerKeyResolver;
@@ -62,18 +63,20 @@ class ForumSubjectAuthorizationTest {
 
     @Test
     void discoveryAndFilteringResolveCapabilitiesFromTheAuthenticatedSession() throws Exception {
-        mvc.perform(get("/api/forum/subjects").param("viewerId", "99").param("vip", "true")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/forum/subjects").param("viewerId", "99").param("vip", "true")).andExpect(status().isOk());
         verify(context.getBean(ForumSubjectUseCase.class)).discover(null, 8, Viewer.GUEST);
-        mvc.perform(get("/api/forum/subjects/11")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/forum/subjects/11")).andExpect(status().isOk());
         verify(context.getBean(ForumSubjectUseCase.class)).get(11, Viewer.GUEST);
         var account = new IdentityAccountView(42L, "reader", "Reader", "", "", "VIP", 1, 3L, 1);
         when(context.getBean(AccessSessionVerifier.class).authenticate(42L, 10L, 3L))
                 .thenReturn(Optional.of(new AuthenticatedSession(account, 10L)));
         String token = context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L);
-        mvc.perform(get("/api/forum/subjects").param("query", "绘画").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/v1/forum/subjects").param("query", "绘画")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token)))
                 .andExpect(status().isOk());
         verify(context.getBean(ForumSubjectUseCase.class)).discover("绘画", 8, new Viewer(42L, true, false));
-        mvc.perform(get("/api/forum/topics").param("subject", "11").param("sort", "newest").header("Authorization", "Bearer " + token))
+        mvc.perform(get("/api/v1/forum/topics").param("subject", "11").param("sort", "newest")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token)))
                 .andExpect(status().isOk());
         verify(context.getBean(ForumTopicUseCase.class)).listTopics(null, ForumTopicUseCase.TopicSort.NEWEST,
                 ForumTopicUseCase.TopicFilter.ALL, new Viewer(42L, true, false), null, 20, 11L);
@@ -81,7 +84,7 @@ class ForumSubjectAuthorizationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ForumSubjectController.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ForumSubjectController.class,
             ForumTopicController.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

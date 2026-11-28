@@ -36,7 +36,7 @@ class MerchantWorkspaceServiceTest {
     void requireMerchantRejectsSomeoneWithoutAShopWith403() {
         // 被拒的是整个后台而不是某个具体对象，所以是 403 而不是商户侧惯用的 404
         assertThatThrownBy(() -> new MerchantStorageStub(MERCHANT, OWNER).workspace().requireMerchant(OUTSIDER))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(403))
                 .hasMessageContaining("还没有开店");
     }
 
@@ -133,9 +133,9 @@ class MerchantWorkspaceServiceTest {
 
         // 站内上传返回的同源路径照收；设了之后以店铺自己的为准
         MerchantWorkspaceService.Workspace updated =
-                service.updateProfile(OWNER, "小铺", null, "/api/content/media-assets/9001/content");
-        assertThat(updated.avatarUrl()).isEqualTo("/api/content/media-assets/9001/content");
-        assertThat(updated.merchant().logoUrl()).isEqualTo("/api/content/media-assets/9001/content");
+                service.updateProfile(OWNER, "小铺", null, "/api/v1/media/9001/content");
+        assertThat(updated.avatarUrl()).isEqualTo("/api/v1/media/9001/content");
+        assertThat(updated.merchant().logoUrl()).isEqualTo("/api/v1/media/9001/content");
     }
 
     @Test

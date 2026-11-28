@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/collections/users")
+@RequestMapping("/api/v1/collections/users")
 @Validated
 public class UserCollectionArticlesController {
     private final SearchContentUseCase content;
@@ -29,14 +29,14 @@ public class UserCollectionArticlesController {
         this.viewerRatings = viewerRatings;
     }
 
-    @GetMapping("/{ownerId}/articles")
-    public Result<PageResult<ContentSearchView.Item>> articles(
+    @GetMapping(value = "/{ownerId}/articles", produces = "application/json")
+    public ApiData<PageResult<ContentSearchView.Item>> articles(
             @PathVariable @Positive long ownerId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         Long viewerId = viewer == null ? null : viewer.getId();
-        return Result.success(content.favorites(ownerId, viewerId, page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(content.favorites(ownerId, viewerId, page, size, viewerRatings.viewerRating(viewer)));
     }
 }

@@ -1,155 +1,134 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
+import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 
-/**
- * 易支付网关的 JDK HttpClient 实现。不引新依赖：查单就是一次 GET + JSON 解析。
- *
- * <p>安全注意：查单 URL 里带商户密钥（协议如此），所以本类绝不打印 URL 全文——
- * 日志只记 payNo 与结果，密钥不出现在任何日志里。</p>
- */
+/** Epay V2 form POST adapter. Every response is bounded and verified before business fields are used. */
 @Component
 public class JdkEpayClient implements EpayClient {
-
-    private static final Logger log = LoggerFactory.getLogger(JdkEpayClient.class);
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
-
-    /**
-     * 通道说「没有这笔单」的报文。协议只规定 code≠1 即失败，不区分「单不存在」与其它错误；
-     * 彩虹易支付及其衍生版回的是「订单号不存在」。
-     */
-    private static final Pattern UNKNOWN_ORDER =
-            Pattern.compile("订单号?不存在|order (?:does not exist|not found)", Pattern.CASE_INSENSITIVE);
-
-    // 不跟随跳转：查单地址里带着商户密钥，被 30x 引去别处就等于把密钥交给了别人。
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(TIMEOUT)
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
-    private final ObjectMapper mapper = new ObjectMapper()
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
+    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     @Override
     public EpayOrderQueryResult queryOrder(EpaySettings settings, String payNo) {
-        log.info("epay query started payNo={}", payNo);
         try {
-            // 密钥只进 URL（协议要求），不进日志
-            String url = settings.endpoint("api.php") + "?act=order&pid=" + urlEncode(settings.pid())
-                    + "&key=" + urlEncode(settings.key()) + "&out_trade_no=" + urlEncode(payNo);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(TIMEOUT).GET().build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                log.warn("epay query rejected payNo={} httpStatus={}", payNo, response.statusCode());
-                throw queryFailed();
-            }
-            Map<String, Object> body = mapper.readValue(response.body(), new TypeReference<>() { });
-            if (body == null) {
-                log.warn("epay query rejected payNo={} reason=empty_response", payNo);
-                throw queryFailed();
-            }
-            if (!"1".equals(String.valueOf(body.get("code")))) {
-                if (reportsUnknownOrder(body)) {
-                    // 通道上没有这笔单：支付链接发出去了却从没被打开（或通道拒收了下单），钱不可能已经到账
-                    log.info("epay query completed payNo={} paid=false reason=unknown_order", payNo);
-                    return new EpayOrderQueryResult(false, null, body);
-                }
-                log.warn("epay query rejected payNo={} reason=gateway_error", payNo);
-                throw queryFailed();
-            }
-            String status = Objects.toString(body.get("status"), "");
-            String tradeNo = Objects.toString(body.get("trade_no"), "");
-            if (!settings.pid().equals(Objects.toString(body.get("pid"), ""))
-                    || !payNo.equals(body.get("out_trade_no"))
-                    || !("0".equals(status) || "1".equals(status))
-                    || ("1".equals(status) && tradeNo.isBlank())) {
-                log.warn("epay query rejected payNo={} reason=invalid_payment_response", payNo);
-                throw queryFailed();
-            }
-            log.info("epay query completed payNo={} paid={}", payNo, "1".equals(status));
-            return new EpayOrderQueryResult("1".equals(status), tradeNo.isBlank() ? null : tradeNo, body);
+            Map<String, Object> body = post(settings, "api/pay/query", Map.of("out_trade_no", payNo));
+            // The provider documents no stable "unknown order" error code. An error is never treated as unpaid.
+            if (!"0".equals(text(body, "code")) || !settings.pid().equals(text(body, "pid"))
+                    || !payNo.equals(text(body, "out_trade_no"))) throw queryFailed();
+            String status = text(body, "status");
+            String trade = text(body, "trade_no");
+            if (!List.of("0", "1").contains(status) || ("1".equals(status) && trade.isBlank())) throw queryFailed();
+            return new EpayOrderQueryResult("1".equals(status), trade.isBlank() ? null : trade, body);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            log.warn("epay query failed payNo={} reason=interrupted", payNo);
             throw queryFailed();
-        } catch (IOException | IllegalArgumentException failure) {
-            // 异常消息可能含带 key 的请求 URL；只记类型，不打印消息或原始报文。
-            log.warn("epay query failed payNo={} reason={}", payNo, failure.getClass().getSimpleName());
+        } catch (IOException | IllegalArgumentException invalid) {
             throw queryFailed();
         }
-    }
-
-    /**
-     * 认得出的「单不存在」才当未付；认不出的错误一律当查询失败——把真正的故障当成「没付」，
-     * 会在钱可能已经到账的时候关单。
-     */
-    static boolean reportsUnknownOrder(Map<String, Object> body) {
-        return UNKNOWN_ORDER.matcher(Objects.toString(body.get("msg"), "")).find();
     }
 
     @Override
-    public EpayRefundResult refund(EpaySettings settings, String tradeNo, BigDecimal money) {
-        log.info("epay refund started tradeNo={} money={}", tradeNo, money.toPlainString());
-        // 密钥放进表单正文而不是地址：地址会进访问日志
-        String form = "pid=" + urlEncode(settings.pid()) + "&key=" + urlEncode(settings.key())
-                + "&trade_no=" + urlEncode(tradeNo) + "&money=" + urlEncode(money.toPlainString());
+    public EpayRefundResult refund(EpaySettings settings, String tradeNo, BigDecimal money, String refundNo) {
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(settings.endpoint("api.php") + "?act=refund"))
-                    .timeout(TIMEOUT)
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString(form))
-                    .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                log.warn("epay refund unknown tradeNo={} httpStatus={}", tradeNo, response.statusCode());
-                return new EpayRefundResult(RefundOutcome.UNKNOWN, "通道返回 HTTP " + response.statusCode(), null);
+            Map<String, Object> body = post(settings, "api/pay/refund", Map.of(
+                    "trade_no", tradeNo, "money", money.toPlainString(), "out_refund_no", refundNo));
+            var code = text(body, "code");
+            if (!code.matches("0|-?[1-9][0-9]{0,9}")) return unknownRefund();
+            if (!"0".equals(code)) {
+                return new EpayRefundResult(RefundOutcome.REJECTED, "支付平台拒绝退款，请核对渠道记录", body);
             }
-            Map<String, Object> body = mapper.readValue(response.body(), new TypeReference<>() { });
-            if (body == null || !body.containsKey("code")) {
-                log.warn("epay refund unknown tradeNo={} reason=unrecognized_response", tradeNo);
-                return new EpayRefundResult(RefundOutcome.UNKNOWN, "通道返回的报文认不出", body);
+            if (!tradeNo.equals(text(body, "trade_no")) || !refundNo.equals(text(body, "out_refund_no"))
+                    || new BigDecimal(text(body, "money")).compareTo(money) != 0 || text(body, "refund_no").isBlank()) {
+                return new EpayRefundResult(RefundOutcome.UNKNOWN, "退款响应与申请不一致，请核对渠道记录", body);
             }
-            String message = Objects.toString(body.get("msg"), "");
-            if ("0".equals(String.valueOf(body.get("code")))) {
-                log.info("epay refund completed tradeNo={}", tradeNo);
-                return new EpayRefundResult(RefundOutcome.SUCCEEDED, message, body);
-            }
-            log.warn("epay refund rejected tradeNo={} code={}", tradeNo, body.get("code"));
-            return new EpayRefundResult(RefundOutcome.REJECTED, message.isBlank() ? "通道拒绝退款" : message, body);
+            return new EpayRefundResult(RefundOutcome.SUCCEEDED, "退款成功", body);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            log.warn("epay refund unknown tradeNo={} reason=interrupted", tradeNo);
-            return new EpayRefundResult(RefundOutcome.UNKNOWN, "请求被中断", null);
-        } catch (IOException | IllegalArgumentException failure) {
-            // 异常消息可能含请求地址；只记类型
-            log.warn("epay refund unknown tradeNo={} reason={}", tradeNo, failure.getClass().getSimpleName());
-            return new EpayRefundResult(RefundOutcome.UNKNOWN, "无法确认通道是否已退款", null);
+            return unknownRefund();
+        } catch (IOException | IllegalArgumentException invalid) {
+            return unknownRefund();
         }
     }
 
-    private static BusinessException queryFailed() {
-        return new BusinessException(502, "commerce.payment.query_failed", "暂时无法确认支付状态，请稍后重试，请勿重复付款");
+    private Map<String, Object> post(EpaySettings settings, String path, Map<String, String> fields)
+            throws IOException, InterruptedException {
+        if (!settings.configured()) throw new IllegalArgumentException("Epay V2 is not configured");
+        Map<String, String> params = new LinkedHashMap<>(fields);
+        params.put("pid", settings.pid());
+        params.put("timestamp", Long.toString(Instant.now().getEpochSecond()));
+        params.put("sign_type", "RSA");
+        params.put("sign", EpaySigner.sign(params, settings.merchantPrivateKey()));
+        String form = params.entrySet().stream().map(entry -> encode(entry.getKey()) + "=" + encode(entry.getValue()))
+                .collect(java.util.stream.Collectors.joining("&"));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(settings.endpoint(path))).timeout(TIMEOUT)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8)).build();
+        var response = http.send(request, ignored -> new BoundedBody());
+        if (response.statusCode() != 200) throw new IOException("Unsuccessful payment HTTP response");
+        Map<String, Object> body = mapper.readValue(response.body(), new TypeReference<>() { });
+        if (body == null) throw new IOException("Missing payment response");
+        Map<String, String> signed = new LinkedHashMap<>();
+        for (var entry : body.entrySet()) {
+            if (entry.getValue() instanceof Map<?, ?> || entry.getValue() instanceof List<?>) continue;
+            signed.put(entry.getKey(), entry.getValue() == null ? null : entry.getValue().toString());
+        }
+        if (!EpaySigner.verifyMessage(signed, settings.platformPublicKey())) throw new IOException("Invalid payment response signature");
+        return body;
     }
 
-    private static String urlEncode(String value) {
-        return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8);
+    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
+        private Flow.Subscription subscription;
+        private long bytes;
+        @Override public CompletionStage<byte[]> getBody() { return delegate.getBody(); }
+        @Override public void onSubscribe(Flow.Subscription next) {
+            subscription = next;
+            delegate.onSubscribe(next);
+        }
+        @Override public void onNext(List<ByteBuffer> chunks) {
+            bytes += chunks.stream().mapToLong(ByteBuffer::remaining).sum();
+            if (bytes > MAX_RESPONSE_BYTES) {
+                subscription.cancel();
+                delegate.onError(new IOException("Payment response exceeds limit"));
+            } else delegate.onNext(chunks);
+        }
+        @Override public void onError(Throwable error) { delegate.onError(error); }
+        @Override public void onComplete() { delegate.onComplete(); }
+    }
+
+    private static String text(Map<String, Object> body, String field) { return Objects.toString(body.get(field), ""); }
+    private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+    private static EpayRefundResult unknownRefund() { return new EpayRefundResult(RefundOutcome.UNKNOWN, "无法确认通道是否已退款，请核对渠道记录", null); }
+    private static BusinessException queryFailed() {
+        return new BusinessException(502, "commerce.payment.query_failed", "暂时无法确认支付状态，请稍后重试，请勿重复付款");
     }
 }

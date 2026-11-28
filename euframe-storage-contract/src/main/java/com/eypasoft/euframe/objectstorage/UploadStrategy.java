@@ -21,7 +21,7 @@ public enum UploadStrategy {
 
     /**
      * 托管分片：浏览器把分片 PUT 给后端，后端按第三方平台自有协议
-     * 上传（平台 Token 绝不下发浏览器）。典型实现：123 云盘 OpenAPI。
+     * 上传（平台 Token 绝不下发浏览器）。适用于需要服务端调度的提供商协议；当前云存储上传策略要求客户端直传。
      */
     MANAGED_MULTIPART
 }

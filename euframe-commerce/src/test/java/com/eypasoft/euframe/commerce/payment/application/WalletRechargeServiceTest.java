@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+
+import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
+
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
@@ -13,10 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionOperations;
 
 import java.math.BigDecimal;
-import java.net.URI;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -40,7 +40,7 @@ class WalletRechargeServiceTest {
     private static final Instant NOW = Instant.parse("2026-09-20T08:00:00Z");
     private static final String KEY = "test-merchant-key";
     private static final EpaySettings CONFIGURED =
-            new EpaySettings(true, "https://pay.example.com", "1001", KEY);
+            new EpaySettings(true, "https://pay.example.com", "1001", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true);
 
     private InMemoryWalletRecharges recharges;
     private FakeEpayClient epayClient;
@@ -72,8 +72,10 @@ class WalletRechargeServiceTest {
         params.put("trade_no", tradeNo);
         params.put("trade_status", "TRADE_SUCCESS");
         params.put("money", money);
-        params.put("sign", EpaySigner.sign(params, KEY));
-        params.put("sign_type", "MD5");
+        params.put("timestamp", Long.toString(java.time.Instant.now().getEpochSecond()));
+        params.put("sign_type", "RSA");
+        params.put("sign", EpaySigner.sign(params, PaymentTestKeys.PLATFORM_PRIVATE));
+        params.put("sign_type", "RSA");
         return params;
     }
 
@@ -82,21 +84,25 @@ class WalletRechargeServiceTest {
     // ------------------------------------------------------------------
 
     @Test
-    void initiatingCreatesAnRPrefixedRechargeAndASignedPayUrl() {
+    void rejectsExtremeDecimalScalesWithoutCreatingARecharge() {
+        assertThatThrownBy(() -> service.initiate(21L, new BigDecimal("1e-2147483647"), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOf(com.eypasoft.euframe.common.exception.BusinessException.class);
+    }
+
+    @Test
+    void initiatingCreatesAnRPrefixedRechargeAndASignedPostForm() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         // R 前缀：与订单支付的 payNo 在同一命名空间里一眼可辨
         assertThat(initiation.payNo()).startsWith("R");
-        assertThat(initiation.payUrl()).startsWith("https://pay.example.com/submit.php?");
-        assertThat(initiation.payUrl()).contains("out_trade_no=" + initiation.payNo());
-        assertThat(initiation.payUrl()).contains("money=50.00");
-        // 密钥绝不出现在 URL 里
-        assertThat(initiation.payUrl()).doesNotContain(KEY);
-        String returnUrl = Arrays.stream(URI.create(initiation.payUrl()).getRawQuery().split("&"))
-                .filter(parameter -> parameter.startsWith("return_url="))
-                .map(parameter -> URLDecoder.decode(parameter.substring("return_url=".length()), StandardCharsets.UTF_8))
-                .findFirst().orElseThrow();
+        assertThat(initiation.payment().action()).isEqualTo("https://pay.example.com/api/pay/submit");
+        assertThat(initiation.payment().method()).isEqualTo("POST");
+        assertThat(initiation.payment().fields()).containsEntry("out_trade_no", initiation.payNo())
+                .containsEntry("money", "50.00").containsEntry("sign_type", "RSA").containsEntry("type", "alipay");
+        assertThat(EpaySigner.verifyMessage(initiation.payment().fields(), PaymentTestKeys.MERCHANT_PUBLIC)).isTrue();
+        assertThat(initiation.payment().fields()).doesNotContainValue(PaymentTestKeys.MERCHANT_PRIVATE);
+        String returnUrl = initiation.payment().fields().get("return_url");
         assertThat(returnUrl).isEqualTo("https://example.com/account/wallet?payNo=" + initiation.payNo());
         assertThat(returnUrl).doesNotContain("&");
         assertThat(recharges.findByPayNo(initiation.payNo())).hasValueSatisfying(recharge -> {
@@ -109,19 +115,19 @@ class WalletRechargeServiceTest {
     @Test
     void invalidAmountsAreRejected() {
         // 0、负数、超过两位小数：都不是能充的金额
-        assertThatThrownBy(() -> service.initiate(USER, BigDecimal.ZERO))
+        assertThatThrownBy(() -> service.initiate(USER, BigDecimal.ZERO, OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("金额");
-        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("-1")))
+        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("-1"), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("金额");
-        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("0.001")))
+        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("0.001"), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("金额");
     }
 
     @Test
     void aSingleRechargeIsCappedAt50000() {
         // 余额是站内能直接花的钱：一次充得越多，盗号、误操作时的损失就越大
-        assertThat(service.initiate(USER, new BigDecimal("50000")).amount()).isEqualByComparingTo("50000.00");
-        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("50000.01")))
+        assertThat(service.initiate(USER, new BigDecimal("50000"), OnlinePaymentChannel.ALIPAY).amount()).isEqualByComparingTo("50000.00");
+        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("50000.01"), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("单笔充值不能超过 50000.00 元");
         assertThat(recharges.findByPayNo("never")).isEmpty();
@@ -129,17 +135,17 @@ class WalletRechargeServiceTest {
 
     @Test
     void theRechargeAmountIsStoredWithTwoDecimals() {
-        WalletRechargeService.RechargeInitiation initiation = service.initiate(USER, new BigDecimal("10"));
+        WalletRechargeService.RechargeInitiation initiation = service.initiate(USER, new BigDecimal("10"), OnlinePaymentChannel.ALIPAY);
 
         assertThat(initiation.amount().scale()).isEqualTo(2);
-        assertThat(initiation.payUrl()).contains("money=10.00");
+        assertThat(initiation.payment().fields()).containsEntry("money", "10.00");
     }
 
     @Test
     void initiatingWithoutConfigurationIsA503() {
-        when(settings.epay()).thenReturn(new EpaySettings(false, "", "", ""));
+        when(settings.epay()).thenReturn(new EpaySettings(false, "", "", PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true));
 
-        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("50.00")))
+        assertThatThrownBy(() -> service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("暂未配置");
     }
@@ -151,7 +157,7 @@ class WalletRechargeServiceTest {
     @Test
     void aVerifiedNotifyCreditsTheWallet() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00"));
 
@@ -165,7 +171,7 @@ class WalletRechargeServiceTest {
     @Test
     void aDuplicateNotifyDoesNotCreditTwice() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
         service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00"));
 
         String answer = service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00"));
@@ -178,7 +184,7 @@ class WalletRechargeServiceTest {
     @Test
     void aSecondTradeOnAPaidRechargeIsAcknowledgedButNotCreditedAgain() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
         service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00"));
 
         // 个别易支付实现允许同一单号重复下单：同一张充值单又成交了一笔。告警由人工退回，不再入账一次
@@ -194,7 +200,7 @@ class WalletRechargeServiceTest {
     @Test
     void aMismatchedAmountIsRecordedButNotCredited() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         String answer = service.handleVerifiedNotify(signedNotify(initiation.payNo(), "0.01"));
 
@@ -210,7 +216,7 @@ class WalletRechargeServiceTest {
     @Test
     void syncCreditsWhenTheChannelSaysPaid() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
         epayClient.everythingPaid("50.00");
 
         WalletRecharge synced = service.syncRecharge(USER, initiation.payNo());
@@ -223,7 +229,7 @@ class WalletRechargeServiceTest {
     @Test
     void syncLeavesTheRechargeAloneWhenUnpaid() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         WalletRecharge synced = service.syncRecharge(USER, initiation.payNo());
 
@@ -234,7 +240,7 @@ class WalletRechargeServiceTest {
     @Test
     void syncingSomeoneElsesRechargeIsA404() {
         WalletRechargeService.RechargeInitiation initiation =
-                service.initiate(USER, new BigDecimal("50.00"));
+                service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
 
         // 充值单归谁不该被枚举出来：他人的单号是 404，不是 403
         assertThatThrownBy(() -> service.syncRecharge(99L, initiation.payNo()))
@@ -244,7 +250,7 @@ class WalletRechargeServiceTest {
 
     @Test
     void syncPreservesNullFieldsAndCreditsOnlyOnce() {
-        var initiation = service.initiate(USER, new BigDecimal("0.10"));
+        var initiation = service.initiate(USER, new BigDecimal("0.10"), OnlinePaymentChannel.ALIPAY);
         var raw = new LinkedHashMap<String, Object>();
         raw.put("money", "0.10");
         raw.put("param", null);
@@ -262,7 +268,7 @@ class WalletRechargeServiceTest {
 
     @Test
     void syncRejectsAnIncorrectAmountWithoutCrediting() {
-        var initiation = service.initiate(USER, new BigDecimal("50.00"));
+        var initiation = service.initiate(USER, new BigDecimal("50.00"), OnlinePaymentChannel.ALIPAY);
         epayClient.answerEverything(new EpayClient.EpayOrderQueryResult(true, "T1", Map.of("money", "0.01")));
 
         assertThatThrownBy(() -> service.syncRecharge(USER, initiation.payNo()))

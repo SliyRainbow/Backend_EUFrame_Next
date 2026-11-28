@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.identity.application;
 
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
@@ -116,7 +116,7 @@ class RefreshSessionServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel-old.ver-old"));
 
-        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+        assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
     }
 
@@ -129,7 +129,7 @@ class RefreshSessionServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel.forged-verifier"));
 
-        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+        assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
     }
 
@@ -143,7 +143,7 @@ class RefreshSessionServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions, 3L).rotate("sel.ver"));
 
-        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+        assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         verify(sessions, never()).revokeFamily(anyLong(), anyLong(), any(Instant.class));
     }
 
@@ -157,7 +157,7 @@ class RefreshSessionServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service(sessions).rotate("sel.ver"));
 
-        assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+        assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
     }
 
     @Test
@@ -167,7 +167,7 @@ class RefreshSessionServiceTest {
         for (String bad : new String[]{"", "nodot", ".leading", "trailing.", null}) {
             BusinessException error = assertThrows(BusinessException.class,
                     () -> service(sessions).rotate(bad));
-            assertEquals(ApiBusinessCode.REFRESH_REJECTED, error.getCode());
+            assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         }
         verify(sessions, never()).findBySelectorForUpdate(any());
     }

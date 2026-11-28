@@ -230,6 +230,14 @@ class StompInboundSecurityTest {
     }
 
     @Test
+    void nativeSessionsCannotSubscribeToOperationsEvenForAnAdministrator() {
+        var principal = new com.eypasoft.euframe.common.security.AuthenticatedSession(
+                new IdentityAccountView(42L, "admin", "Admin", null, null, "ADMIN", 1, 7L, null), 10L, true);
+        when(sessions.authenticate(42L, 10L, 7L)).thenReturn(Optional.of(principal));
+        assertThat(security.authorizeSubscribe(subscribeAccessor("/topic/admin.reports", "42", "ADMIN"))).isFalse();
+    }
+
+    @Test
     void connectWithAccessScopeTicketGetsNoPrincipal() {
         when(jwtUtil.verifyToken("access-token"))
                 .thenReturn(new JwtUtil.VerifiedToken(42L, 7L, JwtUtil.ACCESS_SCOPE, "jti", 0L, 10L));

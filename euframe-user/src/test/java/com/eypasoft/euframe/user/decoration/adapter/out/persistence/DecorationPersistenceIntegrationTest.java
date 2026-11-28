@@ -83,7 +83,7 @@ class DecorationPersistenceIntegrationTest {
     void theTableRefusesALookThatDoesNotFitTheKind() {
         String insert = "INSERT INTO decoration.catalog_item (kind, name, image_url, title_text, color, price_points)"
                 + " VALUES (%s, 100)";
-        assertThatThrownBy(() -> persistence.jdbc().update(insert.formatted("'USER_TITLE', '头衔', '/api/content/media-assets/9001/content', '元老', '#123456'")))
+        assertThatThrownBy(() -> persistence.jdbc().update(insert.formatted("'USER_TITLE', '头衔', '/api/v1/media/9001/content', '元老', '#123456'")))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_catalog_item_look");
         assertThatThrownBy(() -> persistence.jdbc().update(insert.formatted("'USER_TITLE', '头衔', NULL, '元老', '#ABCDEF'")))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_catalog_item_color");
@@ -257,7 +257,7 @@ class DecorationPersistenceIntegrationTest {
 
     private static CatalogItem frame(String name, int sortOrder, boolean listed) {
         return new CatalogItem(CatalogItem.UNSAVED_ID, DecorationKind.AVATAR_FRAME, name, null,
-                new DecorationLook.AvatarFrame("/api/content/media-assets/" + (900 + sortOrder) + "/content"),
+                new DecorationLook.AvatarFrame("/api/v1/media/" + (900 + sortOrder) + "/content"),
                 new WalletPrice(500L, null), 30, listed, sortOrder);
     }
 }

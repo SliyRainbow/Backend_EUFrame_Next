@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 @DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @Testcontainers
-abstract class ApplicationHttpTestSupport {
+public abstract class ApplicationHttpTestSupport {
     @Container
     protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
     @Container

@@ -108,7 +108,7 @@ class CartServiceTest {
 
         // 结算时必然被拒的东西，放进购物车只是白占一格
         assertThatThrownBy(() -> service.add(OWNER, skuId, 1))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
         assertThat(carts.findByUser(OWNER)).isEmpty();
     }
 

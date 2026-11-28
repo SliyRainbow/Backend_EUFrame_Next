@@ -49,7 +49,7 @@ class AccountEmailServiceTest {
         assertEquals("新邮箱与当前邮箱相同", assertThrows(BusinessException.class,
                 () -> service.sendCode(7L, "OLD@example.test")).getMessage());
         when(accounts.emailTaken("taken@example.test")).thenReturn(true);
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.sendCode(7L, "taken@example.test")).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.sendCode(7L, "taken@example.test")).getStatus());
         assertThrows(BusinessException.class, () -> service.sendCode(7L, "not-an-email"));
         verify(verification, never()).send(any(), any(), any(), any());
     }
@@ -76,6 +76,6 @@ class AccountEmailServiceTest {
         when(accounts.replaceEmail(7L, "new@example.test")).thenReturn(false);
 
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> service.change(7L, "new@example.test", "123456", "Password123")).getCode());
+                () -> service.change(7L, "new@example.test", "123456", "Password123")).getStatus());
     }
 }

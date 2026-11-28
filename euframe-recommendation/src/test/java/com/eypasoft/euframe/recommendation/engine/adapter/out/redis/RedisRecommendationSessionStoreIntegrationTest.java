@@ -30,7 +30,7 @@ import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 在真 Redis 上验证会话读写与 TTL、曝光窗口与上限、首次曝光与点击的去重、输入变了删会话，以及运维手册里写的最小 ACL 够用。 */
+/** 在真 Redis 上验证会话读写与 TTL、曝光窗口与上限、输入变了删会话，以及运维手册里写的最小 ACL 够用。 */
 class RedisRecommendationSessionStoreIntegrationTest {
     private static final LettuceConnectionFactory CONNECTION_FACTORY = connectionFactory(null, null);
     private static final StringRedisTemplate REDIS = new StringRedisTemplate(CONNECTION_FACTORY);
@@ -126,32 +126,15 @@ class RedisRecommendationSessionStoreIntegrationTest {
     }
 
     @Test
-    void markingExposureTellsWhichWorksAreShownForTheFirstTime() {
-        assertThat(store.markExposed(7, List.of(1L, 2L))).containsExactlyInAnyOrder(1L, 2L);
+    void exposureRefreshesTheRankingWindowOfAlreadyShownWorks() {
+        store.markExposed(7, List.of(1L, 2L));
         clock.now = T0.plusSeconds(60);
 
-        // 2 号刚给他看过：时刻刷新（降权从现在算），但不是第一次
-        assertThat(store.markExposed(7, List.of(2L, 3L))).containsExactly(3L);
+        // 重复曝光刷新降权窗口。
+        store.markExposed(7, List.of(2L, 3L));
+        assertThat(store.recentlyExposed(7)).containsExactlyInAnyOrder(1L, 2L, 3L);
         assertThat(REDIS.opsForZSet().score(RedisRecommendationSessionStore.EXPOSURE_KEY + 7, "2"))
                 .isEqualTo((double) T0.plusSeconds(60).toEpochMilli());
-    }
-
-    @Test
-    void aClickCountsOnceAndOnlyForSomethingThatWasShown() {
-        assertThat(store.markClicked(7, 5)).as("没给他看过").isFalse();
-        store.markExposed(7, List.of(5L));
-
-        assertThat(store.markClicked(7, 5)).isTrue();
-        clock.now = T0.plusSeconds(60);
-        assertThat(store.markClicked(7, 5)).as("已经点过").isFalse();
-        assertThat(REDIS.opsForZSet().score(RedisRecommendationSessionStore.CLICK_KEY + 7, "5"))
-                .as("去重窗口从第一次点开算").isEqualTo((double) T0.toEpochMilli());
-        assertThat(REDIS.getExpire(RedisRecommendationSessionStore.CLICK_KEY + 7))
-                .isGreaterThan(RedisRecommendationSessionStore.EXPOSURE_WINDOW.toSeconds() - 5);
-
-        // 曝光过了窗口：再点也不算（点的是很久以前刷到的）
-        clock.now = T0.plus(Duration.ofDays(3)).plusSeconds(120);
-        assertThat(store.markClicked(7, 5)).isFalse();
     }
 
     @Test
@@ -198,7 +181,7 @@ class RedisRecommendationSessionStoreIntegrationTest {
     void worksUnderTheMinimalAclFromTheRunbook() {
         try (var connection = CONNECTION_FACTORY.getConnection()) {
             String[] arguments = {"SETUSER", "recommendation_test", "on", ">temporary-test-secret", "~euframe:cache:v1:*",
-                    "+@connection", "+get", "+set", "+zadd", "+zscore", "+zrangebyscore", "+zremrangebyscore",
+                    "+@connection", "+get", "+set", "+zadd", "+zrangebyscore", "+zremrangebyscore",
                     "+zremrangebyrank", "+expire", "+del", "+hget", "+hset", "+hexists", "+hlen", "+eval", "+evalsha"};
             connection.execute("ACL", Arrays.stream(arguments)
                     .map(value -> value.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new));
@@ -210,11 +193,10 @@ class RedisRecommendationSessionStoreIntegrationTest {
             RecommendationSession session = session(5, 9L);
 
             restrictedStore.save(7, session);
-            assertThat(restrictedStore.markExposed(7, List.of(9L))).containsExactly(9L);
+            restrictedStore.markExposed(7, List.of(9L));
 
             assertThat(restrictedStore.find(7)).contains(session);
             assertThat(restrictedStore.recentlyExposed(7)).containsExactly(9L);
-            assertThat(restrictedStore.markClicked(7, 9)).isTrue();
             restrictedStore.evict(7);
             assertThat(restrictedStore.find(7)).isEmpty();
         } finally {

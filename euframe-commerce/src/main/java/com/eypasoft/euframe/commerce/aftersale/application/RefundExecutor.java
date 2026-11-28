@@ -107,7 +107,7 @@ class RefundExecutor {
     }
 
     /** 要调通道的那一笔：调通道只需要这几样，不必带着整条记录出事务。 */
-    record ChannelRefund(long refundId, long orderId, String tradeNo, BigDecimal amount) { }
+    record ChannelRefund(long refundId, long orderId, String tradeNo, BigDecimal amount, String refundNo) { }
 
     /**
      * 售后单刚进入退款：整单原路退。必须在已锁住订单与售后单的事务里调用。
@@ -143,7 +143,7 @@ class RefundExecutor {
                 requireRefundChannel(receipt);
                 Refund refund = refunds.save(Refund.ofCash(refundNo, order.id(), sale.id(), receipt.id(),
                         receipt.amount(), now));
-                yield new ChannelRefund(refund.id(), order.id(), receipt.channelTradeNo(), receipt.amount());
+                yield new ChannelRefund(refund.id(), order.id(), receipt.channelTradeNo(), receipt.amount(), refund.refundNo());
             }
         };
     }
@@ -157,7 +157,7 @@ class RefundExecutor {
     void callChannel(ChannelRefund pending) {
         EpaySettings settings = runtimeSettings.epay();
         EpayRefundResult answer = settings.configured()
-                ? epay.refund(settings, pending.tradeNo(), pending.amount())
+                ? epay.refund(settings, pending.tradeNo(), pending.amount(), pending.refundNo())
                 : new EpayRefundResult(RefundOutcome.REJECTED, "支付通道未配置", Map.of());
         transactions.executeWithoutResult(status -> record(pending, answer));
     }
@@ -207,7 +207,7 @@ class RefundExecutor {
                     receipt.amount(), now));
             orders.appendEvent(order.id(), order.status(), order.status(), actor, actorId,
                     "发起退回没能入账的现金 " + receipt.amount().toPlainString() + " 元（退款单号 " + refund.refundNo() + "）");
-            return new ChannelRefund(refund.id(), order.id(), receipt.channelTradeNo(), receipt.amount());
+            return new ChannelRefund(refund.id(), order.id(), receipt.channelTradeNo(), receipt.amount(), refund.refundNo());
         });
         callChannel(pending);
         return refunds.findById(pending.refundId()).orElseThrow();

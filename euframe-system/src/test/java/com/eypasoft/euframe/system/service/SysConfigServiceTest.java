@@ -36,6 +36,29 @@ class SysConfigServiceTest {
     }
 
     @Test
+    void rsaPaymentKeysAreValidatedSealedAndNeverReturnedInConfiguration() throws Exception {
+        var generator = java.security.KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        var merchant = generator.generateKeyPair();
+        var platform = generator.generateKeyPair();
+        String privateKey = java.util.Base64.getEncoder().encodeToString(merchant.getPrivate().getEncoded());
+        String publicKey = java.util.Base64.getEncoder().encodeToString(platform.getPublic().getEncoded());
+        assertThrows(BusinessException.class, () -> service.saveConfig("mall_payment", null,
+                Map.of("epayMerchantPrivateKey", "not-a-key"), null));
+        service.saveConfig("mall_payment", null, Map.of("epayMerchantPrivateKey", privateKey,
+                "epayPlatformPublicKey", publicKey, "epayAlipayEnabled", true), null);
+        var saved = org.mockito.ArgumentCaptor.forClass(SysConfig.class);
+        verify(repository).save(saved.capture());
+        SysConfig stored = saved.getValue();
+        assertEquals("", stored.getConfigValue().get("epayMerchantPrivateKey"));
+        assertEquals("", stored.getConfigValue().get("epayPlatformPublicKey"));
+        org.junit.jupiter.api.Assertions.assertFalse(stored.getEncryptedSecrets().contains(privateKey));
+        assertEquals(privateKey, secrets.secret(stored, "epayMerchantPrivateKey"));
+        assertEquals(publicKey, secrets.secret(stored, "epayPlatformPublicKey"));
+        assertThrows(BusinessException.class, () -> service.saveConfig("mall_payment", null, Map.of("epayKey", "retired"), null));
+    }
+
+    @Test
     void rejectsUnknownConfigAndFieldsWithReadableMessages() {
         BusinessException unknownConfig = assertThrows(BusinessException.class,
                 () -> service.saveConfig("unknown", null, Map.of(), null));

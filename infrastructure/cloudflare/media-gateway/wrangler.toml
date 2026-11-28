@@ -40,9 +40,6 @@ MEDIA_CACHE_MAX_BYTES = "16777216"
 # Same bucket's existing R2 custom hostname. Its public Worker Routes remain fail-closed.
 MEDIA_NATIVE_CACHE_HOST = "file.eqmemory.cn"
 MEDIA_NATIVE_CACHE_MODE = "route"
-# Old in-flight links and development processes are still single-use at the gate.
-# Set true after every backend using this shared gateway has loaded the new signer.
-MEDIA_REQUIRE_DOWNLOAD_NONCE = "false"
 # Secret (wrangler secret put): MEDIA_GATEWAY_TOKEN_SECRET, standard Base64 of at least 32 random bytes.
 # During rotation also MEDIA_GATEWAY_PREVIOUS_TOKEN_KID (var) and MEDIA_GATEWAY_PREVIOUS_TOKEN_SECRET (secret).
 

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.moderation.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 前端只需换 targetType，不必每个域各配一套 URL。
  */
 @RestController
-@RequestMapping("/api/moderation/reports")
+@RequestMapping("/api/v1/moderation/reports")
 public class ReportController {
 
     private final SubmitReportUseCase reports;
@@ -29,8 +29,8 @@ public class ReportController {
         this.reports = reports;
     }
 
-    @PostMapping
-    public Result<Boolean> submit(
+    @PostMapping(produces = "application/json")
+    public ApiData<Boolean> submit(
             @Valid @RequestBody SubmitReportRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
@@ -40,7 +40,7 @@ public class ReportController {
         ReportTargetType targetType = ReportTargetType.parse(request.targetType())
                 .orElseThrow(() -> new BusinessException(400, "举报目标类型无效"));
         reports.submit(user.getId(), targetType, request.targetId(), request.reason(), request.detail());
-        return Result.success(true);
+        return new ApiData<>(true);
     }
 
     record SubmitReportRequest(

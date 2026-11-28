@@ -91,8 +91,9 @@ public class StorageLocationAdminService {
         DeliveryMode delivery = DeliveryMode.fromCode(command.deliveryMode())
                 .filter(adapter.deliveryModes()::contains)
                 .orElseThrow(() -> new BusinessException("该适配器不支持所选交付方式"));
-        if (command.defaultUpload() && adapter.readOnly()) {
-            throw new BusinessException("只读的存储位置不能作为默认上传位置");
+        if (command.defaultUpload() && adapter.readOnly()) throw new BusinessException("只读的存储位置不能作为默认上传位置");
+        if (command.defaultUpload() && adapter.serverUploadTransit()) {
+            throw new BusinessException(400, "storage.direct_upload_required", "该适配器上传需要服务器转传，不能作为默认上传位置");
         }
         repository.lockConfiguration();
         StorageLocationEntity entity = repository.findByLocationCode(code).orElseGet(StorageLocationEntity::new);
@@ -316,11 +317,11 @@ public class StorageLocationAdminService {
 
     /** An installed adapter as the admin console renders it; delivery modes by code. */
     public record AdapterView(String providerKind, String displayName, String description,
-                              List<ConfigurationField> fields, List<String> deliveryModes, boolean readOnly) {
+                              List<ConfigurationField> fields, List<String> deliveryModes, boolean readOnly, boolean serverUploadTransit) {
         static AdapterView of(StorageAdapterDescriptor descriptor) {
             return new AdapterView(descriptor.providerKind(), descriptor.displayName(), descriptor.description(),
                     descriptor.fields(), descriptor.deliveryModes().stream().map(DeliveryMode::code).toList(),
-                    descriptor.readOnly());
+                    descriptor.readOnly(), descriptor.serverUploadTransit());
         }
     }
 

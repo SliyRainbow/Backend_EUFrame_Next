@@ -50,7 +50,8 @@ public class SysConfigService {
             Map.entry("community_policy", Set.of("allowNewThreads", "threadRequireReview", "allowGuestView", "dailyPostLimit", "minLevelToPost")),
             // 货币符号、积分兑换比例、全站运费已退役：只收人民币、积分与现金是两种独立的价格、运费由各店自定
             Map.entry("mall_policy", Set.of("mallEnabled", "allowPointsPayment", "minWithdrawAmount", "requireProductReview")),
-            Map.entry("mall_payment", Set.of("epayEnabled", "epayGateway", "epayPid", "epayKey")),
+            Map.entry("mall_payment", Set.of("epayEnabled", "epayGateway", "epayPid", "epayMerchantPrivateKey", "epayPlatformPublicKey",
+                    "epayAlipayEnabled", "epayWechatEnabled")),
             Map.entry(MailSettings.CONFIG_KEY, Set.of("mailEnabled", "smtpHost", "smtpPort", "smtpSecurity", "smtpAuth",
                     "smtpUsername", "smtpPassword", "fromAddress", "fromName", "subjectPrefix", "footerText")),
             Map.entry("announcement", Set.of("maintenanceMode", "maintenanceNotice", "announcementEnabled", "announcementText", "announcementLevel")),
@@ -68,7 +69,7 @@ public class SysConfigService {
             "allowRegistration", "requireEmailVerification", "allowGuestBrowse", "allowChangeUsername",
             "requireReviewBeforePublish", "allowComments", "commentRequireReview", "allowDanmaku",
             "allowNewThreads", "threadRequireReview", "allowGuestView",
-            "mallEnabled", "allowPointsPayment", "requireProductReview", "epayEnabled", "mailEnabled", "smtpAuth",
+            "mallEnabled", "allowPointsPayment", "requireProductReview", "epayEnabled", "epayAlipayEnabled", "epayWechatEnabled", "mailEnabled", "smtpAuth",
             "maintenanceMode", "announcementEnabled", "qqEnabled",
             "requireLogin"
     );
@@ -275,6 +276,10 @@ public class SysConfigService {
         }
     }
 
+    private static boolean isRsaPaymentKey(String field) {
+        return field.equals("epayMerchantPrivateKey") || field.equals("epayPlatformPublicKey");
+    }
+
     private void validate(String key, Map<String, Object> value) {
         Set<String> allowed = ALLOWED_FIELDS.get(key);
         if (allowed == null || value == null) throw new BusinessException("不支持的配置项");
@@ -282,7 +287,7 @@ public class SysConfigService {
         if (SiteQuotesSettings.CONFIG_KEY.equals(key)) SiteQuotesSettings.validate(value);
         for (Map.Entry<String, Object> e : value.entrySet()) {
             Object v = e.getValue();
-            if (v instanceof String s && s.length() > 4000) throw new BusinessException("配置值过长");
+            if (v instanceof String s && s.length() > (isRsaPaymentKey(e.getKey()) ? 16_384 : 4000)) throw new BusinessException("配置值过长");
             String f = e.getKey();
             if (BOOLEAN_FIELDS.contains(f) && !(v instanceof Boolean))
                 throw new BusinessException("开关字段必须为布尔值");
@@ -297,7 +302,18 @@ public class SysConfigService {
                 if (!web) throw new BusinessException("URL 必须使用 http 或 https");
             }
         }
-        // 支付网关只收 https（本机回环地址除外）：查单协议把商户密钥放在请求地址里，http 就是明文（运行期同样拒用，见 EpaySettings）
+        // 支付网关要求 HTTPS（回环测试地址除外），传输安全与 RSA 报文验证同时生效。
+        for (String field : java.util.List.of("epayMerchantPrivateKey", "epayPlatformPublicKey")) {
+            Object raw = value.get(field);
+            if (raw instanceof String text && !text.isBlank()) {
+                try {
+                    if (field.equals("epayMerchantPrivateKey")) com.eypasoft.euframe.common.utils.RsaKeyMaterial.privateKey(text);
+                    else com.eypasoft.euframe.common.utils.RsaKeyMaterial.publicKey(text);
+                } catch (IllegalArgumentException invalid) {
+                    throw new BusinessException(400, "commerce.payment.invalid_rsa_key", "RSA 密钥格式无效，至少需要 2048 位");
+                }
+            }
+        }
         Object gateway = value.get("epayGateway");
         if (gateway != null && !String.valueOf(gateway).isBlank()
                 && !EpaySettings.isSecureGateway(String.valueOf(gateway))) {

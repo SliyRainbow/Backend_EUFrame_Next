@@ -3,7 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ManageForumModeratorsUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ManageForumModeratorsUseCase.ModeratorEntry;
@@ -21,10 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 版主任免。挂在 /api/admin 下，只有管理员可达（版主自己不能发展下线）。 */
+/** 版主任免。挂在 /api/v1/admin 下，只有管理员可达（版主自己不能发展下线）。 */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/forum")
+@RequestMapping("/api/v1/admin/forum")
 @Validated
 public class AdminForumModeratorController {
 
@@ -34,56 +34,56 @@ public class AdminForumModeratorController {
         this.moderators = moderators;
     }
 
-    @GetMapping("/boards/{boardId}/moderators")
-    public Result<List<ModeratorEntry>> list(@PathVariable @Positive long boardId) {
-        return Result.success(moderators.list(boardId));
+    @GetMapping(value = "/boards/{boardId}/moderators", produces = "application/json")
+    public ApiData<List<ModeratorEntry>> list(@PathVariable @Positive long boardId) {
+        return new ApiData<>(moderators.list(boardId));
     }
 
-    @PostMapping("/boards/{boardId}/moderators")
-    public Result<String> grant(
+    @PostMapping(value = "/boards/{boardId}/moderators", produces = "application/json")
+    public ApiData<String> grant(
             @PathVariable @Positive long boardId,
             @Valid @RequestBody ModeratorRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         boolean added = moderators.grant(boardId, request.userId(), requireOperator(operator));
-        return Result.success(added ? "已任命为版主" : "该用户已是本版块版主");
+        return new ApiData<>(added ? "已任命为版主" : "该用户已是本版块版主");
     }
 
-    @PostMapping("/boards/{boardId}/moderators/remove")
-    public Result<String> revoke(
+    @PostMapping(value = "/boards/{boardId}/moderators/remove", produces = "application/json")
+    public ApiData<String> revoke(
             @PathVariable @Positive long boardId,
             @Valid @RequestBody ModeratorRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         boolean removed = moderators.revoke(boardId, request.userId(), requireOperator(operator));
-        return Result.success(removed ? "已移出版主" : "该用户本来就不是版主");
+        return new ApiData<>(removed ? "已移出版主" : "该用户本来就不是版主");
     }
 
-    @GetMapping("/moderator-applications")
-    public Result<List<ManageForumModeratorsUseCase.ApplicationEntry>> listApplications(
+    @GetMapping(value = "/moderators/applications", produces = "application/json")
+    public ApiData<List<ManageForumModeratorsUseCase.ApplicationEntry>> listApplications(
             @RequestParam(required = false) String status
     ) {
-        return Result.success(moderators.listApplications(status));
+        return new ApiData<>(moderators.listApplications(status));
     }
 
-    @PostMapping("/moderator-applications/{id}/approve")
-    public Result<String> approve(
+    @PostMapping(value = "/moderators/applications/{id}/approve", produces = "application/json")
+    public ApiData<String> approve(
             @PathVariable @Positive long id,
             @RequestBody(required = false) HandleRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         moderators.approveApplication(id, requireOperator(operator), request == null ? null : request.note());
-        return Result.success("已批准并授予版主权限");
+        return new ApiData<>("已批准并授予版主权限");
     }
 
-    @PostMapping("/moderator-applications/{id}/reject")
-    public Result<String> reject(
+    @PostMapping(value = "/moderators/applications/{id}/reject", produces = "application/json")
+    public ApiData<String> reject(
             @PathVariable @Positive long id,
             @RequestBody(required = false) HandleRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         moderators.rejectApplication(id, requireOperator(operator), request == null ? null : request.note());
-        return Result.success("已驳回申请");
+        return new ApiData<>("已驳回申请");
     }
 
     private static long requireOperator(AuthenticatedUser operator) {

@@ -25,7 +25,7 @@ class RuntimeSettingsProviderImplTest {
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("test unavailable"));
         for (Runnable read : List.<Runnable>of(provider::communityPolicy, provider::featureModules, provider::maintenance)) {
             assertThatThrownBy(read::run).isInstanceOfSatisfying(BusinessException.class,
-                    failure -> assertThat(failure.getCode()).isEqualTo(503));
+                    failure -> assertThat(failure.getStatus()).isEqualTo(503));
         }
     }
 
@@ -257,7 +257,7 @@ class RuntimeSettingsProviderImplTest {
         when(configs.getConfig("upload_policy")).thenThrow(new IllegalStateException("database unavailable"));
 
         assertThatThrownBy(provider::uploadPolicy).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(503));
+                failure -> assertThat(failure.getStatus()).isEqualTo(503));
     }
 
     @Test
@@ -282,7 +282,7 @@ class RuntimeSettingsProviderImplTest {
     void nullConfigurationResponseDoesNotActLikeAnUnconfiguredSite() {
         when(configs.getConfig("upload_policy")).thenReturn(null);
         assertThatThrownBy(provider::uploadPolicy).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(503));
+                failure -> assertThat(failure.getStatus()).isEqualTo(503));
     }
 
     @Test

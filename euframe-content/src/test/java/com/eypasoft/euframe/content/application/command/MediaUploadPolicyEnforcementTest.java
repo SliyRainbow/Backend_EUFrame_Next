@@ -73,9 +73,9 @@ class MediaUploadPolicyEnforcementTest {
         when(settings.uploadPolicy()).thenReturn(policy);
 
         assertThatThrownBy(() -> service().authorizePart(sessionId, 9, 1))
-                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(400));
         assertThatThrownBy(() -> worker.complete(claim))
-                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(400));
 
         verifyNoInteractions(providers, provider, inspector);
         verify(work).reject(claim, "CONTENT_REJECTED");
@@ -111,7 +111,7 @@ class MediaUploadPolicyEnforcementTest {
         when(settings.uploadPolicy()).thenThrow(new BusinessException(503, "上传规则暂不可用"));
 
         assertThatThrownBy(() -> worker.complete(claim)).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(503));
+                failure -> assertThat(failure.getStatus()).isEqualTo(503));
 
         verify(work).retry(claim, "PROCESSING_UNAVAILABLE");
         verify(work, never()).reject(any(), any());
@@ -124,7 +124,7 @@ class MediaUploadPolicyEnforcementTest {
                 .thenThrow(new BusinessException(503, "上传规则暂不可用"));
 
         assertThatThrownBy(() -> worker.complete(claim)).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(503));
+                failure -> assertThat(failure.getStatus()).isEqualTo(503));
 
         verify(work).rememberObject(claim, object.providerObjectId());
         verify(work).retry(claim, "PROCESSING_UNAVAILABLE");

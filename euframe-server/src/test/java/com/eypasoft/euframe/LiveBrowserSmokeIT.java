@@ -29,7 +29,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
     @DynamicPropertySource
     static void browserPolicy(DynamicPropertyRegistry properties) {
         properties.add("app.forum.review-before-publish",
-                () -> "forum-governance.spec.ts".equals(System.getProperty("euframe.browser-spec")));
+                () -> selectedBrowserSpecs().contains("forum-governance.spec.ts"));
     }
     private static final String R2_LOCATION = "r2-browser-smoke";
     @TempDir Path mediaRoot;
@@ -64,16 +64,25 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         seed();
         seedSecurityFlows(auth, settings, redis);
         boolean r2Smoke = "true".equals(System.getenv("EUFRAME_R2_SMOKE"));
-        String browserSpec = System.getProperty("euframe.browser-spec");
-        if ("content-review-regression.spec.ts".equals(browserSpec)) new ContentReviewBrowserFixture(auth, settings, jdbc);
-        CommerceBrowserFixture commerce = !r2Smoke && (browserSpec == null || browserSpec.equals("commerce-lifecycle.spec.ts"))
+        List<String> selected = selectedBrowserSpecs();
+        if (!r2Smoke && (selected.isEmpty() || selected.contains("developer-api.spec.ts"))) {
+            for (String device : List.of("desktop", "mobile")) {
+                var account = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
+                account.setUsername("developer_" + device);
+                account.setEmail("developer-" + device + "@example.test");
+                account.setPassword("FixturePassword1234");
+                auth.register(account.toCommand());
+            }
+        }
+        if (selected.contains("content-review-regression.spec.ts")) new ContentReviewBrowserFixture(auth, settings, jdbc);
+        CommerceBrowserFixture commerce = !r2Smoke && (selected.isEmpty() || selected.contains("commerce-lifecycle.spec.ts"))
                 ? new CommerceBrowserFixture(auth, wallets, jdbc) : null;
-        AccountBrowserFixture accounts = !r2Smoke && (browserSpec == null || browserSpec.equals("account-lifecycle.spec.ts"))
+        AccountBrowserFixture accounts = !r2Smoke && (selected.isEmpty() || selected.contains("account-lifecycle.spec.ts"))
                 ? new AccountBrowserFixture(auth, wallets, jdbc) : null;
-        if ("forum-governance.spec.ts".equals(browserSpec)) seedForumAccounts(auth);
-        if (!r2Smoke && (browserSpec == null || "messaging-lifecycle.spec.ts".equals(browserSpec))) seedMessagingAccounts(auth);
-        if (!r2Smoke && (browserSpec == null || "admin-lifecycle.spec.ts".equals(browserSpec))) seedAdminAccounts(auth);
-        if (!r2Smoke && (browserSpec == null || "content-publication.spec.ts".equals(browserSpec))) {
+        if (selected.contains("forum-governance.spec.ts")) seedForumAccounts(auth);
+        if (!r2Smoke && (selected.isEmpty() || selected.contains("messaging-lifecycle.spec.ts"))) seedMessagingAccounts(auth);
+        if (!r2Smoke && (selected.isEmpty() || selected.contains("admin-lifecycle.spec.ts"))) seedAdminAccounts(auth);
+        if (!r2Smoke && (selected.isEmpty() || selected.contains("content-publication.spec.ts"))) {
             var reviewer = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
             reviewer.setUsername("content-reviewer");
             reviewer.setEmail("content-reviewer@example.test");
@@ -88,10 +97,16 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 : List.of("npm", "run", "test:e2e", "--", "--workers=1"));
         command.add("--retries=0");
         if (r2Smoke) command.add("tests/e2e/r2-publication.spec.ts");
-        else if (System.getProperty("euframe.browser-spec") != null) {
-            String spec = System.getProperty("euframe.browser-spec");
-            assertThat(spec).matches("[a-z0-9-]+\\.spec\\.ts");
-            command.add("tests/e2e/" + spec);
+        else if (!selected.isEmpty()) {
+            selected.forEach(spec -> command.add("tests/e2e/" + spec));
+        } else {
+            // Only these suites consume this disposable backend's fixtures. Browser-only mocks run independently.
+            for (String suite : List.of("account-lifecycle", "admin-lifecycle", "commerce-lifecycle", "content-authoring-identity",
+                    "content-publication", "creator-media-export", "danmaku-lifecycle", "developer-api", "forum-authoring",
+                    "identity-lifecycle", "list-detail-scroll", "messaging-lifecycle", "music-player", "presence", "search",
+                    "security-boundaries", "session-media-regression")) {
+                command.add("tests/e2e/" + suite + ".spec.ts");
+            }
         }
         var builder = new ProcessBuilder(command).directory(frontend.toFile()).redirectErrorStream(true)
                 .redirectOutput(frontend.resolve("target/live-browser.log").toFile());
@@ -99,7 +114,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         builder.environment().put("CI", "1");
         builder.environment().put("PLAYWRIGHT_JSON_OUTPUT_FILE", frontend.resolve("target/live-browser-results.json").toString());
         builder.environment().put("EUFRAME_E2E_LIVE_BACKEND", "1");
-        if ("forum-governance.spec.ts".equals(browserSpec)) builder.environment().put("EUFRAME_E2E_FORUM_REVIEW", "1");
+        if (selected.contains("forum-governance.spec.ts")) builder.environment().put("EUFRAME_E2E_FORUM_REVIEW", "1");
         builder.environment().put("EUFRAME_E2E_PORT", browserPort);
         builder.environment().put("NUXT_API_PROXY_TARGET", "http://127.0.0.1:" + port);
         builder.environment().put("NUXT_PUBLIC_WS_BASE", "http://127.0.0.1:" + port);
@@ -111,7 +126,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
             builder.environment().put("EUFRAME_E2E_R2_PUBLICATION", "1");
             builder.environment().keySet().removeIf(name -> name.startsWith("EUFRAME_R2_"));
         }
-        boolean needsMail = !r2Smoke && (browserSpec == null || browserSpec.equals("identity-lifecycle.spec.ts"));
+        boolean needsMail = !r2Smoke && (selected.isEmpty() || selected.contains("identity-lifecycle.spec.ts"));
         try (var mail = needsMail ? new MailBrowserFixture(settings) : null) {
             if (mail != null) mail.configure(builder);
             try {
@@ -139,10 +154,19 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         }
     }
 
+    /** A comma-separated selection shares one isolated backend and only provisions fixtures needed by those suites. */
+    private static List<String> selectedBrowserSpecs() {
+        String requested = System.getProperty("euframe.browser-spec");
+        if (requested == null) return List.of();
+        var suites = java.util.Arrays.stream(requested.split(",", -1)).map(String::strip).distinct().toList();
+        for (String suite : suites) assertThat(suite).matches("[a-z0-9-]+\\.spec\\.ts");
+        return suites;
+    }
+
     private static void runBrowser(ProcessBuilder builder) throws Exception {
         var process = builder.start();
         try {
-            long timeoutMinutes = System.getProperty("euframe.browser-spec") == null ? 25 : 10;
+            long timeoutMinutes = selectedBrowserSpecs().size() == 1 ? 10 : 25;
             assertThat(process.waitFor(timeoutMinutes, java.util.concurrent.TimeUnit.MINUTES)).as("Browser suite timeout").isTrue();
             assertThat(process.exitValue()).as("Browser output: %s", builder.redirectOutput().file()).isZero();
             assertThat(Files.readString(builder.redirectOutput().file().toPath()))
@@ -398,7 +422,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                                    com.eypasoft.euframe.system.service.SysConfigService settings,
                                    org.springframework.data.redis.core.StringRedisTemplate redis) {
         settings.saveConfig("oauth_config", "Browser QQ fixture", Map.of("qqEnabled", true, "qqAppId", "fixture-app",
-                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://127.0.0.1:3198/api/auth/qq/callback"), null);
+                "qqAppKey", "fixture-secret", "qqRedirectUri", "http://127.0.0.1:3198/oauth/qq/callback"), null);
         for (String device : List.of("desktop", "mobile")) {
             var registration = new com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest();
             registration.setUsername("browser_qq_" + device);

@@ -60,7 +60,7 @@ class PasswordRecoveryServiceTest {
     void saysSoWhenMailIsNotSetUp() {
         when(verification.mailAvailable()).thenReturn(false);
 
-        assertEquals(503, assertThrows(BusinessException.class, () -> service.sendCode("reader@example.test")).getCode());
+        assertEquals(503, assertThrows(BusinessException.class, () -> service.sendCode("reader@example.test")).getStatus());
         verify(verification, never()).reserve(any(), any());
     }
 

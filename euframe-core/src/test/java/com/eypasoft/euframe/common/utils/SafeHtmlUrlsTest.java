@@ -51,7 +51,7 @@ class SafeHtmlUrlsTest {
     @ValueSource(strings = {
             "https://cdn.example.com/image.png",
             "http://cdn.example.com/image.jpg",
-            "/api/content/media-assets/42/content",
+            "/api/v1/media/42/content",
             "/api/uploads/2026/08/a.png",
             "/other/image.png"
     })

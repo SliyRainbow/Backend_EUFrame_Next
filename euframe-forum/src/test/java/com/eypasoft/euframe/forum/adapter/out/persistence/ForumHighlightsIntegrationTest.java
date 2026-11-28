@@ -113,7 +113,7 @@ class ForumHighlightsIntegrationTest {
                     service.replace(original, EDITOR);
                     return true;
                 } catch (BusinessException conflict) {
-                    assertThat(conflict.getCode()).isEqualTo(409);
+                    assertThat(conflict.getStatus()).isEqualTo(409);
                     return false;
                 }
             })).toList();

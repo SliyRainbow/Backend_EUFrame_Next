@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAccessReader;
@@ -57,8 +57,9 @@ public class ContentAccessPolicy {
             requireReadable(articleId, viewerId);
             return true;
         } catch (BusinessException exception) {
-            int code = exception.getCode();
-            if (code == 401 || code == 404 || code == ApiBusinessCode.MODULE_DISABLED || code == ApiBusinessCode.RATING_RESTRICTED) return false;
+            int status = exception.getStatus();
+            if (status == 401 || status == 404 || exception.getReason().equals(FailureReason.MODULE_DISABLED)
+                    || exception.getReason().equals(FailureReason.RATING_RESTRICTED)) return false;
             throw exception;
         }
     }
@@ -80,8 +81,8 @@ public class ContentAccessPolicy {
             case ALLOWED -> { }
             case PRIVATE -> throw notFound();
             case SIGN_IN -> throw new BusinessException(401, "api.authentication_required", "请先登录后阅读该作品");
-            case MODULE -> throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "content.module_disabled", "该内容分区暂未开放");
-            case RATING -> throw new BusinessException(ApiBusinessCode.RATING_RESTRICTED, "content.rating_restricted", "该内容受内容分级限制");
+            case MODULE -> throw new BusinessException(FailureReason.MODULE_DISABLED, "content.module_disabled", "该内容分区暂未开放");
+            case RATING -> throw new BusinessException(FailureReason.RATING_RESTRICTED, "content.rating_restricted", "该内容受内容分级限制");
         }
     }
 

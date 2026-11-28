@@ -29,7 +29,7 @@ class AdminChannelHeroPicksControllerTest {
 
         assertThatThrownBy(() -> controller.replaceChannelPicks(ArticleType.VIDEO, request, null))
                 .isInstanceOf(BusinessException.class)
-                .extracting("code")
+                .extracting("status")
                 .isEqualTo(401);
         verifyNoInteractions(useCase);
     }
@@ -55,8 +55,8 @@ class AdminChannelHeroPicksControllerTest {
                 editor
         );
 
-        assertThat(response.getCode()).isEqualTo(200);
-        assertThat(response.getData()).isEqualTo(expected);
+        assertThat(response.data()).isNotNull();
+        assertThat(response.data()).isEqualTo(expected);
         verify(useCase).replaceChannelPicks(
                 ArticleType.GAME, List.of(new WritePick(largeArticleId, "编辑推荐")), 4L, 42L
         );

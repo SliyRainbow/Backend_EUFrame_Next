@@ -107,7 +107,7 @@ class ForumModerationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.reviewTopic(TOPIC_ID, ReviewDecision.APPROVE, null, OPERATOR_ID));
 
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(topics, never()).changeStatus(anyLong(), any(), anyString());
         verifyNoInteractions(audit, notifications);
     }
@@ -215,7 +215,7 @@ class ForumModerationServiceTest {
 
         assertEquals(400, assertThrows(BusinessException.class, () -> service.createBoard(
                 new ManageForumUseCase.BoardUpsert("water", "灌水", "", "", 0, "ACTIVE", null, "SECRET", null),
-                OPERATOR_ID)).getCode());
+                OPERATOR_ID)).getStatus());
     }
 
     @Test
@@ -236,9 +236,9 @@ class ForumModerationServiceTest {
     @Test
     void categorySlugAndNameAreValidatedBeforeInsert() {
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> service.createBoardCategory("A_B", "分类", 0, OPERATOR_ID)).getCode());
+                () -> service.createBoardCategory("A_B", "分类", 0, OPERATOR_ID)).getStatus());
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> service.createBoardCategory("valid-slug", "   ", 0, OPERATOR_ID)).getCode());
+                () -> service.createBoardCategory("valid-slug", "   ", 0, OPERATOR_ID)).getStatus());
         verify(boards, never()).insertCategory(anyString(), anyString(), anyInt());
     }
 
@@ -250,7 +250,7 @@ class ForumModerationServiceTest {
 
         when(boards.updateCategory(8L, "改名", 10)).thenReturn(false);
         assertEquals(404, assertThrows(BusinessException.class,
-                () -> service.updateBoardCategory(8L, "改名", 10, OPERATOR_ID)).getCode());
+                () -> service.updateBoardCategory(8L, "改名", 10, OPERATOR_ID)).getStatus());
 
         when(boards.deleteCategory(8L)).thenReturn(true);
         service.deleteBoardCategory(8L, OPERATOR_ID);

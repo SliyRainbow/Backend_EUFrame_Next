@@ -9,4 +9,5 @@ public interface AuthenticationUseCase {
     void sendRegistrationCode(String email);
     AccountSummary register(RegisterAccountCommand command);
     LoginResult login(PasswordLoginCommand command);
+    LoginResult loginNative(PasswordLoginCommand command);
 }

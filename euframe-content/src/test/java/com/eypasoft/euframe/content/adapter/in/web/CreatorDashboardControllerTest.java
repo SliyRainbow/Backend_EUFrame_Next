@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import org.springframework.http.ProblemDetail;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.query.CreatorDashboardView;
@@ -37,9 +37,9 @@ class CreatorDashboardControllerTest {
         GetCreatorDashboardUseCase useCase = mock(GetCreatorDashboardUseCase.class);
         MockMvc mvc = mvc(useCase);
 
-        mvc.perform(get("/api/content/creator/dashboard"))
+        mvc.perform(get("/api/v1/content/creator/dashboard"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(401));
+                .andExpect(jsonPath("$.status").value(401));
     }
 
     @Test
@@ -58,7 +58,7 @@ class CreatorDashboardControllerTest {
                 .setCustomArgumentResolvers(new AuthenticationPrincipalResolver(user))
                 .build();
 
-        mvc.perform(get("/api/content/creator/dashboard"))
+        mvc.perform(get("/api/v1/content/creator/dashboard"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.recentItems[0].id").value("9007199254740993"));
     }
@@ -73,7 +73,7 @@ class CreatorDashboardControllerTest {
                 .setCustomArgumentResolvers(new AuthenticationPrincipalResolver(user))
                 .build();
 
-        mvc.perform(get("/api/content/creator/works")
+        mvc.perform(get("/api/v1/content/creator/works")
                         .param("type", "VIDEO")
                         .param("status", "DRAFT")
                         .param("sort", "LIKES")
@@ -97,9 +97,9 @@ class CreatorDashboardControllerTest {
     @RestControllerAdvice
     private static final class UnauthorizedAdvice {
         @ExceptionHandler(BusinessException.class)
-        ResponseEntity<Result<?>> handle(BusinessException exception) {
-            return ResponseEntity.status(exception.getCode())
-                    .body(Result.error(exception.getCode(), exception.getMessage()));
+        ResponseEntity<ProblemDetail> handle(BusinessException exception) {
+            return ResponseEntity.status(exception.getStatus())
+                    .body(ProblemDetail.forStatusAndDetail(org.springframework.http.HttpStatusCode.valueOf(exception.getStatus()), exception.getMessage()));
         }
     }
 

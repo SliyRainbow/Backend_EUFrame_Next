@@ -97,7 +97,7 @@ class OrderLifecycleServiceTest {
         cashPayments.channelSays(Channel.PAID, () -> settleByChannel(order));
 
         assertThatThrownBy(() -> service.cancelByBuyer(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409))
                 .hasMessageContaining("已经付款");
         assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.PAID);
         // 库存没有被放出去
@@ -111,7 +111,7 @@ class OrderLifecycleServiceTest {
 
         // 查不到不能当成没付：宁可晚点关单
         assertThatThrownBy(() -> service.cancelByBuyer(BUYER, order.id()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(502));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(502));
         assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(stock.stockOf(SKU)).isEqualTo(8);
         assertThat(cashPayments.closed()).isEmpty();

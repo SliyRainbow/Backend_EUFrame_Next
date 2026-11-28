@@ -96,7 +96,7 @@ class ArticleCommentBannedAuthorTest {
                 .thenReturn(Optional.of(new CommentTarget(COMMENT_ID, BANNED, null, false)));
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.addCommentLike(ARTICLE_ID, COMMENT_ID, VIEWER)).getCode());
+                () -> service.addCommentLike(ARTICLE_ID, COMMENT_ID, VIEWER)).getStatus());
         verify(persistence, never()).addCommentLike(anyLong(), anyLong(), anyLong());
 
         assertFalse(service.removeCommentLike(ARTICLE_ID, COMMENT_ID, VIEWER));

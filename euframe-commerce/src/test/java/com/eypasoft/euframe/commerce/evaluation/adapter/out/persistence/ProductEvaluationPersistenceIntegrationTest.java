@@ -110,7 +110,7 @@ class ProductEvaluationPersistenceIntegrationTest {
     @Test
     void keepsPhotosInUploadOrderAndTheReplyThroughTheRoundTrip() {
         ProductEvaluation saved = storage.save(evaluation(productId, 5, false, T0,
-                List.of("https://cdn.example.com/b.jpg", "/api/content/media-assets/9001/content",
+                List.of("https://cdn.example.com/b.jpg", "/api/v1/media/9001/content",
                         "https://cdn.example.com/c.jpg")));
         saved.reply("谢谢喜欢", T0.plusSeconds(60));
         storage.save(saved);
@@ -118,7 +118,7 @@ class ProductEvaluationPersistenceIntegrationTest {
         ProductEvaluation reloaded = storage.findById(saved.id()).orElseThrow();
 
         assertThat(reloaded.images().urls()).containsExactly("https://cdn.example.com/b.jpg",
-                "/api/content/media-assets/9001/content", "https://cdn.example.com/c.jpg");
+                "/api/v1/media/9001/content", "https://cdn.example.com/c.jpg");
         assertThat(reloaded.reply().content()).isEqualTo("谢谢喜欢");
         assertThat(reloaded.reply().repliedAt()).isEqualTo(T0.plusSeconds(60));
         assertThat(reloaded.content()).isEqualTo("评价内容");

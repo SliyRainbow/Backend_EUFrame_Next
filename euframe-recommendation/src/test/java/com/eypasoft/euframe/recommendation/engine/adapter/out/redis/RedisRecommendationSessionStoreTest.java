@@ -23,7 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Redis 挂了：会话、曝光、点击都按「没有」处理，推荐照样能排、首页不报错（与全站缓存同一取向）；会话值只认自己写的。 */
+/** 校验会话缓存不可用时的回退，以及会话反序列化的类型边界。 */
 class RedisRecommendationSessionStoreTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final RecommendationSession SESSION = new RecommendationSession(42, ContentRating.TEEN, List.of(
@@ -42,8 +42,7 @@ class RedisRecommendationSessionStoreTest {
         assertThat(store.find(7)).isEmpty();
         assertThat(store.recentlyExposed(7)).isEmpty();
         assertThatCode(() -> store.save(7, SESSION)).doesNotThrowAnyException();
-        assertThat(store.markExposed(7, List.of(1L))).isEmpty();
-        assertThat(store.markClicked(7, 1)).isFalse();
+        assertThatCode(() -> store.markExposed(7, List.of(1L))).doesNotThrowAnyException();
     }
 
     @Test

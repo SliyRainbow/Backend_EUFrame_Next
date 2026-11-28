@@ -347,8 +347,8 @@ class MediaUploadServiceTest {
         ObjectStorageProvider storage = mock(ObjectStorageProvider.class);
         when(storage.headObject(any())).thenReturn(Optional.of(new ObjectStat(MP4.length, "video/mp4", "etag", NOW)));
         Set<StorageCapability> capabilities = strategy == UploadStrategy.DIRECT_MULTIPART
-                ? Set.of(StorageCapability.BROWSER_DIRECT_UPLOAD, StorageCapability.LIST_PARTS)
-                : Set.of(StorageCapability.LIST_PARTS);
+                ? Set.of(StorageCapability.BROWSER_DIRECT_UPLOAD, StorageCapability.BOUNDED_PREFIX_READ, StorageCapability.LIST_PARTS)
+                : Set.of(StorageCapability.LOCAL_BYTES, StorageCapability.LIST_PARTS);
         when(storage.describe()).thenReturn(new ProviderDescriptor(
                 strategy == UploadStrategy.DIRECT_MULTIPART ? "s3" : "local",
                 strategy == UploadStrategy.DIRECT_MULTIPART ? "bucket" : "",

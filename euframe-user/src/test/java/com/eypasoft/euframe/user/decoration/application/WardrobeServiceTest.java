@@ -39,7 +39,7 @@ class WardrobeServiceTest {
         Appearance appearance = wardrobe.equip(WEARER, stars.id());
 
         assertThat(appearance.avatarFrame()).isEqualTo(
-                new Appearance.AvatarFrame(stars.id(), "星河", "/api/content/media-assets/9001/content"));
+                new Appearance.AvatarFrame(stars.id(), "星河", "/api/v1/media/9001/content"));
         assertThat(store.equippedItem(WEARER, DecorationKind.AVATAR_FRAME)).contains(stars.id());
         assertThat(store.locks()).containsExactly(WEARER, WEARER);
     }
@@ -95,7 +95,7 @@ class WardrobeServiceTest {
             assertThat(item.active()).isFalse();
             // 续费之后自动恢复显示
             assertThat(item.equipped()).isTrue();
-            assertThat(item.item().imageUrl()).isEqualTo("/api/content/media-assets/9002/content");
+            assertThat(item.item().imageUrl()).isEqualTo("/api/v1/media/9002/content");
         });
     }
 
@@ -115,8 +115,8 @@ class WardrobeServiceTest {
     /** 头像框图片：站内媒体资产地址（上传都走统一管线） */
     private static String frameImage(String file) {
         return switch (file) {
-            case "stars" -> "/api/content/media-assets/9001/content";
-            case "sakura" -> "/api/content/media-assets/9002/content";
+            case "stars" -> "/api/v1/media/9001/content";
+            case "sakura" -> "/api/v1/media/9002/content";
             default -> throw new IllegalArgumentException(file);
         };
     }
@@ -128,7 +128,7 @@ class WardrobeServiceTest {
 
     private static void assertRefused(Runnable action, int status, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(status);
+            assertThat(e.getStatus()).isEqualTo(status);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

@@ -109,11 +109,11 @@ class JsoupRichTextSanitizerTest {
         String clean = sanitizer.sanitize("""
                 <img src="https://cdn.example.com/image.png" alt="cover" title="Cover" width="0120" height="800"
                      loading="eager" decoding="sync" referrerpolicy="unsafe-url" class="legacy" onerror="alert(1)">
-                <img src="/api/content/media-assets/42/content" alt="asset">
+                <img src="/api/v1/media/42/content" alt="asset">
                 """);
 
         assertTrue(clean.contains("src=\"https://cdn.example.com/image.png\" alt=\"cover\" title=\"Cover\" width=\"120\" height=\"800\""));
-        assertTrue(clean.contains("src=\"/api/content/media-assets/42/content\" alt=\"asset\""));
+        assertTrue(clean.contains("src=\"/api/v1/media/42/content\" alt=\"asset\""));
         assertEquals(2, occurrences(clean, IMAGE_LOADING));
         assertEquals(2, occurrences(clean, IMAGE_DECODING));
         assertEquals(2, occurrences(clean, IMAGE_REFERRER_POLICY));
@@ -129,11 +129,11 @@ class JsoupRichTextSanitizerTest {
     void keepsSiteRelativeImagesFromAnySameOriginPath() {
         String clean = sanitizer.sanitize("""
                 <img src="/other/image.png" alt="a">
-                <img src="/api/content/media-assets/42/content?download=1" alt="b">
+                <img src="/api/v1/media/42/content?download=1" alt="b">
                 """);
 
         assertTrue(clean.contains("src=\"/other/image.png\""));
-        assertTrue(clean.contains("src=\"/api/content/media-assets/42/content?download=1\""));
+        assertTrue(clean.contains("src=\"/api/v1/media/42/content?download=1\""));
         assertEquals(2, occurrences(clean, IMAGE_LOADING));
         assertEquals(2, occurrences(clean, IMAGE_REFERRER_POLICY));
     }
@@ -160,7 +160,7 @@ class JsoupRichTextSanitizerTest {
     void stripsInvalidDimensionsAndIsStableAcrossRoundTrips() {
         String dirty = """
                 <p><a href="/articles/9">internal</a></p>
-                <img src="/api/content/media-assets/9/content" alt="asset" width="0" height="10001">
+                <img src="/api/v1/media/9/content" alt="asset" width="0" height="10001">
                 """;
         String clean = sanitizer.sanitize(dirty);
 
@@ -178,10 +178,10 @@ class JsoupRichTextSanitizerTest {
     @Test
     void listsSiteImagesInOrderOfAppearanceAndCountsExternalOnes() {
         String clean = sanitizer.sanitize("""
-                <p><img src="/api/content/media-assets/42/content" alt="a"></p>
+                <p><img src="/api/v1/media/42/content" alt="a"></p>
                 <p><img src="https://cdn.eqmemory.cn/uploads/a.png" alt="老站图片"></p>
-                <p><img src="/api/content/media-assets/7/content?download=1" alt="c"></p>
-                <p><img src="/api/content/media-assets/42/content" alt="同一张图再用一次"></p>
+                <p><img src="/api/v1/media/7/content?download=1" alt="c"></p>
+                <p><img src="/api/v1/media/42/content" alt="同一张图再用一次"></p>
                 <p><img src="/other/42/content" alt="别的站内路径"></p>
                 """);
 
@@ -199,7 +199,7 @@ class JsoupRichTextSanitizerTest {
 
     @Test
     void doesNotTreatIdsBeyondTheLongRangeAsSiteAssets() {
-        String clean = sanitizer.sanitize("<img src=\"/api/content/media-assets/99999999999999999999/content\" alt=\"x\">");
+        String clean = sanitizer.sanitize("<img src=\"/api/v1/media/99999999999999999999/content\" alt=\"x\">");
 
         RichTextSanitizerPort.EmbeddedImages images = sanitizer.embeddedImages(clean);
 

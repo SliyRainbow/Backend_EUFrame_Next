@@ -1,61 +1,60 @@
 package com.eypasoft.euframe.commerce.payment.domain;
 
+import com.eypasoft.euframe.common.utils.RsaKeyMaterial;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
+import java.security.Signature;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Map;
 import java.util.TreeMap;
 
-/**
- * 易支付 V1 协议的无状态签名工具。
- *
- * <p>排除 sign、sign_type 及空值后，参数按键排序，以原始值组成查询串并直接拼接商户密钥，
- * 计算小写 MD5。URL 编码仅用于请求地址，验签使用常量时间比较。</p>
- */
+/** Epay V2 SHA256WithRSA signatures over sorted, unencoded, nonempty scalar fields. */
 public final class EpaySigner {
+    public static final long MAX_CLOCK_SKEW_SECONDS = 300;
+    private EpaySigner() { }
 
-    private EpaySigner() {
+    public static String sign(Map<String, String> params, String privateKey) {
+        try {
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initSign(RsaKeyMaterial.privateKey(privateKey));
+            signature.update(canonical(params).getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(signature.sign());
+        } catch (Exception invalid) {
+            throw new IllegalArgumentException("Unable to sign Epay request");
+        }
     }
 
-    /** 对参数集签名。 */
-    public static String sign(Map<String, String> params, String key) {
-        return md5Hex(canonical(params) + key);
+    public static boolean verify(Map<String, String> params, String signed, String publicKey) {
+        if (signed == null || signed.isBlank() || signed.length() > 2048) return false;
+        try {
+            Signature signature = Signature.getInstance("SHA256withRSA");
+            signature.initVerify(RsaKeyMaterial.publicKey(publicKey));
+            signature.update(canonical(params).getBytes(StandardCharsets.UTF_8));
+            return signature.verify(Base64.getDecoder().decode(signed));
+        } catch (Exception invalid) {
+            return false;
+        }
     }
 
-    /** 验签。常量时间比较：比对时长不泄露签名前缀的匹配位置。 */
-    public static boolean verify(Map<String, String> params, String sign, String key) {
-        if (sign == null || sign.isBlank()) return false;
-        String expected = sign(params, key);
-        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
-                sign.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
+    /** Reject stale, unsigned and V1 messages before interpreting their payment state. */
+    public static boolean verifyMessage(Map<String, String> params, String publicKey) {
+        if (!"RSA".equals(params.get("sign_type"))) return false;
+        try {
+            String timestamp = params.get("timestamp");
+            if (timestamp == null || !timestamp.matches("[0-9]{10}")) return false;
+            long difference = Instant.now().getEpochSecond() - Long.parseLong(timestamp);
+            return Math.abs(difference) <= MAX_CLOCK_SKEW_SECONDS && verify(params, params.get("sign"), publicKey);
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
     }
 
-    /** 字典序 + 剔除 sign/sign_type + 剔除空值。值保持原始形态，不做 URL 编码（见类注释）。 */
     private static String canonical(Map<String, String> params) {
         Map<String, String> sorted = new TreeMap<>();
-        params.forEach((k, v) -> {
-            if (!"sign".equals(k) && !"sign_type".equals(k) && v != null && !v.isEmpty()) {
-                sorted.put(k, v);
-            }
+        params.forEach((key, value) -> {
+            if (!"sign".equals(key) && !"sign_type".equals(key) && value != null && !value.trim().isEmpty()) sorted.put(key, value);
         });
-        StringBuilder canonical = new StringBuilder();
-        sorted.forEach((k, v) -> {
-            if (canonical.length() > 0) canonical.append('&');
-            canonical.append(k).append('=').append(v);
-        });
-        return canonical.toString();
-    }
-
-    private static String md5Hex(String input) {
-        try {
-            byte[] digest = MessageDigest.getInstance("MD5").digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) hex.append(String.format("%02x", b));
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            // MD5 是 Java 平台保证存在的算法，到这里只能是运行环境损坏
-            throw new IllegalStateException("MD5 unavailable", e);
-        }
+        return sorted.entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue())
+                .collect(java.util.stream.Collectors.joining("&"));
     }
 }

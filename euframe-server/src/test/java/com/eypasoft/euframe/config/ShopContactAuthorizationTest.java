@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.commerce.product.adapter.in.web.ShopContactController;
 import com.eypasoft.euframe.commerce.product.application.ShopContactService;
 import com.eypasoft.euframe.commerce.merchant.adapter.in.web.StorefrontShopController;
@@ -66,24 +67,24 @@ class ShopContactAuthorizationTest {
         var contacts = context.getBean(ShopContactService.class);
         var shop = new StorefrontShopService.ShopView("11", "店铺", "简介", null);
         when(service.get(11)).thenReturn(shop);
-        mvc.perform(get("/api/commerce/storefront/shops/11"))
+        mvc.perform(get("/api/v1/commerce/storefront/shops/11"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value("11"))
                 .andExpect(jsonPath("$.data.ownerUserId").doesNotExist());
-        mvc.perform(get("/api/commerce/shops/11/contact")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/commerce/shops/11/contact")).andExpect(status().isUnauthorized());
         verify(contacts, never()).contact(any(), anyLong(), any());
         when(contacts.contact(42L, 11, 101L)).thenReturn(new ShopContactService.ContactView(shop, "21", "店主", null, null));
         String token = context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L);
-        mvc.perform(get("/api/commerce/shops/11/contact").param("productId", "101").param("userId", "99")
-                .header("Authorization", "Bearer " + token)).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/commerce/shops/11/contact").param("productId", "101").param("userId", "99")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.userId").value("21"));
         verify(contacts).contact(42L, 11, 101L);
-        mvc.perform(get("/api/commerce/shops/11/contact").param("productId", "-1")
-                .header("Authorization", "Bearer " + token)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/commerce/shops/11/contact").param("productId", "-1")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token))).andExpect(status().isBadRequest());
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ShopContactController.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ShopContactController.class,
             StorefrontShopController.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

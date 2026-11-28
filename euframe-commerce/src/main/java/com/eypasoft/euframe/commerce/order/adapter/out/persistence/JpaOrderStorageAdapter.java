@@ -127,6 +127,11 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
     }
 
     @Override
+    public boolean reserveCheckout(long buyerId, String key, String hash) {
+        return orders.reserveCheckout(buyerId, key, hash) == 1 || orders.matchesCheckout(buyerId, key, hash);
+    }
+
+    @Override
     public List<ShopOrder> findByBuyerAndIdempotencyKey(long buyerUserId, String idempotencyKey) {
         return toDomainBatch(orders.findByBuyerUserIdAndIdempotencyKeyOrderByIdAsc(buyerUserId, idempotencyKey));
     }

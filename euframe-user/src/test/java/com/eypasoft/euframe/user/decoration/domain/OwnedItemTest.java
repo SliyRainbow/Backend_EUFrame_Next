@@ -47,7 +47,7 @@ class OwnedItemTest {
     void aPermanentItemCannotBeBoughtAgain() {
         assertThatThrownBy(() -> OwnedItem.grant(7L, 3L, null, NOW).renew(30, NOW))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getStatus()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("decoration.already_owned");
                 });
     }
@@ -58,7 +58,7 @@ class OwnedItemTest {
         assertThat(nearlyFull.renew(50, NOW).expiresAt()).isEqualTo(NOW.plus(OwnedItem.MAX_REMAINING));
         assertThatThrownBy(() -> nearlyFull.renew(51, NOW))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getStatus()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("decoration.renewal_limit");
                 });
     }

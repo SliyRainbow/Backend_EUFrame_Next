@@ -46,7 +46,7 @@ class WalletBalanceTest {
 
         assertThatThrownBy(() -> wallet.credit(WalletAsset.POINTS, BigDecimal.valueOf(-6)))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getCode()).isEqualTo(400));
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(400));
     }
 
     /** 重构前的缺口：adjustTo 没有非负校验，只有数据库 CHECK 兜底，返回 500 而不是 400。 */

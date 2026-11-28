@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class QqHttpIdentityProviderTest {
     private static final QqOAuthSettings SETTINGS = new QqOAuthSettings(true, "fixture-client", "fixture-secret",
-            "https://next.example.test/api/auth/qq/callback");
+            "https://next.example.test/oauth/qq/callback");
     private MockWebServer server;
     private QqHttpIdentityProvider provider;
 
@@ -40,7 +40,7 @@ class QqHttpIdentityProviderTest {
     @Test
     void exchangesEncodedCodeAndChecksTheIdentityBelongsToOurApplication() throws Exception {
         server.enqueue(new MockResponse().setBody("access_token=fixture%2Btoken&expires_in=7776000"));
-        server.enqueue(new MockResponse().setBody("callback( {\"client_id\":\"fixture-client\",\"openid\":\"ABC123\"} );"));
+        server.enqueue(new MockResponse().setBody("{\"client_id\":\"fixture-client\",\"openid\":\"ABC123\"}"));
 
         assertThat(provider.exchangeCode(SETTINGS, "code+&=?")).isEqualTo("ABC123");
         var token = server.takeRequest(1, TimeUnit.SECONDS);
@@ -52,11 +52,12 @@ class QqHttpIdentityProviderTest {
         assertThat(identity).isNotNull();
         assertThat(identity.getRequestUrl().queryParameter("access_token")).isEqualTo("fixture+token");
         assertThat(identity.getRequestUrl().queryParameter("client_secret")).isNull();
+        assertThat(identity.getRequestUrl().queryParameter("fmt")).isEqualTo("json");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "callback({\"error\":100021})", "access_token=", "access_token=%XX",
-            "access_token=first&access_token=second"})
+            "access_token=first&access_token=second", "access_token=token&error=1", "access_token=bad%0Atoken"})
     void invalidTokenResponsesNeverReachTheIdentityEndpoint(String response) {
         server.enqueue(new MockResponse().setBody(response));
         expectFailure();
@@ -67,7 +68,9 @@ class QqHttpIdentityProviderTest {
     @ValueSource(strings = {"invalid", "{}", "{\"client_id\":\"different-app\",\"openid\":\"ABC123\"}",
             "{\"client_id\":\"fixture-client\",\"openid\":true}",
             "{\"client_id\":\"fixture-client\",\"openid\":\"\"}",
-            "{\"client_id\":\"fixture-client\",\"openid\":\"ABC123\",\"error\":1}"})
+            "{\"client_id\":\"fixture-client\",\"openid\":\"ABC123\",\"error\":1}",
+            "callback({\"client_id\":\"fixture-client\",\"openid\":\"ABC123\"})",
+            "{\"client_id\":\"other\",\"client_id\":\"fixture-client\",\"openid\":\"ABC123\"}"})
     void invalidOrForeignApplicationIdentitiesAreRejected(String response) {
         server.enqueue(new MockResponse().setBody("access_token=fixture-token"));
         server.enqueue(new MockResponse().setBody(response));

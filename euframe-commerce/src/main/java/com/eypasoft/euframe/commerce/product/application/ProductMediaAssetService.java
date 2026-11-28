@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public class ProductMediaAssetService {
 
     private static final Pattern SITE_MEDIA_ASSET =
-            Pattern.compile("^/api/content/media-assets/([1-9][0-9]{0,18})/content$");
+            Pattern.compile("^/api/v1/media/([1-9][0-9]{0,18})/content$");
 
     private final ProductImageAccessPort access;
     private final ProductMediaAssetPort mediaAssets;

@@ -1,11 +1,12 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminUserService;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.user.api.ContentAccessPassAdministration;
 import jakarta.validation.Valid;
@@ -29,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/users")
+@RequestMapping("/api/v1/admin/users")
 @Validated
 public class AdminUserController {
 
@@ -39,63 +40,63 @@ public class AdminUserController {
         this.adminUserService = adminUserService;
     }
 
-    @GetMapping
-    public Result<PageResult<AdminDTO.AdminUserView>> getUserList(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<AdminDTO.AdminUserView>> getUserList(
             @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return Result.success(adminUserService.getUserList(keyword, page, size));
+        return new ApiData<>(adminUserService.getUserList(keyword, page, size));
     }
 
-    @PostMapping("/{id}/update")
-    public Result<String> updateUser(
+    @PatchMapping(value = "/{id}", produces = "application/json")
+    public ApiData<String> updateUser(
             @PathVariable @Positive Long id,
             @Valid @RequestBody AdminDTO.UserUpdateReq req,
             @AuthenticationPrincipal AuthenticatedAccount operator) {
         adminUserService.updateUser(id, req, operator);
-        return Result.success("用户信息更新成功");
+        return new ApiData<>("用户信息更新成功");
     }
 
-    @PostMapping("/{id}/wallet")
+    @PostMapping(value = "/{id}/wallet", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<String> updateWallet(
+    public ApiData<String> updateWallet(
             @PathVariable @Positive Long id,
             @Valid @RequestBody AdminDTO.WalletUpdateReq req,
             @AuthenticationPrincipal AuthenticatedAccount operator) {
         adminUserService.updateWallet(id, req, operator);
-        return Result.success("资金变动已保存");
+        return new ApiData<>("资金变动已保存");
     }
 
-    @GetMapping("/{id}")
-    public Result<AdminDTO.AdminUserView> getUserDetail(@PathVariable @Positive Long id) {
-        return Result.success(adminUserService.getUserDetail(id));
+    @GetMapping(value = "/{id}", produces = "application/json")
+    public ApiData<AdminDTO.AdminUserView> getUserDetail(@PathVariable @Positive Long id) {
+        return new ApiData<>(adminUserService.getUserDetail(id));
     }
 
     // ---- 内容分级通行证。授予/撤销与改角色同级敏感（影响他人可见内容范围），
     //      SecurityConfig 将写操作限定 ADMIN，身份模块内部再校验一次。 ----
 
-    @GetMapping("/{id}/content-access-pass")
-    public Result<ContentAccessPassAdministration.PassView> getContentAccessPass(@PathVariable @Positive Long id) {
-        return Result.success(adminUserService.getContentAccessPass(id));
+    @GetMapping(value = "/{id}/pass", produces = "application/json")
+    public ApiData<ContentAccessPassAdministration.PassView> getContentAccessPass(@PathVariable @Positive Long id) {
+        return new ApiData<>(adminUserService.getContentAccessPass(id));
     }
 
-    @PostMapping("/{id}/content-access-pass")
+    @PostMapping(value = "/{id}/pass", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<ContentAccessPassAdministration.PassView> grantContentAccessPass(
+    public ApiData<ContentAccessPassAdministration.PassView> grantContentAccessPass(
             @PathVariable @Positive Long id,
             @Valid @RequestBody GrantAccessPassRequest req,
             @AuthenticationPrincipal AuthenticatedAccount operator) {
-        return Result.success(adminUserService.grantContentAccessPass(
+        return new ApiData<>(adminUserService.grantContentAccessPass(
                 id, new ContentAccessPassAdministration.GrantCommand(req.maxRating(), req.expiresAt(), req.note()), operator));
     }
 
-    @DeleteMapping("/{id}/content-access-pass")
+    @DeleteMapping(value = "/{id}/pass", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public Result<String> revokeContentAccessPass(
+    public ApiData<String> revokeContentAccessPass(
             @PathVariable @Positive Long id,
             @AuthenticationPrincipal AuthenticatedAccount operator) {
         adminUserService.revokeContentAccessPass(id, operator);
-        return Result.success("通行证已撤销");
+        return new ApiData<>("通行证已撤销");
     }
 
     public record GrantAccessPassRequest(

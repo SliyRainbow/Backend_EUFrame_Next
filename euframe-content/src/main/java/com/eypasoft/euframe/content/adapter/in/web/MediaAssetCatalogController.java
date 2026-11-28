@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetOwnedMediaAssetsUseCase;
 import com.eypasoft.euframe.content.application.query.MediaAssetCatalogView;
@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/content/media-assets")
+@RequestMapping("/api/v1/media")
 @Validated
 public class MediaAssetCatalogController {
     private final GetOwnedMediaAssetsUseCase mediaAssets;
@@ -30,23 +30,23 @@ public class MediaAssetCatalogController {
         this.mediaAssets = mediaAssets;
     }
 
-    @GetMapping
-    public Result<MediaAssetCatalogView.Page> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<MediaAssetCatalogView.Page> list(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false) MediaKind kind,
             @RequestParam(defaultValue = "READY") MediaAssetStatus status,
             @RequestParam(required = false) @Size(max = 256) String cursor,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        return Result.success(mediaAssets.list(requireOwner(user), kind, status, cursor, size));
+        return new ApiData<>(mediaAssets.list(requireOwner(user), kind, status, cursor, size));
     }
 
-    @GetMapping("/lookup")
-    public Result<List<MediaAssetCatalogView.Summary>> lookup(
+    @GetMapping(value = "/lookup", produces = "application/json")
+    public ApiData<List<MediaAssetCatalogView.Summary>> lookup(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam @Size(max = 2000) String ids
     ) {
-        return Result.success(mediaAssets.lookup(requireOwner(user), Arrays.asList(ids.split(",", -1))));
+        return new ApiData<>(mediaAssets.lookup(requireOwner(user), Arrays.asList(ids.split(",", -1))));
     }
 
     private static long requireOwner(AuthenticatedUser user) {

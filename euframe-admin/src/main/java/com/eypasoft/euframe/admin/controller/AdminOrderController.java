@@ -12,7 +12,7 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -35,7 +35,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/orders")
+@RequestMapping("/api/v1/admin/commerce/orders")
 @Validated
 public class AdminOrderController {
 
@@ -51,8 +51,8 @@ public class AdminOrderController {
     }
 
     /** 带了订单号就是精确查找（至多一张），否则按状态与店铺筛，都不传即全站订单。 */
-    @GetMapping
-    public Result<PageResult<OrderView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<OrderView>> list(
             @RequestParam(required = false) @Size(max = 24) String status,
             @RequestParam(required = false) Long merchantId,
             @RequestParam(required = false) @Size(max = 40) String orderNo,
@@ -63,26 +63,26 @@ public class AdminOrderController {
         PageWindow window = new PageWindow(page - 1, size);
         if (orderNo != null && !orderNo.isBlank()) {
             List<OrderView> found = orders.findByOrderNo(orderNo).stream().toList();
-            return Result.success(PageResult.of(found, window, found.size()));
+            return new ApiData<>(PageResult.of(found, window, found.size()));
         }
-        return Result.success(orders.list(parseStatus(status), merchantId, window));
+        return new ApiData<>(orders.list(parseStatus(status), merchantId, window));
     }
 
     /**
      * 收到了钱、但那时订单已不能再付的款项，先到的在前：这些钱必须退回买家。
      * 系统会自动退回；还留在这里的，是还没轮到、或自动退回没成功的（去退款核对台看）。
      */
-    @GetMapping("/refunds-due")
-    public Result<PageResult<CashPaymentView>> refundsDue(
+    @GetMapping(value = "/refunds/pending", produces = "application/json")
+    public ApiData<PageResult<CashPaymentView>> refundsDue(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(payments.refundsDue(new PageWindow(page - 1, size)));
+        return new ApiData<>(payments.refundsDue(new PageWindow(page - 1, size)));
     }
 
-    @GetMapping("/{orderId}")
-    public Result<OrderDetail> get(@PathVariable long orderId) {
-        return Result.success(new OrderDetail(orders.get(orderId), orders.timeline(orderId),
+    @GetMapping(value = "/{orderId}", produces = "application/json")
+    public ApiData<OrderDetail> get(@PathVariable long orderId) {
+        return new ApiData<>(new OrderDetail(orders.get(orderId), orders.timeline(orderId),
                 payments.paymentsOf(orderId), afterSales.ofOrder(orderId), afterSales.refundsOfOrder(orderId)));
     }
 

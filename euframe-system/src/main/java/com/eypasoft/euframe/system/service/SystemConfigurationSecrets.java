@@ -17,7 +17,7 @@ public class SystemConfigurationSecrets implements InitializingBean {
     static final Map<String, Set<String>> FIELDS = Map.of(
             "mail_config", Set.of("smtpPassword"),
             "oauth_config", Set.of("qqAppKey"),
-            "mall_payment", Set.of("epayKey"));
+            "mall_payment", Set.of("epayMerchantPrivateKey", "epayPlatformPublicKey"));
     private final SysConfigRepository repository;
     private final ConfigurationSecretCipher cipher;
     private final TransactionTemplate transaction;
@@ -37,7 +37,7 @@ public class SystemConfigurationSecrets implements InitializingBean {
                     var values = entity.getConfigValue() == null ? Map.<String, Object>of() : entity.getConfigValue();
                     boolean hasPlaintext = FIELDS.get(key).stream()
                             .anyMatch(field -> values.get(field) instanceof String value && !value.isBlank());
-                    if (cipher.rotationConfigured() || hasPlaintext) {
+                    if (cipher.rotationConfigured() || hasPlaintext || key.equals("mall_payment")) {
                         protect(entity, new LinkedHashMap<>(values));
                         repository.saveAndFlush(entity);
                     }
@@ -51,6 +51,10 @@ public class SystemConfigurationSecrets implements InitializingBean {
             return;
         }
         var values = new LinkedHashMap<String, String>(cipher.decrypt("configuration:" + entity.getConfigKey(), entity.getEncryptedSecrets()));
+        if ("mall_payment".equals(entity.getConfigKey())) {
+            values.remove("epayKey");
+            submitted.remove("epayKey");
+        }
         for (String field:fields) {
             Object value = submitted.remove(field);
             if (value instanceof String text && !text.isBlank()) values.put(field, text);

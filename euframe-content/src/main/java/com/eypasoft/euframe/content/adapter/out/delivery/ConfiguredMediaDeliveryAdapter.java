@@ -4,7 +4,6 @@ import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SharedCookieDomain;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.objectstorage.DeliveryMode;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
@@ -32,16 +31,15 @@ import java.util.function.Supplier;
 public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
 
     private static final Duration PROVIDER_PREVIEW_TTL = Duration.ofHours(1);
-    private static final Duration PROVIDER_DOWNLOAD_TTL = Duration.ofMinutes(5);
+    private static final Duration PROVIDER_DOWNLOAD_TTL = Duration.ofMinutes(10);
     private static final Duration CONTROLLED_URL_LIFETIME = Duration.ofHours(1);
     /**
      * Gateway link lifetimes. Rounding keeps the URL, and so the browser's copy, stable within each step:
      * every new step costs the browser one more gateway request per file it shows again.
      * <ul>
-     *   <li>Players keep asking the same link for further ranges while a film or album plays, and anything
-     *   anyone may see gains nothing from short links: 6–7 hours, a new URL every hour.</li>
-     *   <li>Pictures of drafts and rated works: 20–30 minutes, so an expired pass or an unpublished work
-     *   stops showing soon.</li>
+     *   <li>Public assets: 6–7 hours, with a new URL every hour to reuse browser caches.</li>
+     *   <li>Restricted assets, including audio and video: 20–30 minutes, bounding the validity of
+     *   previously issued grants after access is revoked.</li>
      * </ul>
      * The Worker caps inline links at 8 hours and the browser's copy at 1 hour.
      */
@@ -102,10 +100,7 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
     @Override
     public AccessGrant preview(MediaAsset asset) {
         if (asset.isExternalLink()) return new AccessGrant(asset.storageKey(), clock.instant().plus(PROVIDER_PREVIEW_TTL));
-        return switch (location(asset).deliveryMode()) {
-            case APPLICATION_STREAM, WORKER_GATEWAY -> controlledContentUrl(asset, Disposition.INLINE);
-            case PROVIDER_PRESIGN -> providerReadGrant(asset, Disposition.INLINE);
-        };
+        return controlledContentUrl(asset, Disposition.INLINE);
     }
 
     @Override
@@ -131,8 +126,7 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
         if (disposition == Disposition.ATTACHMENT) {
             return signer.attachment(asset.storageKey(), asset.originalFilename(), session, GATEWAY_DOWNLOAD_LIFETIME);
         }
-        boolean streamed = asset.kind() == MediaKind.VIDEO || asset.kind() == MediaKind.AUDIO;
-        return streamed || exposure == Exposure.PUBLIC
+        return exposure == Exposure.PUBLIC
                 ? signer.inline(asset.storageKey(), session, GATEWAY_LONG_MINIMUM, GATEWAY_LONG_STEP)
                 : signer.inline(asset.storageKey(), session, GATEWAY_SHORT_MINIMUM, GATEWAY_SHORT_STEP);
     }
@@ -169,13 +163,20 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
     }
 
     @Override
-    public AccessGrant download(MediaAsset asset) {
-        if (asset.isExternalLink()) return new AccessGrant(asset.storageKey(), clock.instant().plus(PROVIDER_DOWNLOAD_TTL));
-        return switch (location(asset).deliveryMode()) {
-            case APPLICATION_STREAM -> controlledContentUrl(asset, Disposition.ATTACHMENT);
-            case PROVIDER_PRESIGN -> providerReadGrant(asset, Disposition.ATTACHMENT);
-            case WORKER_GATEWAY -> throw new IllegalStateException("Gateway downloads are browser-bound gateway links");
-        };
+    public Optional<AccessGrant> directRead(MediaAsset asset, Disposition disposition) {
+        if (asset.isExternalLink()) return Optional.of(externalGrant(asset));
+        ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
+        if (provider.describe().supports(StorageCapability.LOCAL_BYTES)) return Optional.empty();
+        return Optional.of(providerReadGrant(asset, disposition));
+    }
+
+    private AccessGrant externalGrant(MediaAsset asset) {
+        java.net.URI uri = java.net.URI.create(asset.storageKey());
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getHost() == null || uri.getUserInfo() != null) {
+            throw new IllegalStateException("Invalid external media address");
+        }
+        return new AccessGrant(uri.toASCIIString(), clock.instant().plus(PROVIDER_DOWNLOAD_TTL));
     }
 
     private StorageLocationDefinition location(MediaAsset asset) {
@@ -194,15 +195,23 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
                 disposition == Disposition.ATTACHMENT
                         ? ReadGrantCommand.Disposition.ATTACHMENT : ReadGrantCommand.Disposition.INLINE,
                 asset.originalFilename(),
-                disposition == Disposition.ATTACHMENT ? PROVIDER_DOWNLOAD_TTL : PROVIDER_PREVIEW_TTL
+                PROVIDER_DOWNLOAD_TTL
         ));
+        java.net.URI uri = java.net.URI.create(grant.url());
+        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null
+                || !(uri.getScheme().equalsIgnoreCase("https") || !production && uri.getScheme().equalsIgnoreCase("http"))) {
+            throw new IllegalStateException("Storage adapter returned an invalid read URL");
+        }
+        if (!grant.expiresAt().isAfter(clock.instant()) || grant.expiresAt().isAfter(clock.instant().plus(PROVIDER_DOWNLOAD_TTL).plusSeconds(10))) {
+            throw new IllegalStateException("Storage adapter violated the requested read-grant lifetime");
+        }
         return new AccessGrant(grant.url(), grant.expiresAt());
     }
 
     private AccessGrant controlledContentUrl(MediaAsset asset, Disposition disposition) {
         String suffix = disposition == Disposition.ATTACHMENT ? "?disposition=attachment" : "";
         return new AccessGrant(
-                "/api/content/media-assets/" + asset.id() + "/content" + suffix,
+                "/api/v1/media/" + asset.id() + "/content" + suffix,
                 clock.instant().plus(CONTROLLED_URL_LIFETIME)
         );
     }

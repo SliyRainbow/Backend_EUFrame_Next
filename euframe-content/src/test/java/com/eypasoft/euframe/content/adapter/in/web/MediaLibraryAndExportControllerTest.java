@@ -29,7 +29,7 @@ class MediaLibraryAndExportControllerTest {
     void mutationsUseTheAuthenticatedOwnerAndRejectGuests() {
         var useCase = mock(ManageMediaAssetsUseCase.class);
         var controller = new MediaAssetManagementController(useCase);
-        assertEquals(401, assertThrows(BusinessException.class, () -> controller.delete(null, 7)).getCode());
+        assertEquals(401, assertThrows(BusinessException.class, () -> controller.delete(null, 7)).getStatus());
         verifyNoInteractions(useCase);
         var user = mock(AuthenticatedUser.class);
         when(user.getId()).thenReturn(42L);

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.realtime.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.message.realtime.application.SocketStatsService;
@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/content/video-episodes")
+@RequestMapping("/api/v1/content/videos/episodes")
 public class VideoEpisodeWatchStatsController {
     private static final String ROOM_PREFIX = "episode:";
 
@@ -24,8 +24,8 @@ public class VideoEpisodeWatchStatsController {
         this.access = access;
     }
 
-    @GetMapping("/{episodeId}/watching")
-    public Result<WatchingView> watching(
+    @GetMapping(value = "/{episodeId}/watching", produces = "application/json")
+    public ApiData<WatchingView> watching(
             @PathVariable long episodeId,
             @AuthenticationPrincipal AuthenticatedUser viewer
     ) {
@@ -33,7 +33,7 @@ public class VideoEpisodeWatchStatsController {
         if (!access.canAccess(viewer == null ? null : viewer.getId(), episodeId)) {
             throw new BusinessException(404, "Video episode does not exist or is not accessible");
         }
-        return Result.success(new WatchingView(stats.getOnlineCount(ROOM_PREFIX + episodeId)));
+        return new ApiData<>(new WatchingView(stats.getOnlineCount(ROOM_PREFIX + episodeId)));
     }
 
     public record WatchingView(int watching) { }

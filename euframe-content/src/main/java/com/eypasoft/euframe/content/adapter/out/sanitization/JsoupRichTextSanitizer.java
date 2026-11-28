@@ -45,11 +45,11 @@ public class JsoupRichTextSanitizer implements RichTextSanitizerPort {
     private static final Document.OutputSettings OUTPUT_SETTINGS = new Document.OutputSettings().prettyPrint(false);
 
     /**
-     * 本站插图的地址形态，即 MediaAssetContentController 的 {@code GET /api/content/media-assets/{id}/content}。
+     * 本站插图的地址形态，即 MediaAssetContentController 的 {@code GET /api/v1/media/{id}/content}。
      * id 限 18 位以内，保证落在 long 范围里。
      */
     private static final Pattern SITE_ASSET_IMAGE =
-            Pattern.compile("^/api/content/media-assets/([1-9][0-9]{0,17})/content(?:\\?.*)?$");
+            Pattern.compile("^/api/v1/media/([1-9][0-9]{0,17})/content(?:\\?.*)?$");
 
     @Override
     public String sanitize(String html) {

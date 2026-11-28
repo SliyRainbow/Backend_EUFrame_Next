@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.application.port.in.OrderView;
+import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.InMemoryShippingPolicies;
@@ -78,7 +78,7 @@ class CheckoutServiceTest {
 
     private CheckoutService serviceFor(MerchantStorageStub merchants) {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-        return new CheckoutService(carts, orders, products, stock, merchants.directory(), merchants.salePolicy(),
+        return new CheckoutService(carts, orders, products, stock, merchants.salePolicy(),
                 shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
                 discounts.service(products, merchants, clock), addresses, settings, clock);
     }
@@ -118,12 +118,12 @@ class CheckoutServiceTest {
         long skuA = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
         long skuB = listedSku(MERCHANT_B, "金属徽章", null, 500L, 100);
 
-        List<OrderView> created = service.checkout(BUYER,
+        List<ShopOrder> created = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuA, 2), new CheckoutService.Item(skuB, 1)),
                 null, null, "key-1", null);
 
         assertThat(created).hasSize(2);
-        OrderView first = created.get(0);
+        ShopOrder first = created.get(0);
         assertThat(first.merchantId()).isEqualTo(MERCHANT_A);
         assertThat(first.totalAmount()).isEqualByComparingTo("79.80");
         assertThat(first.status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -151,21 +151,21 @@ class CheckoutServiceTest {
         long skuA = listedSku(MERCHANT_A, "亚克力立牌", "39.90", 400L, 100);
         long skuB = listedSku(MERCHANT_B, "金属徽章", "12.00", null, 100);
 
-        List<OrderView> created = service.checkout(BUYER,
+        List<ShopOrder> created = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuA, 2), new CheckoutService.Item(skuB, 1)), null, null, "key-ship", null);
 
-        OrderView shopA = created.get(0);
+        ShopOrder shopA = created.get(0);
         assertThat(shopA.shippingAmount()).isEqualByComparingTo("8.00");
         assertThat(shopA.shippingPoints()).isEqualTo(80L);
         assertThat(shopA.totalAmount()).isEqualByComparingTo("87.80");
         assertThat(shopA.totalPoints()).isEqualTo(880L);
-        OrderView shopB = created.get(1);
+        ShopOrder shopB = created.get(1);
         assertThat(shopB.shippingAmount()).isEqualByComparingTo("0");
         assertThat(shopB.totalAmount()).isEqualByComparingTo("12.00");
 
         // 商品满 99 元：现金运费免了；积分没设门槛，照收
         long pricey = listedSku(MERCHANT_A, "大号抱枕", "99.00", 990L, 100);
-        OrderView waived = service.checkout(BUYER, List.of(new CheckoutService.Item(pricey, 1)), null, null,
+        ShopOrder waived = service.checkout(BUYER, List.of(new CheckoutService.Item(pricey, 1)), null, null,
                 "key-waived", null).getFirst();
         assertThat(waived.shippingAmount()).isEqualByComparingTo("0");
         assertThat(waived.totalAmount()).isEqualByComparingTo("99.00");
@@ -200,7 +200,7 @@ class CheckoutServiceTest {
         assertThat(orders.findAll(null, new PageWindow(0, 20)).content()).isEmpty();
 
         // 报给买家的就是下单时收的
-        List<OrderView> created = service.checkout(BUYER, items, null, null, "key-quote", null);
+        List<ShopOrder> created = service.checkout(BUYER, items, null, null, "key-quote", null);
         assertThat(created.get(0).totalAmount()).isEqualByComparingTo(shopA.totalAmount());
         assertThat(created.get(1).totalPoints()).isEqualTo(quote.get(1).totalPoints());
     }
@@ -218,7 +218,7 @@ class CheckoutServiceTest {
         var items = List.of(new CheckoutService.Item(discounted, 2), new CheckoutService.Item(regular, 1));
         var quote = service.quote(BUYER, items, null).getFirst();
         assertThat(quote.totalPoints()).isEqualTo(1998L);
-        OrderView placed = service.checkout(BUYER, items, null, null, "ongoing-discount", null).getFirst();
+        ShopOrder placed = service.checkout(BUYER, items, null, null, "ongoing-discount", null).getFirst();
         assertThat(placed.totalPoints()).isEqualTo(quote.totalPoints());
         assertThat(placed.lines()).filteredOn(line -> line.skuId() == discounted)
                 .singleElement().satisfies(line -> assertThat(line.unitPricePoints()).isEqualTo(499L));
@@ -235,7 +235,7 @@ class CheckoutServiceTest {
         List<CheckoutService.Item> items = List.of(new CheckoutService.Item(skuId, 2));
 
         CheckoutService.OrderQuote quote = service.quote(BUYER, items, null).getFirst();
-        OrderView order = service.checkout(BUYER, items, null, null, "key-flash", null).getFirst();
+        ShopOrder order = service.checkout(BUYER, items, null, null, "key-flash", null).getFirst();
 
         // 39.90 × 0.8 = 31.92、400 × 0.8 = 320：行上快照的就是折后单价，折扣结束也不影响这张单
         assertThat(quote.lines()).singleElement().satisfies(line -> {
@@ -260,7 +260,7 @@ class CheckoutServiceTest {
         // 结束那一刻起就不算了：[开始, 结束)
         discounts.save(productDiscount(productOf(ended), "0.50", NOW.minus(1, ChronoUnit.DAYS), NOW));
 
-        OrderView order = service.checkout(BUYER, List.of(new CheckoutService.Item(upcoming, 1),
+        ShopOrder order = service.checkout(BUYER, List.of(new CheckoutService.Item(upcoming, 1),
                 new CheckoutService.Item(ended, 1)), null, null, "key-window", null).getFirst();
 
         assertThat(order.totalAmount()).isEqualByComparingTo("59.90");
@@ -271,11 +271,11 @@ class CheckoutServiceTest {
         spendDiscounts.save(MERCHANT_A, new SpendDiscount(List.of(tier("100", "15"), tier("50", "5")), null, null));
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", 400L, 100);
 
-        OrderView two = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null, "key-50", null)
+        ShopOrder two = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null, "key-50", null)
                 .getFirst();
-        OrderView three = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 3)), null, null, "key-100", null)
+        ShopOrder three = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 3)), null, null, "key-100", null)
                 .getFirst();
-        OrderView one = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-0", null)
+        ShopOrder one = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-0", null)
                 .getFirst();
 
         // 79.80 够得着「满 50 减 5」，119.70 够得着「满 100 减 15」，39.90 哪档都够不着
@@ -295,7 +295,7 @@ class CheckoutServiceTest {
         long notYet = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
         long pointsOnly = listedSku(MERCHANT_B, "限定徽章", null, 500L, 100);
 
-        List<OrderView> created = service.checkout(BUYER, List.of(new CheckoutService.Item(notYet, 1),
+        List<ShopOrder> created = service.checkout(BUYER, List.of(new CheckoutService.Item(notYet, 1),
                 new CheckoutService.Item(pointsOnly, 1)), null, null, "key-none", null);
 
         assertThat(created.get(0).discountAmount()).isEqualByComparingTo("0");
@@ -313,7 +313,7 @@ class CheckoutServiceTest {
         List<CheckoutService.Item> items = List.of(new CheckoutService.Item(skuId, 2));
 
         CheckoutService.OrderQuote quote = service.quote(BUYER, items, null).getFirst();
-        OrderView order = service.checkout(BUYER, items, null, null, "key-free", null).getFirst();
+        ShopOrder order = service.checkout(BUYER, items, null, null, "key-free", null).getFirst();
 
         assertThat(quote.goodsAmount()).isEqualByComparingTo("104.00");
         assertThat(quote.discountAmount()).isEqualByComparingTo("10.00");
@@ -330,7 +330,7 @@ class CheckoutServiceTest {
         long skuId = listedSku(MERCHANT_A, "大号抱枕", "60.00", null, 100);
         discounts.save(productDiscount(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
 
-        OrderView order = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null,
+        ShopOrder order = service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null,
                 "key-both", null).getFirst();
 
         // 原价 120、折后 96：门槛按实际要付的商品金额判断，够不着「满 100」
@@ -350,7 +350,7 @@ class CheckoutServiceTest {
         discounts.save(productDiscount(productOf(skuId), "0.80", NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)));
         assertThatThrownBy(() -> service.checkout(BUYER, items, null, null, "key-moved", confirmed))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getStatus()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("commerce.order.price_changed");
                 });
         // 什么都没动：库存还在、没有建单
@@ -359,7 +359,7 @@ class CheckoutServiceTest {
 
         // 按新报价确认后照常下单
         CheckoutService.OrderQuote fresh = service.quote(BUYER, items, null).getFirst();
-        OrderView order = service.checkout(BUYER, items, null, null, "key-moved-2", List.of(
+        ShopOrder order = service.checkout(BUYER, items, null, null, "key-moved-2", List.of(
                 new CheckoutService.ConfirmedTotal(MERCHANT_A, fresh.totalAmount(), fresh.totalPoints()))).getFirst();
         assertThat(order.totalAmount()).isEqualByComparingTo("63.84");
     }
@@ -398,11 +398,29 @@ class CheckoutServiceTest {
     }
 
     @Test
+    void rejectsMixedSourcesBeforeReservingStockOrRemovingCartItems() {
+        long directSku = listedSku(MERCHANT_A, "直购商品", "5.00", null, 2);
+        long cartSku = listedSku(MERCHANT_B, "购物车商品", "3.00", null, 2);
+        CartItem cartItem = carts.save(CartItem.create(BUYER, cartSku, 1));
+        var items = List.of(new CheckoutService.Item(directSku, 1));
+        var cartIds = List.of(cartItem.id());
+
+        assertThatThrownBy(() -> service.quote(BUYER, items, cartIds))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
+        assertThatThrownBy(() -> service.checkout(BUYER, items, cartIds, null, "mixed", null))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
+        assertThat(orders.findByBuyerAndIdempotencyKey(BUYER, "mixed")).isEmpty();
+        assertThat(carts.findByUser(BUYER)).extracting(CartItem::id).containsExactly(cartItem.id());
+        assertThat(stock.stockOf(directSku)).isEqualTo(2);
+        assertThat(stock.stockOf(cartSku)).isEqualTo(2);
+    }
+
+    @Test
     void checkoutFromTheCartClearsTheOrderedItems() {
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
         CartItem item = carts.save(CartItem.create(BUYER, skuId, 1));
 
-        List<OrderView> created = service.checkout(BUYER, null, List.of(item.id()), null, "key-2", null);
+        List<ShopOrder> created = service.checkout(BUYER, null, List.of(item.id()), null, "key-2", null);
 
         assertThat(created).hasSize(1);
         assertThat(carts.findByUser(BUYER)).isEmpty();
@@ -464,14 +482,16 @@ class CheckoutServiceTest {
     void retryingWithTheSameIdempotencyKeyReplaysTheSameOrder() {
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
 
-        List<OrderView> first = service.checkout(BUYER,
+        List<ShopOrder> first = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-7", null);
-        List<OrderView> replayed = service.checkout(BUYER,
+        List<ShopOrder> replayed = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-7", null);
 
         // 网络重试/双击带着同一个键回来：返回已建的那张单，库存只扣一次
         assertThat(replayed).hasSize(1);
         assertThat(replayed.getFirst().id()).isEqualTo(first.getFirst().id());
+        assertThatThrownBy(() -> service.checkout(BUYER, List.of(new CheckoutService.Item(skuId, 2)), null, null, "key-7", null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("幂等键");
         assertThat(stock.stockOf(skuId)).isEqualTo(99);
     }
 
@@ -483,13 +503,13 @@ class CheckoutServiceTest {
                 List.of(new CheckoutService.Item(skuA, 1), new CheckoutService.Item(skuB, 1));
 
         // 两家店拆成两张单、共用一个键（替身照真库复刻了 (买家, 键, 商户) 唯一，V62 之前这里就会撞键）
-        List<OrderView> first = service.checkout(BUYER, items, null, null, "key-8", null);
-        List<OrderView> replayed = service.checkout(BUYER, items, null, null, "key-8", null);
+        List<ShopOrder> first = service.checkout(BUYER, items, null, null, "key-8", null);
+        List<ShopOrder> replayed = service.checkout(BUYER, items, null, null, "key-8", null);
 
         // 回放要取回整批：只回一张的话，买家会以为另一家店的单没下成而再下一次
         assertThat(first).hasSize(2);
-        assertThat(replayed).extracting(OrderView::id)
-                .containsExactlyElementsOf(first.stream().map(OrderView::id).toList());
+        assertThat(replayed).extracting(ShopOrder::id)
+                .containsExactlyElementsOf(first.stream().map(ShopOrder::id).toList());
         assertThat(stock.stockOf(skuA)).isEqualTo(99);
         assertThat(stock.stockOf(skuB)).isEqualTo(99);
     }
@@ -517,17 +537,17 @@ class CheckoutServiceTest {
                 new Consignee("赫星", "13900000000", "北京市", "北京市", "朝阳区", "建国路 1 号", null),
                 false)).id();
 
-        List<OrderView> created = service.checkout(BUYER,
+        List<ShopOrder> created = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuA, 1), new CheckoutService.Item(skuB, 1)),
                 null, addressId, "key-addr-1", null);
 
         // 跨商户拆出的每张单都送往同一个地址，且带的是选中的那个而不是默认的那个
         assertThat(created).hasSize(2);
         assertThat(created).allSatisfy(order -> {
-            assertThat(order.shipment().receiverName()).isEqualTo("赫星");
-            assertThat(order.shipment().detail()).isEqualTo("建国路 1 号");
+            assertThat(order.shipment().consignee().name()).isEqualTo("赫星");
+            assertThat(order.shipment().consignee().detail()).isEqualTo("建国路 1 号");
             // 还没发货
-            assertThat(order.shipment().shipped()).isFalse();
+            assertThat(order.shipment().isShipped()).isFalse();
         });
     }
 
@@ -535,10 +555,10 @@ class CheckoutServiceTest {
     void omittingTheAddressFallsBackToTheDefaultOne() {
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
 
-        List<OrderView> created = service.checkout(BUYER,
+        List<ShopOrder> created = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-addr-2", null);
 
-        assertThat(created.getFirst().shipment().receiverName())
+        assertThat(created.getFirst().shipment().consignee().name())
                 .isEqualTo(OrderTestFixtures.consignee().name());
     }
 
@@ -580,7 +600,7 @@ class CheckoutServiceTest {
         // 自买自卖就是在给自家商品刷销量和好评
         assertThatThrownBy(() -> service.checkout(SHOPKEEPER_A,
                 List.of(new CheckoutService.Item(skuId, 1)), null, null, "key-own", null))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
         assertThat(stock.stockOf(skuId)).isEqualTo(100);
     }
 
@@ -609,7 +629,7 @@ class CheckoutServiceTest {
     void aRepeatedSkuBecomesOneLine() {
         long skuId = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
 
-        List<OrderView> created = service.checkout(BUYER,
+        List<ShopOrder> created = service.checkout(BUYER,
                 List.of(new CheckoutService.Item(skuId, 1), new CheckoutService.Item(skuId, 2)),
                 null, null, "key-merge", null);
 
@@ -637,7 +657,7 @@ class CheckoutServiceTest {
         CartItem item = carts.save(CartItem.create(BUYER, skuId, 2));
 
         // 同一条目算两次就是扣两次库存
-        List<OrderView> created = service.checkout(BUYER, null, List.of(item.id(), item.id()), null, "key-dup", null);
+        List<ShopOrder> created = service.checkout(BUYER, null, List.of(item.id(), item.id()), null, "key-dup", null);
 
         assertThat(created.getFirst().lines()).singleElement()
                 .satisfies(line -> assertThat(line.quantity()).isEqualTo(2));
@@ -672,7 +692,7 @@ class CheckoutServiceTest {
         stock.setStock(withImageSkuId, 50);
         stock.setStock(withoutImageSkuId, 50);
 
-        OrderView order = service.checkout(
+        ShopOrder order = service.checkout(
                 BUYER,
                 List.of(new CheckoutService.Item(withImageSkuId, 1), new CheckoutService.Item(withoutImageSkuId, 1)),
                 null,

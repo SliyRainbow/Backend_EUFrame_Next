@@ -27,7 +27,7 @@ public record SessionPosition(long seed, int offset, ContentScope scope, String 
         if (offset < 0) throw new IllegalArgumentException("offset");
     }
 
-    /** 游标包含种子、偏移、分区及分类；旧版 r1 仅适用于全站推荐。 */
+    /** 游标包含种子、偏移、分区、分类及曝光批次，仅接受当前版本。 */
     public String toCursor() {
         String payload = String.join("|", CURSOR_VERSION, Long.toString(seed), Integer.toString(offset),
                 scope.type() == null ? "all" : scope.type().name(), scope.category() == null ? "" : scope.category(), batchId);
@@ -37,12 +37,6 @@ public record SessionPosition(long seed, int offset, ContentScope scope, String 
     public static SessionPosition fromCursor(String cursor) {
         try {
             String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", -1);
-            if (parts.length == 3 && "r1".equals(parts[0])) {
-                return new SessionPosition(Long.parseLong(parts[1]), Integer.parseInt(parts[2]));
-            }
-            if (parts.length == 5 && "r2".equals(parts[0])) {
-                return new SessionPosition(Long.parseLong(parts[1]), Integer.parseInt(parts[2]), ContentScope.parse(parts[3], parts[4]));
-            }
             if (parts.length != 6 || !CURSOR_VERSION.equals(parts[0])) throw invalidCursor();
             if (!parts[5].isEmpty()) java.util.UUID.fromString(parts[5]);
             return new SessionPosition(Long.parseLong(parts[1]), Integer.parseInt(parts[2]), ContentScope.parse(parts[3], parts[4]), parts[5]);

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.command;
 
+import com.eypasoft.euframe.content.application.support.MediaContentInspector;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
@@ -115,6 +116,15 @@ public class MediaUploadService implements MediaUploadUseCase {
         // 类型按扩展名定，不信浏览器报的（.7z、.lrc 常报空串或 octet-stream）；真实内容完成时再按文件头核一遍
         String mimeType = format.canonicalMimeType();
         ObjectStorageProvider storage = storageProviders.active();
+        if (!storage.describe().supports(StorageCapability.LOCAL_BYTES)) {
+            if (storage.describe().strategy() != UploadStrategy.DIRECT_MULTIPART
+                    || !storage.describe().supports(StorageCapability.BOUNDED_PREFIX_READ)) {
+                throw new BusinessException(503, "storage.direct_upload_required", "当前存储不支持客户端直传及有限范围校验");
+            }
+            if (MediaContentInspector.requiresCompleteContent(mimeType) && command.byteSize() > UploadedMediaInspector.MAX_REMOTE_TEXT_BYTES) {
+                throw new BusinessException(400, "upload.text_too_large", "文本附件最多 4 MiB");
+            }
+        }
         UUID sessionId = UUID.randomUUID();
         Instant now = clock.instant();
         String storageKey = "content/" + actorId + "/" + DATE_PATH.format(now) + "/" + sessionId + "." + format.extension();

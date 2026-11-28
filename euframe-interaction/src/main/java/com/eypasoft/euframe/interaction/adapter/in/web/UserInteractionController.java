@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.interaction.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -15,7 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 
 @RestController
-@RequestMapping("/api/interaction/users")
+@RequestMapping("/api/v1/interaction/users")
 @Validated
 public class UserInteractionController {
     private final ArticleInteractionUseCase interactions;
@@ -24,13 +24,13 @@ public class UserInteractionController {
         this.interactions = interactions;
     }
 
-    @GetMapping("/{userId}/comments")
-    public Result<ArticleInteractionUseCase.UserCommentPage> comments(
+    @GetMapping(value = "/{userId}/comments", produces = "application/json")
+    public ApiData<ArticleInteractionUseCase.UserCommentPage> comments(
             @PathVariable @Positive long userId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedUser viewer
     ) {
-        return Result.success(interactions.getUserComments(userId, viewer == null ? null : viewer.getId(), page, size));
+        return new ApiData<>(interactions.getUserComments(userId, viewer == null ? null : viewer.getId(), page, size));
     }
 }

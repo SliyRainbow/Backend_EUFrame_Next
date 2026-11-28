@@ -77,7 +77,7 @@ class RecommendationFeedbackServiceTest {
 
         service.dismissArticle(USER, 5, ContentRating.GENERAL);
         assertThatThrownBy(() -> service.dismissArticle(USER, 6, ContentRating.GENERAL))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
 
         verify(port).dismissArticle(USER, 5, NOW);
         verify(port).trimDismissedArticles(USER, MAX_DISMISSED_ARTICLES);
@@ -104,9 +104,9 @@ class RecommendationFeedbackServiceTest {
 
         service.muteAuthor(USER, 9);
         assertThatThrownBy(() -> service.muteAuthor(USER, USER))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
         assertThatThrownBy(() -> service.muteAuthor(USER, 10))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
 
         verify(port).muteAuthor(USER, 9, NOW);
         assertThat(evicted).containsExactly(USER);
@@ -124,9 +124,9 @@ class RecommendationFeedbackServiceTest {
         when(port.findMutedTags(USER)).thenReturn(full);
         service.muteTag(USER, 20);
         assertThatThrownBy(() -> service.muteTag(USER, 30))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
         assertThatThrownBy(() -> service.muteTag(USER, 99))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
     }
 
     @Test

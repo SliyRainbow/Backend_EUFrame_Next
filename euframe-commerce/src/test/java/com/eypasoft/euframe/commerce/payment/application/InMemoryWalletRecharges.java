@@ -28,4 +28,9 @@ final class InMemoryWalletRecharges implements WalletRechargeStoragePort {
     public Optional<WalletRecharge> findByPayNo(String payNo) {
         return stored.values().stream().filter(r -> r.payNo().equals(payNo)).findFirst();
     }
+    @Override
+    public Optional<WalletRecharge> findByPayNoForUpdate(String payNo) {
+        return findByPayNo(payNo);
+    }
+
 }

@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase.WorkSort;
@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/content/creator")
+@RequestMapping("/api/v1/content/creator")
 @Validated
 public class CreatorDashboardController {
     private final GetCreatorDashboardUseCase creatorDashboard;
@@ -28,15 +28,15 @@ public class CreatorDashboardController {
         this.creatorDashboard = creatorDashboard;
     }
 
-    @GetMapping("/dashboard")
-    public Result<CreatorDashboardView.Dashboard> dashboard(
+    @GetMapping(value = "/dashboard", produces = "application/json")
+    public ApiData<CreatorDashboardView.Dashboard> dashboard(
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(creatorDashboard.dashboard(ownerId(user)));
+        return new ApiData<>(creatorDashboard.dashboard(ownerId(user)));
     }
 
-    @GetMapping("/works")
-    public Result<PageResult<CreatorDashboardView.Item>> works(
+    @GetMapping(value = "/works", produces = "application/json")
+    public ApiData<PageResult<CreatorDashboardView.Item>> works(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false) ArticleType type,
             @RequestParam(required = false) ArticleStatus status,
@@ -44,7 +44,7 @@ public class CreatorDashboardController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(creatorDashboard.works(ownerId(user), type, status, sort, page, size));
+        return new ApiData<>(creatorDashboard.works(ownerId(user), type, status, sort, page, size));
     }
 
     private static long ownerId(AuthenticatedUser user) {

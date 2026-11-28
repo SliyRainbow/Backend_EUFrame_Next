@@ -72,7 +72,7 @@ class ChannelHeroPickServiceTest {
         assertThatThrownBy(() -> service.replaceChannelPicks(
                 ArticleType.GAME, List.of(new WritePick(88L, "推荐语")), 4L, 42L
         )).isInstanceOf(BusinessException.class)
-                .extracting("code")
+                .extracting("status")
                 .isEqualTo(409);
     }
 

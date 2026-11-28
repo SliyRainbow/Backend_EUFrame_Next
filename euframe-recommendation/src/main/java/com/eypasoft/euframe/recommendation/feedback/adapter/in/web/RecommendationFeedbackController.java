@@ -2,7 +2,7 @@ package com.eypasoft.euframe.recommendation.feedback.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.ManageRecommendationFeedbackUseCase;
@@ -10,6 +10,7 @@ import com.eypasoft.euframe.recommendation.feedback.application.query.Recommenda
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -28,7 +30,7 @@ import java.util.List;
  * <p>全部操作要求登录，仅处理当前用户数据。PUT 和 DELETE 支持幂等重试，列表用于推荐偏好设置。</p>
  */
 @RestController
-@RequestMapping("/api/recommendations/feedback")
+@RequestMapping("/api/v1/recommendations/feedback")
 @Validated
 public class RecommendationFeedbackController {
     private final ManageRecommendationFeedbackUseCase feedback;
@@ -41,71 +43,71 @@ public class RecommendationFeedbackController {
     }
 
     @PutMapping("/articles/{articleId}")
-    public Result<Void> dismissArticle(@PathVariable @Positive long articleId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void dismissArticle(@PathVariable @Positive long articleId,
                                        @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.dismissArticle(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer));
-        return Result.success(null);
     }
 
     @DeleteMapping("/articles/{articleId}")
-    public Result<Void> restoreArticle(@PathVariable @Positive long articleId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restoreArticle(@PathVariable @Positive long articleId,
                                        @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.restoreArticle(userIdOf(viewer), articleId);
-        return Result.success(null);
     }
 
-    @DeleteMapping("/articles")
-    public Result<RestoreResponse> restoreAllArticles(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(new RestoreResponse(feedback.restoreAllArticles(userIdOf(viewer))));
+    @DeleteMapping(value = "/articles", produces = "application/json")
+    public ApiData<RestoreResponse> restoreAllArticles(@AuthenticationPrincipal AuthenticatedAccount viewer) {
+        return new ApiData<>(new RestoreResponse(feedback.restoreAllArticles(userIdOf(viewer))));
     }
 
-    @GetMapping("/articles")
-    public Result<PageResult<RecommendationFeedbackView.DismissedArticle>> dismissedArticles(
+    @GetMapping(value = "/articles", produces = "application/json")
+    public ApiData<PageResult<RecommendationFeedbackView.DismissedArticle>> dismissedArticles(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(feedback.dismissedArticles(userIdOf(viewer), page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(feedback.dismissedArticles(userIdOf(viewer), page, size, viewerRatings.viewerRating(viewer)));
     }
 
     @PutMapping("/authors/{authorId}")
-    public Result<Void> muteAuthor(@PathVariable @Positive long authorId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void muteAuthor(@PathVariable @Positive long authorId,
                                    @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.muteAuthor(userIdOf(viewer), authorId);
-        return Result.success(null);
     }
 
     @DeleteMapping("/authors/{authorId}")
-    public Result<Void> unmuteAuthor(@PathVariable @Positive long authorId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void unmuteAuthor(@PathVariable @Positive long authorId,
                                      @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.unmuteAuthor(userIdOf(viewer), authorId);
-        return Result.success(null);
     }
 
-    @GetMapping("/authors")
-    public Result<List<RecommendationFeedbackView.MutedAuthor>> mutedAuthors(
+    @GetMapping(value = "/authors", produces = "application/json")
+    public ApiData<List<RecommendationFeedbackView.MutedAuthor>> mutedAuthors(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(feedback.mutedAuthors(userIdOf(viewer)));
+        return new ApiData<>(feedback.mutedAuthors(userIdOf(viewer)));
     }
 
     @PutMapping("/tags/{tagId}")
-    public Result<Void> muteTag(@PathVariable @Positive long tagId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void muteTag(@PathVariable @Positive long tagId,
                                 @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.muteTag(userIdOf(viewer), tagId);
-        return Result.success(null);
     }
 
     @DeleteMapping("/tags/{tagId}")
-    public Result<Void> unmuteTag(@PathVariable @Positive long tagId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void unmuteTag(@PathVariable @Positive long tagId,
                                   @AuthenticationPrincipal AuthenticatedAccount viewer) {
         feedback.unmuteTag(userIdOf(viewer), tagId);
-        return Result.success(null);
     }
 
-    @GetMapping("/tags")
-    public Result<List<RecommendationFeedbackView.MutedTag>> mutedTags(
+    @GetMapping(value = "/tags", produces = "application/json")
+    public ApiData<List<RecommendationFeedbackView.MutedTag>> mutedTags(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(feedback.mutedTags(userIdOf(viewer)));
+        return new ApiData<>(feedback.mutedTags(userIdOf(viewer)));
     }
 
     public record RestoreResponse(int restored) { }

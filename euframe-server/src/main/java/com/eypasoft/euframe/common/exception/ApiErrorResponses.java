@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.common.exception;
 
-import com.eypasoft.euframe.common.response.Result;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -10,13 +10,7 @@ import org.springframework.http.MediaType;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
-/**
- * 过滤器直接写出的错误响应：没登录、登录了但没权限、防跨站校验不过、登录校验暂不可用。
- *
- * <p>这些请求还没进控制器，{@link GlobalExceptionHandler} 和 {@link ApiMessageAdvice} 管不到。
- * 这里写出同一个 {@link Result} 信封，按同一条规则补 messageKey 与译文，
- * 客户端只看 HTTP 状态码和业务码，不必分辨请求是在哪一层被拒的。</p>
- */
+/** Writes protocol errors before a request reaches MVC. The JSON resource contract matches the controller advice. */
 public final class ApiErrorResponses {
 
     /** 信封只有固定几个字段，用不着应用的 ObjectMapper 配置。 */
@@ -25,18 +19,24 @@ public final class ApiErrorResponses {
     private ApiErrorResponses() {
     }
 
-    /**
-     * @param code    业务码：普通失败就是 HTTP 状态码，要客户端改变行为的见 ApiBusinessCode
-     * @param message 中文文案；其他语言按业务码换成安全译文
-     */
-    public static void write(HttpServletResponse response, HttpStatus status, int code, String message)
-            throws IOException {
-        Result<Void> body = ApiMessageAdvice.localize(Result.error(code, message));
-        response.setStatus(status.value());
+    public static void write(HttpServletRequest request, HttpServletResponse response, HttpStatus status, String message) throws IOException {
+        write(request, response, FailureReason.forStatus(status.value()), message);
+    }
+
+    public static void write(HttpServletRequest request, HttpServletResponse response, FailureReason reason, String message) throws IOException {
+        response.setStatus(reason.status());
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (path.startsWith("/api/oauth/")) {
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            String error = reason.status() >= 500 ? "temporarily_unavailable" : "access_denied";
+            response.getWriter().write(JSON.writeValueAsString(java.util.Map.of("error", error)));
+            return;
+        }
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.addHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT_LANGUAGE);
-        response.getWriter().write(JSON.writeValueAsString(body));
+        response.getWriter().write(JSON.writeValueAsString(ApiProblem.of(reason, null, message, new Object[0], response.getHeader("X-Request-ID"))));
     }
 }

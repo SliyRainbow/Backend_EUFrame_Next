@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.admin.controller.AdminForumHighlightsController;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
@@ -64,23 +65,31 @@ class ForumHighlightsAuthorizationTest {
 
     @Test
     void publicReadsAndEditorOnlyWritesUseTheRealSecurityChain() throws Exception {
-        mvc.perform(get("/api/forum/highlights")).andExpect(status().isOk());
-        mvc.perform(get("/api/admin/forum/highlights")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/forum/highlights")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/forum/highlights")).andExpect(status().isUnauthorized());
         String body = "{\"slots\":[" + IntStream.rangeClosed(1, 5)
                 .mapToObj(i -> "{\"position\":" + i + ",\"recommendation\":\"\",\"enabled\":false,\"version\":0}")
                 .collect(Collectors.joining(",")) + "]}";
         for (String role : new String[]{"USER", "VIP", "MERCHANT"}) {
             String token = token(role);
-            mvc.perform(get("/api/admin/forum/highlights").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
-            mvc.perform(put("/api/admin/forum/highlights").header("Authorization", "Bearer " + token)
-                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+            mvc.perform(get("/api/v1/admin/forum/highlights")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token))).andExpect(status().isForbidden());
+            mvc.perform(put("/api/v1/admin/forum/highlights")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token))
+                    .header(CookieCsrfFilter.HEADER_NAME, "1")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
         }
         String editor = token("EDITOR");
-        mvc.perform(put("/api/admin/forum/highlights").header("Authorization", "Bearer " + editor)
+        mvc.perform(put("/api/v1/admin/forum/highlights")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, editor))
+                .header(CookieCsrfFilter.HEADER_NAME, "1")
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
         verify(context.getBean(ForumHighlightsUseCase.class)).replace(any(), eq(42L));
-        mvc.perform(get("/api/admin/forum/highlights").header("Authorization", "Bearer " + token("ADMIN"))).andExpect(status().isOk());
-        mvc.perform(put("/api/admin/forum/highlights").header("Authorization", "Bearer " + editor)
+        mvc.perform(get("/api/v1/admin/forum/highlights")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token("ADMIN")))).andExpect(status().isOk());
+        mvc.perform(put("/api/v1/admin/forum/highlights")
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, editor))
+                .header(CookieCsrfFilter.HEADER_NAME, "1")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"slots\":[]}")).andExpect(status().isBadRequest());
     }
 
@@ -93,7 +102,7 @@ class ForumHighlightsAuthorizationTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ForumHighlightsController.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class, ForumHighlightsController.class,
             AdminForumHighlightsController.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

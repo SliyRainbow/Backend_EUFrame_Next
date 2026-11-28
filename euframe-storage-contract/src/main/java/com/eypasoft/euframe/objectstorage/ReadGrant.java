@@ -12,4 +12,6 @@ public record ReadGrant(String url, Instant expiresAt) {
         if (url == null || url.isBlank()) throw new IllegalArgumentException("url must not be blank");
         if (expiresAt == null) throw new IllegalArgumentException("expiresAt must not be null");
     }
+    @Override public String toString() { return "ReadGrant[expiresAt=" + expiresAt + "]"; }
+
 }

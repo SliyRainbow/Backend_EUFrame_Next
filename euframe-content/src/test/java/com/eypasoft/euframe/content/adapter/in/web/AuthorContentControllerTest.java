@@ -34,7 +34,7 @@ class AuthorContentControllerTest {
 
         var response = new AuthorContentController(useCase, viewer -> ContentRating.GENERAL).myArticles(user, null, 1, 20);
 
-        assertEquals(ArticleStatus.DRAFT, response.getData().content().getFirst().status());
+        assertEquals(ArticleStatus.DRAFT, response.data().content().getFirst().status());
         verify(useCase).ownedBy(9, null, 1, 20);
     }
 

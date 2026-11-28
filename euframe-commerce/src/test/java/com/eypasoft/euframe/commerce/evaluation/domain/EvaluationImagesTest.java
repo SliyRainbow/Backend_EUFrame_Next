@@ -23,7 +23,7 @@ class EvaluationImagesTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "https://cdn.eqmemory.cn/uploads/2026/02/a.jpg",
-            "/api/content/media-assets/9001/content",
+            "/api/v1/media/9001/content",
             "https://cdn.example.com:8443/a.jpg"
     })
     void acceptsTheTwoShapesTheUploadEndpointProduces(String url) {

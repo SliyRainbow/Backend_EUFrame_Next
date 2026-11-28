@@ -2,65 +2,28 @@ package com.eypasoft.euframe.recommendation.engine.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.HomeFeedMetricsQuery;
-import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordHomeFeedClickUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
-import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationSessionStore;
 import com.eypasoft.euframe.recommendation.engine.application.query.HomeFeedMetricsView;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
-import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 首页与分区推荐指标查询，并保留旧版点击接口的兼容记录。
- * 新版曝光由 {@link RecommendationExposureService} 按实际可见情况及分区写入，旧版记录归入 LEGACY。
- *
- * <p>尽力而为：计数写不进去只记告警，不影响出推荐，也不让点击请求失败。</p>
- */
+/** Queries recommendation statistics by business date and scope. */
 @Service
-public class HomeFeedMetricsService implements RecordHomeFeedClickUseCase, HomeFeedMetricsQuery {
-    private static final Logger log = LoggerFactory.getLogger(HomeFeedMetricsService.class);
+public class HomeFeedMetricsService implements HomeFeedMetricsQuery {
 
     private final HomeFeedStatPort stats;
-    private final RecommendationSessionStore sessions;
     private final BusinessClock clock;
 
-    public HomeFeedMetricsService(HomeFeedStatPort stats, RecommendationSessionStore sessions, BusinessClock clock) {
+    public HomeFeedMetricsService(HomeFeedStatPort stats, BusinessClock clock) {
         this.stats = stats;
-        this.sessions = sessions;
         this.clock = clock;
-    }
-
-    /** @param firstShown 近几天里第一次给他看的那些：按理由各记一次曝光 */
-    public void recordImpressions(Collection<RecommendedArticle> firstShown) {
-        if (firstShown.isEmpty()) return;
-        Map<RecallChannel, Integer> counts = new EnumMap<>(RecallChannel.class);
-        firstShown.forEach(article -> counts.merge(article.reason().channel(), 1, Integer::sum));
-        try {
-            stats.addImpressions(clock.today(), counts);
-        } catch (DataAccessException exception) {
-            warn("impressions", exception);
-        }
-    }
-
-    @Override
-    public void recordClick(long userId, long articleId, RecallChannel reason) {
-        if (!sessions.markClicked(userId, articleId)) return;
-        try {
-            stats.addClick(clock.today(), reason);
-        } catch (DataAccessException exception) {
-            warn("click", exception);
-        }
     }
 
     @Override
@@ -95,7 +58,4 @@ public class HomeFeedMetricsService implements RecordHomeFeedClickUseCase, HomeF
         return new HomeFeedMetricsView(from, to, totals, daily);
     }
 
-    private static void warn(String metric, DataAccessException exception) {
-        log.warn("Recording home feed {} failed, skipping: {}", metric, exception.getMessage());
-    }
 }

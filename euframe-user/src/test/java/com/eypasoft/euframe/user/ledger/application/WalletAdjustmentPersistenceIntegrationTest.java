@@ -105,6 +105,6 @@ class WalletAdjustmentPersistenceIntegrationTest {
     }
 
     private static void assertConflict(Runnable operation) {
-        assertThatThrownBy(operation::run).isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(409));
+        assertThatThrownBy(operation::run).isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(409));
     }
 }

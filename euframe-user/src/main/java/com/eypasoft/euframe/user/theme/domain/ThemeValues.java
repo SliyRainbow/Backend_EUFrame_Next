@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * 主题设置里几类取值的校验。主题只能由这几类值组成，所以用户写不进任何代码：
  * <ul>
  *   <li>颜色只认 {@code #rrggbb}，存成小写；</li>
- *   <li>图片只认两种地址形态（站内媒体资产 {@code /api/content/media-assets/{id}/content} 或 https 绝对地址，
+ *   <li>图片只认两种地址形态（站内媒体资产 {@code /api/v1/media/{id}/content} 或 https 绝对地址，
  *       与评价晒图、头像框同一口径，见 {@link UploadedImageUrls}），{@code javascript:}、{@code data:}、
  *       带引号或空白的一律不收；</li>
  *   <li>文字只当文字显示，不许换行等控制字符；</li>

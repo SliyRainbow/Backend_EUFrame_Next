@@ -8,7 +8,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -33,10 +33,10 @@ import java.util.Locale;
  * 商户经营自家订单的入口：查单、发货。
  *
  * <p>与商品接口一样不接受 {@code merchantId} 入参——查哪家店的订单由登录者的
- * 商户身份决定。平台侧的订单处置不在这里，它属于 {@code /api/admin/commerce}。</p>
+ * 商户身份决定。平台侧的订单处置不在这里，它属于 {@code /api/v1/admin/commerce}。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/orders")
+@RequestMapping("/api/v1/commerce/merchant/orders")
 @Validated
 public class MerchantOrderController {
 
@@ -48,14 +48,14 @@ public class MerchantOrderController {
         this.shippingService = shippingService;
     }
 
-    @GetMapping
-    public Result<PageResult<MerchantOrderService.MerchantOrderView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<MerchantOrderService.MerchantOrderView>> list(
             @RequestParam(required = false) @Size(max = 24) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return Result.success(orderService.list(
+        return new ApiData<>(orderService.list(
                 requireLogin(user), parseStatus(status), new PageWindow(page - 1, size)));
     }
 
@@ -65,27 +65,27 @@ public class MerchantOrderController {
      * <p>键用状态名而不是枚举序号：序号会随枚举增删漂移，
      * 前端拿着一个数字还得回来对照源码。</p>
      */
-    @GetMapping("/summary")
-    public Result<Map<String, Long>> summary(@AuthenticationPrincipal AuthenticatedUser user) {
+    @GetMapping(value = "/summary", produces = "application/json")
+    public ApiData<Map<String, Long>> summary(@AuthenticationPrincipal AuthenticatedUser user) {
         Map<String, Long> byName = new LinkedHashMap<>();
         // 服务端已补齐全部状态，这里只做键名转换，顺序即枚举声明顺序
         orderService.countByStatus(requireLogin(user))
                 .forEach((status, count) -> byName.put(status.name(), count));
-        return Result.success(byName);
+        return new ApiData<>(byName);
     }
 
-    @GetMapping("/{orderId}")
-    public Result<MerchantOrderService.MerchantOrderDetail> get(
+    @GetMapping(value = "/{orderId}", produces = "application/json")
+    public ApiData<MerchantOrderService.MerchantOrderDetail> get(
             @PathVariable long orderId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(orderService.get(requireLogin(user), orderId));
+        return new ApiData<>(orderService.get(requireLogin(user), orderId));
     }
 
     /** 发货：登记承运商与运单号，订单转入已发货。 */
-    @PostMapping("/{orderId}/ship")
-    public Result<OrderView> ship(@PathVariable long orderId,
+    @PostMapping(value = "/{orderId}/ship", produces = "application/json")
+    public ApiData<OrderView> ship(@PathVariable long orderId,
                                   @Valid @RequestBody ShipRequest request,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shippingService.ship(requireLogin(user), orderId,
+        return new ApiData<>(shippingService.ship(requireLogin(user), orderId,
                 request.carrier(), request.trackingNo(), request.note()));
     }
 

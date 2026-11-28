@@ -75,9 +75,9 @@ class LiteratureExportIntegrationTest {
     @Test
     void enforcesRatingAndChecksTheByteBudgetBeforeReadingBodies() {
         jdbc.update("UPDATE content.article SET content_rating = 'ADULT' WHERE id = ?", ARTICLE);
-        assertEquals(403, assertThrows(BusinessException.class, () -> reader.read(ARTICLE, null, ContentRating.GENERAL, 1024)).getCode());
+        assertEquals(403, assertThrows(BusinessException.class, () -> reader.read(ARTICLE, null, ContentRating.GENERAL, 1024)).getStatus());
         assertTrue(reader.read(ARTICLE, OWNER, ContentRating.GENERAL, 1024).isPresent());
         assertTrue(reader.read(ARTICLE, OWNER + 1, ContentRating.ADULT, 1024).isPresent());
-        assertEquals(413, assertThrows(BusinessException.class, () -> reader.read(ARTICLE, OWNER, ContentRating.GENERAL, 1)).getCode());
+        assertEquals(413, assertThrows(BusinessException.class, () -> reader.read(ARTICLE, OWNER, ContentRating.GENERAL, 1)).getStatus());
     }
 }

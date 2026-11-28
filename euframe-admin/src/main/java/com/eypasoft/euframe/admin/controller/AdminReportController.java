@@ -4,7 +4,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
 import com.eypasoft.euframe.moderation.application.query.ReportView;
@@ -28,7 +28,7 @@ import java.util.Locale;
 /** 举报中心（跨域）。SecurityConfig 已限 EDITOR。 */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/reports")
+@RequestMapping("/api/v1/admin/reports")
 @Validated
 public class AdminReportController {
 
@@ -38,23 +38,23 @@ public class AdminReportController {
         this.reports = reports;
     }
 
-    @GetMapping
-    public Result<PageResult<ReportView.Item>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<ReportView.Item>> list(
             @RequestParam(required = false) @Size(max = 16) String status,
             @RequestParam(required = false) @Size(max = 16) String targetType,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(reports.list(status, targetType, page, size));
+        return new ApiData<>(reports.list(status, targetType, page, size));
     }
 
-    @GetMapping("/summary")
-    public Result<ReportView.Summary> summary() {
-        return Result.success(reports.summary());
+    @GetMapping(value = "/summary", produces = "application/json")
+    public ApiData<ReportView.Summary> summary() {
+        return new ApiData<>(reports.summary());
     }
 
-    @PostMapping("/{id}/handle")
-    public Result<String> handle(
+    @PostMapping(value = "/{id}/handle", produces = "application/json")
+    public ApiData<String> handle(
             @PathVariable @Positive long id,
             @Valid @RequestBody HandleReportRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
@@ -63,12 +63,12 @@ public class AdminReportController {
             throw new BusinessException(401, "请先登录");
         }
         ManageReportsUseCase.Resolution resolution = switch (request.action().trim().toLowerCase(Locale.ROOT)) {
-            case "resolve", "resolved" -> ManageReportsUseCase.Resolution.RESOLVED;
-            case "dismiss", "dismissed" -> ManageReportsUseCase.Resolution.DISMISSED;
+            case "resolve" -> ManageReportsUseCase.Resolution.RESOLVED;
+            case "dismiss" -> ManageReportsUseCase.Resolution.DISMISSED;
             default -> throw new BusinessException(400, "处置动作无效");
         };
         reports.handle(id, resolution, request.note(), operator.getId());
-        return Result.success("举报处置成功");
+        return new ApiData<>("举报处置成功");
     }
 
     record HandleReportRequest(

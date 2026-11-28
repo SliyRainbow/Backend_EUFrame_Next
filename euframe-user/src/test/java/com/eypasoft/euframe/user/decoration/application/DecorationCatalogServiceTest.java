@@ -24,7 +24,7 @@ class DecorationCatalogServiceTest {
     @Test
     void anItemIsCreatedWithTheLookOfItsKind() {
         CatalogItemView created = catalog.create(DecorationKind.USER_TITLE,
-                draft("元老", "/api/content/media-assets/9001/content", "元老", "#C27C00", false));
+                draft("元老", "/api/v1/media/9001/content", "元老", "#C27C00", false));
 
         assertThat(created.kind()).isEqualTo(DecorationKind.USER_TITLE);
         assertThat(created.titleText()).isEqualTo("元老");
@@ -38,18 +38,18 @@ class DecorationCatalogServiceTest {
     @Test
     void anUpdateKeepsTheKind() {
         CatalogItemView frame = catalog.create(DecorationKind.AVATAR_FRAME,
-                draft("樱花", "/api/content/media-assets/9002/content", null, null, true));
+                draft("樱花", "/api/v1/media/9002/content", null, null, true));
 
         CatalogItemView updated = catalog.update(frame.id(),
-                draft("樱花·改", "/api/content/media-assets/9003/content", "试图改成头衔", "#1b5e20", false));
+                draft("樱花·改", "/api/v1/media/9003/content", "试图改成头衔", "#1b5e20", false));
 
         assertThat(updated.kind()).isEqualTo(DecorationKind.AVATAR_FRAME);
         assertThat(updated.name()).isEqualTo("樱花·改");
-        assertThat(updated.imageUrl()).isEqualTo("/api/content/media-assets/9003/content");
+        assertThat(updated.imageUrl()).isEqualTo("/api/v1/media/9003/content");
         assertThat(updated.titleText()).isNull();
         assertThat(updated.color()).isNull();
         assertThat(updated.listed()).isFalse();
-        assertRefused(() -> catalog.update(999L, draft("x", "/api/content/media-assets/9004/content", null, null, false)),
+        assertRefused(() -> catalog.update(999L, draft("x", "/api/v1/media/9004/content", null, null, false)),
                 404, "decoration.item_not_found");
     }
 
@@ -85,7 +85,7 @@ class DecorationCatalogServiceTest {
 
     private static void assertRefused(Runnable action, int status, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(status);
+            assertThat(e.getStatus()).isEqualTo(status);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

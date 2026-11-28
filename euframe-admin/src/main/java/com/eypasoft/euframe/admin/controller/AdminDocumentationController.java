@@ -2,13 +2,15 @@ package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.ManageDocumentationUseCase;
 import com.eypasoft.euframe.content.application.query.DocumentationView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -20,56 +22,66 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
 
 /** Staff documentation endpoints delegate publication and persistence to the content module. */
 @RestController
 @Validated
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/content/documents")
+@RequestMapping("/api/v1/admin/content/documents")
 public class AdminDocumentationController {
     private final ManageDocumentationUseCase documents;
     public AdminDocumentationController(ManageDocumentationUseCase documents) { this.documents = documents; }
 
-    @GetMapping
-    public Result<PageResult<DocumentationView.Summary>> list(@RequestParam(defaultValue = "") @Size(max = 100) String keyword,
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<DocumentationView.Summary>> list(@RequestParam(defaultValue = "") @Size(max = 100) String keyword,
             @RequestParam(required = false) Long categoryId, @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) { return Result.success(documents.list(keyword, categoryId, page, size)); }
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) { return new ApiData<>(documents.list(keyword, categoryId, page, size)); }
 
-    @GetMapping("/{id}")
-    public Result<DocumentationView.Detail> edit(@PathVariable long id) { return Result.success(documents.edit(id)); }
+    @GetMapping(value = "/{id}", produces = "application/json")
+    public ApiData<DocumentationView.Detail> edit(@PathVariable long id) { return new ApiData<>(documents.edit(id)); }
 
-    @PostMapping
-    public Result<DocumentationView.Detail> create(@RequestBody DocumentationView.Write write, @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(documents.save(null, write, operator(user)));
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<DocumentationView.Detail>> create(
+            @RequestBody DocumentationView.Write write, @AuthenticationPrincipal AuthenticatedUser user) {
+        var document = documents.save(null, write, operator(user));
+        return ResponseEntity.created(URI.create("/api/v1/admin/content/documents/" + document.id()))
+                .body(new ApiData<>(document));
     }
 
-    @PutMapping("/{id}")
-    public Result<DocumentationView.Detail> update(@PathVariable long id, @RequestBody DocumentationView.Write write,
+    @PutMapping(value = "/{id}", produces = "application/json")
+    public ApiData<DocumentationView.Detail> update(@PathVariable long id, @RequestBody DocumentationView.Write write,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(documents.save(id, write, operator(user)));
+        return new ApiData<>(documents.save(id, write, operator(user)));
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable long id, @RequestParam @Min(0) long version) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long id, @RequestParam @Min(0) long version) {
         documents.delete(id, version);
-        return Result.success(null);
     }
 
-    @PostMapping("/categories")
-    public Result<DocumentationView.Category> createCategory(@RequestBody DocumentationView.CategoryWrite write) {
-        return Result.success(documents.saveCategory(null, write));
+    @PostMapping(value = "/categories", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<DocumentationView.Category>> createCategory(@RequestBody DocumentationView.CategoryWrite write) {
+        var category = documents.saveCategory(null, write);
+        return ResponseEntity.created(URI.create("/api/v1/admin/content/documents/categories/" + category.id()))
+                .body(new ApiData<>(category));
     }
 
-    @PutMapping("/categories/{id}")
-    public Result<DocumentationView.Category> updateCategory(@PathVariable long id, @RequestBody DocumentationView.CategoryWrite write) {
-        return Result.success(documents.saveCategory(id, write));
+    @PutMapping(value = "/categories/{id}", produces = "application/json")
+    public ApiData<DocumentationView.Category> updateCategory(@PathVariable long id, @RequestBody DocumentationView.CategoryWrite write) {
+        return new ApiData<>(documents.saveCategory(id, write));
     }
 
     @DeleteMapping("/categories/{id}")
-    public Result<Void> deleteCategory(@PathVariable long id, @RequestParam @Min(0) long version) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCategory(@PathVariable long id, @RequestParam @Min(0) long version) {
         documents.deleteCategory(id, version);
-        return Result.success(null);
     }
 
     private static long operator(AuthenticatedUser user) {

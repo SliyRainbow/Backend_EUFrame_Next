@@ -124,7 +124,7 @@ class ContentArticleDetailQueryServiceTest {
     }
 
     /**
-     * 媒体地址未必带原文件名（应用中转时是 /media-assets/{id}/content），游戏包要单独给出上传时的文件名；
+     * 媒体地址未必带原文件名（应用中转时是 /api/v1/media/{id}/content），游戏包要单独给出上传时的文件名；
      * 未就绪的文件跳过而不是让整页失败；网盘地址与提取码不进公开详情，只在作者编辑时带回。
      */
     @Test

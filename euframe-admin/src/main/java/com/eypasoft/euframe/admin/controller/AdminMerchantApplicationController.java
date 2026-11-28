@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -37,7 +37,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/merchant-applications")
+@RequestMapping("/api/v1/admin/commerce/merchants/applications")
 @Validated
 public class AdminMerchantApplicationController {
 
@@ -47,38 +47,38 @@ public class AdminMerchantApplicationController {
         this.review = review;
     }
 
-    @GetMapping
-    public Result<PageResult<MerchantApplicationView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<MerchantApplicationView>> list(
             @RequestParam(defaultValue = "PENDING") @Size(max = 16) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return Result.success(review.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(review.list(parseStatus(status), new PageWindow(page - 1, size)));
     }
 
-    @GetMapping("/{applicationId}")
-    public Result<MerchantApplicationView> get(@PathVariable long applicationId) {
-        return Result.success(review.get(applicationId));
+    @GetMapping(value = "/{applicationId}", produces = "application/json")
+    public ApiData<MerchantApplicationView> get(@PathVariable long applicationId) {
+        return new ApiData<>(review.get(applicationId));
     }
 
-    @PostMapping("/{applicationId}/approve")
-    public Result<MerchantApplicationView> approve(
+    @PostMapping(value = "/{applicationId}/approve", produces = "application/json")
+    public ApiData<MerchantApplicationView> approve(
             @PathVariable long applicationId,
             @Valid @RequestBody(required = false) ApproveRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        return Result.success(review.approve(applicationId, requireReviewer(reviewer),
+        return new ApiData<>(review.approve(applicationId, requireReviewer(reviewer),
                 request == null ? null : request.note()));
     }
 
-    @PostMapping("/{applicationId}/reject")
-    public Result<MerchantApplicationView> reject(
+    @PostMapping(value = "/{applicationId}/reject", produces = "application/json")
+    public ApiData<MerchantApplicationView> reject(
             @PathVariable long applicationId,
             @Valid @RequestBody RejectRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        return Result.success(review.reject(applicationId, requireReviewer(reviewer), request.reason()));
+        return new ApiData<>(review.reject(applicationId, requireReviewer(reviewer), request.reason()));
     }
 
     private static MerchantApplicationStatus parseStatus(String status) {

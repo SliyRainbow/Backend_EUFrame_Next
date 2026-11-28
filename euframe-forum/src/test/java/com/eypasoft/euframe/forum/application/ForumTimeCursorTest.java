@@ -10,13 +10,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ForumTimeCursorTest {
     @Test
-    void preservesMicrosecondsAndAcceptsExistingLinks() {
+    void preservesMicrosecondsAndRejectsRetiredLinks() {
         Instant time = Instant.parse("2026-11-26T00:00:00.123456Z");
         var cursor = ForumTimeCursor.decode(ForumTimeCursor.encode(time, 42));
         assertThat(cursor.at()).isEqualTo(time);
         assertThat(cursor.id()).isEqualTo(42);
-        assertThat(ForumTimeCursor.decode(time.toEpochMilli() + "_42").at())
-                .isEqualTo(Instant.ofEpochMilli(time.toEpochMilli()));
+        assertThatThrownBy(() -> ForumTimeCursor.decode(time.toEpochMilli() + "_42")).isInstanceOf(BusinessException.class);
     }
 
     @Test

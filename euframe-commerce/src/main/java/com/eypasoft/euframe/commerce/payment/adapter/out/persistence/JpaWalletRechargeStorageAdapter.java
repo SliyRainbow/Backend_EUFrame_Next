@@ -21,7 +21,7 @@ class JpaWalletRechargeStorageAdapter implements WalletRechargeStoragePort {
     public WalletRecharge save(WalletRecharge recharge) {
         WalletRechargeEntity entity = recharge.id() == WalletRecharge.UNSAVED_ID
                 ? new WalletRechargeEntity(recharge.payNo(), recharge.userId(), recharge.amount())
-                : loadForUpdate(recharge.id());
+                : loadExisting(recharge.id());
         entity.setStatus(recharge.status().name());
         entity.setChannelTradeNo(recharge.channelTradeNo());
         entity.setRawNotify(recharge.rawNotify());
@@ -35,7 +35,12 @@ class JpaWalletRechargeStorageAdapter implements WalletRechargeStoragePort {
         return recharges.findByPayNo(payNo).map(JpaWalletRechargeStorageAdapter::toDomain);
     }
 
-    private WalletRechargeEntity loadForUpdate(long id) {
+    @Override
+    public Optional<WalletRecharge> findByPayNoForUpdate(String payNo) {
+        return recharges.findByPayNoForUpdate(payNo).map(JpaWalletRechargeStorageAdapter::toDomain);
+    }
+
+    private WalletRechargeEntity loadExisting(long id) {
         return recharges.findById(id).orElseThrow(() ->
                 new IllegalStateException("wallet recharge disappeared before save: " + id));
     }

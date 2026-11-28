@@ -26,7 +26,7 @@ class MerchantTest {
         Merchant closed = suspended.withStatus(MerchantStatus.CLOSED);
         // 关了就不再变：恢复与再关一次都不行
         assertThatThrownBy(() -> closed.withStatus(MerchantStatus.ACTIVE))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
         assertThatThrownBy(() -> closed.withStatus(MerchantStatus.CLOSED)).isInstanceOf(BusinessException.class);
     }
 
@@ -44,7 +44,7 @@ class MerchantTest {
 
         // 不再接新单
         assertThatThrownBy(() -> suspended.requireCanSellTo(21L))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
         assertThat(suspended.isActive()).isFalse();
         // 买家已经付了款的单仍要发出去；关了的店才不行
         assertThat(suspended.canFulfilOrders()).isTrue();
@@ -67,9 +67,9 @@ class MerchantTest {
     @Test
     void aClosedShopOrAnUnchangedTierIsRejected() {
         assertThatThrownBy(() -> shop(MerchantStatus.CLOSED).withTier("PREMIUM"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
         assertThatThrownBy(() -> shop(MerchantStatus.ACTIVE).withTier("STANDARD"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
     }
 
     // ------------------------------------------------------------------
@@ -94,6 +94,6 @@ class MerchantTest {
     void anOverlongReasonIsRejected() {
         assertThatThrownBy(() -> MerchantEvent.of(11L, MerchantEvent.Action.SUSPEND, "ACTIVE", "SUSPENDED", 1L,
                 "x".repeat(MerchantEvent.REASON_MAX_LENGTH + 1)))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
     }
 }

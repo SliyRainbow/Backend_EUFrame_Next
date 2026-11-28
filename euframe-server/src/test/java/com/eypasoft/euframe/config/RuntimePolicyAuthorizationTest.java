@@ -2,10 +2,8 @@ package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 
-import com.eypasoft.euframe.common.exception.ApiMessageAdvice;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.JwtUtil;
@@ -53,10 +51,10 @@ class RuntimePolicyAuthorizationTest {
     @Test
     void policyReadFailureReturnsServiceUnavailableInsteadOfOpeningTheSite() throws Exception {
         when(settings.maintenance()).thenThrow(new BusinessException(503, "Policy unavailable"));
-        mvc.perform(get("/api/content/feed"))
+        mvc.perform(get("/api/v1/content/feed"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
-                .andExpect(jsonPath("$.code").value(503));
+                .andExpect(jsonPath("$.status").value(503));
     }
 
     private AnnotationConfigWebApplicationContext context;
@@ -92,58 +90,58 @@ class RuntimePolicyAuthorizationTest {
     void maintenanceModeBlocksGuestsUsersAndEditorsWhileAllowingPublicSettingsAuthAndAdmins() throws Exception {
         when(settings.maintenance()).thenReturn(new RuntimeSettingsProvider.MaintenanceSettings(true, "凌晨两点数据库升级"));
 
-        mvc.perform(as("ANONYMOUS", get("/api/content/feed")))
+        mvc.perform(as("ANONYMOUS", get("/api/v1/content/feed")))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "60"))
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MAINTENANCE_MODE))
-                .andExpect(jsonPath("$.messageKey").value("system.maintenance_mode"));
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.code").value("system.maintenance_mode"));
 
-        mvc.perform(as("USER", get("/api/content/feed"))).andExpect(status().isServiceUnavailable());
-        mvc.perform(as("EDITOR", get("/api/admin/dashboard/stats"))).andExpect(status().isServiceUnavailable());
+        mvc.perform(as("USER", get("/api/v1/content/feed"))).andExpect(status().isServiceUnavailable());
+        mvc.perform(as("EDITOR", get("/api/v1/admin/dashboard/stats"))).andExpect(status().isServiceUnavailable());
 
-        // 已登录普通用户仍可读取 /api/users/me，便于前台维护页识别当前账号并提供切换账号入口
-        mvc.perform(as("USER", get("/api/users/me"))).andExpect(status().isOk());
+        // 已登录普通用户仍可读取 /api/v1/me/profile，便于前台维护页识别当前账号并提供切换账号入口
+        mvc.perform(as("USER", get("/api/v1/me/profile"))).andExpect(status().isOk());
 
         // 公开系统设置与登录刷新通道在维护期保持畅通
-        mvc.perform(as("ANONYMOUS", get("/api/system/settings"))).andExpect(status().isOk());
-        mvc.perform(as("ANONYMOUS", post("/api/auth/login"))).andExpect(status().isOk());
-        mvc.perform(as("ANONYMOUS", post("/api/auth/refresh"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/system/settings"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", post("/api/v1/auth/login"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", post("/api/v1/auth/refresh"))).andExpect(status().isOk());
         mvc.perform(as("ANONYMOUS", post("/api/commerce/payments/epay/notify"))).andExpect(status().isOk());
 
-        // 携带会话提示 Cookie 访问管理端接口时交由入口点返回 40101，使管理员过期令牌可静默刷新恢复
-        mvc.perform(get("/api/admin/dashboard/stats").cookie(new Cookie("euframe_session_hint", "1")))
+        // 携带会话提示 Cookie 访问管理端接口时交由入口点返回 auth.access_expired，使管理员过期令牌可静默刷新恢复
+        mvc.perform(get("/api/v1/admin/dashboard/stats").cookie(new Cookie("euframe_session_hint", "1")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.ACCESS_EXPIRED));
+                .andExpect(jsonPath("$.code").value("auth.access_expired"));
 
         // 超级管理员在维护模式下畅行全站与后台
-        mvc.perform(as("ADMIN", get("/api/content/feed"))).andExpect(status().isOk());
-        mvc.perform(as("ADMIN", get("/api/admin/dashboard/stats"))).andExpect(status().isOk());
+        mvc.perform(as("ADMIN", get("/api/v1/content/feed"))).andExpect(status().isOk());
+        mvc.perform(as("ADMIN", get("/api/v1/admin/dashboard/stats"))).andExpect(status().isOk());
     }
 
     @Test
     void guestBrowseAndCommunityGuestSwitchesRedirectAnonymousCallersToSignIn() throws Exception {
         when(settings.allowGuestBrowse()).thenReturn(false);
 
-        mvc.perform(as("ANONYMOUS", get("/api/content/feed")))
+        mvc.perform(as("ANONYMOUS", get("/api/v1/content/feed")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(401));
-        mvc.perform(get("/api/content/feed").cookie(new Cookie("euframe_session_hint", "1")))
+                .andExpect(jsonPath("$.status").value(401));
+        mvc.perform(get("/api/v1/content/feed").cookie(new Cookie("euframe_session_hint", "1")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.ACCESS_EXPIRED));
+                .andExpect(jsonPath("$.code").value("auth.access_expired"));
 
         // 登录注册所需的公开配置与协议文档仍允许匿名读取
-        mvc.perform(as("ANONYMOUS", get("/api/system/settings"))).andExpect(status().isOk());
-        mvc.perform(as("ANONYMOUS", get("/api/content/documents/terms"))).andExpect(status().isOk());
-        mvc.perform(as("USER", get("/api/content/feed"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/system/settings"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/content/documents/terms"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/content/feed"))).andExpect(status().isOk());
 
         // 全站开放游客浏览，但单独关闭论坛游客浏览
         when(settings.allowGuestBrowse()).thenReturn(true);
         when(settings.communityPolicy()).thenReturn(
                 new RuntimeSettingsProvider.CommunityPolicy(true, false, false, 0, 0));
 
-        mvc.perform(as("ANONYMOUS", get("/api/content/feed"))).andExpect(status().isOk());
-        mvc.perform(as("ANONYMOUS", get("/api/forum/boards"))).andExpect(status().isUnauthorized());
-        mvc.perform(as("USER", get("/api/forum/boards"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/content/feed"))).andExpect(status().isOk());
+        mvc.perform(as("ANONYMOUS", get("/api/v1/forum/boards"))).andExpect(status().isUnauthorized());
+        mvc.perform(as("USER", get("/api/v1/forum/boards"))).andExpect(status().isOk());
     }
 
     @Test
@@ -151,18 +149,18 @@ class RuntimePolicyAuthorizationTest {
         when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
                 false, true, true, true, true, false, true, false));
 
-        mvc.perform(as("USER", get("/api/forum/boards")))
+        mvc.perform(as("USER", get("/api/v1/forum/boards")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
-        mvc.perform(as("USER", get("/api/search/overview")))
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", get("/api/v1/search/overview")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
-        mvc.perform(as("USER", get("/api/content/video-episodes/12/danmaku")))
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", get("/api/v1/content/videos/episodes/12/danmaku")))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.MODULE_DISABLED));
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
 
         // 后台治理接口不受前台模块停用影响
-        mvc.perform(as("EDITOR", get("/api/admin/forum/topics"))).andExpect(status().isOk());
+        mvc.perform(as("EDITOR", get("/api/v1/admin/forum/topics"))).andExpect(status().isOk());
     }
 
     private static void resetDefaultStubs(RuntimeSettingsProvider settings) {
@@ -179,36 +177,36 @@ class RuntimePolicyAuthorizationTest {
         if (!"ANONYMOUS".equals(role)) {
             when(context.getBean(IdentityAccountDirectory.class).findById(42L))
                     .thenReturn(Optional.of(new IdentityAccountView(42L, "operator", "Operator", "", "", role, 1, 3L, 1)));
-            request.header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L));
+            request.cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L)));
         }
         return request;
     }
 
     @RestController
     static class StubPublicEndpoints {
-        @GetMapping("/api/content/feed") Result<String> feed() { return Result.success("ok"); }
-        @GetMapping("/api/content/documents/terms") Result<String> docs() { return Result.success("ok"); }
-        @GetMapping("/api/content/video-episodes/12/danmaku") Result<String> danmaku() { return Result.success("ok"); }
-        @GetMapping("/api/system/settings") Result<String> system() { return Result.success("ok"); }
-        @GetMapping("/api/forum/boards") Result<String> forum() { return Result.success("ok"); }
-        @GetMapping("/api/search/overview") Result<String> search() { return Result.success("ok"); }
-        @GetMapping("/api/users/me") Result<String> me() { return Result.success("ok"); }
-        @PostMapping("/api/auth/login") Result<String> login() { return Result.success("ok"); }
-        @PostMapping("/api/auth/refresh") Result<String> refresh() { return Result.success("ok"); }
+        @GetMapping("/api/v1/content/feed") ApiData<String> feed() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/content/documents/terms") ApiData<String> docs() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/content/videos/episodes/12/danmaku") ApiData<String> danmaku() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/system/settings") ApiData<String> system() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/forum/boards") ApiData<String> forum() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/search/overview") ApiData<String> search() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/me/profile") ApiData<String> me() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/auth/login") ApiData<String> login() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/auth/refresh") ApiData<String> refresh() { return new ApiData<>("ok"); }
         @PostMapping("/api/commerce/payments/epay/notify") String epay() { return "success"; }
     }
 
     @RestController
     @PreAuthorize("hasRole('EDITOR')")
     static class StubAdminEndpoints {
-        @GetMapping("/api/admin/dashboard/stats") Result<String> stats() { return Result.success("ok"); }
-        @GetMapping("/api/admin/forum/topics") Result<String> forumTopics() { return Result.success("ok"); }
+        @GetMapping("/api/v1/admin/dashboard/stats") ApiData<String> stats() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/admin/forum/topics") ApiData<String> forumTopics() { return new ApiData<>("ok"); }
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
-            StubPublicEndpoints.class, StubAdminEndpoints.class, GlobalExceptionHandler.class, ApiMessageAdvice.class})
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+            StubPublicEndpoints.class, StubAdminEndpoints.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }
         @Bean IdentityAccountDirectory accounts() { return mock(IdentityAccountDirectory.class); }

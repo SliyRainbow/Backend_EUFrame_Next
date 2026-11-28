@@ -14,7 +14,7 @@ class UploadedImageUrlsTest {
     @ValueSource(strings = {
             "https://cdn.example.com/frames/sakura.png",
             "https://cdn.example.com/a.png?x-oss-process=image/resize,w_200",
-            "/api/content/media-assets/7350/content"
+            "/api/v1/media/7350/content"
     })
     void acceptsHostedUploads(String url) {
         assertTrue(UploadedImageUrls.isAcceptable(url));
@@ -35,10 +35,10 @@ class UploadedImageUrlsTest {
             "/api/uploads/../secrets.png",
             "/api/uploads/a b.png",
             "/static/a.png",
-            "/api/content/media-assets/0/content",
-            "/api/content/media-assets/12/content?disposition=attachment",
-            "/api/content/media-assets/12/access-url",
-            "/api/content/media-assets/1234567890123456789/content"
+            "/api/v1/media/0/content",
+            "/api/v1/media/12/content?disposition=attachment",
+            "/api/v1/media/12/grants",
+            "/api/v1/media/1234567890123456789/content"
     })
     void rejectsEverythingElse(String url) {
         assertFalse(UploadedImageUrls.isAcceptable(url));

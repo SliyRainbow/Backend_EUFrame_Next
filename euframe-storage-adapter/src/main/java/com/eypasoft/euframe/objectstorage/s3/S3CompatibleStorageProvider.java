@@ -108,6 +108,7 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
                 properties.bucket(),
                 com.eypasoft.euframe.objectstorage.UploadStrategy.DIRECT_MULTIPART,
                 Set.of(
+                        StorageCapability.BOUNDED_PREFIX_READ,
                         StorageCapability.BROWSER_DIRECT_UPLOAD,
                         StorageCapability.LIST_PARTS,
                         StorageCapability.ABORT_UPLOAD,
@@ -464,7 +465,7 @@ public class S3CompatibleStorageProvider implements ObjectStorageProvider, AutoC
                 ? properties.readGrantMaxTtl() : command.ttl();
         GetObjectRequest.Builder request = GetObjectRequest.builder()
                 .bucket(properties.bucket())
-                .key(command.object().storageKey());
+                .key(command.object().storageKey()).responseCacheControl("private, no-store");
         if (command.disposition() == ReadGrantCommand.Disposition.ATTACHMENT) {
             request.responseContentDisposition(contentDisposition(command.filename()));
         }

@@ -138,6 +138,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
                         if (attrs != null) {
                             attrs.put("user-id", user.getId());
                             attrs.put("user-role", role);
+                            attrs.put("native-client", user.isNativeClient());
                             attrs.put("auth-session-id", ticket.sessionId());
                             attrs.put("token-version", ticket.tokenVersion());
                         }
@@ -191,7 +192,8 @@ public class StompInboundSecurity implements ChannelInterceptor {
         }
 
         if (ADMIN_DESTINATIONS.contains(dest)) {
-            if (principal == null || (!"ADMIN".equalsIgnoreCase(role) && !"EDITOR".equalsIgnoreCase(role))) {
+            if (principal == null || Boolean.TRUE.equals(attrs.get("native-client"))
+                    || (!"ADMIN".equalsIgnoreCase(role) && !"EDITOR".equalsIgnoreCase(role))) {
                 log.warn("Reject SUBSCRIBE {}: not admin (role={})", dest, role);
                 return false;
             }
@@ -315,6 +317,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
             var account = sessions.authenticate(userId, sessionId, version).orElse(null);
             if (account == null) return false;
             attributes.put("user-role", account.getRole() == null ? "USER" : account.getRole());
+            attributes.put("native-client", account.isNativeClient());
             return true;
         } catch (RuntimeException unavailable) {
             log.warn("WebSocket session check unavailable exceptionType={}", unavailable.getClass().getSimpleName());

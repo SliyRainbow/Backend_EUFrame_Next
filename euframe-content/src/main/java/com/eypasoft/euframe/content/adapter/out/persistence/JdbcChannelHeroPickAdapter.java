@@ -85,7 +85,7 @@ public class JdbcChannelHeroPickAdapter implements ChannelHeroPickPort {
                 """;
         return jdbc.query(sql, Map.of("type", type.name()), (rs, rowNum) -> {
             long coverId = rs.getLong("effective_cover_asset_id");
-            String coverUrl = rs.wasNull() ? null : "/api/content/media-assets/" + coverId + "/content";
+            String coverUrl = rs.wasNull() ? null : "/api/v1/media/" + coverId + "/content";
             return new PickItem(
                     rs.getInt("position"),
                     Long.toString(rs.getLong("article_id")),

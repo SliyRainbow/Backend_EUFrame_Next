@@ -45,7 +45,7 @@ class FollowRelationServiceTest {
     void rejectsFollowingOneselfAndAccountsThatDoNotExist() {
         assertThatThrownBy(() -> service.follow(ME, ME)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.follow(ME, NOBODY))
-                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(404));
         assertThat(follows.pairs).isEmpty();
         assertThat(changed).isEmpty();
     }

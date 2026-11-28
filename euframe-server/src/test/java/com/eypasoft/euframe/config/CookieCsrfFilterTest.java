@@ -16,7 +16,7 @@ class CookieCsrfFilterTest {
 
     @Test
     void rejectsUnsafeApiRequestWithoutProofHeader() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/interaction/articles/1/reactions/like");
+        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/v1/interaction/articles/1/reactions/like");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
 
@@ -26,12 +26,12 @@ class CookieCsrfFilterTest {
         assertThat(chain.getRequest()).isNull();
         // 与控制器错误同一个信封，带 messageKey
         assertThat(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("\"code\":403").contains("\"messageKey\":\"api.forbidden\"");
+                .contains("\"status\":403").contains("\"code\":\"api.forbidden\"");
     }
 
     @Test
     void acceptsUnsafeApiRequestWithProofHeader() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/interaction/articles/1/reactions/like");
+        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/v1/interaction/articles/1/reactions/like");
         request.addHeader(CookieCsrfFilter.HEADER_NAME, "1");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
@@ -43,7 +43,7 @@ class CookieCsrfFilterTest {
 
     @Test
     void safeReadsRemainCompatible() throws Exception {
-        MockHttpServletRequest get = new MockHttpServletRequest("GET", "/api/content/articles/1");
+        MockHttpServletRequest get = new MockHttpServletRequest("GET", "/api/v1/content/articles/1");
         MockFilterChain chain = new MockFilterChain();
 
         filter.doFilter(get, new MockHttpServletResponse(), chain);
@@ -63,8 +63,8 @@ class CookieCsrfFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/commerce/payments/epay/notify/extra", "/api/commerce/payments/wallet-recharge",
-            "/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout"})
+    @ValueSource(strings = {"/api/commerce/payments/epay/notify/extra", "/api/v1/commerce/payments/recharges",
+            "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout"})
     void paymentExceptionDoesNotExemptOtherBrowserWrites(String path) throws Exception {
         var request = new MockHttpServletRequest("POST", path);
         var response = new MockHttpServletResponse();
@@ -152,12 +152,12 @@ class CookieCsrfFilterTest {
     }
 
     private static MockHttpServletRequest unsafeRequest() {
-        return new MockHttpServletRequest("DELETE", "/api/users/me/theme");
+        return new MockHttpServletRequest("DELETE", "/api/v1/me/theme");
     }
 
     @Test
     void refreshCookieCannotBypassCsrfWithAnUnrelatedBearerHeader() throws Exception {
-        var request = new MockHttpServletRequest("POST", "/api/auth/refresh");
+        var request = new MockHttpServletRequest("POST", "/api/v1/auth/refresh");
         request.setCookies(new Cookie("euframe_refresh", "selector.verifier"));
         request.addHeader("Authorization", "Bearer irrelevant");
         var response = new MockHttpServletResponse();

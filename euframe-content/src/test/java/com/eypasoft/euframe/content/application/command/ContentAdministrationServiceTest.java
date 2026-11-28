@@ -106,7 +106,7 @@ class ContentAdministrationServiceTest {
         BusinessException conflict = assertThrows(BusinessException.class, () -> service.review(11L,
                 ManageContentUseCase.ReviewDecision.APPROVE, null, null, null, 2L, 7L));
 
-        assertEquals(409, conflict.getCode());
+        assertEquals(409, conflict.getStatus());
         verify(content, never()).updateReview(anyLong(), any(), any(), anyLong(), anyLong());
     }
 
@@ -146,7 +146,7 @@ class ContentAdministrationServiceTest {
         BusinessException conflict = assertThrows(BusinessException.class, () -> service.review(11L,
                 ManageContentUseCase.ReviewDecision.APPROVE, null, null, null, 4L, 7L));
 
-        assertEquals(409, conflict.getCode());
+        assertEquals(409, conflict.getStatus());
         verifyNoInteractions(revisionApplier, notifications);
     }
 
@@ -169,7 +169,7 @@ class ContentAdministrationServiceTest {
         when(content.findReviewTarget(11L)).thenReturn(Optional.of(target(ArticleStatus.IN_REVIEW, 2L, null)));
 
         assertEquals(409, assertThrows(BusinessException.class,
-                () -> service.takeDown(11L, "copyright", "原因", null, 2L, 7L)).getCode());
+                () -> service.takeDown(11L, "copyright", "原因", null, 2L, 7L)).getStatus());
         verify(content, never()).takeDown(anyLong(), any(), anyLong(), anyLong());
     }
 
@@ -202,7 +202,7 @@ class ContentAdministrationServiceTest {
         BusinessException error = assertThrows(BusinessException.class, () -> service.revise(11L,
                 revision(2L, null, "note"), 7L));
 
-        assertEquals(409, error.getCode());
+        assertEquals(409, error.getStatus());
         verifyNoInteractions(sanitizer);
     }
 
@@ -211,7 +211,7 @@ class ContentAdministrationServiceTest {
         reviewTarget(3L);
         BusinessException error = assertThrows(BusinessException.class, () -> service.revise(11L,
                 revision(2L, null, "note"), 7L));
-        assertEquals(409, error.getCode());
+        assertEquals(409, error.getStatus());
     }
 
     @Test
@@ -303,7 +303,7 @@ class ContentAdministrationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.revise(11L, revision(4L, null, "fix typo"), 7L));
 
-        assertEquals(409, error.getCode());
+        assertEquals(409, error.getStatus());
         verify(content, never()).updateReviewRevision(anyLong(), any(), any(), any(), any(), any(), anyLong());
     }
 
@@ -314,7 +314,7 @@ class ContentAdministrationServiceTest {
         when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", null, null, 2L)).thenReturn(0);
         BusinessException error = assertThrows(BusinessException.class, () -> service.revise(11L,
                 revision(2L, null, "note"), 7L));
-        assertEquals(409, error.getCode());
+        assertEquals(409, error.getStatus());
         verify(content, never()).appendReviewEvent(anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), anyBoolean());
     }
 

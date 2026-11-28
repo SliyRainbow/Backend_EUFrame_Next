@@ -1,12 +1,11 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.ApiErrorResponses;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -53,7 +52,7 @@ public class MaintenanceModeFilter extends RuntimePolicyFilter {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         boolean authenticated = auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken);
         if (authenticated) {
-            if (isAdmin(auth) || ("GET".equalsIgnoreCase(method) && "/api/users/me".equals(path))) {
+            if (isAdmin(auth) || ("GET".equalsIgnoreCase(method) && "/api/v1/me/profile".equals(path))) {
                 return true;
             }
         } else if (canAttemptSessionRefresh(request, path)) {
@@ -62,7 +61,7 @@ public class MaintenanceModeFilter extends RuntimePolicyFilter {
 
         response.setHeader(HttpHeaders.RETRY_AFTER, "60");
         String message = maintenance.notice().isEmpty() ? DEFAULT_MAINTENANCE_MESSAGE : maintenance.notice();
-        ApiErrorResponses.write(response, HttpStatus.SERVICE_UNAVAILABLE, ApiBusinessCode.MAINTENANCE_MODE, message);
+        ApiErrorResponses.write(request, response, FailureReason.MAINTENANCE_MODE, message);
         return false;
     }
 
@@ -71,13 +70,15 @@ public class MaintenanceModeFilter extends RuntimePolicyFilter {
         if ("/error".equals(path) || "/actuator/health".equals(path) || path.startsWith("/actuator/health/")) {
             return true;
         }
-        if ("/api/commerce/payments/epay/notify".equals(path)) return true;
-        if ("/api/auth/login".equals(path) || "/api/auth/refresh".equals(path) || "/api/auth/logout".equals(path)
-                || path.startsWith("/api/auth/qq/")) {
+        if ("/api/commerce/payments/epay/notify".equals(path) || "/api/oauth/revoke".equals(path)
+                || "/api/v1/auth/native/sessions/revoke".equals(path)) return true;
+        if ("/oauth/qq/callback".equals(path) || "/api/v1/auth/login".equals(path) || "/api/v1/auth/refresh".equals(path)
+                || "/api/v1/auth/logout".equals(path)
+                || path.startsWith("/api/v1/auth/qq/")) {
             return true;
         }
         if ("GET".equalsIgnoreCase(method)) {
-            if (path.startsWith("/api/system/")) return true;
+            if (path.startsWith("/api/v1/system/")) return true;
             if (matchesConfiguredAssetPath(path, runtimeSettings.logoUrl())
                     || matchesConfiguredAssetPath(path, runtimeSettings.faviconUrl())) {
                 return true;
@@ -87,7 +88,7 @@ public class MaintenanceModeFilter extends RuntimePolicyFilter {
     }
 
     private static boolean canAttemptSessionRefresh(HttpServletRequest request, String path) {
-        if (!"/api/users/me".equals(path) && !path.startsWith("/api/admin/")) {
+        if (!"/api/v1/me/profile".equals(path) && !path.startsWith("/api/v1/admin/")) {
             return false;
         }
         return Boolean.TRUE.equals(request.getAttribute(JwtAuthenticationFilter.EXPIRED_TOKEN_ATTRIBUTE))

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUseCase.SanctionRecord;
@@ -25,12 +25,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 禁言处置。挂在 /api/admin/users 之下（SecurityConfig 已限 EDITOR），
+ * 禁言处置。挂在 /api/v1/admin/users 之下（SecurityConfig 已限 EDITOR），
  * 与举报中心解耦——也可以不经举报直接处置某个用户。
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/users")
+@RequestMapping("/api/v1/admin/users")
 @Validated
 public class AdminUserSanctionController {
 
@@ -40,30 +40,30 @@ public class AdminUserSanctionController {
         this.sanctions = sanctions;
     }
 
-    @GetMapping("/{id}/sanctions")
-    public Result<List<SanctionRecord>> history(
+    @GetMapping(value = "/{id}/sanctions", produces = "application/json")
+    public ApiData<List<SanctionRecord>> history(
             @PathVariable @Positive long id,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int limit
     ) {
-        return Result.success(sanctions.history(id, limit));
+        return new ApiData<>(sanctions.history(id, limit));
     }
 
-    @PostMapping("/{id}/mute")
-    public Result<SanctionRecord> mute(
+    @PostMapping(value = "/{id}/mute", produces = "application/json")
+    public ApiData<SanctionRecord> mute(
             @PathVariable @Positive long id,
             @Valid @RequestBody MuteRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return Result.success(sanctions.mute(id, requireOperator(operator), request.days(), request.reason()));
+        return new ApiData<>(sanctions.mute(id, requireOperator(operator), request.days(), request.reason()));
     }
 
-    @PostMapping("/{id}/unmute")
-    public Result<String> unmute(
+    @PostMapping(value = "/{id}/unmute", produces = "application/json")
+    public ApiData<String> unmute(
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         sanctions.unmute(id, requireOperator(operator));
-        return Result.success("已解除禁言");
+        return new ApiData<>("已解除禁言");
     }
 
     private static long requireOperator(AuthenticatedUser operator) {

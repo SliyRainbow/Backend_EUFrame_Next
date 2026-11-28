@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.decoration.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.api.DecorationKind;
 import com.eypasoft.euframe.user.decoration.application.Appearance;
@@ -34,13 +34,13 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * 我的装扮：衣柜、购买、穿戴。全部要登录（{@code /api/users/me/**}），只动当前用户自己的。
+ * 我的装扮：衣柜、购买、穿戴。全部要登录（{@code /api/v1/me/**}），只动当前用户自己的。
  *
  * <p>购买必须带 {@code Idempotency-Key} 头：网络重试、双击都带同一个键，只成交一次。
  * 还要带买家看到的价钱（confirmedPrice）：价格在这期间被改过就 409、不扣钱。</p>
  */
 @RestController
-@RequestMapping("/api/users/me/decorations")
+@RequestMapping("/api/v1/me/decorations")
 @Validated
 public class MyDecorationController {
 
@@ -53,33 +53,33 @@ public class MyDecorationController {
     }
 
     /** 我拥有的全部装扮，含已到期的。 */
-    @GetMapping
-    public Result<List<WardrobeItemView>> wardrobe(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(wardrobe.wardrobeOf(requireLogin(user)));
+    @GetMapping(produces = "application/json")
+    public ApiData<List<WardrobeItemView>> wardrobe(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(wardrobe.wardrobeOf(requireLogin(user)));
     }
 
-    @PostMapping("/purchases")
-    public Result<PurchaseReceipt> purchase(
+    @PostMapping(value = "/purchases", produces = "application/json")
+    public ApiData<PurchaseReceipt> purchase(
             @RequestHeader(name = "Idempotency-Key") @NotBlank @Size(max = WalletCheckout.IDEMPOTENCY_KEY_MAX_LENGTH)
             String idempotencyKey,
             @Valid @RequestBody PurchaseRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shop.purchase(requireLogin(user), new DecorationShopService.PurchaseCommand(
+        return new ApiData<>(shop.purchase(requireLogin(user), new DecorationShopService.PurchaseCommand(
                 request.itemId(), request.paymentMethod(), request.confirmedPrice(), idempotencyKey)));
     }
 
     /** 穿上一件，替下同一种的那件。返回穿好之后的样子。 */
-    @PutMapping("/equipped")
-    public Result<Appearance> equip(@Valid @RequestBody EquipRequest request,
+    @PutMapping(value = "/equipped", produces = "application/json")
+    public ApiData<Appearance> equip(@Valid @RequestBody EquipRequest request,
                                     @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(wardrobe.equip(requireLogin(user), request.itemId()));
+        return new ApiData<>(wardrobe.equip(requireLogin(user), request.itemId()));
     }
 
     /** 卸下这一种。本来就没穿也算成功。 */
-    @DeleteMapping("/equipped/{kind}")
-    public Result<Appearance> unequip(@PathVariable DecorationKind kind,
+    @DeleteMapping(value = "/equipped/{kind}", produces = "application/json")
+    public ApiData<Appearance> unequip(@PathVariable DecorationKind kind,
                                       @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(wardrobe.unequip(requireLogin(user), kind));
+        return new ApiData<>(wardrobe.unequip(requireLogin(user), kind));
     }
 
     private static long requireLogin(AuthenticatedUser user) {

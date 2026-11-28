@@ -62,6 +62,8 @@ public interface OrderStoragePort {
      * <p>一次结算按商户拆单，这几张单共用同一个幂等键——键标识的是"那一次结算"，
      * 所以回放要取回一整批（uk_shop_order_idempotency 是 (买家, 键, 商户) 唯一）。</p>
      */
+    boolean reserveCheckout(long buyerId, String key, String hash);
+
     List<ShopOrder> findByBuyerAndIdempotencyKey(long buyerUserId, String idempotencyKey);
 
     /** 单号查重：orderNo 生成撞 uk_shop_order_no 时重试。 */

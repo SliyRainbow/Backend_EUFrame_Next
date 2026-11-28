@@ -102,11 +102,11 @@ class ContentTagAliasIntegrationTest {
         administration.alias(TWILIGHT, PONY, OPERATOR);
 
         assertThatThrownBy(() -> administration.alias(FUNNY, TWILIGHT, OPERATOR))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(409));
         assertThatThrownBy(() -> administration.alias(FUNNY, FUNNY, OPERATOR))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(400));
         assertThatThrownBy(() -> administration.alias(FUNNY, MISSING, OPERATOR))
-                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(404));
         assertThat(tagsOf(W1)).containsExactly(PONY, FUNNY);
     }
 

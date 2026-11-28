@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
+
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
@@ -86,21 +88,27 @@ public class PaymentService {
      * <p>旧链接收到的付款仍经统一落账流程处理；确认已支付或通道核对失败时不创建新链接。
      * 通道查询在事务外执行，新尝试在锁定订单的独立事务内保存。</p>
      */
-    public CashPaymentInitiation initiateCash(long buyerId, long orderId) {
+    public CashPaymentInitiation initiateCash(long buyerId, long orderId, OnlinePaymentChannel channel) {
         requireCashPayable(findOwned(buyerId, orderId));
         EpaySettings settings = runtimeSettings.epay();
         String siteUrl = runtimeSettings.siteUrl();
         // siteUrl 也在内：回调地址必须是绝对地址，缺了它通知永远打不回来
-        if (!settings.configured() || siteUrl.isBlank()) {
+        if (!settings.acceptsNewPayments() || siteUrl.isBlank()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
         }
+        EpayPaymentForms.requireChannel(settings, channel);
         for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
             settlement.syncWithChannel(open);
         }
 
         OpenedAttempt opened = Objects.requireNonNull(transactions.execute(status -> openAttempt(buyerId, orderId)));
         return new CashPaymentInitiation(toView(opened.order()),
-                buildPayUrl(settings, siteUrl, opened.order(), opened.attempt()), opened.attempt().payNo());
+                buildPaymentForm(settings, siteUrl, opened.order(), opened.attempt(), channel), opened.attempt().payNo());
+    }
+
+    /** Returns only enabled channel identifiers; provider credentials are never part of this view. */
+    public List<OnlinePaymentChannel> availableChannels() {
+        return runtimeSettings.siteUrl().isBlank() ? List.of() : runtimeSettings.epay().channels();
     }
 
     /**
@@ -116,32 +124,32 @@ public class PaymentService {
             return "fail";
         }
         if (!settings.pid().equals(params.get("pid"))
-                || !EpaySigner.verify(params, params.get("sign"), settings.key())) {
+                || !EpaySigner.verifyMessage(params, settings.platformPublicKey())) {
             log.warn("epay notify rejected reason=invalid_merchant_or_signature");
             return "fail";
         }
         String tradeNo = params.get("trade_no");
-        if (params.get("out_trade_no") == null || tradeNo == null || tradeNo.isBlank()) {
+        String payNo = params.get("out_trade_no");
+        if (payNo == null || !payNo.matches("[A-Za-z0-9._|-]{1,40}")
+                || tradeNo == null || !tradeNo.matches("[A-Za-z0-9._|-]{1,64}")) {
             log.warn("epay notify rejected reason=missing_payment_reference");
             return "fail";
         }
 
-        PaymentAttempt attempt = attempts.findByPayNo(params.get("out_trade_no")).orElse(null);
+        PaymentAttempt attempt = attempts.findByPayNo(payNo).orElse(null);
         if (attempt == null) {
             // 不是订单支付就是余额充值：按单号路由，两边共用同一份验签
             return rechargeService.handleVerifiedNotify(params);
         }
         if (!"EPAY".equals(attempt.channel())) return "fail";
-        // 重复通知幂等：渠道重发是常态，这笔流水记过就直接确认
-        if (attempt.hasRecordedTrade(tradeNo)) return "success";
-
         Map<String, Object> raw = new LinkedHashMap<>(params);
         // 金额对不上：留原始报文与计数供对账，但不结算
-        if (!EpayPayUrls.amountMatches(attempt.amount(), params.get("money"))) {
+        if (!EpayPaymentForms.amountMatches(attempt.amount(), params.get("money"))) {
             log.warn("epay notify rejected payNo={} reason=amount_mismatch", attempt.payNo());
             settlement.noteUnsettled(attempt, raw);
             return "fail";
         }
+        if (attempt.hasRecordedTrade(tradeNo)) return "success";
         // 收到但暂不结算（比如 TRADE_NOTPAY）：确认收到，等成功通知
         if (!"TRADE_SUCCESS".equals(params.get("trade_status"))) {
             settlement.noteUnsettled(attempt, raw);
@@ -211,14 +219,14 @@ public class PaymentService {
         return order.orderNo() + "-" + UUID.randomUUID().toString().substring(0, 8);
     }
 
-    /** 跳转 URL：订单名取第一行标题（订单可能多行，支付页只需要一个可读的名称）。 */
-    private String buildPayUrl(EpaySettings settings, String siteUrl, ShopOrder order,
-                               PaymentAttempt attempt) {
-        return EpayPayUrls.buildPayUrl(settings,
+    /** 支付表单：订单名取第一行标题（订单可能多行，支付页只需要一个可读的名称）。 */
+    private PaymentForm buildPaymentForm(EpaySettings settings, String siteUrl, ShopOrder order,
+                               PaymentAttempt attempt, OnlinePaymentChannel channel) {
+        return EpayPaymentForms.build(settings,
                 siteUrl + "/api/commerce/payments/epay/notify",
                 siteUrl + "/market/pay/result?orderId=" + order.id(),
                 attempt.payNo(), truncate(order.lines().getFirst().productTitle(), 100),
-                attempt.amount());
+                attempt.amount(), channel);
     }
 
     private static String truncate(String value, int max) {
@@ -236,6 +244,6 @@ public class PaymentService {
 
     private record OpenedAttempt(ShopOrder order, PaymentAttempt attempt) { }
 
-    /** 现金支付的发起结果：订单视图 + 跳转 URL + 支付单号。 */
-    public record CashPaymentInitiation(OrderView order, String payUrl, String payNo) { }
+    /** 现金支付的发起结果：订单视图 + 支付表单 + 支付单号。 */
+    public record CashPaymentInitiation(OrderView order, PaymentForm payment, String payNo) { }
 }

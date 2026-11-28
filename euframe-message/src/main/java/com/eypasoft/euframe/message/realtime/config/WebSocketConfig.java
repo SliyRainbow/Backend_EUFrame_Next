@@ -56,7 +56,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     public void registerStompEndpoints(StompEndpointRegistry registry) {
         // 之前 setAllowedOriginPatterns("*") 等于不设防——任何站都能从浏览器发起 SockJS 握手。
         // 现在按白名单收紧；新增域名时改 application.yml 即可，不必动代码。
-        registry.addEndpoint("/ws", "/api/ws")
+        registry.addEndpoint("/api/ws")
                 .setAllowedOriginPatterns(handshakeOrigins())
                 .withSockJS();
     }

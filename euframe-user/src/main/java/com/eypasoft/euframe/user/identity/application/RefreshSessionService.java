@@ -1,7 +1,9 @@
 package com.eypasoft.euframe.user.identity.application;
 
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
@@ -59,7 +61,13 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     public IssuedSession openSession(long userId, long tokenVersion) {
         // family_id 与主键同源取号（auth_session_id_seq）：登录时刻一次性分配，
         // 后续轮换行全部继承这个值；同族即可整体撤销。
-        return openSessionInternal(userId, tokenVersion, Instant.now(), sessions.nextFamilyId());
+        return openSession(userId, tokenVersion, SessionChannel.WEB);
+    }
+
+    @Override
+    @Transactional
+    public IssuedSession openSession(long userId, long tokenVersion, SessionChannel channel) {
+        return openSessionInternal(userId, tokenVersion, Instant.now(), sessions.nextFamilyId(), channel);
     }
 
     /**
@@ -75,6 +83,12 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     @Transactional(noRollbackFor = BusinessException.class)
     @Override
     public RotatedSession rotate(String presentedToken) {
+        return rotate(presentedToken, SessionChannel.WEB);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BusinessException.class)
+    public RotatedSession rotate(String presentedToken, SessionChannel channel) {
         Instant now = Instant.now();
         String[] parts = split(presentedToken);
         // Lock the account before any session row: refresh, reuse and logout on
@@ -85,6 +99,7 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         long currentTokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
         RefreshSession session = sessions.findBySelectorForUpdate(parts[0])
                 .orElseThrow(() -> rejected("刷新令牌无效"));
+        if (session.getClientChannel() != channel) throw rejected("刷新凭据不属于当前客户端");
         if (session.getRotatedAt() != null) {
             // 已轮换令牌再次出现 = 令牌被复制。撤销整族，两条派生链全部作废；
             // 本事务提交（见 noRollbackFor 注释），撤销对后续请求立即生效。
@@ -108,7 +123,7 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         }
 
         IssuedSession next = openSessionInternal(session.getUserId(), currentTokenVersion, now,
-                session.getFamilyId());
+                session.getFamilyId(), channel);
         session.setRotatedAt(now);
         session.setReplacedById(next.sessionId());
         sessions.save(session);
@@ -119,11 +134,17 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     @Transactional
     @Override
     public void revokeByRefreshToken(String presentedToken) {
+        revokeByRefreshToken(presentedToken, SessionChannel.WEB);
+    }
+
+    @Override
+    @Transactional
+    public void revokeByRefreshToken(String presentedToken, SessionChannel channel) {
         String[] parts = splitOrNull(presentedToken);
         if (parts == null) return;
         Long userId = sessions.findOwnerIdBySelector(parts[0]).orElse(null);
         if (userId == null || users.lockById(userId).isEmpty()) return;
-        sessions.findBySelectorForUpdate(parts[0]).filter(session -> matchesVerifier(parts[1], session))
+        sessions.findBySelectorForUpdate(parts[0]).filter(session -> session.getClientChannel() == channel && matchesVerifier(parts[1], session))
                 .ifPresent(session -> sessions.revokeFamily(session.getUserId(), session.getFamilyId(), Instant.now()));
     }
 
@@ -164,13 +185,14 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         if (removed > 0) log.info("Cleaned {} rotated auth sessions", removed);
     }
 
-    private IssuedSession openSessionInternal(long userId, long tokenVersion, Instant now, Long familyId) {
+    private IssuedSession openSessionInternal(long userId, long tokenVersion, Instant now, Long familyId, SessionChannel channel) {
         String selector = randomToken(SELECTOR_BYTES);
         String verifier = randomToken(VERIFIER_BYTES);
         RefreshSession session = new RefreshSession();
         session.setUserId(userId);
         // family_id 在插入前已知（登录取号或轮换继承），一次 insert 即满足 NOT NULL。
         session.setFamilyId(familyId);
+        session.setClientChannel(channel);
         session.setRefreshSelector(selector);
         session.setRefreshVerifierHash(sha256Hex(verifier));
         session.setTokenVersion(tokenVersion);
@@ -181,7 +203,7 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     }
 
     private static BusinessException rejected(String message) {
-        return new BusinessException(ApiBusinessCode.REFRESH_REJECTED, message);
+        return new BusinessException(FailureReason.REFRESH_REJECTED, message);
     }
 
     private static String[] split(String token) {

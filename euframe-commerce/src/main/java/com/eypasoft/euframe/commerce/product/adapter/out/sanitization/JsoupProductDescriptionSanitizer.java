@@ -29,7 +29,7 @@ public class JsoupProductDescriptionSanitizer implements ProductDescriptionSanit
             .addAttributes("div", "data-details-body")
             .addProtocols("a", "href", "http", "https", "mailto")
             .addProtocols("img", "src", "http", "https").preserveRelativeLinks(true);
-    private static final Pattern ASSET_PATH = Pattern.compile("^/api/content/media-assets/([1-9][0-9]{0,18})/content$");
+    private static final Pattern ASSET_PATH = Pattern.compile("^/api/v1/media/([1-9][0-9]{0,18})/content$");
     private static final Set<String> QUOTE_TONES = Set.of("default", "red", "blue", "green", "purple", "teal", "yellow", "pink");
 
     @Override
@@ -70,7 +70,7 @@ public class JsoupProductDescriptionSanitizer implements ProductDescriptionSanit
                 try {
                     long id = Long.parseLong(match.group(1));
                     assetIds.add(id);
-                    image.attr("src", "/api/content/media-assets/" + id + "/content");
+                    image.attr("src", "/api/v1/media/" + id + "/content");
                 } catch (NumberFormatException invalid) {
                     throw new BusinessException(400, "commerce.product.description_image_invalid", "商品详情图片无效");
                 }

@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.utils.ImageMetadataInspector;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.support.MediaContentInspector;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
+import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,7 @@ public class UploadedMediaInspector {
     static final long SITE_IMAGE_MAX_PIXELS = 40_000_000L;
     /** 宽高都在文件头里：PNG/GIF/WebP 在前几十字节，JPEG 在 EXIF、ICC 等前置段之后，读前 4 MB 足够。 */
     private static final int DIMENSION_PROBE_BYTES = 4 * 1024 * 1024;
+    public static final long MAX_REMOTE_TEXT_BYTES = 4 * 1024 * 1024;
 
     public MediaUploadSessionPort.StoredMediaObject inspect(
             ObjectStorageProvider provider,
@@ -31,6 +33,13 @@ public class UploadedMediaInspector {
             StorageObjectRef object
     ) {
         try {
+            if (!provider.describe().supports(StorageCapability.LOCAL_BYTES)) {
+                if (!provider.describe().supports(StorageCapability.BOUNDED_PREFIX_READ)) {
+                    throw new BusinessException(503, "storage.bounded_inspection_required", "存储适配器未提供有限范围校验");
+                }
+                return inspectMetadata(provider, session, object)
+                        .orElseThrow(() -> new BusinessException(503, "storage.bounded_inspection_required", "存储未提供范围样本，已保留重试任务"));
+            }
             if (!MediaContentInspector.requiresCompleteContent(session.expectedMimeType())) {
                 Optional<MediaUploadSessionPort.StoredMediaObject> inspected = inspectMetadata(provider, session, object);
                 if (inspected.isPresent()) return inspected.get();
@@ -73,15 +82,18 @@ public class UploadedMediaInspector {
         if (stat.byteSize() != session.expectedSize()) {
             throw new BusinessException("Uploaded content size does not match the declared session size");
         }
-        int limit = session.purpose().siteImage() ? DIMENSION_PROBE_BYTES : MediaContentInspector.SAMPLE_LIMIT;
+        boolean text = MediaContentInspector.requiresCompleteContent(session.expectedMimeType());
+        if (text && session.expectedSize() > MAX_REMOTE_TEXT_BYTES) throw new BusinessException(400, "upload.text_too_large", "文本附件最多 4 MiB");
+        int limit = session.purpose().siteImage() || text ? DIMENSION_PROBE_BYTES : MediaContentInspector.SAMPLE_LIMIT;
         Optional<byte[]> sample = provider.readObjectPrefix(object, stat, limit);
         if (sample.isEmpty()) return Optional.empty();
         byte[] prefix = sample.get();
         if (prefix.length != Math.min(stat.byteSize(), limit)) {
             throw new IllegalStateException("Object storage returned an incomplete inspection prefix");
         }
-        MediaContentInspector.Inspection inspection = MediaContentInspector.inspectPrefix(
-                prefix, stat.byteSize(), session.expectedMimeType());
+        MediaContentInspector.Inspection inspection = text
+                ? MediaContentInspector.inspect(new ByteArrayInputStream(prefix), stat.byteSize(), session.expectedMimeType())
+                : MediaContentInspector.inspectPrefix(prefix, stat.byteSize(), session.expectedMimeType());
         if (!MediaUploadCategories.supportsMimeType(session.mediaKind(), inspection.mimeType())) {
             throw new BusinessException("文件真实格式与声明的媒体类型不一致");
         }

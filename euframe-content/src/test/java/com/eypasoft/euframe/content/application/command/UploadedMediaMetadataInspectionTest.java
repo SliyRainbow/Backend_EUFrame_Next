@@ -10,10 +10,12 @@ import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
+import com.eypasoft.euframe.objectstorage.StorageCapability;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -35,6 +37,13 @@ class UploadedMediaMetadataInspectionTest {
     private static final long FIVE_GIB = 5L * 1024 * 1024 * 1024;
     private static final StorageObjectRef OBJECT = StorageObjectRef.ofKey("content/9/video.mp4");
     private final ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
+
+    @BeforeEach
+    void remoteBoundedProvider() {
+        var descriptor = mock(ProviderDescriptor.class);
+        when(provider.describe()).thenReturn(descriptor);
+        when(descriptor.supports(StorageCapability.BOUNDED_PREFIX_READ)).thenReturn(true);
+    }
 
     @Test
     void fiveGibVideoDoesNotDownloadOrHashTheWholeObject() throws Exception {
@@ -137,29 +146,36 @@ class UploadedMediaMetadataInspectionTest {
     }
 
     @Test
-    void unsupportedPrefixReadersKeepTheOriginalFullInspection() {
+    void unsupportedPrefixReadersCannotFallBackToDownloadingTheObject() {
         byte[] content = mp4(32);
         ObjectStat stat = new ObjectStat(content.length, "video/mp4", "version", Instant.EPOCH);
         when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
         when(provider.readObjectPrefix(OBJECT, stat, 4096)).thenReturn(Optional.empty());
-        when(provider.openObjectForInspection(OBJECT)).thenReturn(new ByteArrayInputStream(content));
-
-        var result = inspector().inspect(provider, session(content.length, "video/mp4", MediaKind.VIDEO), OBJECT);
-
-        assertThat(result.sha256()).isNotNull();
-        assertThat(result.metadata()).containsEntry("inspection", "provider-stream-signature-v1");
+        assertThatThrownBy(() -> inspector().inspect(provider, session(content.length, "video/mp4", MediaKind.VIDEO), OBJECT))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("范围样本");
+        verify(provider, never()).openObjectForInspection(any());
     }
 
     @Test
-    void textIsStillValidatedBeyondTheFirstFourKib() {
+    void textIsValidatedBeyondTheFirstFourKibButWithinAFixedBudget() {
         byte[] content = "text".repeat(2048).getBytes(StandardCharsets.UTF_8);
         content[content.length - 1] = 0;
-        when(provider.openObjectForInspection(OBJECT)).thenReturn(new ByteArrayInputStream(content));
-
+        var stat = new ObjectStat(content.length, "text/plain", "etag", Instant.EPOCH);
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
+        when(provider.readObjectPrefix(OBJECT, stat, 4 * 1024 * 1024)).thenReturn(Optional.of(content));
         assertThatThrownBy(() -> inspector().inspect(provider, session(content.length, "text/plain", MediaKind.DOCUMENT), OBJECT))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("signature");
+        verify(provider, never()).openObjectForInspection(any());
+    }
 
+    @Test
+    void oversizedTextNeverStartsABodyRead() {
+        long size = UploadedMediaInspector.MAX_REMOTE_TEXT_BYTES + 1;
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(new ObjectStat(size, "text/plain", "etag", Instant.EPOCH)));
+        assertThatThrownBy(() -> inspector().inspect(provider, session(size, "text/plain", MediaKind.DOCUMENT), OBJECT))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("4 MiB");
         verify(provider, never()).readObjectPrefix(any(), any(), anyInt());
+        verify(provider, never()).openObjectForInspection(any());
     }
 
     private UploadedMediaInspector inspector() {

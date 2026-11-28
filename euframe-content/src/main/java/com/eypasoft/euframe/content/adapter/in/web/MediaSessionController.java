@@ -3,8 +3,10 @@ package com.eypasoft.euframe.content.adapter.in.web;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -21,7 +23,8 @@ public class MediaSessionController {
         this.sessions = sessions;
     }
 
-    @GetMapping("/api/content/media-session")
+    @GetMapping("/api/v1/media/session")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
     public ResponseEntity<Void> mediaSession(HttpServletRequest request, HttpServletResponse response) {
         sessions.ensure(request, response);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();

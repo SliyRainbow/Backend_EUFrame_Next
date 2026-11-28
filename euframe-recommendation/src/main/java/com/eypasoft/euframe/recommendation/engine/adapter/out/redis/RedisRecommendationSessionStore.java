@@ -15,7 +15,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.RedisZSetCommands;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -32,13 +31,13 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 推荐会话及曝光、点击记录的 Redis 适配器。
+ * 推荐会话与近期曝光记录的 Redis 适配器。
  *
- * <p>会话按用户与内容范围存入哈希，使用有界的数量和独立有效期；曝光与点击存入有序集合，
- * 用于近期降权和指标去重。缓存均位于 {@code euframe:cache:v1:recommendation:} 命名空间。</p>
+ * <p>会话按用户与内容范围存入哈希，使用有界的数量和独立有效期；曝光记录存入有序集合，
+ * 用于排序降权。缓存均位于 {@code euframe:cache:v1:recommendation:} 命名空间。</p>
  *
  * <p>JSON 仅反序列化为本类声明的记录类型。缓存缺失、格式无效或 Redis 不可用时重新计算推荐。
- * {@link RecommendationCachePort} 失效会话时保留曝光和点击记录。</p>
+ * {@link RecommendationCachePort} 失效会话时保留近期曝光记录。</p>
  */
 @Component
 public class RedisRecommendationSessionStore implements RecommendationSessionStore, RecommendationCachePort {
@@ -48,7 +47,6 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     static final int MAX_EXPOSED = 1000;
     static final String SESSION_KEY = "euframe:cache:v1:recommendation:scoped-session:";
     static final String EXPOSURE_KEY = "euframe:cache:v1:recommendation:exposure:";
-    static final String CLICK_KEY = "euframe:cache:v1:recommendation:click:";
     static final int MAX_SCOPES = 64;
     private static final DefaultRedisScript<Long> SAVE_SESSION = new DefaultRedisScript<>("""
             if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[4]) then
@@ -118,48 +116,20 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
         return exposed;
     }
 
-    /** 一次管线：记下这批的曝光时刻，再修剪、续期（{@link #keepRecent}）。ZADD 的回执说明哪些是新加的。 */
+    /** 在同一管线中更新曝光时间、修剪有序集合并续期。 */
     @Override
-    public Set<Long> markExposed(long userId, Collection<Long> articleIds) {
-        if (articleIds.isEmpty()) return Set.of();
-        List<Long> ids = List.copyOf(articleIds);
+    public void markExposed(long userId, Collection<Long> articleIds) {
+        if (articleIds.isEmpty()) return;
         byte[] key = key(EXPOSURE_KEY, userId);
         long now = clock.now().toEpochMilli();
-        List<Object> added;
         try {
-            added = redis.executePipelined((RedisCallback<Object>) connection -> {
-                for (long articleId : ids) connection.zSetCommands().zAdd(key, now, member(articleId));
+            redis.executePipelined((RedisCallback<Object>) connection -> {
+                for (long articleId : articleIds) connection.zSetCommands().zAdd(key, now, member(articleId));
                 keepRecent(connection, key, now);
                 return null;
             });
         } catch (DataAccessException exception) {
             warn("write exposure", exception);
-            return Set.of();
-        }
-        Set<Long> firstShown = new HashSet<>();
-        for (int index = 0; index < ids.size(); index++) {
-            if (Boolean.TRUE.equals(added.get(index))) firstShown.add(ids.get(index));
-        }
-        return firstShown;
-    }
-
-    /** 先查它在不在近期曝光里，再 ZADD NX（已点过的不刷新时刻，窗口从第一次点开算）。 */
-    @Override
-    public boolean markClicked(long userId, long articleId) {
-        long now = clock.now().toEpochMilli();
-        try {
-            Double exposedAt = redis.opsForZSet().score(EXPOSURE_KEY + userId, Long.toString(articleId));
-            if (exposedAt == null || exposedAt < now - EXPOSURE_WINDOW.toMillis()) return false;
-            byte[] key = key(CLICK_KEY, userId);
-            List<Object> added = redis.executePipelined((RedisCallback<Object>) connection -> {
-                connection.zSetCommands().zAdd(key, now, member(articleId), RedisZSetCommands.ZAddArgs.ifNotExists());
-                keepRecent(connection, key, now);
-                return null;
-            });
-            return Boolean.TRUE.equals(added.getFirst());
-        } catch (DataAccessException exception) {
-            warn("write click", exception);
-            return false;
         }
     }
 
@@ -196,7 +166,7 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
         }
     }
 
-    /** 删掉窗口外的、只留最近 MAX_EXPOSED 部、续期：曝光与点击两个有序集合同一套。 */
+    /** 清除超出时间窗口的曝光记录，并限制每位用户的集合大小。 */
     private static void keepRecent(RedisConnection connection, byte[] key, long now) {
         connection.zSetCommands().zRemRangeByScore(key, Double.NEGATIVE_INFINITY, now - EXPOSURE_WINDOW.toMillis());
         connection.zSetCommands().zRemRange(key, 0, -(MAX_EXPOSED + 1));

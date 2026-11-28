@@ -42,8 +42,8 @@ class CanonicalProductDescriptionMigrationTest {
             flyway.migrate();
 
             assertThat(description(jdbc, textProduct)).isEqualTo("<p>1 &lt; 2 &amp; 3<br>第二行<br>第三行<br>&amp;amp;<br>"
-                    + "&lt;img src=\"/api/content/media-assets/" + asset + "/content\"&gt;</p>");
-            assertThat(description(jdbc, richProduct)).isEqualTo(rich);
+                    + "&lt;img src=\"/api/v1/media/" + asset + "/content\"&gt;</p>");
+            assertThat(description(jdbc, richProduct)).isEqualTo(rich.replace("/api/content/media-assets/", "/api/v1/media/"));
             assertThat(description(jdbc, emptyProduct)).isNull();
             assertThat(description(jdbc, nullProduct)).isNull();
             assertThat(jdbc.queryForList("SELECT product_id FROM commerce.product_description_image WHERE asset_id=?", Long.class, asset))

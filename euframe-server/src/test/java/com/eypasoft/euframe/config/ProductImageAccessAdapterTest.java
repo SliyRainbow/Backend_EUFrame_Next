@@ -28,7 +28,7 @@ class ProductImageAccessAdapterTest {
         assertThatCode(() -> adapter.requireUsable(10, Set.of(1L, 2L), Set.of(2L))).doesNotThrowAnyException();
         verify(assets).findAllById(Set.of(1L, 2L));
         assertThatThrownBy(() -> adapter.requireUsable(10, Set.of(1L, 2L), Set.of())).isInstanceOfSatisfying(BusinessException.class,
-                e -> org.assertj.core.api.Assertions.assertThat(e.getCode()).isEqualTo(403));
+                e -> org.assertj.core.api.Assertions.assertThat(e.getStatus()).isEqualTo(403));
         for (var invalid : new MediaAsset[] { asset(1, 10, MediaKind.VIDEO, MediaAssetStatus.READY),
                 asset(1, 10, MediaKind.IMAGE, MediaAssetStatus.DELETED) }) {
             when(assets.findAllById(Set.of(1L))).thenReturn(Map.of(1L, invalid));

@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.content.application.port.in.GetContentArticleDetailUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
@@ -30,6 +32,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -65,9 +68,9 @@ class ContentArticleControllerTest {
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
-        mvc.perform(get("/api/content/articles/1"))
+        mvc.perform(get("/api/v1/content/articles/1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.code").doesNotExist())
                 .andExpect(jsonPath("$.data.id").value("1"))
                 .andExpect(jsonPath("$.data.content.kind").value("VIDEO"))
                 .andExpect(jsonPath("$.data.content.episodes[0].source.id").value("101"));
@@ -78,18 +81,13 @@ class ContentArticleControllerTest {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(eq(99L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.empty());
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
-                .setCustomArgumentResolvers(new GuestPrincipalResolver())
-                .build();
-
-        mvc.perform(get("/api/content/articles/99"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value(404));
+        var endpoint = controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER);
+        var error = assertThrows(BusinessException.class, () -> endpoint.getDetail(99, null, mock(HttpServletRequest.class)));
+        assertEquals(404, error.getStatus());
     }
 
     /**
-     * 分级受限走 403 + 40331（区别于「不存在」的 404）：前端要据此渲染登录/申请通行证引导页。
+     * 分级受限走 403 + content.rating_restricted（区别于「不存在」的 404）：前端要据此渲染登录/申请通行证引导页。
      * 响应体不得包含标题、封面等任何文章字段。
      */
     @Test
@@ -97,15 +95,9 @@ class ContentArticleControllerTest {
         GetContentArticleDetailUseCase useCase = mock(GetContentArticleDetailUseCase.class);
         CreateContentArticleUseCase createUseCase = mock(CreateContentArticleUseCase.class);
         when(useCase.getPublicDetail(eq(7L), org.mockito.ArgumentMatchers.nullable(Long.class))).thenReturn(Optional.of(detail(ContentRating.ADULT)));
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER))
-                .setCustomArgumentResolvers(new GuestPrincipalResolver())
-                .build();
-
-        mvc.perform(get("/api/content/articles/7"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(ContentArticleController.RATING_RESTRICTED_CODE))
-                .andExpect(jsonPath("$.data").doesNotExist());
+        var endpoint = controller(useCase, createUseCase, fixedRating(ContentRating.GENERAL), NOOP_VIEW_RECORDER);
+        var error = assertThrows(BusinessException.class, () -> endpoint.getDetail(7, null, mock(HttpServletRequest.class)));
+        assertEquals(FailureReason.RATING_RESTRICTED, error.getReason());
     }
 
     @Test
@@ -118,7 +110,7 @@ class ContentArticleControllerTest {
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
-        mvc.perform(get("/api/content/articles/7"))
+        mvc.perform(get("/api/v1/content/articles/7"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.rating").value("ADULT"));
     }
@@ -167,7 +159,7 @@ class ContentArticleControllerTest {
                 .setCustomArgumentResolvers(new GuestPrincipalResolver())
                 .build();
 
-        mvc.perform(get("/api/content/articles/1").header("X-Forwarded-For", "203.0.113.7, 10.0.0.1"))
+        mvc.perform(get("/api/v1/content/articles/1").header("X-Forwarded-For", "203.0.113.7, 10.0.0.1"))
                 .andExpect(status().isOk());
 
         verify(viewRecorder).recordView(eq(1L), argThat(
@@ -194,10 +186,10 @@ class ContentArticleControllerTest {
                 .build();
 
         // 同一个非可信客户端，两次请求带上不同的伪造转发头
-        mvc.perform(get("/api/content/articles/1")
+        mvc.perform(get("/api/v1/content/articles/1")
                 .with(clientAddress("198.51.100.4"))
                 .header("X-Forwarded-For", "203.0.113.7")).andExpect(status().isOk());
-        mvc.perform(get("/api/content/articles/1")
+        mvc.perform(get("/api/v1/content/articles/1")
                 .with(clientAddress("198.51.100.4"))
                 .header("X-Forwarded-For", "203.0.113.8")).andExpect(status().isOk());
 
@@ -220,10 +212,10 @@ class ContentArticleControllerTest {
                 .build();
 
         // 127.0.0.1 在 VIEWER_KEYS 的可信名单内（对齐 trusted-proxies 缺省值）
-        mvc.perform(get("/api/content/articles/1")
+        mvc.perform(get("/api/v1/content/articles/1")
                 .with(clientAddress("127.0.0.1"))
                 .header("X-Forwarded-For", "203.0.113.7")).andExpect(status().isOk());
-        mvc.perform(get("/api/content/articles/1")
+        mvc.perform(get("/api/v1/content/articles/1")
                 .with(clientAddress("127.0.0.1"))
                 .header("X-Forwarded-For", "203.0.113.8")).andExpect(status().isOk());
 
@@ -252,8 +244,8 @@ class ContentArticleControllerTest {
                 useCase, mock(CreateContentArticleUseCase.class), fixedRating(ContentRating.GENERAL), viewRecorder);
         HttpServletRequest request = mock(HttpServletRequest.class);
 
-        assertEquals(HttpStatus.FORBIDDEN, controller.getDetail(7, null, request).getStatusCode());
-        assertEquals(HttpStatus.NOT_FOUND, controller.getDetail(99, null, request).getStatusCode());
+        assertEquals(FailureReason.RATING_RESTRICTED, assertThrows(BusinessException.class, () -> controller.getDetail(7, null, request)).getReason());
+        assertEquals(404, assertThrows(BusinessException.class, () -> controller.getDetail(99, null, request)).getStatus());
         verify(viewRecorder, never()).recordView(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any());
     }
 
@@ -276,7 +268,7 @@ class ContentArticleControllerTest {
                 .create(requestId, user, request);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
-        assertEquals("/api/content/articles/77", response.getHeaders().getLocation().toString());
+        assertEquals("/api/v1/content/articles/77", response.getHeaders().getLocation().toString());
     }
 
     private static GetViewerContentRatingUseCase fixedRating(ContentRating rating) {

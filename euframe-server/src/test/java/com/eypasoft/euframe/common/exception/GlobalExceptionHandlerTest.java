@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.common.exception;
 
-import com.eypasoft.euframe.common.response.Result;
+import org.springframework.http.ResponseEntity;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
@@ -9,7 +9,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.web.bind.MissingRequestHeaderException;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -23,9 +22,9 @@ class GlobalExceptionHandlerTest {
 
     @Test
     void refreshRejectionUsesUnauthorizedHttpStatusAndKeepsBusinessCode() {
-        var response = new GlobalExceptionHandler().handleBusinessException(new BusinessException(40102, "expired"));
+        var response = new GlobalExceptionHandler().handleBusinessException(new BusinessException(FailureReason.REFRESH_REJECTED, "expired"));
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
-        assertEquals(40102, response.getBody().getCode());
+        assertEquals("auth.refresh_rejected", response.getBody().code());
     }
 
     @Test
@@ -33,22 +32,20 @@ class GlobalExceptionHandlerTest {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
         // B39：库代码的 IAE 消息（类名/路径）不下发，只回固定文案。
-        Result<?> result = handler.handleIllegalArgument(
+        ResponseEntity<ApiProblem> result = handler.handleIllegalArgument(
                 new IllegalArgumentException("cannot parse uri com.example.Internal#detail"));
-        Method method = GlobalExceptionHandler.class.getMethod("handleIllegalArgument", IllegalArgumentException.class);
-        ResponseStatus responseStatus = method.getAnnotation(ResponseStatus.class);
 
-        assertEquals(HttpStatus.BAD_REQUEST, responseStatus.value());
-        assertEquals(400, result.getCode());
-        assertEquals("请求参数无效", result.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, result.getStatusCode());
+        assertEquals(400, result.getBody().status());
+        assertEquals("请求参数无效", result.getBody().detail());
     }
 
     @Test
     void usesReadableFallbackWhenIllegalArgumentHasNoMessage() {
-        Result<?> result = new GlobalExceptionHandler().handleIllegalArgument(new IllegalArgumentException());
+        ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleIllegalArgument(new IllegalArgumentException());
 
-        assertEquals(400, result.getCode());
-        assertEquals("请求参数无效", result.getMessage());
+        assertEquals(400, result.getBody().status());
+        assertEquals("请求参数无效", result.getBody().detail());
     }
 
     /** 该回 401 还是 403 要看请求有没有登录：原样交回 Spring Security 判断，不在这里就地回 403 */
@@ -69,7 +66,7 @@ class GlobalExceptionHandlerTest {
         );
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
-        assertEquals(409, response.getBody().getCode());
+        assertEquals(409, response.getBody().status());
     }
 
     @Test
@@ -79,39 +76,37 @@ class GlobalExceptionHandlerTest {
         );
 
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
-        assertEquals(404, response.getBody().getCode());
-        assertEquals("Legacy media URL is unavailable", response.getBody().getMessage());
+        assertEquals(404, response.getBody().status());
+        assertEquals("Legacy media URL is unavailable", response.getBody().detail());
     }
 
     @Test
     void mapsUnknownApiPathToNotFound() throws Exception {
-        Result<?> result = new GlobalExceptionHandler().handleNoResourceFound(
-                new NoResourceFoundException(HttpMethod.GET, "/api/content/resources/1")
+        ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleNoResourceFound(
+                new NoResourceFoundException(HttpMethod.GET, "/api/v1/content/resources/1")
         );
-        Method method = GlobalExceptionHandler.class.getMethod("handleNoResourceFound", NoResourceFoundException.class);
-        ResponseStatus responseStatus = method.getAnnotation(ResponseStatus.class);
 
-        assertEquals(HttpStatus.NOT_FOUND, responseStatus.value());
-        assertEquals(404, result.getCode());
+        assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());
+        assertEquals(404, result.getBody().status());
     }
 
     @Test
     void hidesDatabaseConstraintDetailsBehindConflictResponse() {
-        Result<?> result = new GlobalExceptionHandler().handleDataIntegrityViolation(
+        ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleDataIntegrityViolation(
                 new DataIntegrityViolationException("duplicate key violates uk_user_email")
         );
 
-        assertEquals(409, result.getCode());
-        assertEquals("数据已存在或当前操作与现有数据冲突", result.getMessage());
+        assertEquals(409, result.getBody().status());
+        assertEquals("数据已存在或当前操作与现有数据冲突", result.getBody().detail());
     }
 
     @Test
     void mapsOversizedUploadToPayloadTooLarge() {
-        Result<?> result = new GlobalExceptionHandler().handleMaxUploadSize(
+        ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleMaxUploadSize(
                 new MaxUploadSizeExceededException(5 * 1024 * 1024L)
         );
 
-        assertEquals(413, result.getCode());
+        assertEquals(413, result.getBody().status());
     }
 
     @Test
@@ -120,12 +115,12 @@ class GlobalExceptionHandlerTest {
         MethodParameter parameter = new MethodParameter(
                 GlobalExceptionHandlerTest.class.getDeclaredMethod("purchase", String.class), 0);
 
-        Result<?> result = new GlobalExceptionHandler().handleMissingHeader(
+        ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleMissingHeader(
                 new MissingRequestHeaderException("Idempotency-Key", parameter));
 
-        assertEquals(400, result.getCode());
-        assertEquals("缺少必要请求头：Idempotency-Key", result.getMessage());
-        assertEquals(HttpStatus.BAD_REQUEST, handler.getAnnotation(ResponseStatus.class).value());
+        assertEquals(400, result.getBody().status());
+        assertEquals("缺少必要请求头：Idempotency-Key", result.getBody().detail());
+        assertEquals(HttpStatus.BAD_REQUEST, result.getStatusCode());
     }
 
     /** 请求体直接读成值对象时，值对象构造时的校验失败被 JSON 解析包了一层：按那条业务错误回，带着错误标识。 */
@@ -138,8 +133,8 @@ class GlobalExceptionHandlerTest {
         var response = new GlobalExceptionHandler().handleNotReadable(wrapped);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        assertEquals("theme.color_invalid", response.getBody().getMessageKey());
-        assertEquals("颜色要写成 #rrggbb", response.getBody().getMessage());
+        assertEquals("theme.color_invalid", response.getBody().code());
+        assertEquals("颜色要写成 #rrggbb", response.getBody().detail());
     }
 
     @Test
@@ -150,7 +145,7 @@ class GlobalExceptionHandlerTest {
         var response = new GlobalExceptionHandler().handleNotReadable(wrapped);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        assertEquals("请求体格式错误", response.getBody().getMessage());
+        assertEquals("请求体格式错误", response.getBody().detail());
     }
 
     @SuppressWarnings("unused")

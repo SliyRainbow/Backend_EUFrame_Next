@@ -39,7 +39,7 @@ public class StompOutboundSecurity implements ChannelInterceptor {
                 if (session.authSessionId() == null || session.tokenVersion() == null) return null;
                 var account = sessions.authenticate(session.userId(), session.authSessionId(), session.tokenVersion()).orElse(null);
                 if (account == null) return null;
-                role = account.getRole();
+                role = account.isNativeClient() ? null : account.getRole();
             }
             var episode = EPISODE.matcher(destination);
             if (episode.matches()) {

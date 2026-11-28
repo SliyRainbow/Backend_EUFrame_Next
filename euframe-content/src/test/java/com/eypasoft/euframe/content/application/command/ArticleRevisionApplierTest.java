@@ -55,8 +55,8 @@ class ArticleRevisionApplierTest {
         state(4);
         revision(ArticleRevisionStatus.DRAFT, command());
 
-        assertEquals(409, assertThrows(BusinessException.class, () -> applier.apply(7, 4)).getCode());
-        assertEquals(409, assertThrows(BusinessException.class, () -> applier.apply(7, 3)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> applier.apply(7, 4)).getStatus());
+        assertEquals(409, assertThrows(BusinessException.class, () -> applier.apply(7, 3)).getStatus());
         verify(articles, never()).update(anyLong(), anyLong(), anyLong(), any());
         verify(revisions, never()).delete(anyLong());
     }

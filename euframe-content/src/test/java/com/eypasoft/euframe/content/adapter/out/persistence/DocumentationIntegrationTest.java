@@ -98,7 +98,7 @@ class DocumentationIntegrationTest {
 
     @Test
     void imageOwnershipPublicationAndDeletionProtectionRemainConsistent() {
-        String body = "<p>Guide<img src=\"/api/content/media-assets/" + ASSET + "/content\"></p>";
+        String body = "<p>Guide<img src=\"/api/v1/media/" + ASSET + "/content\"></p>";
         assertThatThrownBy(() -> transaction.execute(s -> service.save(null,
                 write("private-image", body, DocumentationView.Status.PUBLISHED, 0), OTHER))).isInstanceOf(BusinessException.class);
         assertThat(service.list("", categoryId, 1, 20).content()).isEmpty();

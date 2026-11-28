@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.out.ArticleAccessReader;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -48,7 +48,7 @@ class ContentAccessPolicyTest {
         assertThat(policy.canRead(1L, 1L)).isTrue();
         assertThat(policy.canRead(1L, 4L)).isTrue();
         assertThatThrownBy(() -> policy.requireReadable(1L, 2L)).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(ApiBusinessCode.MODULE_DISABLED));
+                failure -> assertThat(failure.getReason()).isEqualTo(FailureReason.MODULE_DISABLED));
         assertThat(policy.canRead(1L, null)).isFalse();
     }
 
@@ -59,7 +59,7 @@ class ContentAccessPolicyTest {
         article(ArticleVisibility.PUBLIC, ContentRating.GENERAL);
         when(settings.featureModules()).thenThrow(new BusinessException(503, "Policy unavailable"));
         assertThatThrownBy(() -> policy.canRead(1L, null)).isInstanceOfSatisfying(BusinessException.class,
-                failure -> assertThat(failure.getCode()).isEqualTo(503));
+                failure -> assertThat(failure.getStatus()).isEqualTo(503));
     }
 
     private void article(ArticleVisibility visibility, ContentRating rating) {

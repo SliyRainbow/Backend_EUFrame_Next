@@ -239,7 +239,10 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                 bool(c, "epayEnabled", false),
                 str(c, "epayGateway", "https://order.eqmemory.cn"),
                 str(c, "epayPid", ""),
-                secrets.read("mall_payment", "epayKey")
+                secrets.read("mall_payment", "epayMerchantPrivateKey"),
+                secrets.read("mall_payment", "epayPlatformPublicKey"),
+                bool(c, "epayAlipayEnabled", false),
+                bool(c, "epayWechatEnabled", false)
         );
     }
 

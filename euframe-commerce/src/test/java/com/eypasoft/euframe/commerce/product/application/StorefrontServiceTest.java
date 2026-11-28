@@ -70,7 +70,7 @@ class StorefrontServiceTest {
         assertThatThrownBy(() -> storefront.list(MERCHANT, null, null, StorefrontSort.LATEST, new PageWindow(0, 20)))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> storefront.get(1L)).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(404));
+                e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 
     private Product seed(long id, String title, ProductStatus status) {

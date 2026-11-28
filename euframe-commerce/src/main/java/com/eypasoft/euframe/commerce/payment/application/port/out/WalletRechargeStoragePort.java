@@ -11,4 +11,7 @@ public interface WalletRechargeStoragePort {
     WalletRecharge save(WalletRecharge recharge);
 
     Optional<WalletRecharge> findByPayNo(String payNo);
+
+    /** Serializes settlement and notification evidence changes within the caller's transaction. */
+    Optional<WalletRecharge> findByPayNoForUpdate(String payNo);
 }

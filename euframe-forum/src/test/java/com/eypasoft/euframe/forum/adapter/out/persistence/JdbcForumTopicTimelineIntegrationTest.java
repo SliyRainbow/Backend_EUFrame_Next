@@ -125,10 +125,10 @@ class JdbcForumTopicTimelineIntegrationTest {
 
         // 只改标题不动正文：投影保持原样，不被顺手清空
         adapter.updateContent(topicId, new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
-                .TopicContentPatch(null, null, null, "<img src=\"/api/content/media-assets/9001/content\">", null, null));
+                .TopicContentPatch(null, null, null, "<img src=\"/api/v1/media/9001/content\">", null, null));
         adapter.updateContent(topicId, new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
                 .TopicContentPatch(null, null, "新标题", null, null, null));
-        assertThat(adapter.findById(topicId).orElseThrow().previewImages()).containsExactly("/api/content/media-assets/9001/content");
+        assertThat(adapter.findById(topicId).orElseThrow().previewImages()).containsExactly("/api/v1/media/9001/content");
     }
 
     @Test

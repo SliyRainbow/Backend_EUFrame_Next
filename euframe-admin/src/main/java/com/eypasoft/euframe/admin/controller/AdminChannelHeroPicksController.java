@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -28,7 +28,7 @@ import java.util.List;
 @RestController
 @Validated
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/content/hero-picks")
+@RequestMapping("/api/v1/admin/content/highlights")
 public class AdminChannelHeroPicksController {
     private final ManageChannelHeroPicksUseCase heroPicks;
 
@@ -36,13 +36,13 @@ public class AdminChannelHeroPicksController {
         this.heroPicks = heroPicks;
     }
 
-    @GetMapping
-    public Result<ManageChannelHeroPicksUseCase.ChannelPicks> getChannelPicks(@RequestParam ArticleType type) {
-        return Result.success(heroPicks.getChannelPicks(type));
+    @GetMapping(produces = "application/json")
+    public ApiData<ManageChannelHeroPicksUseCase.ChannelPicks> getChannelPicks(@RequestParam ArticleType type) {
+        return new ApiData<>(heroPicks.getChannelPicks(type));
     }
 
-    @PutMapping
-    public Result<ManageChannelHeroPicksUseCase.ChannelPicks> replaceChannelPicks(
+    @PutMapping(produces = "application/json")
+    public ApiData<ManageChannelHeroPicksUseCase.ChannelPicks> replaceChannelPicks(
             @RequestParam ArticleType type,
             @Valid @RequestBody WriteRequest request,
             @AuthenticationPrincipal AuthenticatedUser editor
@@ -53,7 +53,7 @@ public class AdminChannelHeroPicksController {
         List<ManageChannelHeroPicksUseCase.WritePick> picks = request.items().stream()
                 .map(item -> new ManageChannelHeroPicksUseCase.WritePick(item.articleId(), item.recommendation()))
                 .toList();
-        return Result.success(heroPicks.replaceChannelPicks(type, picks, request.version(), editor.getId()));
+        return new ApiData<>(heroPicks.replaceChannelPicks(type, picks, request.version(), editor.getId()));
     }
 
     public record WriteRequest(

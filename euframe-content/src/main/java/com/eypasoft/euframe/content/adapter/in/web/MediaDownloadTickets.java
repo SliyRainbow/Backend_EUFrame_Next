@@ -38,8 +38,17 @@ public class MediaDownloadTickets {
         return new Grant(ticket, Instant.now().plus(LIFETIME));
     }
 
+    /** 元数据探测仅校验绑定；成功返回正文前仍须原子核销。 */
+    public boolean matches(long assetId, BrowserSession session, String ticket) {
+        return wellFormed(ticket) && binding(assetId, session).equals(redis.opsForValue().get(PREFIX + ticket));
+    }
+
+    static boolean wellFormed(String ticket) {
+        return ticket != null && ticket.matches("[A-Za-z0-9_-]{43}");
+    }
+
     public boolean consume(long assetId, BrowserSession session, String ticket) {
-        if (ticket == null || !ticket.matches("[A-Za-z0-9_-]{43}")) return false;
+        if (!wellFormed(ticket)) return false;
         return Long.valueOf(1).equals(redis.execute(CONSUME, List.of(PREFIX + ticket), binding(assetId, session)));
     }
 

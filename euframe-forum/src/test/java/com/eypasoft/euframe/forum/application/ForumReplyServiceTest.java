@@ -103,7 +103,7 @@ class ForumReplyServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>hi</p>", 5L, null)));
 
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(replies, never()).insertChild(anyLong(), anyLong(), anyLong(), any(), any());
     }
 
@@ -205,7 +205,7 @@ class ForumReplyServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>沙发</p>", null, null)));
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
     }
 
     // ---------- 删除 ----------
@@ -216,7 +216,7 @@ class ForumReplyServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.deleteOwnReply(TOPIC_ID, 11L, REPLIER + 1));
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
         verify(replies, never()).softDeleteWithChildren(anyLong());
     }
 
@@ -227,7 +227,7 @@ class ForumReplyServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.deleteOwnReply(TOPIC_ID, 11L, REPLIER));
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(replies, never()).softDeleteWithChildren(anyLong());
     }
 
@@ -251,7 +251,7 @@ class ForumReplyServiceTest {
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(false);
         when(replies.addReplyReaction(11L, 5L)).thenReturn(Optional.of(1L));
 
-        var status = service.toggleReplyReaction(TOPIC_ID, 11L, 5L);
+        var status = service.setReplyReaction(TOPIC_ID, 11L, 5L, true);
 
         assertTrue(status.active());
         assertEquals(1L, status.count());
@@ -265,7 +265,7 @@ class ForumReplyServiceTest {
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(false);
         when(replies.addReplyReaction(11L, 5L)).thenReturn(Optional.of(1L));
 
-        service.toggleReplyReaction(TOPIC_ID, 11L, 5L);
+        service.setReplyReaction(TOPIC_ID, 11L, 5L, true);
 
         ForumNotification sent = captureSingleNotification();
         assertEquals(REPLIER, sent.recipientId());
@@ -280,11 +280,11 @@ class ForumReplyServiceTest {
 
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(true);
         when(replies.removeReplyReaction(11L, 5L)).thenReturn(Optional.of(0L));
-        service.toggleReplyReaction(TOPIC_ID, 11L, 5L);
+        service.setReplyReaction(TOPIC_ID, 11L, 5L, false);
 
         when(replies.hasReplyReaction(11L, REPLIER)).thenReturn(false);
         when(replies.addReplyReaction(11L, REPLIER)).thenReturn(Optional.of(1L));
-        service.toggleReplyReaction(TOPIC_ID, 11L, REPLIER);
+        service.setReplyReaction(TOPIC_ID, 11L, REPLIER, true);
 
         verifyNoInteractions(notifications);
     }
@@ -366,12 +366,12 @@ class ForumReplyServiceTest {
         when(replies.findPublishedById(11L)).thenReturn(Optional.of(bannedReply(11L, 1)));
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.toggleReplyReaction(TOPIC_ID, 11L, 5L)).getCode());
+                () -> service.setReplyReaction(TOPIC_ID, 11L, 5L, true)).getStatus());
         verify(replies, never()).addReplyReaction(anyLong(), anyLong());
 
         when(replies.hasReplyReaction(11L, 5L)).thenReturn(true);
         when(replies.removeReplyReaction(11L, 5L)).thenReturn(Optional.of(0L));
-        assertEquals(false, service.toggleReplyReaction(TOPIC_ID, 11L, 5L).active());
+        assertEquals(false, service.setReplyReaction(TOPIC_ID, 11L, 5L, false).active());
     }
 
     @Test

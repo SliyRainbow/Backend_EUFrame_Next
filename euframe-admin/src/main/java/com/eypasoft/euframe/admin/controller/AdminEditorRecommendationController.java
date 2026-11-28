@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.ManageEditorRecommendationUseCase;
 import com.eypasoft.euframe.content.application.query.EditorRecommendationView;
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Validated
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/content/{id}/editor-recommendation")
+@RequestMapping("/api/v1/admin/content/{id}/recommendation")
 public class AdminEditorRecommendationController {
     private final ManageEditorRecommendationUseCase recommendations;
 
@@ -30,16 +31,16 @@ public class AdminEditorRecommendationController {
         this.recommendations = recommendations;
     }
 
-    @GetMapping
-    public Result<EditorRecommendationView> get(@PathVariable @Positive long id) {
-        return Result.success(recommendations.get(id));
+    @GetMapping(produces = "application/json")
+    public ApiData<EditorRecommendationView> get(@PathVariable @Positive long id) {
+        return new ApiData<>(recommendations.get(id));
     }
 
-    @PutMapping
-    public Result<EditorRecommendationView> update(@PathVariable @Positive long id,
+    @PutMapping(produces = "application/json")
+    public ApiData<EditorRecommendationView> update(@PathVariable @Positive long id,
             @Valid @RequestBody WriteRequest request, @AuthenticationPrincipal AuthenticatedUser editor) {
-        if (editor == null || editor.getId() == null) return Result.error(401, "请先登录");
-        return Result.success(recommendations.update(id, request.text(), request.version(), editor.getId()));
+        if (editor == null || editor.getId() == null) throw new BusinessException(401, "请先登录");
+        return new ApiData<>(recommendations.update(id, request.text(), request.version(), editor.getId()));
     }
 
     public record WriteRequest(@NotNull @Size(max = 300) String text, @Min(0) long version) { }

@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.product.application.ProductFavoriteService;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -29,7 +29,7 @@ import java.util.List;
  * 在服务端来回翻转，前端也不必担心重试把状态弄反。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/product-favorites")
+@RequestMapping("/api/v1/commerce/favorites")
 @Validated
 public class ProductFavoriteController {
 
@@ -40,13 +40,13 @@ public class ProductFavoriteController {
     }
 
     /** 我收藏的商品，新收藏的在前。已下架的不出现（与店面同一可见性口径）。 */
-    @GetMapping
-    public Result<PageResult<StorefrontProductResponse>> listMine(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<StorefrontProductResponse>> listMine(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return Result.success(favorites.listMine(requireLogin(user), new PageWindow(page - 1, size))
+        return new ApiData<>(favorites.listMine(requireLogin(user), new PageWindow(page - 1, size))
                 .map(StorefrontProductResponse::of));
     }
 
@@ -57,25 +57,25 @@ public class ProductFavoriteController {
      * 那是个对游客开放、人人拿到同一份的公开载荷，掺进一个因人而异的字段之后
      * 它就再也不能被当作公共资源缓存了。</p>
      */
-    @GetMapping("/contains")
-    public Result<List<Long>> contains(@RequestParam List<Long> productIds,
+    @GetMapping(value = "/contains", produces = "application/json")
+    public ApiData<List<Long>> contains(@RequestParam List<Long> productIds,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        // 本段路径要求登录（SecurityConfig 的 /api/commerce/**），所以游客到不了这里——
+        // 本段路径要求登录（SecurityConfig 的 /api/v1/commerce/**），所以游客到不了这里——
         // 前端对未登录用户直接渲染空心，根本不发这个请求。
-        return Result.success(List.copyOf(favorites.filterFavorited(requireLogin(user), productIds)));
+        return new ApiData<>(List.copyOf(favorites.filterFavorited(requireLogin(user), productIds)));
     }
 
     /** 收藏。返回收藏后的状态，前端据此渲染心形而不必自己猜。 */
-    @PutMapping("/{productId}")
-    public Result<Boolean> add(@PathVariable long productId,
+    @PutMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<Boolean> add(@PathVariable long productId,
                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(favorites.add(requireLogin(user), productId));
+        return new ApiData<>(favorites.add(requireLogin(user), productId));
     }
 
-    @DeleteMapping("/{productId}")
-    public Result<Boolean> remove(@PathVariable long productId,
+    @DeleteMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<Boolean> remove(@PathVariable long productId,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(favorites.remove(requireLogin(user), productId));
+        return new ApiData<>(favorites.remove(requireLogin(user), productId));
     }
 
     private static long requireLogin(AuthenticatedUser user) {

@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
@@ -129,7 +129,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         if (submission && !RuntimeSettingsProvider.FeatureModules.of(runtimeSettings)
                 .allowsArticleType(command.type().name())) {
             throw new BusinessException(
-                    ApiBusinessCode.MODULE_DISABLED,
+                    FailureReason.MODULE_DISABLED,
                     "content.module_disabled",
                     "该内容分区暂未开放"
             );

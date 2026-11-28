@@ -114,7 +114,7 @@ class ArticleBodyImageIntegrationTest {
 
     private ContentArticleWriteModel model(List<Long> bodyImages) {
         String body = bodyImages.stream()
-                .map(id -> "<p><img src=\"/api/content/media-assets/" + id + "/content\" alt=\"\"></p>")
+                .map(id -> "<p><img src=\"/api/v1/media/" + id + "/content\" alt=\"\"></p>")
                 .reduce("<p>正文</p>", String::concat);
         return new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null,

@@ -15,7 +15,8 @@ class JdbcRecommendationMetricsIntegrationTest {
         var stats = new JdbcHomeFeedStatAdapter(jdbc);
         var day = LocalDate.of(2090, 1, 1);
         try {
-            stats.addImpressions(day, Map.of(RecallChannel.TRENDING, 50));
+            jdbc.update("INSERT INTO recommendation.home_feed_daily_stat(stat_date,scope_type,reason,impressions,clicks) "
+                    + "VALUES (:day,'LEGACY','TRENDING',50,0)", Map.of("day", day));
             stats.addObserved(day, "GAME", Map.of(RecallChannel.DISCOVERY, 3), Map.of(RecallChannel.DISCOVERY, 1));
             stats.addObserved(day, "HOME", Map.of(RecallChannel.DISCOVERY, 2), Map.of());
             assertThat(stats.find(day, day, "ALL")).singleElement().satisfies(row -> {

@@ -6,6 +6,11 @@ package com.eypasoft.euframe.objectstorage;
  * 而不是判断厂商名称。
  */
 public enum StorageCapability {
+    /** Bytes are on the application's own disk. Only these providers may use server streaming. */
+    LOCAL_BYTES,
+    /** Reads a strict bounded prefix with no full-object fallback or draining on close. */
+    BOUNDED_PREFIX_READ,
+
 
     /** 支持为浏览器签发短期直传授权。 */
     BROWSER_DIRECT_UPLOAD,

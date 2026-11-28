@@ -69,10 +69,8 @@ public class RealtimeEventConsumer {
     private void conversationRead(RealtimeEvent event) {
         RealtimeEventPayloads.ConversationRead payload = objectMapper.convertValue(
                 event.payload(), RealtimeEventPayloads.ConversationRead.class);
-        Object receipt = payload.readThroughId() == null
-                ? payload.messageIds().stream().map(String::valueOf).toList()
-                : java.util.Map.of("readerId", String.valueOf(payload.readerId()),
-                    "readThroughId", String.valueOf(payload.readThroughId()));
+        var receipt = java.util.Map.of("readerId", String.valueOf(payload.readerId()),
+                "readThroughId", String.valueOf(payload.readThroughId()));
         messages.convertAndSendToUser(String.valueOf(payload.senderId()), "/exchange/amq.direct/read-bulk", receipt);
     }
 

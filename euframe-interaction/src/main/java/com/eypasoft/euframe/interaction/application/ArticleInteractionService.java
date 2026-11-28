@@ -5,7 +5,7 @@ import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy
 import com.eypasoft.euframe.common.model.AuthorSummary;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
 import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
@@ -120,7 +120,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         requireAccessible(articleId, actorId);
         // 专用业务码：客户端据此隐藏评论输入区，不能靠匹配文案判断（换语言即失效）
         if (!settings.allowComments()) {
-            throw new BusinessException(ApiBusinessCode.COMMENTS_CLOSED, "interaction.comments_closed", "评论功能已关闭");
+            throw new BusinessException(FailureReason.COMMENTS_CLOSED, "interaction.comments_closed", "评论功能已关闭");
         }
         SpeechGuard.requireCanSpeak(sanctions, actorId);
         if (command == null) throw new BusinessException("评论参数不能为空");

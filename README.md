@@ -16,7 +16,7 @@
 | 数据库 | PostgreSQL 19，Spring Data JPA 与 `NamedParameterJdbcTemplate` 混用，Flyway 管理迁移 |
 | 缓存与消息 | Redis 8（缓存、限流、令牌吊销、推荐去重）、RabbitMQ 4（Outbox 事件、STOMP 转发） |
 | 实时通信 | WebSocket（STOMP over SockJS） |
-| 对象存储 | 自研存储 SPI（支持本地磁盘、S3 / Cloudflare R2 / MinIO / OSS / COS、123 云盘）+ Cloudflare Worker 媒体网关 |
+| 对象存储 | 自研存储 SPI（支持本地磁盘、S3 / Cloudflare R2 / MinIO / OSS / COS）+ Cloudflare Worker 媒体网关 |
 | 安全 | HttpOnly Cookie 会话、`X-EUFrame-CSRF` 请求头校验、AES-256-GCM 凭据加密、文件头格式检查 |
 | 测试与监控 | JUnit 5、Mockito、ArchUnit、Testcontainers、GreenMail、Actuator / Prometheus |
 
@@ -44,7 +44,7 @@ flowchart TB
     PG[("PostgreSQL 19（14 Schema）")]
     Redis[("Redis 8")]
     MQ[("RabbitMQ 4（STOMP / Outbox）")]
-    Storage[("对象存储（本地 / S3·R2 / 123云盘）")]
+    Storage[("对象存储（本地 / S3·R2）")]
 
     Client -->|"REST / STOMP"| Server
     Client -->|"签名媒体读取 / 分片直传"| Worker
@@ -78,9 +78,9 @@ flowchart LR
 
 | 模块 | 职责 |
 | :--- | :--- |
-| `euframe-core` | `Result` / `PageResult`、业务异常、认证主体接口、运行时配置 SPI、敏感词匹配 |
+| `euframe-core` | `ApiData` / `PageResult`、业务异常、认证主体接口、运行时配置 SPI、敏感词匹配 |
 | `euframe-security` | JWT 签发校验、吊销黑名单、Redis 限流、可信代理 IP 解析 |
-| `euframe-storage-contract` / `-adapter` | 对象存储 SPI，以及本地磁盘、S3 兼容、123 云盘适配器 |
+| `euframe-storage-contract` / `-adapter` | 对象存储 SPI，以及本地磁盘、S3 兼容适配器 |
 | `euframe-*-contract` | `user` / `content` / `forum` / `interaction` / `collection` / `recommendation` / `moderation` / `commerce` 公开契约 |
 | `euframe-user` | 账号与认证（含 QQ 登录）、隐私设置、高级通行证、签到与成长等级、钱包流水 |
 | `euframe-content` | 五类作品读写与审核、分类与标签、用户文档、个人媒体库、电子书导出、分片上传 |
@@ -98,6 +98,10 @@ flowchart LR
 | `euframe-testkit` | Testcontainers 集成测试公共基座 |
 
 ---
+
+## API 接入
+
+网站、官方 App 与开发者应用的接入方式、目录可见性、响应契约、密钥轮换及兼容策略见 [API 接入规范](api/README.md)。[全部业务 HTTP 操作](api/operations.tsv)随构建验证。
 
 ## 本地启动
 
@@ -166,7 +170,6 @@ java -Dspring.profiles.active=dev -jar euframe-server/target/euframe-server-1.1.
 | :--- | :--- | :--- |
 | 本地磁盘 | `PROXY_MULTIPART`（分片传给应用服务，支持断点恢复） | 读取本地文件流核验 |
 | S3 / Cloudflare R2 | `DIRECT_MULTIPART`（后端签发限长分片地址，浏览器直传对象存储） | `HEAD` 核对大小 + `Range` 读前 4 KiB 校验文件头（站内图片最多读 4 MiB 查尺寸） |
-| 123 云盘 | `MANAGED_MULTIPART`（服务端暂存合并后调 OpenAPI 转传） | 流式检查对象内容 |
 
 大文件断点续传的会话保留时间可通过 `APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL`（例如 `PT24H`）调整。
 

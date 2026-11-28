@@ -13,7 +13,7 @@ public class JsoupContentBodyPolicy implements ContentBodyPolicyPort {
     public java.util.List<Set<String>> assetRestrictions(String html, long assetId) {
         if (html == null || !html.contains("data-hide")) return java.util.List.of(Set.of());
         var paths = new java.util.ArrayList<Set<String>>();
-        String path = "/api/content/media-assets/" + assetId + "/content";
+        String path = "/api/v1/media/" + assetId + "/content";
         for (var element : Jsoup.parseBodyFragment(html).select("img[src], a[href]")) {
             String url = element.attr(element.tagName().equals("img") ? "src" : "href");
             if (!url.equals(path) && !url.startsWith(path + "?")) continue;

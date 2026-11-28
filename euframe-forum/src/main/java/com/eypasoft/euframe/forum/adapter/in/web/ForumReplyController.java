@@ -1,6 +1,9 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PutMapping;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase.ReplyPage;
@@ -17,11 +20,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import java.net.URI;
 import java.util.Locale;
 
 @RestController
-@RequestMapping("/api/forum/topics/{topicId}/replies")
+@RequestMapping("/api/v1/forum/topics/{topicId}/replies")
 public class ForumReplyController {
     private final ForumReplyUseCase replies;
 
@@ -29,8 +34,8 @@ public class ForumReplyController {
         this.replies = replies;
     }
 
-    @GetMapping
-    public Result<ReplyPage> listReplies(
+    @GetMapping(produces = "application/json")
+    public ApiData<ReplyPage> listReplies(
             @PathVariable long topicId,
             @RequestParam(required = false) Long cursor,
             @RequestParam(defaultValue = "20") int size,
@@ -44,12 +49,12 @@ public class ForumReplyController {
             default -> ForumReplyUseCase.ReplySort.OLDEST;
         };
         Long viewerId = user == null ? null : user.getId();
-        return Result.success(replies.listReplies(topicId, cursor, size, sortMode, authorOnly, viewerId));
+        return new ApiData<>(replies.listReplies(topicId, cursor, size, sortMode, authorOnly, viewerId));
     }
 
     /** 展开某个主楼下的更多楼中楼。 */
-    @GetMapping("/{replyId}/children")
-    public Result<ForumReplyUseCase.ChildPage> listChildren(
+    @GetMapping(value = "/{replyId}/children", produces = "application/json")
+    public ApiData<ForumReplyUseCase.ChildPage> listChildren(
             @PathVariable long topicId,
             @PathVariable long replyId,
             @RequestParam(required = false) Long cursor,
@@ -57,38 +62,51 @@ public class ForumReplyController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         Long viewerId = user == null ? null : user.getId();
-        return Result.success(replies.listChildren(topicId, replyId, cursor, size, viewerId));
+        return new ApiData<>(replies.listChildren(topicId, replyId, cursor, size, viewerId));
     }
 
-    @PostMapping("/{replyId}/reaction")
-    public Result<ForumReplyUseCase.ReactionStatus> toggleReplyReaction(
+    @PutMapping(value = "/{replyId}/reactions/like", produces = "application/json")
+    public ApiData<ForumReplyUseCase.ReactionStatus> likeReply(
             @PathVariable long topicId,
             @PathVariable long replyId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(replies.toggleReplyReaction(topicId, replyId,
-                ForumTopicController.requireUserId(user)));
+        return new ApiData<>(replies.setReplyReaction(topicId, replyId,
+                ForumTopicController.requireUserId(user), true));
     }
 
-    @PostMapping
-    public Result<ReplyView> createReply(
+    @DeleteMapping(value = "/{replyId}/reactions/like", produces = "application/json")
+    public ApiData<ForumReplyUseCase.ReactionStatus> unlikeReply(
+            @PathVariable long topicId,
+            @PathVariable long replyId,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return new ApiData<>(replies.setReplyReaction(topicId, replyId,
+                ForumTopicController.requireUserId(user), false));
+    }
+
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ReplyView>> createReply(
             @PathVariable long topicId,
             @Valid @RequestBody CreateReplyRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         long authorId = ForumTopicController.requireUserId(user);
-        return Result.success(replies.createReply(topicId, authorId,
-                new ForumReplyUseCase.CreateReply(request.content(), request.parentReplyId(), request.replyToUserId())));
+        var reply = replies.createReply(topicId, authorId,
+                new ForumReplyUseCase.CreateReply(request.content(), request.parentReplyId(), request.replyToUserId()));
+        return ResponseEntity.created(URI.create("/api/v1/forum/topics/" + topicId + "/replies/" + reply.id()))
+                .body(new ApiData<>(reply));
     }
 
-    @DeleteMapping("/{replyId}")
-    public Result<Boolean> deleteReply(
+    @DeleteMapping(value = "/{replyId}", produces = "application/json")
+    public ApiData<Boolean> deleteReply(
             @PathVariable long topicId,
             @PathVariable long replyId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         replies.deleteOwnReply(topicId, replyId, ForumTopicController.requireUserId(user));
-        return Result.success(true);
+        return new ApiData<>(true);
     }
 
     record CreateReplyRequest(

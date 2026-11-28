@@ -31,6 +31,16 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class InMemoryOrders implements OrderStoragePort {
 
+    private final Map<String, String> checkoutKeys = new LinkedHashMap<>();
+
+    @Override
+    public boolean reserveCheckout(long buyerId, String key, String hash) {
+        String receipt = buyerId + ":" + key;
+        // In the database an unsuccessful checkout rolls its receipt back with the order.
+        if (findByBuyerAndIdempotencyKey(buyerId, key).isEmpty()) checkoutKeys.put(receipt, hash);
+        return hash.equals(checkoutKeys.get(receipt)) || !checkoutKeys.containsKey(receipt);
+    }
+
     private final Map<Long, ShopOrder> stored = new LinkedHashMap<>();
     private final Map<Long, List<OrderEventRecord>> eventsByOrder = new LinkedHashMap<>();
     private final Map<Long, Instant> createdAtById = new LinkedHashMap<>();

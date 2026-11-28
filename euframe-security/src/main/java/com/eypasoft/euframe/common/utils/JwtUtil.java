@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.common.utils;
 
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.MediaTicketContext;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.JwtParser;
@@ -55,6 +57,32 @@ public class JwtUtil {
     }
 
     public String generateToken(Long userId, long tokenVersion, Long sessionId) {
+        return accessToken(userId, tokenVersion, sessionId, ACCESS_SCOPE, expirationTime);
+    }
+
+    public static final String NATIVE_SCOPE = "site:user";
+    public static final int NATIVE_LIFETIME_SECONDS = 900;
+
+    /** Native clients receive short-lived access after first-party password authentication. */
+    public String generateNativeToken(long userId, long tokenVersion, long sessionId) {
+        return accessToken(userId, tokenVersion, sessionId, NATIVE_SCOPE, NATIVE_LIFETIME_SECONDS * 1000L);
+    }
+
+    public static final String MEDIA_SCOPE = "media:read";
+    public static final int MEDIA_LIFETIME_SECONDS = 300;
+
+    /** A ticket is restricted to one local object, disposition and originating native session. */
+    public String generateMediaTicket(AuthenticatedAccount viewer, MediaTicketContext media) {
+        if (!viewer.isNativeClient() || viewer.getSessionId() == null) throw new IllegalArgumentException("Native session required");
+        return Jwts.builder().setSubject(Long.toString(viewer.getId())).setIssuer(issuer).setAudience(audience)
+                .setId(UUID.randomUUID().toString()).claim("userId", viewer.getId()).claim("tokenVersion", viewer.getTokenVersion())
+                .claim("sid", viewer.getSessionId()).claim("scope", MEDIA_SCOPE).claim("asset", media.assetId())
+                .claim("disposition", media.disposition()).claim("article", media.articleId())
+                .setIssuedAt(new Date()).setExpiration(new Date(System.currentTimeMillis() + MEDIA_LIFETIME_SECONDS * 1000L))
+                .signWith(key, SignatureAlgorithm.HS256).compact();
+    }
+
+    private String accessToken(Long userId, long tokenVersion, Long sessionId, String scope, long lifetimeMillis) {
         return Jwts.builder()
                 .setSubject(String.valueOf(userId))
                 .setIssuer(issuer)
@@ -62,10 +90,10 @@ public class JwtUtil {
                 .setId(UUID.randomUUID().toString())     // jti
                 .claim("userId", userId)
                 .claim("tokenVersion", tokenVersion)
-                .claim("scope", ACCESS_SCOPE)
+                .claim("scope", scope)
                 .claim("sid", sessionId)
                 .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + expirationTime))
+                .setExpiration(new Date(System.currentTimeMillis() + lifetimeMillis))
                 .signWith(key, SignatureAlgorithm.HS256)
                 .compact();
     }
@@ -142,11 +170,22 @@ public class JwtUtil {
         Date issuedAt = claims.getIssuedAt();
         return new VerifiedToken(claims.get("userId", Long.class),
                 version == null ? -1 : version.longValue(), claims.get("scope", String.class),
-                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime(), claims.get("sid", Long.class));
+                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime(), claims.get("sid", Long.class),
+                mediaContext(claims));
+    }
+
+    private static MediaTicketContext mediaContext(Claims claims) {
+        if (!MEDIA_SCOPE.equals(claims.get("scope", String.class))) return null;
+        Long id = claims.get("asset", Long.class);
+        if (id == null) throw new IllegalArgumentException("Missing media asset scope");
+        return new MediaTicketContext(id, claims.get("disposition", String.class), claims.get("article", Long.class));
     }
 
     public record VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis,
-                                Long sessionId) {
+                                Long sessionId, MediaTicketContext media) {
+        public VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis, Long sessionId) {
+            this(userId, tokenVersion, scope, jti, issuedAtMillis, sessionId, null);
+        }
         public VerifiedToken(Long userId, long tokenVersion, String scope, String jti, long issuedAtMillis) {
             this(userId, tokenVersion, scope, jti, issuedAtMillis, null);
         }

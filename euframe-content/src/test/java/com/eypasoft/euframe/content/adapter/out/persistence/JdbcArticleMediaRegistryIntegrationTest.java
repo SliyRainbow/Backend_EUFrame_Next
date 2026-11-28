@@ -291,7 +291,7 @@ class JdbcArticleMediaRegistryIntegrationTest {
 
     /**
      * 分级门禁的最后一道（V35）：媒体 URL 是可猜测的自增 id，feed/详情把文章挡掉后，
-     * 字节路径必须独立地再判一次分级——否则直接拼 /media-assets/{id}/content 就能拉走正片。
+     * 字节路径必须独立地再判一次分级——否则直接拼 /api/v1/media/{id}/content 就能拉走正片。
      */
     @Test
     void ratingCapGatesMediaBytesIndependentlyOfListings() {
@@ -325,7 +325,7 @@ class JdbcArticleMediaRegistryIntegrationTest {
         var subtitle = media.stream().filter(item -> "SUBTITLE".equals(item.role())).findFirst().orElseThrow();
         assertEquals(SUBTITLE_FILE_ID, subtitle.id());
         assertEquals("中文", subtitle.caption(), "caption 由注册表提供，口径与旧 UNION 一致");
-        assertEquals("/api/content/media-assets/" + SUBTITLE_FILE_ID + "/content", subtitle.previewUrl());
+        assertEquals("/api/v1/media/" + SUBTITLE_FILE_ID + "/content", subtitle.previewUrl());
         // media_asset 的列要真的取到，而不是恰好为 null
         assertEquals("one.vtt", subtitle.originalFilename());
         assertEquals("text/vtt", subtitle.mimeType());

@@ -130,6 +130,6 @@ class ProductDiscountServiceTest {
 
     private static void assertNotFound(Runnable call) {
         assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class,
-                e -> assertThat(e.getCode()).isEqualTo(404));
+                e -> assertThat(e.getStatus()).isEqualTo(404));
     }
 }

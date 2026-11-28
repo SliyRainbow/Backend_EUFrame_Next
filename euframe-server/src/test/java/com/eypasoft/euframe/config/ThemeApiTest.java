@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
@@ -83,10 +84,10 @@ class ThemeApiTest {
 
     @Test
     void visitorsHaveNoTheme() throws Exception {
-        mvc.perform(anonymous(get("/api/users/me/theme"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(put("/api/users/me/theme").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(anonymous(get("/api/v1/me/theme"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(put("/api/v1/me/theme").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enabled\":true,\"settings\":{}}"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(delete("/api/users/me/theme"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(delete("/api/v1/me/theme"))).andExpect(status().isUnauthorized());
 
         verifyNoInteractions(themes());
     }
@@ -94,11 +95,11 @@ class ThemeApiTest {
     @Test
     void theThemeIsTheSignedInAccountsOwn() throws Exception {
         when(themes().themeOf(OWNER)).thenReturn(Optional.empty());
-        mvc.perform(signedIn(get("/api/users/me/theme")))
+        mvc.perform(signedIn(get("/api/v1/me/theme")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").doesNotExist());
 
-        mvc.perform(signedIn(delete("/api/users/me/theme"))).andExpect(status().isOk());
+        mvc.perform(signedIn(delete("/api/v1/me/theme"))).andExpect(status().isNoContent());
 
         verify(themes()).themeOf(OWNER);
         verify(themes()).reset(OWNER);
@@ -115,11 +116,11 @@ class ThemeApiTest {
         when(themes().save(eq(OWNER), eq(true), any()))
                 .thenReturn(new ThemeView(true, ThemeSettings.SCHEMA_VERSION, expected, Instant.parse("2026-10-05T08:00:00Z")));
 
-        mvc.perform(signedIn(put("/api/users/me/theme").contentType(MediaType.APPLICATION_JSON).content("""
+        mvc.perform(signedIn(put("/api/v1/me/theme").contentType(MediaType.APPLICATION_JSON).content("""
                         {"enabled": true, "settings": {
                           "palette": {"primary": "#2E7D32"},
                           "font": "SERIF",
-                          "background": {"style": "PATTERN", "pattern": "STARS", "image": {"url": "/api/content/media-assets/9001/content"}},
+                          "background": {"style": "PATTERN", "pattern": "STARS", "image": {"url": "/api/v1/media/9001/content"}},
                           "sidebar": {"order": ["music", "music"], "shortcuts": [{"label": "水区", "path": "/community?board=water"}]},
                           "home": {"columns": 5},
                           "somethingNew": {"ignored": true}
@@ -142,10 +143,10 @@ class ThemeApiTest {
         refused("{\"scale\": 400}", "theme.scale_invalid");
 
         // 认不得的枚举值、缺了设置：请求格式不对，同样不受理
-        mvc.perform(signedIn(put("/api/users/me/theme").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(signedIn(put("/api/v1/me/theme").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\": true, \"settings\": {\"font\": \"Comic Sans\"}}")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(signedIn(put("/api/users/me/theme").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(signedIn(put("/api/v1/me/theme").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\": true}")))
                 .andExpect(status().isBadRequest());
 
@@ -153,10 +154,10 @@ class ThemeApiTest {
     }
 
     private void refused(String settings, String messageKey) throws Exception {
-        mvc.perform(signedIn(put("/api/users/me/theme").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(signedIn(put("/api/v1/me/theme").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\": true, \"settings\": " + settings + "}")))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.messageKey").value(messageKey));
+                .andExpect(jsonPath("$.code").value(messageKey));
     }
 
     private ThemeService themes() {
@@ -171,12 +172,12 @@ class ThemeApiTest {
         when(context.getBean(IdentityAccountDirectory.class).findById(OWNER)).thenReturn(Optional.of(
                 new IdentityAccountView(OWNER, "owner", "Owner", "", "", "USER", 1, 3L, 1)));
         return anonymous(request)
-                .header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(OWNER, 3L, 10L));
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(OWNER, 3L, 10L)));
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             MyThemeController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

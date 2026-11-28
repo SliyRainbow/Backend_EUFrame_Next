@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.admin.controller;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.admin.service.AdminContentTaxonomyService;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.content.application.port.in.ManageContentTaxonomyUseCase;
 import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -19,11 +21,14 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
 
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/content/taxonomy")
+@RequestMapping("/api/v1/admin/content/taxonomy")
 public class AdminContentTaxonomyController {
     private final AdminContentTaxonomyService taxonomy;
 
@@ -31,43 +36,49 @@ public class AdminContentTaxonomyController {
         this.taxonomy = taxonomy;
     }
 
-    @GetMapping
-    public Result<ContentTaxonomyView.Catalog> catalog(
+    @GetMapping(produces = "application/json")
+    public ApiData<ContentTaxonomyView.Catalog> catalog(
             @RequestParam(required = false) String type
     ) {
-        return Result.success(taxonomy.catalog(parseType(type)));
+        return new ApiData<>(taxonomy.catalog(parseType(type)));
     }
 
-    @PostMapping("/dimensions")
-    public Result<ContentTaxonomyView.Dimension> createDimension(
+    @PostMapping(value = "/dimensions", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ContentTaxonomyView.Dimension>> createDimension(
             @RequestParam String type,
             @Valid @RequestBody DimensionRequest request
     ) {
-        return Result.success(taxonomy.create(parseType(type), request.toCommand()));
+        var dimension = taxonomy.create(parseType(type), request.toCommand());
+        return ResponseEntity.created(URI.create("/api/v1/admin/content/taxonomy/dimensions/" + dimension.id()))
+                .body(new ApiData<>(dimension));
     }
 
-    @PutMapping("/dimensions/{id}")
-    public Result<ContentTaxonomyView.Dimension> updateDimension(
+    @PutMapping(value = "/dimensions/{id}", produces = "application/json")
+    public ApiData<ContentTaxonomyView.Dimension> updateDimension(
             @PathVariable long id,
             @Valid @RequestBody DimensionRequest request
     ) {
-        return Result.success(taxonomy.updateDimension(id, request.toCommand()));
+        return new ApiData<>(taxonomy.updateDimension(id, request.toCommand()));
     }
 
-    @PostMapping("/dimensions/{dimensionId}/terms")
-    public Result<ContentTaxonomyView.Term> createTerm(
+    @PostMapping(value = "/dimensions/{dimensionId}/terms", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ContentTaxonomyView.Term>> createTerm(
             @PathVariable long dimensionId,
             @Valid @RequestBody TermRequest request
     ) {
-        return Result.success(taxonomy.createTerm(dimensionId, request.toCommand()));
+        var term = taxonomy.createTerm(dimensionId, request.toCommand());
+        return ResponseEntity.created(URI.create("/api/v1/admin/content/taxonomy/terms/" + term.id()))
+                .body(new ApiData<>(term));
     }
 
-    @PutMapping("/terms/{id}")
-    public Result<ContentTaxonomyView.Term> updateTerm(
+    @PutMapping(value = "/terms/{id}", produces = "application/json")
+    public ApiData<ContentTaxonomyView.Term> updateTerm(
             @PathVariable long id,
             @Valid @RequestBody TermRequest request
     ) {
-        return Result.success(taxonomy.updateTerm(id, request.toCommand()));
+        return new ApiData<>(taxonomy.updateTerm(id, request.toCommand()));
     }
 
     private static ArticleType parseType(String value) {

@@ -26,7 +26,7 @@ class WalletCheckoutTest {
         for (String key : new String[]{null, " ", "k".repeat(WalletCheckout.IDEMPOTENCY_KEY_MAX_LENGTH + 1)}) {
             assertThatThrownBy(() -> WalletCheckout.requireIdempotencyKey(key))
                     .isInstanceOfSatisfying(BusinessException.class, e -> {
-                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getStatus()).isEqualTo(400);
                         assertThat(e.getMessageKey()).isEqualTo("wallet.purchase_key_invalid");
                     });
         }

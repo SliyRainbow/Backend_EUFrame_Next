@@ -101,7 +101,7 @@ class ForumBoardModerationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.lockTopic(TOPIC_ID, true, MODERATOR_ID, false));
 
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
         verifyNoInteractions(admin);
     }
 
@@ -132,7 +132,7 @@ class ForumBoardModerationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.pinTopicInBoard(TOPIC_ID, true, MODERATOR_ID, false));
 
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
         verifyNoInteractions(admin);
     }
 
@@ -162,7 +162,7 @@ class ForumBoardModerationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.deleteTopic(TOPIC_ID, null, MODERATOR_ID, false));
 
-        assertEquals(404, error.getCode());
+        assertEquals(404, error.getStatus());
         verifyNoInteractions(admin);
     }
 
@@ -201,7 +201,7 @@ class ForumBoardModerationServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.moveTopic(TOPIC_ID, "Newcomer", MODERATOR_ID, false));
 
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
         verify(topics, never()).moveToBoard(anyLong(), anyLong());
     }
 
@@ -225,7 +225,7 @@ class ForumBoardModerationServiceTest {
         when(boards.findActiveBySlug("water")).thenReturn(Optional.of(board(BOARD_ID, "water")));
 
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> service.moveTopic(TOPIC_ID, "water", MODERATOR_ID, false)).getCode());
+                () -> service.moveTopic(TOPIC_ID, "water", MODERATOR_ID, false)).getStatus());
         verify(topics, never()).moveToBoard(anyLong(), anyLong());
     }
 
@@ -295,7 +295,7 @@ class ForumBoardModerationServiceTest {
 
         // 已经是版主的人不该再排一次队
         assertEquals(400, assertThrows(BusinessException.class,
-                () -> service.applyForModerator("water", MODERATOR_ID, null)).getCode());
+                () -> service.applyForModerator("water", MODERATOR_ID, null)).getStatus());
     }
 
     // ---------- 权限范围 ----------
@@ -350,7 +350,7 @@ class ForumBoardModerationServiceTest {
         when(boards.findActiveBySlug("ghost")).thenReturn(Optional.empty());
 
         assertEquals(404, assertThrows(BusinessException.class,
-                () -> service.listBoardModerators("ghost")).getCode());
+                () -> service.listBoardModerators("ghost")).getStatus());
     }
 
     private static TopicRecord topic(long boardId, String pinnedScope, String status) {

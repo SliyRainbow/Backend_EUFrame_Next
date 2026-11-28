@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.utils.JwtUtil;
@@ -87,25 +88,25 @@ class DecorationAuthorizationTest {
     void visitorsCanBrowseTheShopAndSeeWhatOthersWear() throws Exception {
         when(shop().listForSale(any(), any())).thenReturn(PageResult.empty(0, 24));
         when(wardrobe().appearancesOf(List.of(7L, 8L))).thenReturn(Map.of(7L,
-                new Appearance(new Appearance.AvatarFrame(3L, "樱花", "/api/content/media-assets/9001/content"), null)));
+                new Appearance(new Appearance.AvatarFrame(3L, "樱花", "/api/v1/media/9001/content"), null)));
 
-        mvc.perform(anonymous(get("/api/decorations/shop").param("kind", "AVATAR_FRAME")))
+        mvc.perform(anonymous(get("/api/v1/decorations/shop").param("kind", "AVATAR_FRAME")))
                 .andExpect(status().isOk());
-        mvc.perform(anonymous(get("/api/decorations/appearances").param("userIds", "7,8,7")))
+        mvc.perform(anonymous(get("/api/v1/decorations/appearances").param("userIds", "7,8,7")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data['7'].avatarFrame.imageUrl").value("/api/content/media-assets/9001/content"));
+                .andExpect(jsonPath("$.data['7'].avatarFrame.imageUrl").value("/api/v1/media/9001/content"));
     }
 
     @Test
     void visitorsCanNeitherBuyNorWear() throws Exception {
-        mvc.perform(anonymous(post("/api/users/me/decorations/purchases").header("Idempotency-Key", "k")
+        mvc.perform(anonymous(post("/api/v1/me/decorations/purchases").header("Idempotency-Key", "k")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody())))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(put("/api/users/me/decorations/equipped")
+        mvc.perform(anonymous(put("/api/v1/me/decorations/equipped")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"itemId\":3}")))
                 .andExpect(status().isUnauthorized());
         // 只读的那一段不接受写
-        mvc.perform(signedIn(post("/api/decorations/shop"))).andExpect(status().is(403));
+        mvc.perform(signedIn(post("/api/v1/decorations/shop"))).andExpect(status().is(403));
 
         verifyNoInteractions(shop());
     }
@@ -115,7 +116,7 @@ class DecorationAuthorizationTest {
         when(shop().purchase(eq(VIEWER), any())).thenReturn(new PurchaseReceipt("D20261004080000abcd1234", 3L,
                 WalletAsset.POINTS, 500L, null, null));
 
-        mvc.perform(signedIn(post("/api/users/me/decorations/purchases").header("Idempotency-Key", "click-1")
+        mvc.perform(signedIn(post("/api/v1/me/decorations/purchases").header("Idempotency-Key", "click-1")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.purchaseNo").value("D20261004080000abcd1234"));
@@ -125,10 +126,10 @@ class DecorationAuthorizationTest {
 
     @Test
     void aPurchaseWithoutAnIdempotencyKeyOrConfirmedPriceIsRefused() throws Exception {
-        mvc.perform(signedIn(post("/api/users/me/decorations/purchases")
+        mvc.perform(signedIn(post("/api/v1/me/decorations/purchases")
                         .contentType(MediaType.APPLICATION_JSON).content(purchaseBody())))
                 .andExpect(status().isBadRequest());
-        mvc.perform(signedIn(post("/api/users/me/decorations/purchases").header("Idempotency-Key", "click-1")
+        mvc.perform(signedIn(post("/api/v1/me/decorations/purchases").header("Idempotency-Key", "click-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"itemId\":3,\"paymentMethod\":\"POINTS\"}")))
                 .andExpect(status().isBadRequest());
@@ -140,7 +141,7 @@ class DecorationAuthorizationTest {
     void wearingActsOnTheSignedInAccount() throws Exception {
         when(wardrobe().equip(VIEWER, 3L)).thenReturn(Appearance.NONE);
 
-        mvc.perform(signedIn(put("/api/users/me/decorations/equipped")
+        mvc.perform(signedIn(put("/api/v1/me/decorations/equipped")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"itemId\":3}")))
                 .andExpect(status().isOk());
 
@@ -152,7 +153,7 @@ class DecorationAuthorizationTest {
         String tooMany = LongStream.rangeClosed(1, WardrobeService.MAX_APPEARANCE_BATCH + 1)
                 .mapToObj(Long::toString).collect(Collectors.joining(","));
 
-        mvc.perform(anonymous(get("/api/decorations/appearances").param("userIds", tooMany)))
+        mvc.perform(anonymous(get("/api/v1/decorations/appearances").param("userIds", tooMany)))
                 .andExpect(status().isBadRequest());
         verify(wardrobe(), org.mockito.Mockito.never()).appearancesOf(any());
     }
@@ -177,12 +178,12 @@ class DecorationAuthorizationTest {
         when(context.getBean(IdentityAccountDirectory.class).findById(VIEWER)).thenReturn(Optional.of(
                 new IdentityAccountView(VIEWER, "buyer", "Buyer", "", "", "USER", 1, 3L, 1)));
         return anonymous(request)
-                .header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L));
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L)));
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             DecorationShopController.class, MyDecorationController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

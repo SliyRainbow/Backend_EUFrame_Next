@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/commerce/evaluations")
+@RequestMapping("/api/v1/admin/commerce/evaluations")
 @Validated
 public class AdminProductEvaluationController {
 
@@ -56,8 +56,8 @@ public class AdminProductEvaluationController {
      * @param productId    限定某件商品
      * @param authorUserId 限定某位买家
      */
-    @GetMapping
-    public Result<PageResult<EvaluationModerationView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<EvaluationModerationView>> list(
             @RequestParam(defaultValue = "all") @Size(max = 16) String visibility,
             @RequestParam(defaultValue = "all") @Size(max = 16) String focus,
             @RequestParam(required = false) @Size(max = 100) String keyword,
@@ -74,9 +74,9 @@ public class AdminProductEvaluationController {
                 && trimmedKeyword == null
                 && productId == null
                 && authorUserId == null) {
-            return Result.success(evaluations.list(parsedVisibility, window));
+            return new ApiData<>(evaluations.list(parsedVisibility, window));
         }
-        return Result.success(evaluations.list(
+        return new ApiData<>(evaluations.list(
                 new ModerateEvaluationUseCase.Query(
                         parsedVisibility, parsedFocus, trimmedKeyword, productId, authorUserId
                 ),
@@ -84,16 +84,16 @@ public class AdminProductEvaluationController {
         ));
     }
 
-    @PostMapping("/{evaluationId}/hide")
-    public Result<EvaluationModerationView> hide(@PathVariable long evaluationId,
+    @PostMapping(value = "/{evaluationId}/hide", produces = "application/json")
+    public ApiData<EvaluationModerationView> hide(@PathVariable long evaluationId,
                                                  @Valid @RequestBody HideRequest request,
                                                  @AuthenticationPrincipal AuthenticatedUser operator) {
-        return Result.success(evaluations.hide(evaluationId, requireOperator(operator), request.reason()));
+        return new ApiData<>(evaluations.hide(evaluationId, requireOperator(operator), request.reason()));
     }
 
-    @PostMapping("/{evaluationId}/unhide")
-    public Result<EvaluationModerationView> unhide(@PathVariable long evaluationId) {
-        return Result.success(evaluations.unhide(evaluationId));
+    @PostMapping(value = "/{evaluationId}/unhide", produces = "application/json")
+    public ApiData<EvaluationModerationView> unhide(@PathVariable long evaluationId) {
+        return new ApiData<>(evaluations.unhide(evaluationId));
     }
 
     private static EvaluationVisibility parseVisibility(String raw) {

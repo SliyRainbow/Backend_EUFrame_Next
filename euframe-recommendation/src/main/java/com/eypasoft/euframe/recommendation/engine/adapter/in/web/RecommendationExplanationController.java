@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.ExplainRecommendationsUseCase;
@@ -16,10 +16,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 推荐的可解释性：他自己的兴趣画像、一张推荐卡片的「不感兴趣」选项。都是他本人的数据，要求登录
- * （SecurityConfig 里 /api/recommendations/** 默认要求登录，只放行首页推荐与相关推荐两个 GET）。
+ * （SecurityConfig 里 /api/v1/recommendations/** 默认要求登录，只放行首页推荐与相关推荐两个 GET）。
  */
 @RestController
-@RequestMapping("/api/recommendations")
+@RequestMapping("/api/v1/recommendations")
 @Validated
 public class RecommendationExplanationController {
     private final ExplainRecommendationsUseCase explanations;
@@ -31,17 +31,17 @@ public class RecommendationExplanationController {
         this.viewerRatings = viewerRatings;
     }
 
-    @GetMapping("/interest-profile")
-    public Result<RecommendationExplanationView.InterestProfile> interestProfile(
+    @GetMapping(value = "/profile", produces = "application/json")
+    public ApiData<RecommendationExplanationView.InterestProfile> interestProfile(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(explanations.interestProfile(userIdOf(viewer), viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(explanations.interestProfile(userIdOf(viewer), viewerRatings.viewerRating(viewer)));
     }
 
-    @GetMapping("/feedback-targets/{articleId}")
-    public Result<RecommendationExplanationView.FeedbackTargets> feedbackTargets(
+    @GetMapping(value = "/targets/{articleId}", produces = "application/json")
+    public ApiData<RecommendationExplanationView.FeedbackTargets> feedbackTargets(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return Result.success(explanations.feedbackTargets(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(explanations.feedbackTargets(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer)));
     }
 
     private static long userIdOf(AuthenticatedAccount viewer) {

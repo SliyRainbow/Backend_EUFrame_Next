@@ -2,12 +2,14 @@ package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.commerce.application.port.in.AdministerProductCategoryUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.ProductCategoryView;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,8 +19,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
 import java.util.List;
 
 /**
@@ -30,7 +34,7 @@ import java.util.List;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/categories")
+@RequestMapping("/api/v1/admin/commerce/categories")
 @Validated
 public class AdminProductCategoryController {
 
@@ -41,40 +45,43 @@ public class AdminProductCategoryController {
     }
 
     /** 全量分类（含停用），按 position、id 排序。分类是运营级小数据，不分页。 */
-    @GetMapping
-    public Result<List<ProductCategoryView>> list() {
-        return Result.success(categories.listAll());
+    @GetMapping(produces = "application/json")
+    public ApiData<List<ProductCategoryView>> list() {
+        return new ApiData<>(categories.listAll());
     }
 
-    @PostMapping
-    public Result<ProductCategoryView> create(@Valid @RequestBody CategoryRequest request) {
-        return Result.success(categories.create(request.slug(), request.displayName(),
-                request.description(), request.parentId(), request.position()));
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ProductCategoryView>> create(@Valid @RequestBody CategoryRequest request) {
+        var category = categories.create(request.slug(), request.displayName(),
+                request.description(), request.parentId(), request.position());
+        return ResponseEntity.created(URI.create("/api/v1/admin/commerce/categories/" + category.id()))
+                .body(new ApiData<>(category));
     }
 
-    @PutMapping("/{categoryId}")
-    public Result<ProductCategoryView> update(@PathVariable long categoryId,
+    @PutMapping(value = "/{categoryId}", produces = "application/json")
+    public ApiData<ProductCategoryView> update(@PathVariable long categoryId,
                                               @Valid @RequestBody CategoryRequest request) {
-        return Result.success(categories.update(categoryId, request.slug(), request.displayName(),
+        return new ApiData<>(categories.update(categoryId, request.slug(), request.displayName(),
                 request.description(), request.parentId(), request.position()));
     }
 
-    @PostMapping("/{categoryId}/activate")
-    public Result<ProductCategoryView> activate(@PathVariable long categoryId) {
-        return Result.success(categories.changeActive(categoryId, true));
+    @PostMapping(value = "/{categoryId}/activate", produces = "application/json")
+    public ApiData<ProductCategoryView> activate(@PathVariable long categoryId) {
+        return new ApiData<>(categories.changeActive(categoryId, true));
     }
 
     /** 停用。还有启用中子分类的分类会被用例拒绝——先停用或迁移它们。 */
-    @PostMapping("/{categoryId}/deactivate")
-    public Result<ProductCategoryView> deactivate(@PathVariable long categoryId) {
-        return Result.success(categories.changeActive(categoryId, false));
+    @PostMapping(value = "/{categoryId}/deactivate", produces = "application/json")
+    public ApiData<ProductCategoryView> deactivate(@PathVariable long categoryId) {
+        return new ApiData<>(categories.changeActive(categoryId, false));
     }
 
     /** 删除。还有子分类（不论启停）时拒绝；其下商品落回未分类，不跟着删。 */
     @DeleteMapping("/{categoryId}")
-    public Result<Void> delete(@PathVariable long categoryId) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long categoryId) {
         categories.delete(categoryId);
-        return Result.success(null);
     }
 
     record CategoryRequest(

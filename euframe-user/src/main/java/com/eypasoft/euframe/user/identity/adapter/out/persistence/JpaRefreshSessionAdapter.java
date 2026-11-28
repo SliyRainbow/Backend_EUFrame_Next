@@ -30,6 +30,7 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
         target.setId(source.getId());
         target.setUserId(source.getUserId());
         target.setFamilyId(source.getFamilyId());
+        target.setClientChannel(source.getClientChannel());
         target.setRefreshSelector(source.getRefreshSelector());
         target.setRefreshVerifierHash(source.getRefreshVerifierHash());
         target.setTokenVersion(source.getTokenVersion());
@@ -46,6 +47,7 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
         target.setId(source.getId());
         target.setUserId(source.getUserId());
         target.setFamilyId(source.getFamilyId());
+        target.setClientChannel(source.getClientChannel());
         target.setRefreshSelector(source.getRefreshSelector());
         target.setRefreshVerifierHash(source.getRefreshVerifierHash());
         target.setTokenVersion(source.getTokenVersion());

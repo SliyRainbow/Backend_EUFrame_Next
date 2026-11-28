@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 final class StubRichTextSanitizer implements RichTextSanitizerPort {
 
     private static final Pattern IMAGE = Pattern.compile("<img\\b[^>]*>");
-    private static final Pattern SITE_ASSET = Pattern.compile("src=\"/api/content/media-assets/(\\d+)/content\"");
+    private static final Pattern SITE_ASSET = Pattern.compile("src=\"/api/v1/media/(\\d+)/content\"");
 
     @Override
     public String sanitize(String html) {

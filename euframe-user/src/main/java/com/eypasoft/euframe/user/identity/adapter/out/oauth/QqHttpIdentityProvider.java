@@ -15,7 +15,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
-/** QQ's token and JSONP identity protocol; credentials never leave the fixed provider origin. */
+/** QQ's documented token and JSON identity protocol; credentials never leave the fixed provider origin. */
 @Component
 public final class QqHttpIdentityProvider implements QqIdentityProvider {
     static final int MAX_RESPONSE_BYTES = 16 * 1024;
@@ -31,7 +31,7 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
     }
 
     QqHttpIdentityProvider(ObjectMapper json, HttpUrl endpoint, OkHttpClient http) {
-        this.json = json;
+        this.json = json.copy().enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
         this.endpoint = endpoint;
         this.http = http.newBuilder().followRedirects(false).followSslRedirects(false).build();
     }
@@ -46,11 +46,9 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
                 .addQueryParameter("redirect_uri", settings.redirectUri()).build();
         String token = tokenFrom(get(tokenUrl));
         String body = get(endpoint.newBuilder().addPathSegments("oauth2.0/me")
-                .addQueryParameter("access_token", token).build());
+                .addQueryParameter("access_token", token).addQueryParameter("fmt", "json").build());
         try {
-            int start = body.indexOf('{');
-            int end = body.lastIndexOf('}');
-            var identity = json.readTree(body.substring(start, end + 1));
+            var identity = json.readTree(body);
             String openId = identity.path("openid").asText();
             if (!settings.appId().equals(identity.path("client_id").asText())
                     || !identity.path("openid").isTextual() || !openId.matches("[A-Za-z0-9_-]{1,256}")
@@ -81,11 +79,12 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
                 int separator = part.indexOf('=');
                 if (separator <= 0) continue;
                 String name = URLDecoder.decode(part.substring(0, separator), StandardCharsets.UTF_8);
+                if ("error".equals(name) || "error_description".equals(name)) throw authError();
                 if (!"access_token".equals(name)) continue;
                 if (token != null) throw authError();
                 token = URLDecoder.decode(part.substring(separator + 1), StandardCharsets.UTF_8);
             }
-            if (token == null || token.isBlank()) throw authError();
+            if (token == null || !token.matches("[A-Za-z0-9+/_=-]{1,2048}")) throw authError();
             return token;
         } catch (IllegalArgumentException failure) {
             throw authError();

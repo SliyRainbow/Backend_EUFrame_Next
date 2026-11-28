@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.ClientIpResolver;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 限流先于查询：既保护查询不被刷，也不向未登录者泄露链接是否存在。
  */
 @RestController
-@RequestMapping("/api/content/game-download-links")
+@RequestMapping("/api/v1/content/games/links")
 public class GameDownloadLinkController {
 
     private static final Logger log = LoggerFactory.getLogger(GameDownloadLinkController.class);
@@ -45,8 +45,8 @@ public class GameDownloadLinkController {
         this.clientIpResolver = clientIpResolver;
     }
 
-    @GetMapping("/{linkId}")
-    public ResponseEntity<Result<RevealedLinkResponse>> reveal(
+    @GetMapping(value = "/{linkId}", produces = "application/json")
+    public ResponseEntity<ApiData<RevealedLinkResponse>> reveal(
             @PathVariable long linkId,
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             HttpServletRequest request
@@ -62,9 +62,9 @@ public class GameDownloadLinkController {
                     return ResponseEntity.ok()
                             .cacheControl(CacheControl.noStore())
                             .header("Referrer-Policy", "no-referrer")
-                            .body(Result.success(new RevealedLinkResponse(link.url(), link.extractionCode())));
+                            .body(new ApiData<>(new RevealedLinkResponse(link.url(), link.extractionCode())));
                 })
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseThrow(() -> new BusinessException(404, "下载链接不存在或不可访问"));
     }
 
     public record RevealedLinkResponse(String url, String extractionCode) { }

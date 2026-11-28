@@ -22,7 +22,7 @@ class SessionPositionTest {
     @Test
     void malformedCursorsAreRejected() {
         for (String cursor : new String[]{"%%%", encode("r1|abc|0"), encode("r1|5|-1"), encode("r1|0|10"),
-                encode("r2|5|10"), encode("r1|5"), encode("h1|1758780000000000|1")}) {
+                encode("r2|5|10"), encode("r1|5"), encode("r1|5|0"), encode("r2|5|0|all|"), encode("h1|1758780000000000|1")}) {
             assertThatThrownBy(() -> SessionPosition.fromCursor(cursor)).isInstanceOf(BusinessException.class);
         }
     }

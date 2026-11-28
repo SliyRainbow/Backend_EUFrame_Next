@@ -2,7 +2,7 @@ package com.eypasoft.euframe.search.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
 import com.eypasoft.euframe.content.domain.model.ArticleType;
@@ -116,7 +116,7 @@ public class SearchService {
         }
         if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
             if (!modules.community()) {
-                throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
+                throw new BusinessException(FailureReason.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
             }
             if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
                 throw new BusinessException(401, "api.authentication_required", "请先登录");
@@ -134,14 +134,14 @@ public class SearchService {
     private RuntimeSettingsProvider.FeatureModules requireSearchEnabled() {
         RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         if (!modules.search()) {
-            throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "search.module_disabled", "搜索功能暂未开放");
+            throw new BusinessException(FailureReason.MODULE_DISABLED, "search.module_disabled", "搜索功能暂未开放");
         }
         return modules;
     }
 
     private static void requireContentTypeAllowed(RuntimeSettingsProvider.FeatureModules modules, ArticleType type) {
         if (type != null && !modules.allowsArticleType(type.name())) {
-            throw new BusinessException(ApiBusinessCode.MODULE_DISABLED, "content.module_disabled", "该内容分区暂未开放");
+            throw new BusinessException(FailureReason.MODULE_DISABLED, "content.module_disabled", "该内容分区暂未开放");
         }
     }
 

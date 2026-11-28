@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.HomeFeedMetricsQuery;
 import com.eypasoft.euframe.recommendation.engine.application.query.HomeFeedMetricsView;
 import jakarta.validation.constraints.Max;
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @PreAuthorize("hasRole('EDITOR')")
-@RequestMapping("/api/admin/recommendation/metrics")
+@RequestMapping("/api/v1/admin/recommendation/metrics")
 @Validated
 public class AdminRecommendationMetricsController {
     private final HomeFeedMetricsQuery metrics;
@@ -29,10 +29,10 @@ public class AdminRecommendationMetricsController {
         this.metrics = metrics;
     }
 
-    @GetMapping
-    public Result<HomeFeedMetricsView> recent(
+    @GetMapping(produces = "application/json")
+    public ApiData<HomeFeedMetricsView> recent(
             @RequestParam(defaultValue = "14") @Min(1) @Max(HomeFeedMetricsQuery.MAX_DAYS) int days,
             @RequestParam(defaultValue = "ALL") String scope) {
-        return Result.success(metrics.recentMetrics(days, scope));
+        return new ApiData<>(metrics.recentMetrics(days, scope));
     }
 }

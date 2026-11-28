@@ -8,7 +8,7 @@ public interface RichTextSanitizerPort {
     /**
      * 已净化正文里的图片。
      *
-     * <p>本站上传的插图以 {@code <img src="/api/content/media-assets/{id}/content">} 嵌入，
+     * <p>本站上传的插图以 {@code <img src="/api/v1/media/{id}/content">} 嵌入，
      * 这些资产必须登记到作品上，读者才有权访问；外站地址（老站 CDN 等）只计入总数，不归本站管理。</p>
      */
     EmbeddedImages embeddedImages(String sanitizedHtml);

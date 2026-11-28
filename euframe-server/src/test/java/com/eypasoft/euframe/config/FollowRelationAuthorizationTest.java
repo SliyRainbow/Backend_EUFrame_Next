@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.RateLimiter;
@@ -71,16 +72,16 @@ class FollowRelationAuthorizationTest {
 
     @Test
     void anonymousCallersCannotChangeAnyFollowRelation() throws Exception {
-        mvc.perform(anonymous(put("/api/users/7/follow"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(delete("/api/users/7/follow"))).andExpect(status().isUnauthorized());
-        mvc.perform(anonymous(post("/api/users/7/follow"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(put("/api/v1/users/7/follow"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(delete("/api/v1/users/7/follow"))).andExpect(status().isUnauthorized());
+        mvc.perform(anonymous(post("/api/v1/users/7/follow"))).andExpect(status().isUnauthorized());
 
         verifyNoInteractions(context.getBean(FollowRelationService.class));
     }
 
     @Test
     void putFollowsOnBehalfOfTheSignedInAccount() throws Exception {
-        mvc.perform(signedIn(put("/api/users/7/follow")))
+        mvc.perform(signedIn(put("/api/v1/users/7/follow")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.followed").value(true));
 
@@ -89,7 +90,7 @@ class FollowRelationAuthorizationTest {
 
     @Test
     void deleteUnfollowsOnBehalfOfTheSignedInAccount() throws Exception {
-        mvc.perform(signedIn(delete("/api/users/7/follow")))
+        mvc.perform(signedIn(delete("/api/v1/users/7/follow")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.followed").value(false));
 
@@ -99,7 +100,7 @@ class FollowRelationAuthorizationTest {
     /** 翻转接口已经下线：没有登记的动词落到 denyAll，登录了也进不来。 */
     @Test
     void theRetiredToggleIsClosedEvenForSignedInAccounts() throws Exception {
-        mvc.perform(signedIn(post("/api/users/7/follow"))).andExpect(status().is(403));
+        mvc.perform(signedIn(post("/api/v1/users/7/follow"))).andExpect(status().is(403));
 
         verifyNoInteractions(context.getBean(FollowRelationService.class));
     }
@@ -112,12 +113,12 @@ class FollowRelationAuthorizationTest {
         when(context.getBean(IdentityAccountDirectory.class).findById(VIEWER)).thenReturn(Optional.of(
                 new IdentityAccountView(VIEWER, "follower", "Follower", "", "", "USER", 1, 3L, 1)));
         return anonymous(request)
-                .header("Authorization", "Bearer " + context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L));
+                .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, context.getBean(JwtUtil.class).generateToken(VIEWER, 3L, 10L)));
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
-    @Import({SecurityConfig.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
+    @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
             UserController.class, GlobalExceptionHandler.class})
     static class TestConfiguration {
         @Bean JwtUtil jwtUtil() { return new JwtUtil(); }

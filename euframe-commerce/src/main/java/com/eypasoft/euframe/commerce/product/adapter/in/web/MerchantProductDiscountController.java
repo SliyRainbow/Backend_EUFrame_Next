@@ -3,11 +3,12 @@ package com.eypasoft.euframe.commerce.product.adapter.in.web;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
@@ -26,7 +28,7 @@ import java.time.Instant;
  * 与改商品同一规则：暂停、关闭的店只能看不能改。
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/products/{productId}/discount")
+@RequestMapping("/api/v1/commerce/merchant/products/{productId}/discount")
 @Validated
 public class MerchantProductDiscountController {
 
@@ -37,22 +39,22 @@ public class MerchantProductDiscountController {
     }
 
     /** 没设时 data 为 null（含还没开始、已经过期的都会返回）。 */
-    @GetMapping
-    public Result<ProductDiscount> get(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(discounts.mine(requireLogin(user), productId).orElse(null));
+    @GetMapping(produces = "application/json")
+    public ApiData<ProductDiscount> get(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(discounts.mine(requireLogin(user), productId).orElse(null));
     }
 
-    @PutMapping
-    public Result<ProductDiscount> save(@PathVariable long productId, @Valid @RequestBody ProductDiscountRequest request,
+    @PutMapping(produces = "application/json")
+    public ApiData<ProductDiscount> save(@PathVariable long productId, @Valid @RequestBody ProductDiscountRequest request,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(discounts.save(requireLogin(user), productId, request.name(), request.rate(), request.startsAt(),
+        return new ApiData<>(discounts.save(requireLogin(user), productId, request.name(), request.rate(), request.startsAt(),
                 request.endsAt()));
     }
 
-    @DeleteMapping
-    public Result<Void> cancel(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
+    @DeleteMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void cancel(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
         discounts.cancel(requireLogin(user), productId);
-        return Result.success(null);
     }
 
     private static long requireLogin(AuthenticatedUser user) {

@@ -26,7 +26,7 @@ class MediaAssetCatalogControllerTest {
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> controller.list(null, null, MediaAssetStatus.READY, null, 30));
 
-        assertEquals(401, exception.getCode());
+        assertEquals(401, exception.getStatus());
     }
 
     @Test

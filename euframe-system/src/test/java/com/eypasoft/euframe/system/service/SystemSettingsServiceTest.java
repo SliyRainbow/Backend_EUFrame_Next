@@ -21,11 +21,12 @@ class SystemSettingsServiceTest {
 
     private SysConfigService configs;
     private SystemSettingsService service;
+    private RuntimeSettingsProvider runtimeSettings;
 
     @BeforeEach
     void setUp() {
         configs = mock(SysConfigService.class);
-        RuntimeSettingsProvider runtimeSettings = mock(RuntimeSettingsProvider.class);
+        runtimeSettings = mock(RuntimeSettingsProvider.class);
         when(runtimeSettings.downloadPolicy()).thenReturn(new RuntimeSettingsProvider.DownloadPolicy(
                 true, new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1), new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1),
                 1, List.of("pan.baidu.com")));
@@ -33,6 +34,17 @@ class SystemSettingsServiceTest {
                 UploadCategory.ARCHIVE, new UploadPolicy.Rule(List.of("zip", "7z"), 3L * 1024 * 1024 * 1024))));
         service = new SystemSettingsService(configs, runtimeSettings);
         when(configs.getConfig(anyString())).thenReturn(Collections.emptyMap());
+    }
+
+    @Test
+    void publishesOnlyTheConfiguredPaymentOriginAndRevokesItWhenDisabled() {
+        when(runtimeSettings.epay()).thenReturn(new RuntimeSettingsProvider.EpaySettings(true,
+                "https://pay.example.test/merchant/", "merchant-id", "private-key", "platform-key", true, false));
+        assertThat(service.getPublicSettings().get("payments")).isEqualTo(Map.of("formOrigins", List.of("https://pay.example.test")));
+        assertThat(service.getPublicSettings().toString()).doesNotContain("private-key", "platform-key", "merchant-id");
+        when(runtimeSettings.epay()).thenReturn(new RuntimeSettingsProvider.EpaySettings(false,
+                "https://pay.example.test/merchant/", "merchant-id", "private-key", "platform-key", true, false));
+        assertThat(service.getPublicSettings().get("payments")).isEqualTo(Map.of("formOrigins", List.of()));
     }
 
     @Test

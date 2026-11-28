@@ -1,8 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
-import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSalePolicy;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantShippingService;
 import com.eypasoft.euframe.commerce.merchant.application.SpendDiscountService;
@@ -53,8 +51,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>价格、优惠和运费由服务端通过 {@link #price} 统一计算，{@link #quote} 复用相同规则。
  * 库存通过 {@link StockPort} 原子扣减，任一商户订单失败时整次结算回滚。</p>
  *
- * <p>相同买家与幂等键回放整批订单。并发唯一约束冲突返回 409，客户端可用原键重试；
- * 不在已发生约束错误的 PostgreSQL 事务内查询回放结果。</p>
+ * <p>同一买家的幂等收据与订单在同一事务提交。相同请求重试返回原批次，
+ * 同一幂等键用于不同请求时返回 409。</p>
  */
 @Service
 public class CheckoutService {
@@ -71,7 +69,6 @@ public class CheckoutService {
     private final OrderStoragePort orders;
     private final ProductStoragePort products;
     private final StockPort stock;
-    private final MerchantDirectory merchants;
     private final MerchantSalePolicy salePolicy;
     private final MerchantShippingService shipping;
     private final SpendDiscountService spendDiscounts;
@@ -82,23 +79,22 @@ public class CheckoutService {
 
     @Autowired
     public CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
-                           StockPort stock, MerchantDirectory merchants, MerchantSalePolicy salePolicy,
+                           StockPort stock, MerchantSalePolicy salePolicy,
                            MerchantShippingService shipping, SpendDiscountService spendDiscounts,
                            ProductDiscountService discounts, ShippingAddressStoragePort addresses,
                            RuntimeSettingsProvider runtimeSettings) {
-        this(carts, orders, products, stock, merchants, salePolicy, shipping, spendDiscounts, discounts, addresses,
+        this(carts, orders, products, stock, salePolicy, shipping, spendDiscounts, discounts, addresses,
                 runtimeSettings, Clock.systemUTC());
     }
 
     CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
-                    StockPort stock, MerchantDirectory merchants, MerchantSalePolicy salePolicy,
+                    StockPort stock, MerchantSalePolicy salePolicy,
                     MerchantShippingService shipping, SpendDiscountService spendDiscounts, ProductDiscountService discounts,
                     ShippingAddressStoragePort addresses, RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.carts = carts;
         this.orders = orders;
         this.products = products;
         this.stock = stock;
-        this.merchants = merchants;
         this.salePolicy = salePolicy;
         this.shipping = shipping;
         this.spendDiscounts = spendDiscounts;
@@ -120,20 +116,22 @@ public class CheckoutService {
      * @return 本商户分组后的全部订单（一单失败整组回滚）
      */
     @Transactional
-    public List<OrderView> checkout(long buyerId, List<Item> items, List<Long> cartItemIds,
+    public List<ShopOrder> checkout(long buyerId, List<Item> items, List<Long> cartItemIds,
                                     Long addressId, String idempotencyKey, List<ConfirmedTotal> confirmedTotals) {
         requireMallEnabled();
+        validateSource(items, cartItemIds);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            idempotencyKey = idempotencyKey.strip();
+            if (!orders.reserveCheckout(buyerId, idempotencyKey, CheckoutFingerprint.of(items, cartItemIds, addressId, confirmedTotals))) {
+                throw new BusinessException(409, "commerce.order.idempotency_conflict", "同一幂等键不能用于不同的结算请求");
+            }
             // 幂等回放：带着同一个键重试，返回已建的那一整批单而不是再建一批
             List<ShopOrder> existing = orders.findByBuyerAndIdempotencyKey(buyerId, idempotencyKey.strip());
-            if (!existing.isEmpty()) return existing.stream().map(this::toView).toList();
+            if (!existing.isEmpty()) return existing;
         }
 
         // 1) 解析条目来源，载入商品与规格
         List<ResolvedItem> resolved = resolve(buyerId, items, cartItemIds);
-        if (resolved.isEmpty()) {
-            throw new BusinessException(400, "commerce.order.empty", "结算内容不能为空");
-        }
 
         // 2) 校验：商品在售、规格在售、库存够；店铺在营业、买家不是店主
         requireCanBuy(buyerId, resolved);
@@ -157,7 +155,7 @@ public class CheckoutService {
         }
 
         // 6) 按商户分组拆单，每张单带上按店铺设置算好的满减与运费
-        List<OrderView> created = new ArrayList<>();
+        List<ShopOrder> created = new ArrayList<>();
         for (PricedOrder group : priced) {
             // 这一批订单共用同一个幂等键：它标识的是这次结算，不是某一张单
             ShopOrder order = ShopOrder.create(generateOrderNo(), buyerId, group.merchantId(),
@@ -165,7 +163,7 @@ public class CheckoutService {
             ShopOrder saved = orders.save(order);
             orders.appendEvent(saved.id(), null, OrderStatus.PENDING_PAYMENT,
                     OrderActor.BUYER, buyerId, null);
-            created.add(toView(saved));
+            created.add(saved);
         }
 
         // 7) 购物车来源：成功后清掉已下单的条目
@@ -184,10 +182,8 @@ public class CheckoutService {
     @Transactional(readOnly = true)
     public List<OrderQuote> quote(long buyerId, List<Item> items, List<Long> cartItemIds) {
         requireMallEnabled();
+        validateSource(items, cartItemIds);
         List<ResolvedItem> resolved = resolve(buyerId, items, cartItemIds);
-        if (resolved.isEmpty()) {
-            throw new BusinessException(400, "commerce.order.empty", "结算内容不能为空");
-        }
         requireCanBuy(buyerId, resolved);
         return price(resolved, clock.instant()).stream().map(PricedOrder::toQuote).toList();
     }
@@ -245,13 +241,11 @@ public class CheckoutService {
     private List<ResolvedItem> resolve(long buyerId, List<Item> items, List<Long> cartItemIds) {
         Map<Long, Integer> quantityBySku = new LinkedHashMap<>();
         if (items != null && !items.isEmpty()) {
-            requireWithinLineLimit(items.size());
             for (Item item : items) {
                 OrderLine.requireValidQuantity(item.quantity());
                 quantityBySku.merge(item.skuId(), item.quantity(), Integer::sum);
             }
         } else if (cartItemIds != null && !cartItemIds.isEmpty()) {
-            requireWithinLineLimit(cartItemIds.size());
             // 购物车条目归属必须与买家一致：拿别人的条目结算等于替别人下单
             Map<Long, CartItem> mine = new LinkedHashMap<>();
             for (CartItem cartItem : carts.findByUser(buyerId)) mine.put(cartItem.id(), cartItem);
@@ -337,8 +331,16 @@ public class CheckoutService {
         return orders.findByOrderNo(orderNo).isPresent();
     }
 
-    private OrderView toView(ShopOrder order) {
-        return OrderViews.of(order, merchants.summaryOf(order.merchantId()).orElse(null));
+    private static void validateSource(List<Item> items, List<Long> cartItemIds) {
+        int directCount = items == null ? 0 : items.size();
+        int cartCount = cartItemIds == null ? 0 : cartItemIds.size();
+        if (directCount == 0 && cartCount == 0) {
+            throw new BusinessException(400, "commerce.order.empty", "结算内容不能为空");
+        }
+        if (directCount > 0 && cartCount > 0) {
+            throw new BusinessException(400, "commerce.order.conflicting_sources", "直购商品和购物车条目不能同时结算");
+        }
+        requireWithinLineLimit(Math.max(directCount, cartCount));
     }
 
     /** 一条结算请求项：直购用。 */

@@ -101,9 +101,9 @@ class CreateContentArticleServiceTest {
         CreateContentArticleService service = service(assets, port, settings);
 
         service.create(UUID.randomUUID(), 9, videoCommand("""
-                <p><img src="/api/content/media-assets/103/content" alt="插图"></p>
+                <p><img src="/api/v1/media/103/content" alt="插图"></p>
                 <p><img src="https://cdn.eqmemory.cn/uploads/legacy.png" alt="老站图片"></p>
-                <p><img src="/api/content/media-assets/103/content" alt="同一张图再用一次"></p>
+                <p><img src="/api/v1/media/103/content" alt="同一张图再用一次"></p>
                 """));
 
         verify(port).create(any(), eq(9L), anyString(), any());
@@ -122,9 +122,9 @@ class CreateContentArticleServiceTest {
         CreateContentArticleService service = service(assets, port, settings);
 
         BusinessException error = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
-                videoCommand("<p><img src=\"/api/content/media-assets/103/content\" alt=\"别人的图\"></p>")));
+                videoCommand("<p><img src=\"/api/v1/media/103/content\" alt=\"别人的图\"></p>")));
 
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
         verifyNoInteractions(port);
     }
 
@@ -221,8 +221,8 @@ class CreateContentArticleServiceTest {
         CreateContentArticleService service = service(assets, port, mock(RuntimeSettingsProvider.class));
 
         BusinessException foreignImage = assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
-                novel(ArticleStatus.DRAFT, chapter(null, "插图", "<p><img src=\"/api/content/media-assets/301/content\"></p>"))));
-        assertEquals(403, foreignImage.getCode());
+                novel(ArticleStatus.DRAFT, chapter(null, "插图", "<p><img src=\"/api/v1/media/301/content\"></p>"))));
+        assertEquals(403, foreignImage.getStatus());
         assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9,
                 novel(ArticleStatus.DRAFT, chapter(5L, "第一章", "<p>正文</p>"))));
         verifyNoInteractions(port);

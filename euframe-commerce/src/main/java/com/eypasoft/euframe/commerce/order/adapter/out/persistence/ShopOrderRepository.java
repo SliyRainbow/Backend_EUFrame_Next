@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -15,6 +16,20 @@ import java.util.Optional;
 
 /** Spring Data 仓储。只被同包的适配器调用。 */
 interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO commerce.checkout_receipt(buyer_id, request_key, request_hash) VALUES (:buyer, :key, :hash)
+            ON CONFLICT (buyer_id, request_key) DO NOTHING
+            """, nativeQuery = true)
+    int reserveCheckout(@Param("buyer") long buyer, @Param("key") String key, @Param("hash") String hash);
+
+    @Query(value = """
+            SELECT EXISTS(SELECT 1 FROM commerce.checkout_receipt WHERE buyer_id = :buyer AND request_key = :key
+                          AND (request_hash IS NULL OR request_hash = :hash))
+            """, nativeQuery = true)
+    boolean matchesCheckout(@Param("buyer") long buyer, @Param("key") String key, @Param("hash") String hash);
+
 
     /**
      * 按主键取并加行锁（{@code SELECT … FOR UPDATE}），锁到事务结束。

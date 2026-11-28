@@ -61,12 +61,12 @@ class CommentModerationServiceTest {
         assertThrows(BusinessException.class, () -> service.delete(5L, " ", 7L));
 
         when(comments.findById(5L)).thenReturn(Optional.of(row(5L, 9L, null, Status.DELETED, "早就删了")));
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(5L, "违规", 7L)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(5L, "违规", 7L)).getStatus());
 
         // 另一位审核员抢先删掉了：这次什么也没删到
         when(comments.findById(6L)).thenReturn(Optional.of(row(6L, 9L, null, Status.VISIBLE, "评论")));
         when(comments.deleteThread(6L, 7L, "违规")).thenReturn(new CommentModerationPort.DeletedThread(0, 0));
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(6L, "违规", 7L)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(6L, "违规", 7L)).getStatus());
         verify(notifications, never()).publish(any());
     }
 

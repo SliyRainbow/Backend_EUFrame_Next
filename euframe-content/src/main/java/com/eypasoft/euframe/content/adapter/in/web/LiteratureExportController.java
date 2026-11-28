@@ -20,7 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 @RestController
-@RequestMapping("/api/content/articles/{articleId}/export")
+@RequestMapping("/api/v1/content/articles/{articleId}/export")
 public class LiteratureExportController {
     private final ExportLiteratureUseCase exports;
     private final GetViewerContentRatingUseCase ratings;

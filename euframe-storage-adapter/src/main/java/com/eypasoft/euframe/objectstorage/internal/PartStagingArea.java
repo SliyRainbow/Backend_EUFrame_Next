@@ -24,7 +24,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * 代理/托管分片的本地暂存区（LocalDisk 与 Pan123 共用）。
+ * 应用代理分片的本地暂存区，负责本地磁盘上传的持久化与恢复。
  *
  * <p>目录布局：{@code {root}/{uploadId}/{partNumber}.part}。写入先落
  * {@code .writing} 临时文件再原子改名，保证列举时只见完整分片。</p>

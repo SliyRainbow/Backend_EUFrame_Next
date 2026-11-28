@@ -37,7 +37,7 @@ class ForumTopicTimelineQueryServiceTest {
     void cardsCarryTheListExcerptImagesAuthorLabelsAndPublicationTime() {
         when(topics.listPublishedByAuthors(eq(List.of(7L)), any(), eq(21), eq(MEMBER)))
                 .thenReturn(List.of(topic(42, 7, "PUBLIC", "PUBLIC", "<p>公开正文</p><div data-hide=\"reply\">回复可见</div>",
-                        List.of("https://cdn.example/1.png", "/api/content/media-assets/9001/content"))));
+                        List.of("https://cdn.example/1.png", "/api/v1/media/9001/content"))));
         when(authors.findByIds(any())).thenReturn(Map.of(7L, new AuthorSummary(7, "小明", "/a/7.png")));
         when(tags.listByTopicIds(any())).thenReturn(Map.of(42L, List.of(new LabelRecord(3, "TOPIC", "新人报到"))));
 
@@ -45,7 +45,7 @@ class ForumTopicTimelineQueryServiceTest {
 
         assertThat(card.id()).isEqualTo("42");
         assertThat(card.excerpt()).isEqualTo("公开正文");
-        assertThat(card.images()).containsExactly("https://cdn.example/1.png", "/api/content/media-assets/9001/content");
+        assertThat(card.images()).containsExactly("https://cdn.example/1.png", "/api/v1/media/9001/content");
         assertThat(card.previewWithheld()).isFalse();
         assertThat(card.author()).isEqualTo(new ForumTopicCardView.Author("7", "小明", "/a/7.png"));
         assertThat(card.labels()).containsExactly(new ForumTopicCardView.Label("3", "TOPIC", "新人报到"));

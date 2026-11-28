@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import com.eypasoft.euframe.testsupport.PaymentTestKeys;
+
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
@@ -29,6 +31,7 @@ class ImportedRechargeTest {
         var recharge = WalletRecharge.rehydrate(8, "recorded", 91, new BigDecimal("12.34"),
                 WalletRechargeStatus.REFUNDED, "transaction", null, 0, Instant.EPOCH, "EPAY_WECHAT");
         when(storage.findByPayNo("recorded")).thenReturn(Optional.of(recharge));
+        when(storage.findByPayNoForUpdate("recorded")).thenReturn(Optional.of(recharge));
         var service = new WalletRechargeService(storage, gateway, wallet, settings,
                 TransactionOperations.withoutTransaction(), Clock.systemUTC());
         assertThat(service.syncRecharge(91, "recorded").status()).isEqualTo(WalletRechargeStatus.REFUNDED);
@@ -43,13 +46,15 @@ class ImportedRechargeTest {
         var gateway = mock(EpayClient.class);
         var wallet = mock(WalletPayment.class);
         var settings = mock(RuntimeSettingsProvider.class);
-        var epay = new RuntimeSettingsProvider.EpaySettings(true, "https://pay.example.com", "1001", "test-key");
+        var epay = new RuntimeSettingsProvider.EpaySettings(true, "https://pay.example.com", "1001",
+                PaymentTestKeys.MERCHANT_PRIVATE, PaymentTestKeys.PLATFORM_PUBLIC, true, true);
         var pending = WalletRecharge.rehydrate(8, "recorded", 91, new BigDecimal("12.34"),
                 WalletRechargeStatus.CREATED, null, null, 0, null, "EPAY");
         var refunded = WalletRecharge.rehydrate(8, "recorded", 91, new BigDecimal("12.34"),
                 WalletRechargeStatus.REFUNDED, "transaction", null, 1, Instant.EPOCH, "EPAY");
         when(settings.epay()).thenReturn(epay);
         when(storage.findByPayNo("recorded")).thenReturn(Optional.of(pending), Optional.of(refunded));
+        when(storage.findByPayNoForUpdate("recorded")).thenReturn(Optional.of(refunded));
         when(gateway.queryOrder(epay, "recorded"))
                 .thenReturn(new EpayClient.EpayOrderQueryResult(true, "transaction", Map.of("money", "12.34")));
         var service = new WalletRechargeService(storage, gateway, wallet, settings,

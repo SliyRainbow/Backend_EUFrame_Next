@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.growth.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
@@ -20,7 +20,7 @@ import java.util.List;
  * 用户成长与签到接口。身份从 Spring Security 认证主体读取，Cookie 认证由统一过滤器处理。
  */
 @RestController
-@RequestMapping("/api/growth")
+@RequestMapping("/api/v1/growth")
 public class UserGrowthController {
 
     private final UserGrowthUseCase userGrowthService;
@@ -41,38 +41,38 @@ public class UserGrowthController {
     /**
      * 拉取签到日历视图。year/month 不传时返回当前月。
      */
-    @GetMapping("/signin/calendar")
-    public Result<GrowthViews.SignInCalendarVO> getSignInCalendar(
+    @GetMapping(value = "/signin/calendar", produces = "application/json")
+    public ApiData<GrowthViews.SignInCalendarVO> getSignInCalendar(
             @RequestParam(required = false) Integer year,
             @RequestParam(required = false) Integer month
     ) {
         Long userId = requireCurrentUserId();
-        return Result.success(userGrowthService.getSignInCalendar(userId, year, month));
+        return new ApiData<>(userGrowthService.getSignInCalendar(userId, year, month));
     }
 
     /**
      * 执行今日签到。重复签到由 service 抛出 BusinessException("今日已签到")。
      */
-    @PostMapping("/signin")
-    public Result<GrowthViews.SignInResultVO> signIn() {
+    @PostMapping(value = "/signin", produces = "application/json")
+    public ApiData<GrowthViews.SignInResultVO> signIn() {
         Long userId = requireCurrentUserId();
-        return Result.success(userGrowthService.performSignIn(userId));
+        return new ApiData<>(userGrowthService.performSignIn(userId));
     }
 
     /**
      * 用户成长中心聚合数据。
      */
-    @GetMapping("/stats")
-    public Result<GrowthViews.UserGrowthStatsVO> getUserGrowthStats() {
+    @GetMapping(value = "/stats", produces = "application/json")
+    public ApiData<GrowthViews.UserGrowthStatsVO> getUserGrowthStats() {
         Long userId = requireCurrentUserId();
-        return Result.success(userGrowthService.getUserGrowthStats(userId));
+        return new ApiData<>(userGrowthService.getUserGrowthStats(userId));
     }
 
     /**
      * 公开等级规则。普通用户也可访问。
      */
-    @GetMapping("/levels")
-    public Result<List<GrowthRuleDTO.Level>> getLevelRules() {
-        return Result.success(userGrowthService.getLevelRules());
+    @GetMapping(value = "/levels", produces = "application/json")
+    public ApiData<List<GrowthRuleDTO.Level>> getLevelRules() {
+        return new ApiData<>(userGrowthService.getLevelRules());
     }
 }

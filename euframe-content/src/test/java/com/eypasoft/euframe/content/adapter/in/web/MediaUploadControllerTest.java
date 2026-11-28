@@ -49,12 +49,12 @@ class MediaUploadControllerTest {
 
         org.junit.jupiter.api.Assertions.assertEquals(201, response.getStatusCode().value());
         org.junit.jupiter.api.Assertions.assertEquals(
-                "/api/content/media-upload-sessions/" + sessionId,
+                "/api/v1/media/uploads/" + sessionId,
                 response.getHeaders().getLocation().toString());
         org.junit.jupiter.api.Assertions.assertEquals(
                 com.eypasoft.euframe.objectstorage.UploadStrategy.DIRECT_MULTIPART,
-                response.getBody().getData().strategy());
-        org.junit.jupiter.api.Assertions.assertEquals(3, response.getBody().getData().totalParts());
+                response.getBody().data().strategy());
+        org.junit.jupiter.api.Assertions.assertEquals(3, response.getBody().data().totalParts());
     }
 
     @Test
@@ -69,7 +69,7 @@ class MediaUploadControllerTest {
 
         var response = controller.listParts(sessionId, user);
 
-        org.junit.jupiter.api.Assertions.assertEquals(1, response.getBody().getData().size());
+        org.junit.jupiter.api.Assertions.assertEquals(1, response.getBody().data().size());
         verify(useCase).listParts(sessionId, 9);
     }
 
@@ -85,7 +85,7 @@ class MediaUploadControllerTest {
 
         var response = new MediaUploadController(useCase).authorizePart(sessionId, 2, user);
 
-        org.junit.jupiter.api.Assertions.assertEquals("PUT", response.getBody().getData().method());
-        org.junit.jupiter.api.Assertions.assertEquals(5, response.getBody().getData().contentLength());
+        org.junit.jupiter.api.Assertions.assertEquals("PUT", response.getBody().data().method());
+        org.junit.jupiter.api.Assertions.assertEquals(5, response.getBody().data().contentLength());
     }
 }

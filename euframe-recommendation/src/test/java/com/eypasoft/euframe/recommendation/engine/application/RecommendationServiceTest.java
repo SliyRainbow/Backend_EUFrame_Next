@@ -374,7 +374,6 @@ class RecommendationServiceTest {
         final List<RecommendationSession> saved = new ArrayList<>();
         final List<Long> exposed = new ArrayList<>();
         final Map<Long, Instant> exposedAt = new HashMap<>();
-        final Set<Long> clicked = new HashSet<>();
 
         @Override
         public Optional<RecommendationSession> find(long userId, ContentScope scope) {
@@ -393,31 +392,20 @@ class RecommendationServiceTest {
         }
 
         @Override
-        public Set<Long> markExposed(long userId, Collection<Long> articleIds) {
+        public void markExposed(long userId, Collection<Long> articleIds) {
             exposed.addAll(articleIds);
-            Set<Long> firstShown = new HashSet<>();
-            articleIds.forEach(id -> {
-                if (exposedAt.put(id, NOW) == null) firstShown.add(id);
-            });
-            return firstShown;
+            articleIds.forEach(id -> exposedAt.put(id, NOW));
         }
 
-        @Override
-        public boolean markClicked(long userId, long articleId) {
-            return exposedAt.containsKey(articleId) && clicked.add(articleId);
-        }
     }
 
     private static final class InMemoryStats implements HomeFeedStatPort {
         final Map<RecallChannel, Integer> impressions = new EnumMap<>(RecallChannel.class);
 
         @Override
-        public void addImpressions(LocalDate day, Map<RecallChannel, Integer> counts) {
+        public void addObserved(LocalDate day, String scope, Map<RecallChannel, Integer> counts, Map<RecallChannel, Integer> clicks) {
             counts.forEach((reason, count) -> impressions.merge(reason, count, Integer::sum));
         }
-
-        @Override
-        public void addClick(LocalDate day, RecallChannel reason) { }
 
         @Override
         public List<DailyStat> find(LocalDate from, LocalDate to) {

@@ -67,7 +67,7 @@ class WalletPriceTest {
 
     private static void assertRejected(Runnable action, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
-            assertThat(e.getCode()).isEqualTo(400);
+            assertThat(e.getStatus()).isEqualTo(400);
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
         });
     }

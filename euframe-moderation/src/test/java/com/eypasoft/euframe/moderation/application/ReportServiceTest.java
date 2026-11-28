@@ -89,7 +89,7 @@ class ReportServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.submit(REPORTER, ReportTargetType.USER, 1L, "SPAM", ""));
 
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(reports, never()).insert(anyString(), anyLong(), anyLong(), anyString(), anyString());
     }
 
@@ -100,7 +100,7 @@ class ReportServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.submit(REPORTER, ReportTargetType.TOPIC, 42L, "SPAM", ""));
 
-        assertEquals(404, error.getCode());
+        assertEquals(404, error.getStatus());
     }
 
     @Test
@@ -111,7 +111,7 @@ class ReportServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.submit(REPORTER, ReportTargetType.TOPIC, 42L, "SPAM", ""));
 
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(reports, never()).insert(anyString(), anyLong(), anyLong(), anyString(), anyString());
     }
 
@@ -213,7 +213,7 @@ class ReportServiceTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.handle(5L, Resolution.DISMISSED, null, OPERATOR));
 
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
         verify(reports, never()).markHandled(anyLong(), anyString(), anyString(), anyLong());
     }
 

@@ -8,8 +8,6 @@ import com.eypasoft.euframe.message.realtime.RealtimeEventPayloads;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-
 @Component
 public class ChatMessageOutboxAdapter implements ChatMessageEventPort {
     private final RealtimeOutboxService outbox;
@@ -31,6 +29,6 @@ public class ChatMessageOutboxAdapter implements ChatMessageEventPort {
     @Override
     public void conversationRead(long senderId, long readerId, Long readThroughId) {
         outbox.enqueue("CHAT_CONVERSATION", senderId + ":" + readerId, RealtimeEventConsumer.PRIVATE_CONVERSATION_READ,
-                new RealtimeEventPayloads.ConversationRead(senderId, List.of(), readerId, readThroughId));
+                new RealtimeEventPayloads.ConversationRead(senderId, readerId, readThroughId));
     }
 }

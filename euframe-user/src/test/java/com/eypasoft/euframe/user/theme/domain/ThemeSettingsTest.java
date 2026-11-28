@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ThemeSettingsTest {
 
-    private static final String IMAGE = "/api/content/media-assets/9001/content";
+    private static final String IMAGE = "/api/v1/media/9001/content";
 
     @Test
     void anEmptyDocumentIsTheSiteDefault() {
@@ -98,7 +98,7 @@ class ThemeSettingsTest {
     @Test
     void imagesTakeOnlyTheAddressShapesTheUploadServiceHandsOut() {
         for (String url : new String[]{"javascript:alert(1)", "http://cdn.example.com/a.png", "data:image/png;base64,AAAA",
-                "/api/uploads/../secret.png", "//evil.example.com/a.png", "/api/content/media-assets/9002/content\")}body{x:url(\"",
+                "/api/uploads/../secret.png", "//evil.example.com/a.png", "/api/v1/media/9002/content\")}body{x:url(\"",
                 "https://cdn.example.com/a b.png", "https://cdn.example.com/" + "a".repeat(ThemeValues.IMAGE_URL_MAX_LENGTH)}) {
             assertRejected(() -> new Image(url, null, null), "theme.image_url_invalid");
             assertRejected(() -> new Hero(null, url, null, null), "theme.image_url_invalid");
@@ -166,7 +166,7 @@ class ThemeSettingsTest {
     private static void assertRejected(Runnable action, String messageKey) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(BusinessException.class, e -> {
             assertThat(e.getMessageKey()).isEqualTo(messageKey);
-            assertThat(e.getCode()).isEqualTo(400);
+            assertThat(e.getStatus()).isEqualTo(400);
         });
     }
 }

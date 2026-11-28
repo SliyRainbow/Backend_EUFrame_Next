@@ -19,7 +19,7 @@ class NativeRichTextTest {
         String html = sanitizer.sanitize("""
                 <details open onclick="bad()"><summary>Permission</summary><p>Intro</p>
                 <details><summary>Nested</summary><div data-details-body=""><p>More</p></div></details>
-                <div data-hide="pass"><p><img src="/api/content/media-assets/42/content">Secret</p></div></details>
+                <div data-hide="pass"><p><img src="/api/v1/media/42/content">Secret</p></div></details>
                 <p>Text <span data-spoiler="yes" style="background:black" onmouseover="bad()">Twist</span></p>
                 """);
         assertThat(html).contains("<details><summary>Permission</summary><div data-details-body=\"\">",

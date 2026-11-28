@@ -72,7 +72,7 @@ class EvaluationServicesTest {
         when(settings.mallEnabled()).thenReturn(true);
         accounts = mock(IdentityAccountDirectory.class);
         Map<Long, IdentityAccountView> directory = Map.of(
-                AUTHOR, new IdentityAccountView(AUTHOR, "pipbuck", "小皮", "/api/content/media-assets/9001/content",
+                AUTHOR, new IdentityAccountView(AUTHOR, "pipbuck", "小皮", "/api/v1/media/9001/content",
                         null, "USER", 1, 1L, 3),
                 OTHER_AUTHOR, new IdentityAccountView(OTHER_AUTHOR, "starlight", "星辉", null,
                         null, "USER", 1, 1L, 4),
@@ -92,7 +92,7 @@ class EvaluationServicesTest {
     }
 
     private Product product(long id, long merchantId, ProductStatus status) {
-        String coverUrl = "/api/content/media-assets/50" + id + "/content";
+        String coverUrl = "/api/v1/media/50" + id + "/content";
         return products.seed(Product.rehydrate(id, merchantId,
                 new ProductListing("亚克力立牌 " + id, null, null, coverUrl, null), ProductMedia.empty(),
                 status, null, null, null, status.isPurchasable() ? NOW : null,
@@ -191,7 +191,7 @@ class EvaluationServicesTest {
         // 商品对买家"不存在"，挂在它下面的评价也不该从旁门露出来
         assertThatThrownBy(() -> storefront().list(1L, EvaluationFilter.ALL, new PageWindow(0, 10)))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(404);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(404);
         assertThatThrownBy(() -> storefront().summary(1L)).isInstanceOf(BusinessException.class);
     }
 
@@ -202,7 +202,7 @@ class EvaluationServicesTest {
 
         assertThatThrownBy(() -> storefront().summary(1L))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(403);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(403);
     }
 
     @Test
@@ -249,7 +249,7 @@ class EvaluationServicesTest {
         assertThat(service.list(SHOPKEEPER, ReplyFilter.UNREPLIED, new PageWindow(0, 10)).content()).isEmpty();
         assertThatThrownBy(() -> service.reply(SHOPKEEPER, automatic.id(), "谢谢支持"))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(409);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(409);
     }
 
     @Test
@@ -304,10 +304,10 @@ class EvaluationServicesTest {
         // 两种情况都与不存在同样是 404：前者 403 会确认"这条评价存在"
         assertThatThrownBy(() -> service.reply(SHOPKEEPER, elsewhere.id(), "你好"))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(404);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(404);
         assertThatThrownBy(() -> service.reply(SHOPKEEPER, hidden.id(), "你好"))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(404);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(404);
     }
 
     @Test
@@ -320,7 +320,7 @@ class EvaluationServicesTest {
         assertThat(service.list(SHOPKEEPER, ReplyFilter.ALL, new PageWindow(0, 10)).content()).hasSize(1);
         assertThatThrownBy(() -> service.reply(SHOPKEEPER, evaluation.id(), "你好"))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(403);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(403);
     }
 
     // ------------------------------------------------------------------
@@ -364,7 +364,7 @@ class EvaluationServicesTest {
         assertThat(hidden.hiddenBy()).isEqualTo(ADMIN);
         assertThat(hidden.hiddenByName()).isEqualTo("总编管理");
         assertThat(hidden.hiddenReason()).isEqualTo("广告引流");
-        assertThat(hidden.productCoverUrl()).isEqualTo("/api/content/media-assets/501/content");
+        assertThat(hidden.productCoverUrl()).isEqualTo("/api/v1/media/501/content");
         assertThat(service.list(EvaluationVisibility.HIDDEN, new PageWindow(0, 10)).content()).hasSize(1);
 
         EvaluationModerationView restored = service.unhide(evaluation.id());
@@ -424,6 +424,6 @@ class EvaluationServicesTest {
     void reportsAMissingEvaluationAsNotFound() {
         assertThatThrownBy(() -> moderation().hide(404L, ADMIN, "理由"))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode()).isEqualTo(404);
+                .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(404);
     }
 }

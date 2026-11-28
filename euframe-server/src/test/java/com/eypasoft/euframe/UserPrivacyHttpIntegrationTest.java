@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class UserPrivacyHttpIntegrationTest extends ApplicationHttpTestSupport {
     private final ObjectMapper json = new ObjectMapper();
-    private static final String SETTINGS = "/api/users/me/privacy";
+    private static final String SETTINGS = "/api/v1/me/privacy";
 
     @Test
     void privacyControlsBothApiListsAndPublicBirthdayWithoutDisclosingTheYear(@Autowired JdbcTemplate jdbc, @Autowired AuthService auth) throws Exception {
@@ -49,7 +49,7 @@ class UserPrivacyHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(publicProfile.path("birthday").asText("")).isEmpty();
         assertThat(publicProfile.path("birthdayMonthDay").asText()).isEqualTo("02-29");
         for (var list : new String[]{"following", "followers"}) {
-            String path = "/api/users/" + ownerId + "/" + list;
+            String path = "/api/v1/users/" + ownerId + "/" + list;
             assertThat(request(guest, "GET", path, null).statusCode()).isEqualTo(403);
             assertThat(request(visitor, "GET", path, null).statusCode()).isEqualTo(403);
             assertThat(data(request(owner, "GET", path, null)).path("totalElements").asInt()).isEqualTo(1);
@@ -58,12 +58,12 @@ class UserPrivacyHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(request(owner, "PATCH", SETTINGS, "{}").statusCode()).isEqualTo(400);
         assertThat(request(owner, "PATCH", SETTINGS, "{\"profileVisibility\":\"ALL\"}").statusCode()).isEqualTo(400);
         data(request(owner, "PATCH", SETTINGS, "{\"followingListPublic\":true}"));
-        assertThat(request(guest, "GET", "/api/users/" + ownerId + "/following", null).statusCode()).isEqualTo(200);
-        assertThat(request(guest, "GET", "/api/users/" + ownerId + "/followers", null).statusCode()).isEqualTo(403);
+        assertThat(request(guest, "GET", "/api/v1/users/" + ownerId + "/following", null).statusCode()).isEqualTo(200);
+        assertThat(request(guest, "GET", "/api/v1/users/" + ownerId + "/followers", null).statusCode()).isEqualTo(403);
         data(request(owner, "PATCH", SETTINGS, "{\"birthdayPublic\":false,\"profileVisibility\":\"PRIVATE\"}"));
         assertThat(profile(guest, ownerId).path("birthdayMonthDay").asText("")).isEmpty();
         assertThat(profile(visitor, ownerId).path("race").asText("")).isEmpty();
-        assertThat(data(request(owner, "GET", "/api/users/me", null)).path("birthday").asText()).isEqualTo("2000-02-29");
+        assertThat(data(request(owner, "GET", "/api/v1/me/profile", null)).path("birthday").asText()).isEqualTo("2000-02-29");
     }
 
     private HttpClient client() { return HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build(); }
@@ -74,11 +74,11 @@ class UserPrivacyHttpIntegrationTest extends ApplicationHttpTestSupport {
         registration.setEmail(username + "@example.test");
         registration.setPassword("Password1234");
         long id = auth.register(registration.toCommand()).id();
-        data(request(client, "POST", "/api/auth/login", json.writeValueAsString(java.util.Map.of("account", username, "password", "Password1234"))));
+        data(request(client, "POST", "/api/v1/auth/login", json.writeValueAsString(java.util.Map.of("account", username, "password", "Password1234"))));
         return id;
     }
 
-    private JsonNode profile(HttpClient client, long id) throws Exception { return data(request(client, "GET", "/api/users/" + id, null)); }
+    private JsonNode profile(HttpClient client, long id) throws Exception { return data(request(client, "GET", "/api/v1/users/" + id, null)); }
 
     private JsonNode data(HttpResponse<String> response) throws Exception {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);

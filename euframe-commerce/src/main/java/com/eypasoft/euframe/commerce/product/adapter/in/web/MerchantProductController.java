@@ -11,7 +11,7 @@ import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -19,6 +19,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -29,9 +31,11 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 
@@ -39,10 +43,10 @@ import java.util.Locale;
  * 商户商品管理入站控制器。
  *
  * <p>商品归属严格由当前认证用户的商户身份解析，不接受客户端声明 {@code merchantId}；
- * 平台审核与违规处置端点独立位于 {@code /api/admin/commerce}。</p>
+ * 平台审核与违规处置端点独立位于 {@code /api/v1/admin/commerce}。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/products")
+@RequestMapping("/api/v1/commerce/merchant/products")
 @Validated
 public class MerchantProductController {
 
@@ -52,8 +56,8 @@ public class MerchantProductController {
         this.productService = productService;
     }
 
-    @GetMapping
-    public Result<PageResult<ProductResponse>> listMine(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<ProductResponse>> listMine(
             @RequestParam(required = false) @Size(max = 16) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
@@ -61,49 +65,55 @@ public class MerchantProductController {
     ) {
         PageResult<ProductView> result = productService.listMine(
                 requireLogin(user), parseStatus(status), new PageWindow(page - 1, size));
-        return Result.success(result.map(ProductResponse::ofMerchant));
+        return new ApiData<>(result.map(ProductResponse::ofMerchant));
     }
 
-    @GetMapping("/{productId}")
-    public Result<ProductResponse> getMine(@PathVariable long productId,
+    @GetMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<ProductResponse> getMine(@PathVariable long productId,
                                            @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.getMine(productId, requireLogin(user))));
     }
 
-    @PostMapping
-    public Result<ProductResponse> create(@Valid @RequestBody ProductListingRequest request,
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ProductResponse>> create(@Valid @RequestBody ProductListingRequest request,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(productService.createDraft(
-                requireLogin(user), request.toListing(), request.toMedia())));
+        var product = ProductResponse.ofMerchant(productService.createDraft(
+                requireLogin(user), request.toListing(), request.toMedia()));
+        return ResponseEntity.created(URI.create("/api/v1/commerce/merchant/products/" + product.id()))
+                .body(new ApiData<>(product));
     }
 
-    @PutMapping("/{productId}")
-    public Result<ProductResponse> update(@PathVariable long productId,
+    @PutMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<ProductResponse> update(@PathVariable long productId,
                                           @Valid @RequestBody ProductListingRequest request,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(productService.editListing(
+        return new ApiData<>(ProductResponse.ofMerchant(productService.editListing(
                 productId, requireLogin(user), request.toListing(), request.toMedia())));
     }
 
     /** 一体化新建商品（含完整规格集合及可选立即上架）。 */
-    @PostMapping("/workspace")
-    public Result<ProductResponse> createWorkspace(@Valid @RequestBody ProductWorkspaceRequest request,
+    @PostMapping(value = "/workspace", produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<ProductResponse>> createWorkspace(@Valid @RequestBody ProductWorkspaceRequest request,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(productService.createWorkspace(
+        var product = ProductResponse.ofMerchant(productService.createWorkspace(
                 requireLogin(user),
                 request.toListing(),
                 request.toMedia(),
                 request.toSkuCommands(),
-                Boolean.TRUE.equals(request.submit()))));
+                Boolean.TRUE.equals(request.submit())));
+        return ResponseEntity.created(URI.create("/api/v1/commerce/merchant/products/" + product.id()))
+                .body(new ApiData<>(product));
     }
 
     /** 一体化更新商品（含完整规格集合及可选立即上架）。 */
-    @PutMapping("/{productId}/workspace")
-    public Result<ProductResponse> updateWorkspace(@PathVariable long productId,
+    @PutMapping(value = "/{productId}/workspace", produces = "application/json")
+    public ApiData<ProductResponse> updateWorkspace(@PathVariable long productId,
                                                    @Valid @RequestBody ProductWorkspaceRequest request,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(productService.updateWorkspace(
+        return new ApiData<>(ProductResponse.ofMerchant(productService.updateWorkspace(
                 productId,
                 requireLogin(user),
                 request.toListing(),
@@ -114,51 +124,51 @@ public class MerchantProductController {
 
     /** 物理删除非在售且无在途交易的本店商品。 */
     @DeleteMapping("/{productId}")
-    public Result<Void> deleteMine(@PathVariable long productId,
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteMine(@PathVariable long productId,
                                    @AuthenticationPrincipal AuthenticatedUser user) {
         productService.deleteMine(productId, requireLogin(user));
-        return Result.success(null);
     }
 
     /** 发起商品上架；进入待审或直接在售由站点审核策略决定。 */
-    @PostMapping("/{productId}/submit")
-    public Result<ProductResponse> submit(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/submit", produces = "application/json")
+    public ApiData<ProductResponse> submit(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.submitForListing(productId, requireLogin(user))));
     }
 
     /** 商户主动下架商品。 */
-    @PostMapping("/{productId}/delist")
-    public Result<ProductResponse> delist(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/delist", produces = "application/json")
+    public ApiData<ProductResponse> delist(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.delist(productId, requireLogin(user))));
     }
 
     /** 新增或修改单条规格（{@code skuId} 为空表示新增）。 */
-    @PutMapping("/{productId}/skus")
-    public Result<ProductResponse> saveSku(@PathVariable long productId,
+    @PutMapping(value = "/{productId}/skus", produces = "application/json")
+    public ApiData<ProductResponse> saveSku(@PathVariable long productId,
                                            @Valid @RequestBody SkuRequest request,
                                            @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.saveSku(productId, requireLogin(user), request.toCommand())));
     }
 
-    @PostMapping("/{productId}/skus/{skuId}/active")
-    public Result<ProductResponse> changeSkuActive(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/skus/{skuId}/active", produces = "application/json")
+    public ApiData<ProductResponse> changeSkuActive(@PathVariable long productId,
                                                    @PathVariable long skuId,
                                                    @RequestParam boolean active,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.changeSkuActive(productId, requireLogin(user), skuId, active)));
     }
 
-    @DeleteMapping("/{productId}/skus/{skuId}")
-    public Result<ProductResponse> removeSku(@PathVariable long productId,
+    @DeleteMapping(value = "/{productId}/skus/{skuId}", produces = "application/json")
+    public ApiData<ProductResponse> removeSku(@PathVariable long productId,
                                              @PathVariable long skuId,
                                              @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(ProductResponse.ofMerchant(
+        return new ApiData<>(ProductResponse.ofMerchant(
                 productService.removeSku(productId, requireLogin(user), skuId)));
     }
 

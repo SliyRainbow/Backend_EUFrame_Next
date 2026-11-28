@@ -7,7 +7,7 @@ import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -35,7 +35,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/withdrawals")
+@RequestMapping("/api/v1/admin/commerce/withdrawals")
 @Validated
 public class AdminWithdrawalController {
 
@@ -46,37 +46,37 @@ public class AdminWithdrawalController {
     }
 
     /** 默认列排队等打款的，先申请的在前。 */
-    @GetMapping
-    public Result<PageResult<WithdrawalAdminView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<WithdrawalAdminView>> list(
             @RequestParam(defaultValue = "REQUESTED") @Size(max = 16) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return Result.success(payouts.withdrawals(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(payouts.withdrawals(parseStatus(status), new PageWindow(page - 1, size)));
     }
 
     /** 开始打款：认领这笔提现（店主不能再撤回），并给出去打款要用的户名与完整账号。同一位管理员可以再取。 */
-    @PostMapping("/{withdrawalId}/payout")
-    public Result<WithdrawalPayout> startPayout(@PathVariable long withdrawalId,
+    @PostMapping(value = "/{withdrawalId}/payout", produces = "application/json")
+    public ApiData<WithdrawalPayout> startPayout(@PathVariable long withdrawalId,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(payouts.startPayout(withdrawalId, requireAdmin(admin)));
+        return new ApiData<>(payouts.startPayout(withdrawalId, requireAdmin(admin)));
     }
 
     /** 已经人工转账：登记打款流水号或备注。只有认领它的管理员能登记。 */
-    @PostMapping("/{withdrawalId}/paid")
-    public Result<WithdrawalAdminView> markPaid(@PathVariable long withdrawalId,
+    @PostMapping(value = "/{withdrawalId}/paid", produces = "application/json")
+    public ApiData<WithdrawalAdminView> markPaid(@PathVariable long withdrawalId,
                                                 @Valid @RequestBody PaidRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(payouts.markPaid(withdrawalId, requireAdmin(admin),
+        return new ApiData<>(payouts.markPaid(withdrawalId, requireAdmin(admin),
                 request.paymentReference()));
     }
 
     /** 驳回：原因写给店主，钱回到可提现。已经开始打款的，只有认领它的管理员能驳回。 */
-    @PostMapping("/{withdrawalId}/reject")
-    public Result<WithdrawalAdminView> reject(@PathVariable long withdrawalId,
+    @PostMapping(value = "/{withdrawalId}/reject", produces = "application/json")
+    public ApiData<WithdrawalAdminView> reject(@PathVariable long withdrawalId,
                                               @Valid @RequestBody RejectRequest request,
                                               @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(payouts.reject(withdrawalId, requireAdmin(admin),
+        return new ApiData<>(payouts.reject(withdrawalId, requireAdmin(admin),
                 request.reason()));
     }
 

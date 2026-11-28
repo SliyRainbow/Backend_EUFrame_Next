@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetContentFeedUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/content/feed")
+@RequestMapping("/api/v1/content/feed")
 @Validated
 public class ContentFeedController {
     private final GetContentFeedUseCase feed;
@@ -27,8 +27,8 @@ public class ContentFeedController {
         this.viewerRatings = viewerRatings;
     }
 
-    @GetMapping
-    public Result<ContentFeedView.Page> getFeed(
+    @GetMapping(produces = "application/json")
+    public ApiData<ContentFeedView.Page> getFeed(
             @RequestParam(required = false) @Size(max = 32) String type,
             @RequestParam(defaultValue = "latest") @Size(max = 32) String sort,
             @RequestParam(required = false) @Size(max = 256) String cursor,
@@ -37,6 +37,6 @@ public class ContentFeedController {
             @RequestParam(required = false) Long seed,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(feed.getFeed(type, sort, cursor, size, viewerRatings.viewerRating(viewer), category, seed));
+        return new ApiData<>(feed.getFeed(type, sort, cursor, size, viewerRatings.viewerRating(viewer), category, seed));
     }
 }

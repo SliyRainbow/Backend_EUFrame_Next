@@ -40,7 +40,7 @@ public interface ForumTopicUseCase {
     TopicPage listByAuthor(long authorId, String cursor, int size, Viewer viewer);
     /** 我收藏的帖子，按收藏时间倒序；游标 (favorited_at, topic_id)。 */
     TopicPage listFavorites(long userId, String cursor, int size, Viewer viewer);
-    ReactionStatus toggleFavorite(long topicId, long userId);
+    ReactionStatus setFavorite(long topicId, long userId, boolean active);
     /** 提问帖作者采纳一条主楼回复为最佳答案。 */
     /**
      * 治理队列列表（版主待审）：按状态取，限定在 boardIds 内；allBoards=true 时不限版块。

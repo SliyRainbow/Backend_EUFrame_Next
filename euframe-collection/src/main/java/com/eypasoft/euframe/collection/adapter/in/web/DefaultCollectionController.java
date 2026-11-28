@@ -2,7 +2,7 @@ package com.eypasoft.euframe.collection.adapter.in.web;
 
 import com.eypasoft.euframe.collection.application.port.in.DefaultCollectionUseCase;
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.collection.domain.CollectionVisibility;
 import jakarta.validation.Valid;
@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestBody;
 
 @RestController
-@RequestMapping("/api/collections")
+@RequestMapping("/api/v1/collections")
 public class DefaultCollectionController {
     private final DefaultCollectionUseCase collections;
 
@@ -25,43 +25,43 @@ public class DefaultCollectionController {
         this.collections = collections;
     }
 
-    @GetMapping("/articles/{articleId}/status")
-    public Result<DefaultCollectionUseCase.Status> status(
+    @GetMapping(value = "/articles/{articleId}/status", produces = "application/json")
+    public ApiData<DefaultCollectionUseCase.Status> status(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(collections.getStatus(articleId, requireUserId(user)));
+        return new ApiData<>(collections.getStatus(articleId, requireUserId(user)));
     }
 
-    @GetMapping("/default/settings")
-    public Result<DefaultCollectionUseCase.Settings> settings(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(collections.getSettings(requireUserId(user)));
+    @GetMapping(value = "/default/settings", produces = "application/json")
+    public ApiData<DefaultCollectionUseCase.Settings> settings(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(collections.getSettings(requireUserId(user)));
     }
 
-    @PutMapping("/default/settings")
-    public Result<DefaultCollectionUseCase.Settings> updateSettings(
+    @PutMapping(value = "/default/settings", produces = "application/json")
+    public ApiData<DefaultCollectionUseCase.Settings> updateSettings(
             @Valid @RequestBody SettingsRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(collections.updateSettings(requireUserId(user), request.visibility()));
+        return new ApiData<>(collections.updateSettings(requireUserId(user), request.visibility()));
     }
 
     public record SettingsRequest(@NotNull CollectionVisibility visibility) { }
 
-    @PutMapping("/default/articles/{articleId}")
-    public Result<Boolean> add(
+    @PutMapping(value = "/default/articles/{articleId}", produces = "application/json")
+    public ApiData<Boolean> add(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(collections.add(articleId, requireUserId(user)));
+        return new ApiData<>(collections.add(articleId, requireUserId(user)));
     }
 
-    @DeleteMapping("/default/articles/{articleId}")
-    public Result<Boolean> remove(
+    @DeleteMapping(value = "/default/articles/{articleId}", produces = "application/json")
+    public ApiData<Boolean> remove(
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(collections.remove(articleId, requireUserId(user)));
+        return new ApiData<>(collections.remove(articleId, requireUserId(user)));
     }
 
     private static long requireUserId(AuthenticatedUser user) {

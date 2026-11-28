@@ -128,7 +128,7 @@ class JdbcTaxonomyCatalogAdapterIntegrationTest {
         assertThatThrownBy(() -> adapter.insertDimension(ArticleType.VIDEO,
                 new DimensionCommand("it-dup", "乙", "B", null, SelectionMode.MULTI, true, 20)))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getCode()).isEqualTo(409));
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(409));
     }
 
     @Test
@@ -140,7 +140,7 @@ class JdbcTaxonomyCatalogAdapterIntegrationTest {
         assertThatThrownBy(() -> adapter.insertTerm(dimension.id(),
                 new TermCommand("it-x", "乙", "B", null, null, true, 20)))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getCode()).isEqualTo(409));
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(409));
     }
 
     @Test
@@ -148,7 +148,7 @@ class JdbcTaxonomyCatalogAdapterIntegrationTest {
         assertThatThrownBy(() -> adapter.updateDimension(999_999_999L,
                 new DimensionCommand("it-x", "甲", "A", null, SelectionMode.MULTI, true, 0)))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getCode()).isEqualTo(404));
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(404));
     }
 
     @Test
@@ -156,7 +156,7 @@ class JdbcTaxonomyCatalogAdapterIntegrationTest {
         assertThatThrownBy(() -> adapter.updateTerm(999_999_999L,
                 new TermCommand("it-x", "甲", "A", null, null, true, 0)))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getCode()).isEqualTo(404));
+                .satisfies(error -> assertThat(((BusinessException) error).getStatus()).isEqualTo(404));
     }
 
     @Test

@@ -235,18 +235,19 @@ public class ForumReplyService implements ForumReplyUseCase {
 
     @Override
     @Transactional
-    public ReactionStatus toggleReplyReaction(long topicId, long replyId, long userId) {
+    public ReactionStatus setReplyReaction(long topicId, long replyId, long userId, boolean active) {
         access.requireReadable(requireTopic(topicId, true), userId);
         ReplyRecord reply = replies.findPublishedById(replyId)
                 .filter(r -> r.topicId() == topicId)
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
         boolean liked = replies.hasReplyReaction(reply.id(), userId);
-        if (!liked) BannedAuthorContent.requireInteractive(reply.authorInGoodStanding());
-        var count = liked
+        if (active == liked) return new ReactionStatus(active, reply.reactionCount());
+        if (active) BannedAuthorContent.requireInteractive(reply.authorInGoodStanding());
+        var count = !active
                 ? replies.removeReplyReaction(reply.id(), userId)
                 : replies.addReplyReaction(reply.id(), userId);
         ReactionStatus status = count
-                .map(value -> new ReactionStatus(!liked, value))
+                .map(value -> new ReactionStatus(active, value))
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
         if (status.active()) {
             notifyReplyLiked(topicId, reply, userId);

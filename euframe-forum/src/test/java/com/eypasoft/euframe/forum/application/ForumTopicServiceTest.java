@@ -176,7 +176,7 @@ class ForumTopicServiceTest {
                 new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.CommunityPolicy(false, false, true, 0, 0));
         var closedService = service(false, moderators, runtime, accounts);
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getStatus());
 
         stubInsertReturning("PUBLISHED");
         assertEquals("PUBLISHED", closedService.createTopic(new Viewer(AUTHOR_ID, false, true), createCommand(false)).status());
@@ -186,13 +186,13 @@ class ForumTopicServiceTest {
         when(accounts.findById(AUTHOR_ID)).thenReturn(Optional.of(
                 new com.eypasoft.euframe.user.api.IdentityAccountView(AUTHOR_ID, "u", "n", "", "", "USER", 1, 1L, 2)));
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getStatus());
 
         when(accounts.findById(AUTHOR_ID)).thenReturn(Optional.of(
                 new com.eypasoft.euframe.user.api.IdentityAccountView(AUTHOR_ID, "u", "n", "", "", "USER", 1, 1L, 3)));
         when(topics.countSubmittedBetween(eq(AUTHOR_ID), any(), any())).thenReturn(2L);
         assertEquals(429, assertThrows(BusinessException.class,
-                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+                () -> closedService.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getStatus());
 
         when(topics.countSubmittedBetween(eq(AUTHOR_ID), any(), any())).thenReturn(1L);
         when(runtime.sensitiveWordMatcher()).thenReturn(
@@ -271,7 +271,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, patch));
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
     }
 
     @Test
@@ -282,7 +282,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, patch));
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
     }
 
     @Test
@@ -303,7 +303,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.updateTopic(new Viewer(AUTHOR_ID + 1, false, false), TOPIC_ID, patch));
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
     }
 
     @Test
@@ -313,7 +313,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.deleteOwnTopic(AUTHOR_ID, TOPIC_ID));
-        assertEquals(404, error.getCode());
+        assertEquals(404, error.getStatus());
     }
 
     // ---------- 可见性 ----------
@@ -328,7 +328,7 @@ class ForumTopicServiceTest {
         Viewer stranger = new Viewer(AUTHOR_ID + 1, false, false);
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.getTopic(TOPIC_ID, stranger, null));
-        assertEquals(404, error.getCode(), "他人看草稿必须是 404 而不是 403，避免泄露存在性");
+        assertEquals(404, error.getStatus(), "他人看草稿必须是 404 而不是 403，避免泄露存在性");
     }
 
     @Test
@@ -384,15 +384,15 @@ class ForumTopicServiceTest {
         ForumTopicService service = service(false);
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.votePoll(TOPIC_ID, AUTHOR_ID + 1, List.of(1L))).getCode());
+                () -> service.votePoll(TOPIC_ID, AUTHOR_ID + 1, List.of(1L))).getStatus());
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.toggleFavorite(TOPIC_ID, AUTHOR_ID + 1)).getCode());
+                () -> service.setFavorite(TOPIC_ID, AUTHOR_ID + 1, true)).getStatus());
         verify(topics, never()).addFavorite(anyLong(), anyLong());
 
         when(topics.hasFavorite(TOPIC_ID, AUTHOR_ID + 1)).thenReturn(true);
         when(topics.removeFavorite(TOPIC_ID, AUTHOR_ID + 1))
                 .thenReturn(Optional.of(new ForumTopicPersistencePort.ReactionResult(false, 0)));
-        assertEquals(false, service.toggleFavorite(TOPIC_ID, AUTHOR_ID + 1).active());
+        assertEquals(false, service.setFavorite(TOPIC_ID, AUTHOR_ID + 1, false).active());
     }
 
     /** 版主要能打开待审的帖子，否则前台的"通过/驳回"按钮永远到不了。 */
@@ -418,7 +418,7 @@ class ForumTopicServiceTest {
         stubTopic(topic("PENDING"));
 
         assertEquals(404, assertThrows(BusinessException.class, () -> service(false, moderators)
-                .getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 5, false, false), null)).getCode());
+                .getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 5, false, false), null)).getStatus());
     }
 
     /** 草稿是作者没发布的东西，治理方也不该看到。 */
@@ -479,7 +479,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.acceptReply(TOPIC_ID, 99L, AUTHOR_ID + 1));
-        assertEquals(403, error.getCode());
+        assertEquals(403, error.getStatus());
     }
 
     @Test
@@ -553,7 +553,7 @@ class ForumTopicServiceTest {
         ForumTopicService service = service(false);
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getCode());
+                () -> service.createTopic(new Viewer(AUTHOR_ID, false, false), createCommand(false))).getStatus());
 
         stubInsertReturning("PUBLISHED");
         service.createTopic(new Viewer(AUTHOR_ID, true, false), createCommand(false));
@@ -570,7 +570,7 @@ class ForumTopicServiceTest {
 
         // VIP 不等于版主，公告版这类版块只认任命
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.createTopic(new Viewer(AUTHOR_ID, true, false), createCommand(false))).getCode());
+                () -> service.createTopic(new Viewer(AUTHOR_ID, true, false), createCommand(false))).getStatus());
 
         when(moderators.isModerator(3L, AUTHOR_ID)).thenReturn(true);
         stubInsertReturning("PUBLISHED");
@@ -584,7 +584,7 @@ class ForumTopicServiceTest {
         stubBoardWithAccess("MODERATOR");
         var service = service(false);
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, updateCommand(null, "chat", null))).getCode());
+                () -> service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, updateCommand(null, "chat", null))).getStatus());
         verify(topics, never()).updateContent(anyLong(), any());
     }
 
@@ -595,7 +595,7 @@ class ForumTopicServiceTest {
         when(topics.changeStatus(TOPIC_ID, Set.of("DRAFT"), "PUBLISHED")).thenReturn(Optional.of("DRAFT"));
         var service = service(false);
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID)).getCode());
+                () -> service.publishTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID)).getStatus());
         verify(topics, never()).changeStatus(anyLong(), any(), any());
     }
 
@@ -620,7 +620,7 @@ class ForumTopicServiceTest {
         service.publishTopic(new Viewer(AUTHOR_ID, true, false), TOPIC_ID);
         when(boards.findActiveBySlug("chat")).thenReturn(Optional.empty());
         assertEquals(404, assertThrows(BusinessException.class,
-                () -> service.publishTopic(new Viewer(AUTHOR_ID, true, false), TOPIC_ID)).getCode());
+                () -> service.publishTopic(new Viewer(AUTHOR_ID, true, false), TOPIC_ID)).getStatus());
         verify(topics, times(1)).changeStatus(anyLong(), any(), any());
     }
 
@@ -697,7 +697,7 @@ class ForumTopicServiceTest {
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.listMine(AUTHOR_ID, "NOT_A_STATUS", null, 20));
-        assertEquals(400, error.getCode());
+        assertEquals(400, error.getStatus());
     }
 
     @Test

@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 看哪家店由登录者的店铺成员身份决定。</p>
  */
 @RestController
-@RequestMapping("/api/commerce/merchant/evaluations")
+@RequestMapping("/api/v1/commerce/merchant/evaluations")
 @Validated
 public class MerchantEvaluationController {
 
@@ -43,23 +43,23 @@ public class MerchantEvaluationController {
     /**
      * @param replied all / replied / unreplied
      */
-    @GetMapping
-    public Result<PageResult<PublicEvaluationResponse>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<PublicEvaluationResponse>> list(
             @RequestParam(defaultValue = "all") @Size(max = 16) String replied,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         ReplyFilter filter = EvaluationWebSupport.parseFilter(ReplyFilter.class, replied);
-        return Result.success(evaluations.list(EvaluationWebSupport.requireLogin(user), filter,
+        return new ApiData<>(evaluations.list(EvaluationWebSupport.requireLogin(user), filter,
                 new PageWindow(page - 1, size)).map(PublicEvaluationResponse::of));
     }
 
-    @PostMapping("/{evaluationId}/reply")
-    public Result<PublicEvaluationResponse> reply(@PathVariable long evaluationId,
+    @PostMapping(value = "/{evaluationId}/reply", produces = "application/json")
+    public ApiData<PublicEvaluationResponse> reply(@PathVariable long evaluationId,
                                                   @Valid @RequestBody ReplyRequest request,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(PublicEvaluationResponse.of(
+        return new ApiData<>(PublicEvaluationResponse.of(
                 evaluations.reply(EvaluationWebSupport.requireLogin(user), evaluationId, request.content())));
     }
 

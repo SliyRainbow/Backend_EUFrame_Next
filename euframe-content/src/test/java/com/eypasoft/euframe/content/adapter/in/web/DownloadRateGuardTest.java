@@ -39,7 +39,7 @@ class DownloadRateGuardTest {
     void rejectsAnonymousWithUnauthorizedWhenLoginRequired() {
         withPolicy(true, 20, 200, 60, 600, 400);
         assertThatThrownBy(() -> guard.enforce(null, "1.1.1.1"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(401));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(401));
     }
 
     @Test
@@ -56,7 +56,7 @@ class DownloadRateGuardTest {
         // 标准档分钟窗用 20 —— 超限即 429
         when(rateLimiter.tryAcquire(eq("download:user:min:7"), eq(20), eq(60L))).thenReturn(false);
         assertThatThrownBy(() -> guard.enforce(7L, "1.1.1.1"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(429));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(429));
     }
 
     @Test
@@ -78,7 +78,7 @@ class DownloadRateGuardTest {
         when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
         when(rateLimiter.tryAcquire(eq("download:ip:hour:1.1.1.1"), eq(400), eq(3600L))).thenReturn(false);
         assertThatThrownBy(() -> guard.enforce(7L, "1.1.1.1"))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(429));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(429));
     }
 
     @Test

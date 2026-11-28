@@ -12,6 +12,7 @@ public class RefreshSession {
     private Long userId;
     private Long familyId;
     private String refreshSelector;
+    private SessionChannel clientChannel = SessionChannel.WEB;
     private String refreshVerifierHash;
     private Long tokenVersion;
     private Instant issuedAt;

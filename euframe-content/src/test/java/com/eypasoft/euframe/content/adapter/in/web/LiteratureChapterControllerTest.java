@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.ApiBusinessCode;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.ReadLiteratureChapterUseCase;
@@ -37,7 +37,7 @@ class LiteratureChapterControllerTest {
                 new LiteratureChapterView.ReadableChapter("700", "70", 0, "第一章", "<p>正文</p>", 2, now, now, null, "701")));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).setCustomArgumentResolvers(new GuestPrincipalResolver()).build();
 
-        mvc.perform(get("/api/content/articles/70/chapters/700"))
+        mvc.perform(get("/api/v1/content/articles/70/chapters/700"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value("700"))
                 .andExpect(jsonPath("$.data.articleId").value("70"))
@@ -50,15 +50,8 @@ class LiteratureChapterControllerTest {
     void restrictedChaptersRevealNothingButTheRatingCode() throws Exception {
         when(chapters.read(70, 700, null, ContentRating.GENERAL)).thenReturn(new ReadLiteratureChapterUseCase.RatingRestricted());
         when(chapters.read(70, 799, null, ContentRating.GENERAL)).thenReturn(new ReadLiteratureChapterUseCase.NotFound());
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).setCustomArgumentResolvers(new GuestPrincipalResolver()).build();
-
-        mvc.perform(get("/api/content/articles/70/chapters/700"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(ApiBusinessCode.RATING_RESTRICTED))
-                .andExpect(jsonPath("$.data").doesNotExist());
-        mvc.perform(get("/api/content/articles/70/chapters/799"))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value(404));
+        assertEquals(FailureReason.RATING_RESTRICTED, assertThrows(BusinessException.class, () -> controller.read(70, 700, null)).getReason());
+        assertEquals(404, assertThrows(BusinessException.class, () -> controller.read(70, 799, null)).getStatus());
     }
 
     @Test
@@ -68,13 +61,13 @@ class LiteratureChapterControllerTest {
 
         var found = controller.editable(70, 700, user(9L));
         assertEquals(HttpStatus.OK, found.getStatusCode());
-        assertEquals("<p>正文</p>", found.getBody().getData().bodyHtml());
-        assertEquals(HttpStatus.NOT_FOUND, controller.editable(70, 701, user(9L)).getStatusCode());
+        assertEquals("<p>正文</p>", found.getBody().data().bodyHtml());
+        assertEquals(404, assertThrows(BusinessException.class, () -> controller.editable(70, 701, user(9L))).getStatus());
     }
 
     @Test
     void loadingAChapterForEditingRequiresASignedInUser() {
-        assertEquals(401, assertThrows(BusinessException.class, () -> controller.editable(70, 700, null)).getCode());
+        assertEquals(401, assertThrows(BusinessException.class, () -> controller.editable(70, 700, null)).getStatus());
     }
 
     private static AuthenticatedUser user(long id) {

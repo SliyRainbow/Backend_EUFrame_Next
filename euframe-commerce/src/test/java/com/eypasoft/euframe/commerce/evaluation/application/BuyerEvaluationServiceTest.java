@@ -88,7 +88,7 @@ class BuyerEvaluationServiceTest {
         // 404 而不是 403：403 等于确认"这张订单存在"
         assertThatThrownBy(() -> service.submit(STRANGER, order.id(), order.lines().getFirst().id(), draft(5)))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode())
+                .extracting(error -> ((BusinessException) error).getStatus())
                 .isEqualTo(404);
     }
 
@@ -111,7 +111,7 @@ class BuyerEvaluationServiceTest {
 
         assertThatThrownBy(() -> service.submit(BUYER, order.id(), 9_999L, draft(5)))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode())
+                .extracting(error -> ((BusinessException) error).getStatus())
                 .isEqualTo(404);
     }
 
@@ -133,7 +133,7 @@ class BuyerEvaluationServiceTest {
 
         assertThatThrownBy(() -> service.submit(BUYER, order.id(), lineId, draft(1)))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode())
+                .extracting(error -> ((BusinessException) error).getStatus())
                 .isEqualTo(409);
     }
 
@@ -146,7 +146,7 @@ class BuyerEvaluationServiceTest {
         // 评价是公开发言，与发帖、评论过同一道禁言闸
         assertThatThrownBy(() -> service.submit(BUYER, order.id(), order.lines().getFirst().id(), draft(5)))
                 .isInstanceOf(BusinessException.class)
-                .extracting(error -> ((BusinessException) error).getCode())
+                .extracting(error -> ((BusinessException) error).getStatus())
                 .isEqualTo(403);
     }
 

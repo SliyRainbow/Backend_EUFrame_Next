@@ -26,10 +26,13 @@ class MediaDownloadTicketsIntegrationTest {
         MediaDownloadTickets.Grant grant = tickets.issue(42, SESSION);
         assertThat(grant.ticket()).matches("[A-Za-z0-9_-]{43}");
         assertThat(REDIS.getExpire("media:download:ticket:" + grant.ticket())).isBetween(1L, 300L);
+        assertThat(tickets.matches(42, SESSION, grant.ticket())).isTrue();
+        assertThat(tickets.matches(43, SESSION, grant.ticket())).isFalse();
         assertThat(tickets.consume(43, SESSION, grant.ticket())).isFalse();
         assertThat(tickets.consume(42, new BrowserSession("B".repeat(43)), grant.ticket())).isFalse();
         assertThat(tickets.consume(42, SESSION, grant.ticket())).isTrue();
         assertThat(tickets.consume(42, SESSION, grant.ticket())).isFalse();
+        assertThat(tickets.matches(42, SESSION, grant.ticket())).isFalse();
     }
 
     @Test

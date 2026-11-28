@@ -16,6 +16,9 @@ public interface MediaDeliveryPort {
      */
     AccessGrant preview(MediaAsset asset);
 
+    /** Direct remote access after authorization. Empty means local storage, never a network proxy fallback. */
+    Optional<AccessGrant> directRead(MediaAsset asset, Disposition disposition);
+
     /** Whether browsers get this asset's bytes from the media gateway rather than through the site. */
     boolean deliversThroughGateway(MediaAsset asset);
 
@@ -33,9 +36,6 @@ public interface MediaDeliveryPort {
      * is reached through the site's own path (the local /media proxy) or none is configured.
      */
     Optional<String> sessionCookieDomain();
-
-    /** A download for assets that do not deliver through the gateway. */
-    AccessGrant download(MediaAsset asset);
 
     default String publicUrl(MediaAsset asset) {
         return preview(asset).url();
@@ -58,6 +58,7 @@ public interface MediaDeliveryPort {
     }
 
     record AccessGrant(String url, Instant expiresAt) {
+        @Override public String toString() { return "AccessGrant[expiresAt=" + expiresAt + "]"; }
         public AccessGrant {
             if (url == null || url.isBlank()) throw new IllegalArgumentException("url must not be blank");
             Objects.requireNonNull(expiresAt, "expiresAt");

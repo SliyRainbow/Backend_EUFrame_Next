@@ -23,7 +23,7 @@ public class JdbcAccessSessionVerifier implements AccessSessionVerifier {
 
     /** 只取鉴权所需字段；头像、简介等展示字段由各自用例按需读取。 */
     private static final String AUTHENTICATE_SQL = """
-            SELECT u.id, u.username, u.nickname, u.role, u.status, u.token_version
+            SELECT u.id, u.username, u.nickname, u.role, u.status, u.token_version, s.client_channel
             FROM identity.auth_session s
             JOIN identity.user_account u ON u.id = s.user_id
             WHERE s.id = :session
@@ -62,6 +62,6 @@ public class JdbcAccessSessionVerifier implements AccessSessionVerifier {
                         row.getLong("id"), row.getString("username"), row.getString("nickname"),
                         null, null,
                         row.getString("role"), row.getInt("status"), row.getLong("token_version"), null),
-                sessionId);
+                sessionId, "NATIVE".equals(row.getString("client_channel")));
     }
 }

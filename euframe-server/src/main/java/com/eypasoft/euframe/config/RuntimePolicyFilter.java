@@ -23,11 +23,11 @@ abstract class RuntimePolicyFilter extends OncePerRequestFilter {
         try {
             allowed = allowRequest(request, response);
         } catch (BusinessException exception) {
-            if (!Integer.valueOf(503).equals(exception.getCode())) throw exception;
-            unavailable(response);
+            if (exception.getStatus() != 503) throw exception;
+            unavailable(request, response);
             return;
         } catch (DataAccessException exception) {
-            unavailable(response);
+            unavailable(request, response);
             return;
         }
         if (allowed) chain.doFilter(request, response);
@@ -35,8 +35,8 @@ abstract class RuntimePolicyFilter extends OncePerRequestFilter {
 
     protected abstract boolean allowRequest(HttpServletRequest request, HttpServletResponse response) throws IOException;
 
-    private static void unavailable(HttpServletResponse response) throws IOException {
+    private static void unavailable(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("Retry-After", "30");
-        ApiErrorResponses.write(response, HttpStatus.SERVICE_UNAVAILABLE, 503, "站点访问规则暂时不可用，请稍后重试");
+        ApiErrorResponses.write(request, response, HttpStatus.SERVICE_UNAVAILABLE, "站点访问规则暂时不可用，请稍后重试");
     }
 }

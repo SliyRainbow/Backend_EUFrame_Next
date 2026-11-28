@@ -109,6 +109,11 @@ public abstract class ObjectStorageProviderContract {
         if (descriptor.supports(StorageCapability.HEAD_OBJECT)) {
             assertThat(provider.headObject(completed.object())).map(ObjectStat::byteSize).contains((long) content.length);
         }
+        if (descriptor.supports(StorageCapability.BOUNDED_PREFIX_READ)) {
+            ObjectStat stat = provider.headObject(completed.object()).orElseThrow();
+            byte[] prefix = provider.readObjectPrefix(completed.object(), stat, 4096).orElseThrow();
+            assertThat(prefix).isEqualTo(java.util.Arrays.copyOf(content, Math.min(4096, content.length)));
+        }
         try (InputStream stored = provider.openObjectForInspection(completed.object())) {
             assertThat(stored.readAllBytes()).isEqualTo(content);
         }

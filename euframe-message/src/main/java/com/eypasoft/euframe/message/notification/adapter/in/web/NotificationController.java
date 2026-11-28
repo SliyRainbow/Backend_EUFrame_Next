@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.notification.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
@@ -19,9 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
-/** 站内通知（消息中心"通知"tab）。整个 /api/messages/** 前缀已要求登录。 */
+/** 站内通知（消息中心"通知"tab）。整个 /api/v1/messages/** 前缀已要求登录。 */
 @RestController
-@RequestMapping("/api/messages/notifications")
+@RequestMapping("/api/v1/messages/notifications")
 @Validated
 public class NotificationController {
     private final NotificationService notifications;
@@ -30,31 +30,31 @@ public class NotificationController {
         this.notifications = notifications;
     }
 
-    @GetMapping
-    public Result<NotificationPageView> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<NotificationPageView> list(
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(notifications.list(requireUserId(user), cursor, size));
+        return new ApiData<>(notifications.list(requireUserId(user), cursor, size));
     }
 
-    @GetMapping("/unread-count")
-    public Result<Map<String, Long>> unreadCount(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(Map.of("total", notifications.unreadCount(requireUserId(user))));
+    @GetMapping(value = "/unread", produces = "application/json")
+    public ApiData<Map<String, Long>> unreadCount(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(Map.of("total", notifications.unreadCount(requireUserId(user))));
     }
 
-    @PostMapping("/{id}/read")
-    public Result<Map<String, Integer>> markRead(
+    @PostMapping(value = "/{id}/read", produces = "application/json")
+    public ApiData<Map<String, Integer>> markRead(
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(Map.of("updated", notifications.markRead(requireUserId(user), id)));
+        return new ApiData<>(Map.of("updated", notifications.markRead(requireUserId(user), id)));
     }
 
-    @PostMapping("/read-all")
-    public Result<Map<String, Integer>> markAllRead(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(Map.of("updated", notifications.markAllRead(requireUserId(user))));
+    @PostMapping(value = "/read", produces = "application/json")
+    public ApiData<Map<String, Integer>> markAllRead(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(Map.of("updated", notifications.markAllRead(requireUserId(user))));
     }
 
     private static long requireUserId(AuthenticatedUser user) {

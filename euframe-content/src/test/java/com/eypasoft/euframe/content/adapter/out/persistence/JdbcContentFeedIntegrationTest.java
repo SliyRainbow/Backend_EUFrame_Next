@@ -92,6 +92,18 @@ class JdbcContentFeedIntegrationTest {
     }
 
     @Test
+    void rejectsRetiredCursorVersionsAndContentTypeAliases() {
+        String oldCursor = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                "2|VIDEO|none|1784419200000|9600001".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        org.junit.jupiter.api.Assertions.assertThrows(com.eypasoft.euframe.common.exception.BusinessException.class,
+                () -> service.getFeed("VIDEO", "latest", oldCursor, 20, ContentRating.GENERAL, null, null));
+        for (String alias : List.of("ARTICLE", "ARTICLES", "GALLERIES", "IMAGES", "GAMES")) {
+            org.junit.jupiter.api.Assertions.assertThrows(com.eypasoft.euframe.common.exception.BusinessException.class,
+                    () -> service.getFeed(alias, "latest", null, 20, ContentRating.GENERAL, null, null));
+        }
+    }
+
+    @Test
     void disabledChannelsAreFilteredBeforeLimitsAndSearchCounts() {
         var settings = Mockito.mock(RuntimeSettingsProvider.class);
         Mockito.when(settings.featureModules()).thenReturn(

@@ -1,11 +1,10 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.security.ViewerKeyResolver;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
-import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.ReactionStatus;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicFilter;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicDetail;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicPage;
@@ -17,6 +16,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,14 +28,16 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
 import java.util.List;
 import jakarta.validation.constraints.NotEmpty;
 import java.util.Locale;
 
 @RestController
-@RequestMapping("/api/forum/topics")
+@RequestMapping("/api/v1/forum/topics")
 public class ForumTopicController {
     private final ForumTopicUseCase topics;
     private final ScoreTopicUseCase scores;
@@ -46,8 +49,8 @@ public class ForumTopicController {
         this.viewerKeys = viewerKeys;
     }
 
-    @GetMapping
-    public Result<TopicPage> listTopics(
+    @GetMapping(produces = "application/json")
+    public ApiData<TopicPage> listTopics(
             @RequestParam(required = false) String board,
             @RequestParam(defaultValue = "latest-reply") String sort,
             @RequestParam(required = false) String filter,
@@ -58,75 +61,78 @@ public class ForumTopicController {
             Authentication authentication
     ) {
         // filter=following 需要 viewer；游客走到这里会拿到空列表而不是全站流
-        return Result.success(subject == null
+        return new ApiData<>(subject == null
                 ? topics.listTopics(board, parseSort(sort), parseFilter(filter), toViewer(user, authentication), cursor, size)
                 : topics.listTopics(board, parseSort(sort), parseFilter(filter), toViewer(user, authentication), cursor, size, subject));
     }
 
     /** 我的帖子（含草稿/待审/被驳回），status 可选过滤。字面量路径须先于 /{topicId} 声明习惯放前面。 */
-    @GetMapping("/mine")
-    public Result<TopicPage> listMine(
+    @GetMapping(value = "/mine", produces = "application/json")
+    public ApiData<TopicPage> listMine(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(topics.listMine(requireUserId(user), status, cursor, size));
+        return new ApiData<>(topics.listMine(requireUserId(user), status, cursor, size));
     }
 
     /** 我收藏的帖子，按收藏时间倒序。 */
-    @GetMapping("/favorites")
-    public Result<TopicPage> listFavorites(
+    @GetMapping(value = "/favorites", produces = "application/json")
+    public ApiData<TopicPage> listFavorites(
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return Result.success(topics.listFavorites(requireUserId(user), cursor, size, toViewer(user, authentication)));
+        return new ApiData<>(topics.listFavorites(requireUserId(user), cursor, size, toViewer(user, authentication)));
     }
 
-    @GetMapping("/{topicId}")
-    public Result<TopicDetail> getTopic(
+    @GetMapping(value = "/{topicId}", produces = "application/json")
+    public ApiData<TopicDetail> getTopic(
             @PathVariable long topicId,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication,
             HttpServletRequest request
     ) {
-        return Result.success(topics.getTopic(topicId, toViewer(user, authentication),
+        return new ApiData<>(topics.getTopic(topicId, toViewer(user, authentication),
                 viewerKeys.resolve(user == null ? null : user.getId(), request)));
     }
 
-    @GetMapping("/{topicId}/related")
-    public Result<List<ForumTopicUseCase.TopicSummary>> listRelated(
+    @GetMapping(value = "/{topicId}/related", produces = "application/json")
+    public ApiData<List<ForumTopicUseCase.TopicSummary>> listRelated(
             @PathVariable long topicId,
             @RequestParam(defaultValue = "5") int size,
             @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return Result.success(topics.listRelated(topicId, size, toViewer(user, authentication)));
+        return new ApiData<>(topics.listRelated(topicId, size, toViewer(user, authentication)));
     }
 
-    @PostMapping
-    public Result<TopicDetail> createTopic(
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<TopicDetail>> createTopic(
             @Valid @RequestBody CreateTopicRequest request,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
         requireUserId(user);
-        return Result.success(topics.createTopic(toViewer(user, authentication),
+        var topic = topics.createTopic(toViewer(user, authentication),
                 new ForumTopicUseCase.CreateTopic(
                         request.board(), request.title(), request.content(),
                         parseType(request.type()), request.coverImage(), request.topic(), request.tags(),
-                        request.viewAccess(), toPollSpec(request.poll()), request.draft())));
+                        request.viewAccess(), toPollSpec(request.poll()), request.draft()));
+        return ResponseEntity.created(URI.create("/api/v1/forum/topics/" + topic.id()))
+                .body(new ApiData<>(topic));
     }
 
-    @PutMapping("/{topicId}")
-    public Result<TopicDetail> updateTopic(
+    @PutMapping(value = "/{topicId}", produces = "application/json")
+    public ApiData<TopicDetail> updateTopic(
             @PathVariable long topicId,
             @Valid @RequestBody UpdateTopicRequest request,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
         requireUserId(user);
-        return Result.success(topics.updateTopic(toViewer(user, authentication), topicId,
+        return new ApiData<>(topics.updateTopic(toViewer(user, authentication), topicId,
                 new ForumTopicUseCase.UpdateTopic(
                         request.board(), request.title(), request.content(),
                         request.type() == null ? null : parseType(request.type()),
@@ -134,60 +140,54 @@ public class ForumTopicController {
                         request.viewAccess(), toPollSpec(request.poll()))));
     }
 
-    @PostMapping("/{topicId}/publish")
-    public Result<TopicDetail> publishTopic(
+    @PostMapping(value = "/{topicId}/publish", produces = "application/json")
+    public ApiData<TopicDetail> publishTopic(
             @PathVariable long topicId,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
         requireUserId(user);
-        return Result.success(topics.publishTopic(toViewer(user, authentication), topicId));
+        return new ApiData<>(topics.publishTopic(toViewer(user, authentication), topicId));
     }
 
-    @DeleteMapping("/{topicId}")
-    public Result<Boolean> deleteTopic(
+    @DeleteMapping(value = "/{topicId}", produces = "application/json")
+    public ApiData<Boolean> deleteTopic(
             @PathVariable long topicId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         topics.deleteOwnTopic(requireUserId(user), topicId);
-        return Result.success(true);
+        return new ApiData<>(true);
     }
 
-    @PostMapping("/{topicId}/poll/votes")
-    public Result<ForumTopicUseCase.PollView> votePoll(
+    @PostMapping(value = "/{topicId}/poll/votes", produces = "application/json")
+    public ApiData<ForumTopicUseCase.PollView> votePoll(
             @PathVariable long topicId,
             @Valid @RequestBody VotePollRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(topics.votePoll(topicId, requireUserId(user), request.optionIds()));
+        return new ApiData<>(topics.votePoll(topicId, requireUserId(user), request.optionIds()));
     }
 
     /** 帖子评分：delta 只接受 +1 / -1，每人对同一帖累计 ±5。 */
-    @PostMapping("/{topicId}/score")
-    public Result<ScoreState> rate(
+    @PostMapping(value = "/{topicId}/score", produces = "application/json")
+    public ApiData<ScoreState> rate(
             @PathVariable long topicId,
             @Valid @RequestBody ScoreRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return Result.success(scores.rate(topicId, requireUserId(user), request.delta()));
+        return new ApiData<>(scores.rate(topicId, requireUserId(user), request.delta()));
     }
 
-    @PostMapping("/{topicId}/favorite")
-    public Result<ReactionStatus> toggleFavorite(
-            @PathVariable long topicId,
-            @AuthenticationPrincipal AuthenticatedUser user
-    ) {
-        return Result.success(topics.toggleFavorite(topicId, requireUserId(user)));
-    }
 
-    @PostMapping("/{topicId}/accept/{replyId}")
-    public Result<Boolean> acceptReply(
+
+    @PostMapping(value = "/{topicId}/accept/{replyId}", produces = "application/json")
+    public ApiData<Boolean> acceptReply(
             @PathVariable long topicId,
             @PathVariable long replyId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         topics.acceptReply(topicId, replyId, requireUserId(user));
-        return Result.success(true);
+        return new ApiData<>(true);
     }
 
     record CreateTopicRequest(
@@ -235,7 +235,7 @@ public class ForumTopicController {
     /** 无法识别的 filter 退化为 ALL，不报错——列表接口对脏参数要宽容。 */
     private static TopicFilter parseFilter(String filter) {
         return switch (filter == null ? "" : filter.toLowerCase(Locale.ROOT)) {
-            case "featured", "essence" -> TopicFilter.FEATURED;
+            case "featured" -> TopicFilter.FEATURED;
             case "question" -> TopicFilter.QUESTION;
             case "solved" -> TopicFilter.SOLVED;
             case "poll" -> TopicFilter.POLL;

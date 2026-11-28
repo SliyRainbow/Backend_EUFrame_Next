@@ -67,7 +67,7 @@ class MediaLibraryManagementIntegrationTest {
         transaction.executeWithoutResult(tx -> service.rename(OWNER, ASSET, " 新标题.mp4 "));
         assertEquals("新标题.mp4", jdbc.queryForObject("SELECT original_filename FROM content.media_asset WHERE id = ?", String.class, ASSET));
         assertEquals("media-library-test.mp4", jdbc.queryForObject("SELECT storage_key FROM content.media_asset WHERE id = ?", String.class, ASSET));
-        assertEquals(404, assertThrows(BusinessException.class, () -> service.rename(OWNER + 1, ASSET, "他人的.mp4")).getCode());
+        assertEquals(404, assertThrows(BusinessException.class, () -> service.rename(OWNER + 1, ASSET, "他人的.mp4")).getStatus());
         for (String name : List.of("../wrong.mp4", "bad\r\n.mp4", "script.html", " ", "a".repeat(256) + ".mp4")) {
             assertThrows(BusinessException.class, () -> service.rename(OWNER, ASSET, name));
         }
@@ -90,23 +90,23 @@ class MediaLibraryManagementIntegrationTest {
     @Test
     void protectsLiveReferencesAndAvatarsButAllowsUnusedPublicUploads() {
         reference();
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET)).getCode());
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET)).getStatus());
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("UPDATE content.media_asset SET status = 'DELETED' WHERE id = ?", ASSET));
         jdbc.update("DELETE FROM content.article_asset WHERE article_id = ?", ARTICLE);
         jdbc.update("UPDATE content.media_asset SET publicly_readable = true WHERE id = ?", ASSET);
-        jdbc.update("UPDATE identity.user_account SET avatar = ? WHERE id = ?", "/api/content/media-assets/" + ASSET + "/content", OWNER);
-        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET)).getCode());
+        jdbc.update("UPDATE identity.user_account SET avatar = ? WHERE id = ?", "/api/v1/media/" + ASSET + "/content", OWNER);
+        assertEquals(409, assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET)).getStatus());
         service.rename(OWNER, ASSET, "仍可重命名.mp4");
         jdbc.update("UPDATE identity.user_account SET avatar = NULL WHERE id = ?", OWNER);
         transaction.executeWithoutResult(tx -> service.delete(OWNER, ASSET));
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("UPDATE identity.user_account SET avatar = ? WHERE id = ?",
-                "/api/content/media-assets/" + ASSET + "/content", OWNER));
+                "/api/v1/media/" + ASSET + "/content", OWNER));
     }
 
     @Test
     void privateThemeImagesCannotBeDeletedUntilTheThemeStopsUsingThem() {
         jdbc.update("INSERT INTO theme.user_theme(user_id, schema_version, settings) VALUES (?, 1, ?::jsonb)", OWNER,
-                "{\"background\":{\"image\":\"/api/content/media-assets/" + ASSET + "/content\"}}");
+                "{\"background\":{\"image\":\"/api/v1/media/" + ASSET + "/content\"}}");
         assertTrue(adapter.isInUse(ASSET));
         assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET));
         jdbc.update("UPDATE theme.user_theme SET settings = '{}'::jsonb WHERE user_id = ?", OWNER);
@@ -123,7 +123,7 @@ class MediaLibraryManagementIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE asset_id = ?", Integer.class, ASSET));
         assertThrows(BusinessException.class, () -> service.delete(OWNER, ASSET));
         jdbc.update("UPDATE content.article_revision SET content = ?::jsonb WHERE article_id = ?",
-                "{\"content\":{\"chapters\":[{\"bodyHtml\":\"<img src=\\\"/api/content/media-assets/" + ASSET + "/content\\\">\"}]}}", ARTICLE);
+                "{\"content\":{\"chapters\":[{\"bodyHtml\":\"<img src=\\\"/api/v1/media/" + ASSET + "/content\\\">\"}]}}", ARTICLE);
         assertTrue(adapter.isInUse(ASSET));
         jdbc.update("DELETE FROM content.article_revision WHERE article_id = ?", ARTICLE);
         transaction.executeWithoutResult(tx -> service.delete(OWNER, ASSET));

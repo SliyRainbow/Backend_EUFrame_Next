@@ -6,13 +6,14 @@ import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import java.util.Locale;
 
@@ -39,7 +41,7 @@ import java.util.Locale;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/commerce/products")
+@RequestMapping("/api/v1/admin/commerce/products")
 @Validated
 public class AdminProductController {
 
@@ -49,66 +51,66 @@ public class AdminProductController {
         this.products = products;
     }
 
-    @GetMapping
-    public Result<PageResult<ProductView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<ProductView>> list(
             @RequestParam(defaultValue = "IN_REVIEW") @Size(max = 16) String status,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return Result.success(products.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(products.list(parseStatus(status), new PageWindow(page - 1, size)));
     }
 
-    @GetMapping("/{productId}")
-    public Result<ProductView> get(@PathVariable long productId) {
-        return Result.success(products.get(productId));
+    @GetMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<ProductView> get(@PathVariable long productId) {
+        return new ApiData<>(products.get(productId));
     }
 
-    @PostMapping("/{productId}/approve")
-    public Result<ProductView> approve(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/approve", produces = "application/json")
+    public ApiData<ProductView> approve(@PathVariable long productId,
                                        @Valid @RequestBody(required = false) NoteRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(products.approve(productId, requireAdmin(admin),
+        return new ApiData<>(products.approve(productId, requireAdmin(admin),
                 request == null ? null : request.note()));
     }
 
-    @PostMapping("/{productId}/reject")
-    public Result<ProductView> reject(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/reject", produces = "application/json")
+    public ApiData<ProductView> reject(@PathVariable long productId,
                                       @Valid @RequestBody ReasonRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(products.reject(productId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(products.reject(productId, requireAdmin(admin), request.reason()));
     }
 
     /** 强制下架。与商户自行下架不同，商户不能自行撤销。 */
-    @PostMapping("/{productId}/suspend")
-    public Result<ProductView> suspend(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/suspend", produces = "application/json")
+    public ApiData<ProductView> suspend(@PathVariable long productId,
                                        @Valid @RequestBody ReasonRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(products.suspend(productId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(products.suspend(productId, requireAdmin(admin), request.reason()));
     }
 
     /** 解除强制下架，退回商户草稿，由商户重新提交。 */
-    @PostMapping("/{productId}/reinstate")
-    public Result<ProductView> reinstate(@PathVariable long productId,
+    @PostMapping(value = "/{productId}/reinstate", produces = "application/json")
+    public ApiData<ProductView> reinstate(@PathVariable long productId,
                                          @Valid @RequestBody(required = false) NoteRequest request,
                                          @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(products.reinstate(productId, requireAdmin(admin),
+        return new ApiData<>(products.reinstate(productId, requireAdmin(admin),
                 request == null ? null : request.note()));
     }
 
     /** 管理员修改商品内容。权威操作：不改变状态、不触发重新审核。 */
-    @PutMapping("/{productId}")
-    public Result<ProductView> edit(@PathVariable long productId,
+    @PutMapping(value = "/{productId}", produces = "application/json")
+    public ApiData<ProductView> edit(@PathVariable long productId,
                                     @Valid @RequestBody EditProductRequest request,
                                     @AuthenticationPrincipal AuthenticatedUser admin) {
-        return Result.success(products.edit(productId, requireAdmin(admin), request.title(), request.subtitle(),
+        return new ApiData<>(products.edit(productId, requireAdmin(admin), request.title(), request.subtitle(),
                 request.description(), request.coverUrl(), request.categoryId()));
     }
 
     @DeleteMapping("/{productId}")
-    public Result<Void> delete(@PathVariable long productId) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long productId) {
         products.delete(productId);
-        return Result.success(null);
     }
 
     private static ProductStatus parseStatus(String status) {

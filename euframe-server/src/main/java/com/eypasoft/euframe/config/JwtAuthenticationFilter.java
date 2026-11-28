@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.common.security.MediaTicketContext;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
@@ -28,11 +29,12 @@ import java.util.List;
 @Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     /** Keep aligned with AuthController without coupling the filter to a web adapter. */
+    static final String NATIVE_CLIENT_ATTRIBUTE = "euframe.native-client";
     public static final String AUTH_COOKIE_NAME = "euframe_token";
 
     /**
      * 请求携带「签名有效但已过期」的 access 令牌时由本过滤器设置。
-     * 入口点据此对受保护 URL 返回 401 + 业务码 40101，客户端走静默刷新；
+     * 入口点据此对受保护 URL 返回 401 + 业务码 auth.access_expired，客户端走静默刷新；
      * 公开 URL 不受影响——过期令牌的请求仍按游客放行。
      */
     public static final String EXPIRED_TOKEN_ATTRIBUTE = "euframe.auth.token-expired";
@@ -49,38 +51,57 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        // The preceding catalog filter has already checked this opaque token and rejected mixed credentials.
+        return request.getAttribute(CatalogAccessFilter.CLIENT_ATTRIBUTE) != null;
+    }
+
+    @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
-        String jwt = readTokenFromCookie(request);
-        if (jwt == null) jwt = readTokenFromAuthHeader(request);
+        String bearer = readTokenFromAuthHeader(request);
+        if (bearer != null && CookieCsrfFilter.hasAuthenticationCookie(request)) {
+            ApiErrorResponses.write(request, response, HttpStatus.BAD_REQUEST, "请只使用一种会话凭据");
+            return;
+        }
+        String jwt = bearer != null ? bearer : readTokenFromCookie(request);
 
         if (jwt != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                authenticate(jwt, request);
+                authenticate(jwt, bearer != null, request);
             } catch (RuntimeException failure) {
                 // Credentials could not be checked: do not silently turn this request into a guest request.
                 SecurityContextHolder.clearContext();
                 log.error("JWT authentication unavailable exceptionType={}", failure.getClass().getSimpleName());
                 response.setHeader(HttpHeaders.RETRY_AFTER, "5");
-                ApiErrorResponses.write(response, HttpStatus.SERVICE_UNAVAILABLE,
-                        HttpStatus.SERVICE_UNAVAILABLE.value(), "登录校验暂不可用，请稍后再试");
+                ApiErrorResponses.write(request, response, HttpStatus.SERVICE_UNAVAILABLE, "登录校验暂不可用，请稍后再试");
                 return;
             }
         }
 
+        if (Boolean.TRUE.equals(request.getAttribute(NATIVE_CLIENT_ATTRIBUTE))) {
+            String path = MaintenanceModeFilter.extractPath(request);
+            if (path.startsWith("/api/v1/admin/") || path.equals("/api/v1/auth/logout") || path.equals("/api/v1/auth/refresh")) {
+                ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "原生用户会话无权使用该入口");
+                return;
+            }
+        }
         // Downstream exceptions must propagate unchanged, and the chain must run at most once.
         filterChain.doFilter(request, response);
     }
 
-    private void authenticate(String jwt, HttpServletRequest request) {
+    private void authenticate(String jwt, boolean fromBearer, HttpServletRequest request) {
         JwtUtil.VerifiedToken token;
         try {
             token = jwtUtil.verifyToken(jwt);
         } catch (io.jsonwebtoken.ExpiredJwtException expired) {
             // jjwt 先验签后检查 exp——ExpiredJwtException 意味着签名有效、只是过期。
             // 请求保持游客（公开 URL 可继续浏览），但给入口点留下信号：
-            // 受保护 URL 会以 40101 拒绝，客户端据此单飞刷新。
-            request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
+            // 受保护 URL 会以 auth.access_expired 拒绝，客户端据此单飞刷新。
+            Object scope = expired.getClaims().get("scope");
+            if (fromBearer ? JwtUtil.NATIVE_SCOPE.equals(scope) : JwtUtil.ACCESS_SCOPE.equals(scope)) {
+                request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
+            }
             log.debug("JWT expired; request continues anonymous");
             return;
         } catch (JwtException | IllegalArgumentException invalidToken) {
@@ -88,7 +109,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             log.debug("JWT verification rejected exceptionType={}", invalidToken.getClass().getSimpleName());
             return;
         }
-        if (!JwtUtil.ACCESS_SCOPE.equals(token.scope()) || token.userId() == null
+        boolean mediaAccess = JwtUtil.MEDIA_SCOPE.equals(token.scope());
+        if (mediaAccess && !matchesMediaRequest(token.media(), request)) return;
+        boolean nativeAccess = JwtUtil.NATIVE_SCOPE.equals(token.scope()) || mediaAccess;
+        if (nativeAccess != fromBearer) return;
+        if ((!JwtUtil.ACCESS_SCOPE.equals(token.scope()) && !nativeAccess) || token.userId() == null
                 || token.userId() <= 0 || token.tokenVersion() < 0) return;
         if (token.jti() != null && tokenBlacklist.isRevoked(token.jti())) return;
         if (tokenBlacklist.isUserTokenRevoked(token.userId(), token.issuedAtMillis())) return;
@@ -99,13 +124,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         if (token.sessionId() <= 0) return;
         var user = sessions.authenticate(token.userId(), token.sessionId(), token.tokenVersion()).orElse(null);
-        if (user == null) return;
+        if (user == null || nativeAccess != user.isNativeClient()) return;
 
+        if (nativeAccess) request.setAttribute(NATIVE_CLIENT_ATTRIBUTE, Boolean.TRUE);
+        if (mediaAccess) request.setAttribute(MediaTicketContext.REQUEST_ATTRIBUTE, token.media());
         String role = user.getRole() == null ? "USER" : user.getRole();
         var authentication = new UsernamePasswordAuthenticationToken(user, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    private static boolean matchesMediaRequest(MediaTicketContext media, HttpServletRequest request) {
+        if (media == null || !("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod()))) return false;
+        if (!("/api/v1/media/" + media.assetId() + "/content").equals(MaintenanceModeFilter.extractPath(request))) return false;
+        String disposition = request.getParameter("disposition");
+        if (!media.disposition().equals(disposition == null ? "inline" : disposition)) return false;
+        String article = request.getParameter("articleId");
+        return java.util.Objects.equals(article, media.articleId() == null ? null : media.articleId().toString());
     }
 
     private String readTokenFromCookie(HttpServletRequest request) {
@@ -122,6 +158,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private String readTokenFromAuthHeader(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
-        return header == null || !header.startsWith("Bearer ") ? null : header.substring(7);
+        return isBearer(header) ? header.substring(7) : null;
     }
+
+    static boolean isBearer(String authorization) {
+        return authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+    }
+
 }

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.danmaku.adapter.in.web;
 
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.message.danmaku.application.query.VideoEpisodeDanmakuPage;
@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Validated
-@RequestMapping("/api/content/video-episodes")
+@RequestMapping("/api/v1/content/videos/episodes")
 public class VideoEpisodeDanmakuRestController {
 
     private final VideoEpisodeDanmakuUseCase danmaku;
@@ -28,8 +28,8 @@ public class VideoEpisodeDanmakuRestController {
         this.access = access;
     }
 
-    @GetMapping("/{episodeId}/danmaku")
-    public Result<VideoEpisodeDanmakuPage> history(
+    @GetMapping(value = "/{episodeId}/danmaku", produces = "application/json")
+    public ApiData<VideoEpisodeDanmakuPage> history(
             @PathVariable long episodeId,
             @AuthenticationPrincipal AuthenticatedUser viewer,
             @RequestParam(defaultValue = "") String cursor,
@@ -42,10 +42,10 @@ public class VideoEpisodeDanmakuRestController {
         if (!access.canAccess(viewer == null ? null : viewer.getId(), episodeId)) {
             throw new com.eypasoft.euframe.common.exception.BusinessException(404, "视频分集不存在或不可访问");
         }
-        if (fromMs == null && toMs == null) return Result.success(danmaku.historyPage(episodeId, cursor, limit));
+        if (fromMs == null && toMs == null) return new ApiData<>(danmaku.historyPage(episodeId, cursor, limit));
         if (fromMs == null || toMs == null || toMs <= fromMs || toMs - fromMs > 300_000) {
             throw new com.eypasoft.euframe.common.exception.BusinessException(400, "弹幕时间窗口必须在五分钟以内");
         }
-        return Result.success(danmaku.historyWindow(episodeId, cursor, limit, fromMs, toMs));
+        return new ApiData<>(danmaku.historyWindow(episodeId, cursor, limit, fromMs, toMs));
     }
 }

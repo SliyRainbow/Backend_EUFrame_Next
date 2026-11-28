@@ -30,7 +30,7 @@ public final class S3StorageProviderFactory implements ObjectStorageProviderFact
                                 "仅加密保存，不会回传"),
                         new ConfigurationField("secretAccessKey", "Secret Access Key", FieldType.PASSWORD, true, true, false,
                                 "", "仅加密保存，不会回传")),
-                List.of(DeliveryMode.PROVIDER_PRESIGN, DeliveryMode.WORKER_GATEWAY, DeliveryMode.APPLICATION_STREAM));
+                List.of(DeliveryMode.PROVIDER_PRESIGN, DeliveryMode.WORKER_GATEWAY));
     }
 
     @Override

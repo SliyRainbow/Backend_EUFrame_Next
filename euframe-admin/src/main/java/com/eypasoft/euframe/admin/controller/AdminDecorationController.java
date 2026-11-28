@@ -2,7 +2,7 @@ package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration.CatalogItemDraft;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration.CatalogItemView;
@@ -16,6 +16,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -26,9 +28,11 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.net.URI;
 
 /**
  * 系统商城装扮目录的后台管理：上架什么、长什么样、卖多少、能用多久。
@@ -37,7 +41,7 @@ import java.math.BigDecimal;
  */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
-@RequestMapping("/api/admin/decorations")
+@RequestMapping("/api/v1/admin/decorations")
 @Validated
 public class AdminDecorationController {
 
@@ -48,31 +52,34 @@ public class AdminDecorationController {
     }
 
     /** 目录（含未上架），带拥有人数。@param kind 不传为全部种类 */
-    @GetMapping
-    public Result<PageResult<CatalogItemView>> list(
+    @GetMapping(produces = "application/json")
+    public ApiData<PageResult<CatalogItemView>> list(
             @RequestParam(required = false) DecorationKind kind,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size) {
-        return Result.success(catalog.list(kind, new PageWindow(page - 1, size)));
+        return new ApiData<>(catalog.list(kind, new PageWindow(page - 1, size)));
     }
 
-    @PostMapping
-    public Result<CatalogItemView> create(@Valid @RequestBody CreateItemRequest request) {
-        return Result.success(catalog.create(request.kind(), request.item().toDraft()));
+    @PostMapping(produces = "application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<ApiData<CatalogItemView>> create(@Valid @RequestBody CreateItemRequest request) {
+        var item = catalog.create(request.kind(), request.item().toDraft());
+        return ResponseEntity.created(URI.create("/api/v1/admin/decorations/" + item.id()))
+                .body(new ApiData<>(item));
     }
 
     /** 种类建好就不能改，请求里不带种类。 */
-    @PutMapping("/{itemId}")
-    public Result<CatalogItemView> update(@PathVariable @Positive long itemId,
+    @PutMapping(value = "/{itemId}", produces = "application/json")
+    public ApiData<CatalogItemView> update(@PathVariable @Positive long itemId,
                                           @Valid @RequestBody ItemRequest request) {
-        return Result.success(catalog.update(itemId, request.toDraft()));
+        return new ApiData<>(catalog.update(itemId, request.toDraft()));
     }
 
     /** 只能删没上架、也没人买过的；卖出过的只能下架。 */
     @DeleteMapping("/{itemId}")
-    public Result<Void> delete(@PathVariable @Positive long itemId) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable @Positive long itemId) {
         catalog.delete(itemId);
-        return Result.success(null);
     }
 
     record CreateItemRequest(@NotNull DecorationKind kind, @NotNull @Valid ItemRequest item) { }

@@ -1,14 +1,11 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.common.security.ClientIpResolver;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
-import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
+import com.eypasoft.euframe.common.security.MediaTicketContext;
+import com.eypasoft.euframe.content.application.port.in.AuthorizeMediaAssetUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.StorageCapability;
@@ -16,8 +13,6 @@ import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -27,7 +22,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -35,7 +29,6 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.time.Instant;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
@@ -43,7 +36,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @RestController
-@RequestMapping("/api/content/media-assets")
 public class MediaAssetContentController {
 
     private static final Pattern SINGLE_RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
@@ -53,7 +45,7 @@ public class MediaAssetContentController {
      * 媒体响应的私有缓存策略。
      *
      * <p>浏览器复用缓存前必须重新验证，共享缓存不得保存媒体字节。ETag 包含内容身份与下载方式，
-     * 减少内容未变化时的传输；返回 304 前仍须通过 {@link #readableAsset} 的当前权限校验。</p>
+     * 内容未变化时可节省传输；返回 304 前仍须校验资产的当前访问权限。</p>
      */
     private static final CacheControl MEDIA_CACHE =
             CacheControl.noCache().cachePrivate().mustRevalidate();
@@ -67,100 +59,34 @@ public class MediaAssetContentController {
     private static final CacheControl RESTRICTED_REDIRECT_CACHE =
             CacheControl.maxAge(java.time.Duration.ofMinutes(10)).cachePrivate();
 
-    private static final Logger log = LoggerFactory.getLogger(MediaAssetContentController.class);
-
-    private final MediaAssetReader assets;
-    private final MediaAssetAccessReader accessReader;
-    private final GetViewerContentRatingUseCase viewerRatings;
+    private final AuthorizeMediaAssetUseCase authorization;
     private final ObjectStorageProviderRegistry storageProviders;
     private final MediaDeliveryPort delivery;
-    private final ClientIpResolver clientIpResolver;
-    private final DownloadRateGuard downloadGuard;
     private final MediaSessionCookies sessions;
     private final MediaRequestPolicy requestPolicy;
     private final MediaDownloadTickets downloadTickets;
 
     public MediaAssetContentController(
-            MediaAssetReader assets,
-            MediaAssetAccessReader accessReader,
-            GetViewerContentRatingUseCase viewerRatings,
+            AuthorizeMediaAssetUseCase authorization,
             ObjectStorageProviderRegistry storageProviders,
             MediaDeliveryPort delivery,
-            ClientIpResolver clientIpResolver,
-            DownloadRateGuard downloadGuard,
             MediaSessionCookies sessions,
             MediaRequestPolicy requestPolicy,
             MediaDownloadTickets downloadTickets
     ) {
-        this.assets = assets;
-        this.accessReader = accessReader;
-        this.viewerRatings = viewerRatings;
+        this.authorization = authorization;
         this.storageProviders = storageProviders;
         this.delivery = delivery;
-        this.clientIpResolver = clientIpResolver;
-        this.downloadGuard = downloadGuard;
         this.sessions = sessions;
         this.requestPolicy = requestPolicy;
         this.downloadTickets = downloadTickets;
     }
 
-    /** The address a page may embed for this asset (the editor previews uploads with it). Downloads use download-url. */
-    @GetMapping("/{assetId}/access-url")
-    public ResponseEntity<com.eypasoft.euframe.common.response.Result<AccessUrlResponse>> accessUrl(@PathVariable long assetId) {
-        MediaAsset asset = readableAsset(assetId);
-        if (asset == null) return ResponseEntity.notFound().build();
-        if (!inlineSafeMimeType(asset.mimeType(), MediaDeliveryPort.Disposition.INLINE)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
-        }
-        MediaDeliveryPort.AccessGrant grant = delivery.preview(asset);
-        return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
-                .header("Referrer-Policy", "no-referrer")
-                .body(com.eypasoft.euframe.common.response.Result.success(new AccessUrlResponse(grant.url(), grant.expiresAt())));
-    }
-
     /**
-     * 签发附件下载地址，并叠加下载治理：登录要求 + 限流（{@link DownloadRateGuard}，阈值由管理员在
-     * download_policy 配置）。授权复用同一份 {@link #readableAsset}。经媒体网关的资产拿到的是只认本浏览器
-     * 会话 cookie 的短期链接，转给别人或换个工具都下不了；其余存储位置沿用各自的下载地址。
-     * 限流先于授权：既保护授权查询不被刷，也不向未登录者泄露资产是否存在。
+     * 持久媒体地址。浏览器请求检查 Fetch Metadata，原生请求检查限定用途的媒体票据，
+     * 随后执行当前对象权限校验。远端资产通过限时地址直接交付，仅本地存储由应用返回字节。
      */
-    @GetMapping("/{assetId}/download-url")
-    public ResponseEntity<com.eypasoft.euframe.common.response.Result<AccessUrlResponse>> downloadUrl(
-            @PathVariable long assetId,
-            @RequestParam(required = false) Long articleId,
-            HttpServletRequest request,
-            HttpServletResponse servletResponse
-    ) {
-        String clientIp = clientIpResolver.resolve(request);
-        Long userId = currentUserId();
-        downloadGuard.enforce(userId, clientIp);
-
-        MediaAsset asset = readableAsset(assetId, true, articleId);
-        if (asset == null) return ResponseEntity.notFound().build();
-
-        MediaDeliveryPort.AccessGrant grant = delivery.deliversThroughGateway(asset)
-                ? delivery.gatewayLink(asset, MediaDeliveryPort.Disposition.ATTACHMENT,
-                        sessions.ensure(request, servletResponse), MediaDeliveryPort.Exposure.RESTRICTED)
-                : delivery.download(asset);
-        if (grant.url().equals("/api/content/media-assets/" + asset.id() + "/content?disposition=attachment")) {
-            MediaDownloadTickets.Grant ticket = downloadTickets.issue(asset.id(), sessions.ensure(request, servletResponse));
-            grant = new MediaDeliveryPort.AccessGrant(grant.url() + "&ticket=" + ticket.ticket()
-                    + (articleId == null ? "" : "&articleId=" + articleId), ticket.expiresAt());
-        }
-        log.info("download granted assetId={} userId={} ip={}", asset.id(), userId, clientIp);
-        return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
-                .header("Referrer-Policy", "no-referrer")
-                .body(com.eypasoft.euframe.common.response.Result.success(new AccessUrlResponse(grant.url(), grant.expiresAt())));
-    }
-
-    /**
-     * 媒体的站内地址，页面、正文与缓存的视图都只放它。每次请求都重新鉴权：
-     * 先按 Fetch Metadata 拒掉直接打开、别的网站与下载工具，再判可读性；经媒体网关的资产跳转到
-     * 只认本浏览器会话的短期链接，其余由应用直接回字节。
-     */
-    @GetMapping("/{assetId}/content")
+    @GetMapping("/api/v1/media/{assetId}/content")
     public ResponseEntity<StreamingResponseBody> content(
             @PathVariable long assetId,
             @RequestParam(defaultValue = "inline") String disposition,
@@ -170,11 +96,16 @@ public class MediaAssetContentController {
             HttpServletResponse servletResponse
     ) {
         MediaDeliveryPort.Disposition requestedDisposition = parseDisposition(disposition);
-        if (!requestPolicy.allows(request, requestedDisposition)) {
+        boolean nativeTicket = request.getAttribute(MediaTicketContext.REQUEST_ATTRIBUTE) instanceof MediaTicketContext;
+        AuthenticatedAccount account = currentAccount();
+        if (!nativeTicket && account != null && account.isNativeClient()) {
+            throw new BusinessException(403, "media.grant_required", "请使用媒体访问许可读取文件");
+        }
+        if (!nativeTicket && !requestPolicy.allows(request, requestedDisposition)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        MediaAsset asset = readableAsset(assetId, requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT,
-                requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT ? downloadArticleId(request) : null);
+        MediaAsset asset = authorization.readable(assetId, requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT,
+                requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT ? downloadArticleId(request) : null, account);
         if (asset == null) return ResponseEntity.notFound().build();
 
         if (requestedDisposition == MediaDeliveryPort.Disposition.INLINE
@@ -182,8 +113,12 @@ public class MediaAssetContentController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
 
+        if (nativeTicket && (asset.isExternalLink()
+                || !storageProviders.require(asset.storageLocationCode()).describe().supports(StorageCapability.LOCAL_BYTES))) {
+            throw new BusinessException(409, "media.grant_refresh_required", "媒体位置已变化，请重新取得访问许可");
+        }
         if (delivery.deliversThroughGateway(asset)) {
-            // The gateway serves downloads only through download-url, behind its login and rate limits.
+            // Attachment delivery requires an access grant with the download policy and rate limit applied.
             if (requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
             }
@@ -191,7 +126,7 @@ public class MediaAssetContentController {
             // starting a session of its own, and only the cookie it keeps last matches: such a redirect is not cached.
             Optional<MediaDeliveryPort.BrowserSession> existing = sessions.read(request);
             existing.ifPresent(session -> sessions.shareWithGateway(session, servletResponse));
-            MediaDeliveryPort.Exposure exposure = exposure(asset);
+            MediaDeliveryPort.Exposure exposure = authorization.exposure(asset);
             MediaDeliveryPort.AccessGrant link = delivery.gatewayLink(asset, MediaDeliveryPort.Disposition.INLINE,
                     existing.orElseGet(() -> sessions.issue(servletResponse)), exposure);
             CacheControl redirectCache = existing.isEmpty() ? CacheControl.noStore()
@@ -202,13 +137,39 @@ public class MediaAssetContentController {
                     .build();
         }
 
-        if (requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT) {
-            Optional<MediaDeliveryPort.BrowserSession> session = sessions.read(request);
-            if (session.isEmpty() || !downloadTickets.consume(asset.id(), session.get(), request.getParameter("ticket"))) {
-                return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
+        if (!nativeTicket) {
+            var direct = delivery.directRead(asset, requestedDisposition);
+            if (direct.isPresent()) {
+                if (requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT) {
+                    throw new BusinessException(403, "media.download_grant_required", "请先申请下载许可");
+                }
+                return ResponseEntity.<StreamingResponseBody>status(HttpStatus.TEMPORARY_REDIRECT)
+                        .location(validatedRedirectUri(direct.get().url())).cacheControl(CacheControl.noStore()).build();
             }
         }
 
+        boolean head = "HEAD".equals(request.getMethod());
+        if (nativeTicket || requestedDisposition != MediaDeliveryPort.Disposition.ATTACHMENT) {
+            return localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head);
+        }
+
+        var session = sessions.read(request);
+        String ticket = request.getParameter("ticket");
+        if (session.isEmpty() || !MediaDownloadTickets.wellFormed(ticket)) return downloadForbidden();
+        var result = localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head);
+        boolean authorized = result.hasBody()
+                ? downloadTickets.consume(asset.id(), session.get(), ticket)
+                : downloadTickets.matches(asset.id(), session.get(), ticket);
+        return authorized ? result : downloadForbidden();
+    }
+
+    private static ResponseEntity<StreamingResponseBody> downloadForbidden() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
+    }
+
+    /** 先确定状态和响应头，仅实际传输时才打开本地文件。 */
+    private ResponseEntity<StreamingResponseBody> localContent(MediaAsset asset, MediaDeliveryPort.Disposition requestedDisposition,
+                                                               String rangeHeader, String ifNoneMatch, boolean head) {
         boolean inlineSafe = inlineSafeMimeType(asset.mimeType(), requestedDisposition);
         MediaDeliveryPort.Disposition effectiveDisposition = inlineSafe
                 ? requestedDisposition : MediaDeliveryPort.Disposition.ATTACHMENT;
@@ -225,17 +186,10 @@ public class MediaAssetContentController {
                     .build();
         }
 
-        if (asset.isExternalLink()) {
-            // 只剩迁移时就指向第三方网站的外链图（站外地址，本站无从保护），按原地址跳转。
-            return ResponseEntity.<StreamingResponseBody>status(HttpStatus.TEMPORARY_REDIRECT)
-                    .location(safeLegacyRemoteUri(asset.storageKey()))
-                    .eTag(etag)
-                    .cacheControl(MEDIA_CACHE)
-                    .header("Referrer-Policy", "no-referrer")
-                    .build();
-        }
-
         ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
+        if (!provider.describe().supports(StorageCapability.LOCAL_BYTES)) {
+            throw new BusinessException(503, "storage.direct_delivery_required", "存储位置未提供直接读取能力");
+        }
         StorageObjectRef object = new StorageObjectRef(asset.storageKey(), asset.providerObjectId());
         var stat = provider.headObject(object);
         if (stat.isEmpty()) return ResponseEntity.notFound().build();
@@ -259,16 +213,6 @@ public class MediaAssetContentController {
                     .build();
         }
 
-        StreamingResponseBody body = output -> {
-            boolean nativeRange = range.partial() && provider.describe().supports(StorageCapability.RANGE_READ);
-            try (InputStream input = nativeRange
-                    ? provider.openObjectRange(object, new ObjectReadRange(range.start(), range.length(), stat.get()))
-                    : provider.openObjectForInspection(object)) {
-                if (!nativeRange) skipFully(input, range.start());
-                copy(input, output, range.length());
-            }
-        };
-
         String mimeType = inlineSafe ? asset.mimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE;
         ResponseEntity.BodyBuilder response = ResponseEntity.status(range.partial()
                         ? HttpStatus.PARTIAL_CONTENT : HttpStatus.OK)
@@ -284,11 +228,17 @@ public class MediaAssetContentController {
             response.header(HttpHeaders.CONTENT_RANGE,
                     "bytes " + range.start() + "-" + range.end() + "/" + size);
         }
+        if (head) return response.build();
+        StreamingResponseBody body = output -> {
+            boolean nativeRange = range.partial() && provider.describe().supports(StorageCapability.RANGE_READ);
+            try (InputStream input = nativeRange
+                    ? provider.openObjectRange(object, new ObjectReadRange(range.start(), range.length(), stat.get()))
+                    : provider.openObjectForInspection(object)) {
+                if (!nativeRange) skipFully(input, range.start());
+                copy(input, output, range.length());
+            }
+        };
         return response.body(body);
-    }
-
-    private MediaAsset readableAsset(long assetId) {
-        return readableAsset(assetId, false);
     }
 
     private static Long downloadArticleId(HttpServletRequest request) {
@@ -299,51 +249,6 @@ public class MediaAssetContentController {
             if (id > 0) return id;
         } catch (NumberFormatException ignored) { }
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid article ID");
-    }
-
-    private MediaAsset readableAsset(long assetId, boolean download) {
-        return readableAsset(assetId, download, null);
-    }
-
-    private MediaAsset readableAsset(long assetId, boolean download, Long articleId) {
-        MediaAsset asset = assets.findById(assetId).orElse(null);
-        if (asset == null || asset.status() != MediaAssetStatus.READY || !canRead(asset, download, articleId)) return null;
-        return asset;
-    }
-
-    /**
-     * Whether a guest could see the asset too — the same check as a guest's request, so drafts, rated works
-     * and other people's uploads count as restricted even when this viewer may see them.
-     */
-    private MediaDeliveryPort.Exposure exposure(MediaAsset asset) {
-        return accessReader.isReadableAt(asset.id(), viewerRatings.viewerRating(null))
-                ? MediaDeliveryPort.Exposure.PUBLIC : MediaDeliveryPort.Exposure.RESTRICTED;
-    }
-
-    private boolean canRead(MediaAsset asset, boolean download, Long articleId) {
-        Long viewerId = currentUserId();
-        // 版主/作者不受分级门禁约束（审核与自查需要）；公开素材（头像、横幅、论坛与商城图）谁都能看；
-        // 其余查看者的分级上限由唯一判定入口 GetViewerContentRatingUseCase 给出，
-        // 并直接进 SQL——媒体 URL 可猜测，这里是分级门禁最后也是最关键的一道
-        return isContentModerator() || (viewerId != null && viewerId == asset.ownerId())
-                || (download
-                    ? (articleId == null
-                        ? accessReader.isDownloadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId)
-                        : accessReader.isDownloadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId, articleId))
-                    : accessReader.isReadableBy(asset.id(), viewerRatings.viewerRating(currentAccount()), viewerId));
-    }
-
-    private boolean isContentModerator() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()) return false;
-        return authentication.getAuthorities().stream().anyMatch(authority ->
-                "ROLE_EDITOR".equals(authority.getAuthority()) || "ROLE_ADMIN".equals(authority.getAuthority()));
-    }
-
-    private Long currentUserId() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()) return null;
-        return authentication.getPrincipal() instanceof AuthenticatedUser user ? user.getId() : null;
     }
 
     private AuthenticatedAccount currentAccount() {
@@ -453,7 +358,7 @@ public class MediaAssetContentController {
         }
     }
 
-    private static boolean inlineSafeMimeType(String value, MediaDeliveryPort.Disposition disposition) {
+    static boolean inlineSafeMimeType(String value, MediaDeliveryPort.Disposition disposition) {
         if (disposition == MediaDeliveryPort.Disposition.ATTACHMENT || value == null) return false;
         MediaType parsed = safeMediaType(value);
         String mimeType = (parsed.getType() + "/" + parsed.getSubtype()).toLowerCase(Locale.ROOT);
@@ -475,7 +380,7 @@ public class MediaAssetContentController {
         }
     }
 
-    private static URI safeLegacyRemoteUri(String value) {
+    private static URI validatedRedirectUri(String value) {
         try {
             URI uri = URI.create(value);
             if (("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
@@ -483,7 +388,7 @@ public class MediaAssetContentController {
         } catch (IllegalArgumentException ignored) {
             // 统一转换为 404，既不暴露内部存储信息，也不允许非 HTTP 跳转。
         }
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Legacy media URL is unavailable");
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Media URL is unavailable");
     }
 
     private static String contentDisposition(String filename, MediaDeliveryPort.Disposition disposition) {
@@ -493,9 +398,6 @@ public class MediaAssetContentController {
                 .filename(safe, java.nio.charset.StandardCharsets.UTF_8)
                 .build()
                 .toString();
-    }
-
-    public record AccessUrlResponse(String url, Instant expiresAt) {
     }
 
     private record ByteRange(long start, long end, boolean partial) {

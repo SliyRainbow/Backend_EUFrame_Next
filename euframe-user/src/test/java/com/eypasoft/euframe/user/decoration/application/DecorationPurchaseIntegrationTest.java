@@ -125,7 +125,7 @@ class DecorationPurchaseIntegrationTest {
 
     private CatalogItem listedFrame() {
         CatalogItem saved = persistence.catalog().save(new CatalogItem(CatalogItem.UNSAVED_ID, DecorationKind.AVATAR_FRAME,
-                "樱花", null, new DecorationLook.AvatarFrame("/api/content/media-assets/9001/content"),
+                "樱花", null, new DecorationLook.AvatarFrame("/api/v1/media/9001/content"),
                 new WalletPrice(500L, null), 30, true, 0));
         itemIds.add(saved.id());
         return saved;

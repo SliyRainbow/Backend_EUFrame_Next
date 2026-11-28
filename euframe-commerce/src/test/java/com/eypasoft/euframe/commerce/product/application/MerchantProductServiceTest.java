@@ -374,18 +374,18 @@ class MerchantProductServiceTest {
 
         assertThatThrownBy(() -> guarded.deleteMine(listed.id(), OWNER))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getStatus()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("commerce.product.delete_listed_forbidden");
                 });
 
         guarded.delist(listed.id(), OWNER);
         assertThatThrownBy(() -> guarded.deleteMine(listed.id(), RIVAL))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
 
         blockedProducts.add(listed.id());
         assertThatThrownBy(() -> guarded.deleteMine(listed.id(), OWNER))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getStatus()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("commerce.product.has_open_orders");
                 });
 

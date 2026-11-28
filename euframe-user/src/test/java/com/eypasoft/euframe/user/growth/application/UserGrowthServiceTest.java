@@ -94,7 +94,7 @@ class UserGrowthServiceTest {
         when(rewards.find(7L, "ADMIN_GROWTH:retry")).thenReturn(Optional.of(
                 new Reward(7L, "ADMIN_ADJUST", "ADMIN_GROWTH:retry", "ADMIN_ADJUST", 5, 3, 9L, "same")));
         var error = assertThrows(BusinessException.class, () -> service.adminAdjust(7L, 4, 5, "same", "retry", 9L));
-        assertThat(error.getCode()).isEqualTo(409);
+        assertThat(error.getStatus()).isEqualTo(409);
         verify(rewards, never()).record(any());
         verify(accounts, never()).save(any());
         verify(wallets, never()).creditPoints(anyLong(), anyLong(), anyString(), anyString(), any(), anyString());
@@ -103,7 +103,7 @@ class UserGrowthServiceTest {
     @Test
     void invalidCalendarMonthIsADeclaredBusinessFailure() {
         var error = assertThrows(BusinessException.class, () -> service.getSignInCalendar(7L, 2026, 13));
-        assertThat(error.getCode()).isEqualTo(400);
+        assertThat(error.getStatus()).isEqualTo(400);
     }
 
     @Test

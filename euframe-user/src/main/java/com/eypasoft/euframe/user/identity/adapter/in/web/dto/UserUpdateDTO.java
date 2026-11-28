@@ -2,6 +2,8 @@ package com.eypasoft.euframe.user.identity.adapter.in.web.dto;
 
 import com.eypasoft.euframe.user.identity.application.command.UpdateProfileCommand;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -45,16 +47,15 @@ public class UserUpdateDTO {
     @Size(max = 100, message = "位置字段过长")
     private String location;
 
-    @Size(max = 100, message = "原密码长度不合法")
-    private String oldPassword;
-
-    @Size(min = 6, max = 64, message = "新密码长度需在 6-64 位之间")
-    private String newPassword;
+    @JsonAnySetter
+    public void rejectUnknown(String key, Object value) {
+        throw new BusinessException(400, "profile.unsupported_field", "此字段不能通过个人资料接口修改");
+    }
 
     public UpdateProfileCommand toCommand() {
         return new UpdateProfileCommand(
                 username, nickname, avatar, banner, bio, qqId,
-                birthday, gender, race, privacy, location, oldPassword, newPassword
+                birthday, gender, race, privacy, location, null, null
         );
     }
 }

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.accesspass.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
 import com.eypasoft.euframe.user.accesspass.application.PassOverview;
@@ -34,14 +34,14 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 
 /**
- * 我的内容通行证：现在的通行证、每一档在卖的套餐买下会怎样，以及购买。全部要登录（{@code /api/users/me/**}），
+ * 我的内容通行证：现在的通行证、每一档在卖的套餐买下会怎样，以及购买。全部要登录（{@code /api/v1/me/**}），
  * 只作用于当前用户自己。
  *
  * <p>购买必须带 {@code Idempotency-Key} 头：网络重试、双击都带同一个键，只成交一次。还要带买家看到的价钱
  * （confirmedPrice）：价格在这期间被改过就 409、不扣钱。</p>
  */
 @RestController
-@RequestMapping("/api/users/me/content-pass")
+@RequestMapping("/api/v1/me/pass")
 @Validated
 public class MyContentPassController {
 
@@ -53,26 +53,26 @@ public class MyContentPassController {
         this.history = history;
     }
 
-    @GetMapping("/purchases")
-    public Result<PageResult<PassPurchaseHistoryPort.Purchase>> purchases(
+    @GetMapping(value = "/purchases", produces = "application/json")
+    public ApiData<PageResult<PassPurchaseHistoryPort.Purchase>> purchases(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(history.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return new ApiData<>(history.listMine(requireLogin(user), new PageWindow(page - 1, size)));
     }
 
-    @GetMapping
-    public Result<PassOverview> overview(@AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shop.overviewOf(requireLogin(user)));
+    @GetMapping(produces = "application/json")
+    public ApiData<PassOverview> overview(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(shop.overviewOf(requireLogin(user)));
     }
 
-    @PostMapping("/purchases")
-    public Result<PassPurchaseReceipt> purchase(
+    @PostMapping(value = "/purchases", produces = "application/json")
+    public ApiData<PassPurchaseReceipt> purchase(
             @RequestHeader(name = "Idempotency-Key") @NotBlank @Size(max = WalletCheckout.IDEMPOTENCY_KEY_MAX_LENGTH)
             String idempotencyKey,
             @Valid @RequestBody PurchaseRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return Result.success(shop.purchase(requireLogin(user), new ContentPassShopService.PurchaseCommand(
+        return new ApiData<>(shop.purchase(requireLogin(user), new ContentPassShopService.PurchaseCommand(
                 request.planId(), request.paymentMethod(), request.confirmedPrice(), request.acceptShorterPass(),
                 request.ageAttested(), idempotencyKey)));
     }

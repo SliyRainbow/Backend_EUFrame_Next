@@ -7,7 +7,7 @@ import java.util.List;
  * 版主在前台行使的治理动作。
  *
  * 与管理端的 {@code ManageForumUseCase} 分开，而不是给它加 siteWide 参数：
- *   - 管理端接口挂在 /api/admin/** 且被 SecurityConfig 限成 EDITOR，版主根本走不进去；
+ *   - 管理端接口挂在 /api/v1/admin/** 且被 SecurityConfig 限成 EDITOR，版主根本走不进去；
  *   - 版主的动作范围更窄（只限自己管的版块，且没有全站置顶/建版块/任命版主），
  *     分成两个入口后，"版主能做什么"由这个接口的方法列表直接说明，不用去读判权分支。
  *

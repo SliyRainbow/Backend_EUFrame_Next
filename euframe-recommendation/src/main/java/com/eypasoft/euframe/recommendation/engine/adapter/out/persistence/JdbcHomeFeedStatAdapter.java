@@ -8,7 +8,6 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,20 +29,6 @@ public class JdbcHomeFeedStatAdapter implements HomeFeedStatPort {
 
     public JdbcHomeFeedStatAdapter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
-    }
-
-    /** 按理由的枚举顺序逐行写：同时要写好几行的两个请求锁行的顺序一致，不会互相等成死锁。 */
-    @Override
-    public void addImpressions(LocalDate day, Map<RecallChannel, Integer> counts) {
-        if (counts.isEmpty()) return;
-        jdbc.batchUpdate(ADD, new EnumMap<>(counts).entrySet().stream()
-                .map(count -> row(day, count.getKey(), count.getValue(), 0))
-                .toArray(SqlParameterSource[]::new));
-    }
-
-    @Override
-    public void addClick(LocalDate day, RecallChannel reason) {
-        jdbc.update(ADD, row(day, reason, 0, 1));
     }
 
     @Override
@@ -79,7 +64,6 @@ public class JdbcHomeFeedStatAdapter implements HomeFeedStatPort {
     private static MapSqlParameterSource row(LocalDate day, RecallChannel reason, long impressions, long clicks) {
         return new MapSqlParameterSource("day", day)
                 .addValue("reason", reason.name())
-                .addValue("scope", "LEGACY")
                 .addValue("impressions", impressions)
                 .addValue("clicks", clicks);
     }

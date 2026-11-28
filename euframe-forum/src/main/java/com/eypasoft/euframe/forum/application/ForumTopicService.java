@@ -424,14 +424,12 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     @Override
-    public ReactionStatus toggleFavorite(long topicId, long userId) {
-        boolean favorited = topics.hasFavorite(topicId, userId);
-        if (!favorited) {
+    @Transactional
+    public ReactionStatus setFavorite(long topicId, long userId, boolean active) {
+        if (active) {
             topics.findById(topicId).ifPresent(topic -> BannedAuthorContent.requireInteractive(topic.authorInGoodStanding()));
         }
-        var result = favorited
-                ? topics.removeFavorite(topicId, userId)
-                : topics.addFavorite(topicId, userId);
+        var result = active ? topics.addFavorite(topicId, userId) : topics.removeFavorite(topicId, userId);
         return result
                 .map(r -> new ReactionStatus(r.active(), r.count()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));

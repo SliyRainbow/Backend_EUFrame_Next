@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.common.response.Result;
+import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/content/authors")
+@RequestMapping("/api/v1/content/authors")
 @Validated
 public class AuthorContentController {
     private final SearchContentUseCase content;
@@ -31,8 +31,8 @@ public class AuthorContentController {
         this.viewerRatings = viewerRatings;
     }
 
-    @GetMapping("/me/articles")
-    public Result<PageResult<ContentSearchView.Item>> myArticles(
+    @GetMapping(value = "/me/articles", produces = "application/json")
+    public ApiData<PageResult<ContentSearchView.Item>> myArticles(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false) ArticleType type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -41,17 +41,17 @@ public class AuthorContentController {
         if (user == null || user.getId() == null) {
             throw new com.eypasoft.euframe.common.exception.BusinessException(401, "请先登录");
         }
-        return Result.success(content.ownedBy(user.getId(), type, page, size));
+        return new ApiData<>(content.ownedBy(user.getId(), type, page, size));
     }
 
-    @GetMapping("/{authorId}/articles")
-    public Result<PageResult<ContentSearchView.Item>> articles(
+    @GetMapping(value = "/{authorId}/articles", produces = "application/json")
+    public ApiData<PageResult<ContentSearchView.Item>> articles(
             @PathVariable @Positive long authorId,
             @RequestParam(required = false) ArticleType type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return Result.success(content.byAuthor(authorId, type, page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(content.byAuthor(authorId, type, page, size, viewerRatings.viewerRating(viewer)));
     }
 }
