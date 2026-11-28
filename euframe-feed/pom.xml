@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>euframe-feed</artifactId>
-    <name>EUFrame feed module</name>
+    <description>EUFrame feed module</description>
 
     <dependencies>
         <dependency>

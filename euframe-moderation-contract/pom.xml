@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-moderation-contract</artifactId>
-    <name>EUFrame moderation module contracts</name>
+    <description>EUFrame moderation module contracts</description>
 
     <dependencies>
         <dependency>

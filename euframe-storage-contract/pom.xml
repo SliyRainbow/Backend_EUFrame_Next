@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-storage-contract</artifactId>
-    <name>EUFrame object storage provider contracts</name>
+    <description>EUFrame object storage provider contracts</description>
 
     <!--
       供应商无关的对象存储 SPI。

@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-security</artifactId>
-    <name>EUFrame security infrastructure</name>
+    <description>EUFrame security infrastructure</description>
 
     <dependencies>
         <dependency>

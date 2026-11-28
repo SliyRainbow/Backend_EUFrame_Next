@@ -9,7 +9,7 @@
     </parent>
 
     <artifactId>euframe-core</artifactId>
-    <name>EUFrame stable shared contracts</name>
+    <description>EUFrame stable shared contracts</description>
 
     <dependencies>
         <dependency>

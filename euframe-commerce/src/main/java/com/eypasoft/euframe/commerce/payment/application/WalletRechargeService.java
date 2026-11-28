@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
+import com.eypasoft.euframe.common.model.WalletRechargeAmount;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
@@ -43,12 +44,6 @@ public class WalletRechargeService {
     private static final Logger log = LoggerFactory.getLogger(WalletRechargeService.class);
     private static final DateTimeFormatter PAY_NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
-    /**
-     * 单笔充值上限（元）。余额是站内可直接花掉的钱，一次充进来的额度越大，
-     * 账号被盗、误操作或洗钱时的损失就越大；更大的额度应当分几笔充。
-     */
-    static final BigDecimal MAX_AMOUNT = new BigDecimal("50000.00");
-
     private final WalletRechargeStoragePort recharges;
     private final EpayClient epayClient;
     private final WalletPayment walletPayment;
@@ -78,12 +73,12 @@ public class WalletRechargeService {
     /** 发起充值：建充值单，返回签名表单。 */
     @Transactional
     public RechargeInitiation initiate(long userId, BigDecimal amount, OnlinePaymentChannel channel) {
-        if (amount == null || amount.signum() <= 0 || !hasAtMostTwoDecimals(amount)) {
+        if (!WalletRechargeAmount.isPositiveCentAmount(amount)) {
             throw new BusinessException(400, "commerce.payment.invalid_amount", "充值金额必须是大于 0 的两位小数金额");
         }
-        if (amount.compareTo(MAX_AMOUNT) > 0) {
+        if (amount.compareTo(WalletRechargeAmount.MAXIMUM) > 0) {
             throw new BusinessException(400, "commerce.payment.amount_too_large",
-                    "单笔充值不能超过 " + MAX_AMOUNT.toPlainString() + " 元");
+                    "单笔充值不能超过 " + WalletRechargeAmount.MAXIMUM.toPlainString() + " 元");
         }
         EpaySettings settings = runtimeSettings.epay();
         String siteUrl = runtimeSettings.siteUrl();
@@ -200,10 +195,6 @@ public class WalletRechargeService {
         String payNo = "R" + PAY_NO_TIME.format(LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
                 + UUID.randomUUID().toString().substring(0, 8);
         return recharges.save(WalletRecharge.create(payNo, userId, amount));
-    }
-
-    private static boolean hasAtMostTwoDecimals(BigDecimal amount) {
-        return amount.scale() <= 2 || amount.stripTrailingZeros().scale() <= 2;
     }
 
     /** 充值的发起结果。 */

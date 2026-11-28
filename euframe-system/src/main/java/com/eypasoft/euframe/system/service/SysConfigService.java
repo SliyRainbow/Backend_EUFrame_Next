@@ -51,7 +51,7 @@ public class SysConfigService {
             // 货币符号、积分兑换比例、全站运费已退役：只收人民币、积分与现金是两种独立的价格、运费由各店自定
             Map.entry("mall_policy", Set.of("mallEnabled", "allowPointsPayment", "minWithdrawAmount", "requireProductReview")),
             Map.entry("mall_payment", Set.of("epayEnabled", "epayGateway", "epayPid", "epayMerchantPrivateKey", "epayPlatformPublicKey",
-                    "epayAlipayEnabled", "epayWechatEnabled")),
+                    "epayAlipayEnabled", "epayWechatEnabled", "rechargePresetAmounts", "rechargeNotice")),
             Map.entry(MailSettings.CONFIG_KEY, Set.of("mailEnabled", "smtpHost", "smtpPort", "smtpSecurity", "smtpAuth",
                     "smtpUsername", "smtpPassword", "fromAddress", "fromName", "subjectPrefix", "footerText")),
             Map.entry("announcement", Set.of("maintenanceMode", "maintenanceNotice", "announcementEnabled", "announcementText", "announcementLevel")),
@@ -165,6 +165,11 @@ public class SysConfigService {
     public void saveConfig(String key, String name, Map<String, Object> value, String desc) {
         validate(key, value);
         value = UploadPolicySettings.CONFIG_KEY.equals(key) ? uploadRules(value) : new LinkedHashMap<>(value);
+        if ("mall_payment".equals(key)) {
+            var recharge = RechargeDisplaySettings.read(value);
+            if (value.containsKey("rechargePresetAmounts")) value.put("rechargePresetAmounts", recharge.presetAmounts());
+            if (value.containsKey("rechargeNotice")) value.put("rechargeNotice", recharge.notice());
+        }
         if (SiteQuotesSettings.CONFIG_KEY.equals(key) && value.containsKey("entries")) {
             value.put("entries", SiteQuotesSettings.read(value).entries().stream()
                     .map(entry -> Map.of("text", entry.text(), "source", entry.source())).toList());

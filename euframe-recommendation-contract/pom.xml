@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-recommendation-contract</artifactId>
-    <name>EUFrame recommendation module contracts</name>
+    <description>EUFrame recommendation module contracts</description>
 
     <dependencies>
         <dependency>

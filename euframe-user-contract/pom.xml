@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-user-contract</artifactId>
-    <name>EUFrame user module contracts</name>
+    <description>EUFrame user module contracts</description>
 
     <dependencies>
         <dependency>

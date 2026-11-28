@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>euframe-recommendation</artifactId>
-    <name>EUFrame recommendation module</name>
+    <description>EUFrame recommendation module</description>
 
     <dependencies>
         <dependency>

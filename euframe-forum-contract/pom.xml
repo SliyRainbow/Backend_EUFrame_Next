@@ -8,7 +8,7 @@
         <version>1.1.0</version>
     </parent>
     <artifactId>euframe-forum-contract</artifactId>
-    <name>EUFrame forum module contracts</name>
+    <description>EUFrame forum module contracts</description>
 
     <dependencies>
         <dependency>

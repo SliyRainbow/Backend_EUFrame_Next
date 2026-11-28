@@ -59,6 +59,36 @@ class SysConfigServiceTest {
     }
 
     @Test
+    void savesOrderedRechargeShortcutsAndCanClearThemIndependentlyOfPaymentCredentials() {
+        var stored = new SysConfig();
+        stored.setConfigKey("mall_payment");
+        stored.setConfigValue(new HashMap<>(Map.of("epayPid", "merchant")));
+        when(repository.findByIdForUpdate("mall_payment")).thenReturn(Optional.of(stored));
+        service.saveConfig("mall_payment", null, Map.of("rechargePresetAmounts", List.of("50.00", "0.01"),
+                "rechargeNotice", "  第一行\n第二行  "), null);
+        assertEquals(List.of("50", "0.01"), stored.getConfigValue().get("rechargePresetAmounts"));
+        assertEquals("第一行\n第二行", stored.getConfigValue().get("rechargeNotice"));
+        service.saveConfig("mall_payment", null, Map.of("rechargePresetAmounts", List.of()), null);
+        assertEquals(List.of(), stored.getConfigValue().get("rechargePresetAmounts"));
+        assertEquals("第一行\n第二行", stored.getConfigValue().get("rechargeNotice"));
+        assertEquals("merchant", stored.getConfigValue().get("epayPid"));
+    }
+
+    @Test
+    void rejectsInvalidRechargePresentationBeforePersistence() {
+        for (Object invalid : List.of("10,20", List.of(10), List.of("0"), List.of("-1"), List.of("0.001"),
+                List.of("50000.01"), List.of("1e2"), List.of("10.0", "10.00"),
+                java.util.Collections.nCopies(13, "1"))) {
+            assertThrows(BusinessException.class, () -> service.saveConfig("mall_payment", null,
+                    Map.of("rechargePresetAmounts", invalid), null));
+        }
+        for (Object invalid : List.of(false, "x".repeat(501))) {
+            assertThrows(BusinessException.class, () -> service.saveConfig("mall_payment", null, Map.of("rechargeNotice", invalid), null));
+        }
+        org.mockito.Mockito.verifyNoInteractions(repository);
+    }
+
+    @Test
     void rejectsUnknownConfigAndFieldsWithReadableMessages() {
         BusinessException unknownConfig = assertThrows(BusinessException.class,
                 () -> service.saveConfig("unknown", null, Map.of(), null));

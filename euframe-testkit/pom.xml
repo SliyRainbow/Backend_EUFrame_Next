@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>euframe-testkit</artifactId>
-    <name>EUFrame shared integration-test infrastructure</name>
+    <description>EUFrame shared integration-test infrastructure</description>
 
     <build>
         <resources>

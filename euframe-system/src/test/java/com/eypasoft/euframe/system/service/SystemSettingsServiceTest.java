@@ -53,6 +53,18 @@ class SystemSettingsServiceTest {
     }
 
     @Test
+    void publishesOnlyBuyerFacingRechargeFieldsAndDistinguishesMissingFromEmptyPresets() {
+        assertThat(service.getPublicSettings().get("recharge")).isEqualTo(
+                new RechargeDisplaySettings(List.of("10", "20", "50", "100", "200", "500"), ""));
+        when(configs.getConfig("mall_payment")).thenReturn(Map.of("epayPid", "merchant", "epayMerchantPrivateKey", "private",
+                "rechargePresetAmounts", List.of("50000.00", "0.01"), "rechargeNotice", "联系本站"));
+        assertThat(service.getPublicSettings().get("recharge")).isEqualTo(
+                new RechargeDisplaySettings(List.of("50000", "0.01"), "联系本站"));
+        when(configs.getConfig("mall_payment")).thenReturn(Map.of("rechargePresetAmounts", List.of(), "rechargeNotice", ""));
+        assertThat(service.getPublicSettings().get("recharge")).isEqualTo(new RechargeDisplaySettings(List.of(), ""));
+    }
+
+    @Test
     void publishesOnlyEnabledQuoteLibrariesAndHidesEmptyOrDisabledLibraries() {
         assertThat(service.getPublicSettings().get("quotes")).isEqualTo(new SiteQuotesSettings(false, List.of()));
         var entries = List.of(Map.of("text", "  保留喜欢的故事。  ", "source", "  出处  "));
