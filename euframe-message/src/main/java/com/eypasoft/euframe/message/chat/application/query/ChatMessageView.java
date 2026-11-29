@@ -4,4 +4,4 @@ import java.time.Instant;
 
 /** Stored message projection; browser identifiers are serialized by the transport adapter. */
 public record ChatMessageView(Long id, Long senderId, Long receiverId, String content,
-                              Integer type, Integer status, Instant createdAt) { }
+                              Integer type, Integer status, Instant createdAt, String clientId) { }

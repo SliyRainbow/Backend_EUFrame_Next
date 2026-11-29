@@ -10,6 +10,8 @@ public interface WalletRechargeStoragePort {
     /** 新建或更新。返回带已落库 id 的充值单。 */
     WalletRecharge save(WalletRecharge recharge);
 
+    boolean recordAdditionalReceipt(long rechargeId, String tradeNo);
+
     Optional<WalletRecharge> findByPayNo(String payNo);
 
     /** Serializes settlement and notification evidence changes within the caller's transaction. */

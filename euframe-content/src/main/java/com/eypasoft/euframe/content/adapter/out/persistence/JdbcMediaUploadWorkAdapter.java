@@ -65,7 +65,9 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
     public PartLease beginPart(UUID id, long owner, String key) {
         lockSession(id, owner);
         var session = sessions.get(id, owner);
-        if (session.status() != MediaUploadStatus.UPLOADING || !session.expiresAt().isAfter(java.time.Instant.now())) throw conflict();
+        if (session.status() == MediaUploadStatus.EXPIRED || (session.status() == MediaUploadStatus.UPLOADING
+                && !session.expiresAt().isAfter(java.time.Instant.now()))) throw new BusinessException(410, "上传会话已过期");
+        if (session.status() != MediaUploadStatus.UPLOADING) throw conflict();
         UUID token = UUID.randomUUID();
         int count = jdbc.update("""
                 INSERT INTO content.media_upload_part_lease(session_id,operation_key,token,lease_until)

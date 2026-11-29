@@ -128,6 +128,15 @@ class JdbcMediaUploadWorkIntegrationTest {
         assertThatThrownBy(() -> work.requestCleanup(id, OWNER, true, "ABORT")).isInstanceOf(BusinessException.class);
     }
 
+    @Test void expiredPartOperationsReportGoneBeforeAndAfterCleanupScheduling() {
+        expireSession();
+        assertThatThrownBy(() -> work.beginPart(id, OWNER, "list"))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(410));
+        sessions.expireTimedOut(OWNER);
+        assertThatThrownBy(() -> work.beginPart(id, OWNER, "list"))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(410));
+    }
+
     @Test void replacingAnExpiredSessionKeepsItsRemoteCleanupDurable() {
         expireSession();
         UUID replacement = UUID.randomUUID();

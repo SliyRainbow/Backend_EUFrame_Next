@@ -17,6 +17,9 @@ public interface PaymentAttemptStoragePort {
     /** 新建或更新。返回带已落库 id 的尝试。 */
     PaymentAttempt save(PaymentAttempt attempt);
 
+    /** Records an additional transaction once while the order is locked. */
+    boolean recordAdditionalReceipt(long attemptId, String tradeNo);
+
     Optional<PaymentAttempt> findByPayNo(String payNo);
 
     /** 按 id 批量取（退款列表标注退的是哪一笔收款）。查不到的 id 不出现在结果里。 */

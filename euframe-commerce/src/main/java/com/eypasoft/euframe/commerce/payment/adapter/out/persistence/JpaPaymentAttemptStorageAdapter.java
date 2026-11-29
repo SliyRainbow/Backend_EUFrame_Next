@@ -43,6 +43,11 @@ class JpaPaymentAttemptStorageAdapter implements PaymentAttemptStoragePort {
     }
 
     @Override
+    public boolean recordAdditionalReceipt(long attemptId, String tradeNo) {
+        return attempts.insertAdditionalReceipt(attemptId, tradeNo) == 1;
+    }
+
+    @Override
     public Optional<PaymentAttempt> findByPayNo(String payNo) {
         return attempts.findByPayNo(payNo).map(JpaPaymentAttemptStorageAdapter::toDomain);
     }

@@ -16,14 +16,14 @@ public class ConversationReadRepository {
         jdbc.queryForObject("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:key, 0))", Map.of("key", key), Integer.class);
     }
 
-    public ReadResult markRead(long senderId, long receiverId) {
+    public ReadResult markRead(long senderId, long receiverId, long throughId) {
         return jdbc.queryForObject("""
                 WITH updated AS (
                     UPDATE message.chat_message SET status = 2
-                    WHERE sender_id = :sender AND receiver_id = :receiver AND status < 2
+                    WHERE sender_id = :sender AND receiver_id = :receiver AND status < 2 AND id <= :throughId
                     RETURNING id
                 ) SELECT count(*) AS affected, max(id) AS read_through FROM updated
-                """, Map.of("sender", senderId, "receiver", receiverId), (row, index) ->
+                """, Map.of("sender", senderId, "receiver", receiverId, "throughId", throughId), (row, index) ->
                 new ReadResult(row.getInt("affected"), row.getObject("read_through", Long.class)));
     }
     public record ReadResult(int affected, Long readThroughId) { }

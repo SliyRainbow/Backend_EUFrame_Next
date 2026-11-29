@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -11,6 +13,13 @@ import java.util.Optional;
 
 /** Spring Data 仓储。只被同包的适配器调用。 */
 interface PaymentAttemptRepository extends JpaRepository<PaymentAttemptEntity, Long> {
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO commerce.additional_payment_receipt(payment_attempt_id, channel_trade_no)
+            VALUES (:attemptId, :tradeNo) ON CONFLICT DO NOTHING
+            """, nativeQuery = true)
+    int insertAdditionalReceipt(long attemptId, String tradeNo);
 
     Optional<PaymentAttemptEntity> findByPayNo(String payNo);
 

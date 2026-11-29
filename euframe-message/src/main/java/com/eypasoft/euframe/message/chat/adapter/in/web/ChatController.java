@@ -2,6 +2,8 @@ package com.eypasoft.euframe.message.chat.adapter.in.web;
 
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.SendChatMessageRequest;
 import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
+import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -25,10 +27,11 @@ public class ChatController {
     }
 
     @MessageMapping("/private-message")
-    public void handlePrivateMessage(@Valid @Payload SendChatMessageRequest request, Principal principal) {
+    @SendToUser(value = "/exchange/amq.direct/messages", broadcast = false)
+    public ChatMessageDTO handlePrivateMessage(@Valid @Payload SendChatMessageRequest request, Principal principal) {
         Long senderId = authenticatedUserId(principal);
-        if (senderId == null) return;
-        messageService.sendPrivateMessage(senderId, request.toCommand());
+        if (senderId == null) return null;
+        return messageService.sendPrivateMessage(senderId, request.toCommand()).map(message -> ChatMessageDTO.from(message, senderId)).orElse(null);
     }
 
     @MessageMapping("/ack")

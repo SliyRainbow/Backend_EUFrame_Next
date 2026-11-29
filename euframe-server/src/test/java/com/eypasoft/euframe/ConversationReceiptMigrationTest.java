@@ -31,7 +31,9 @@ class ConversationReceiptMigrationTest {
                     VALUES(CAST(? AS uuid),'CHAT_CONVERSATION','9949001:9949002','PRIVATE_CONVERSATION_READ',
                         '{"senderId":9949001,"messageIds":[9949101,9949102]}'::jsonb)
                     """, eventId);
-            var messages = jdbc.queryForList("SELECT * FROM message.chat_message WHERE sender_id=9949001 ORDER BY id");
+            String messageFacts = "SELECT id,sender_id,receiver_id,content,type,status,created_at "
+                    + "FROM message.chat_message WHERE sender_id=9949001 ORDER BY id";
+            var messages = jdbc.queryForList(messageFacts);
             Flyway.configure().dataSource(source).load().migrate();
             assertThat(jdbc.queryForMap("""
                     SELECT payload->>'senderId' AS sender, payload->>'readerId' AS reader,
@@ -40,7 +42,9 @@ class ConversationReceiptMigrationTest {
                     """, eventId)).containsEntry("sender", "9949001").containsEntry("reader", "9949002")
                     .containsEntry("watermark", "9949102").containsEntry("obsolete", false)
                     .containsEntry("status", "PENDING").containsEntry("attempts", 0);
-            assertThat(jdbc.queryForList("SELECT * FROM message.chat_message WHERE sender_id=9949001 ORDER BY id")).isEqualTo(messages);
+            assertThat(jdbc.queryForList(messageFacts)).isEqualTo(messages);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM message.chat_message WHERE sender_id=9949001 AND client_id IS NOT NULL",
+                    Long.class)).isZero();
         }
     }
 }

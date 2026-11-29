@@ -4,4 +4,4 @@ import java.time.Instant;
 
 /** Latest message and unread count for one conversation participant. */
 public record ConversationView(Long otherUserId, String otherUserName, String otherUserAvatar,
-                               String lastMessage, Instant time, Integer unreadCount) { }
+                               String lastMessage, Instant time, Integer unreadCount, Long lastMessageId) { }

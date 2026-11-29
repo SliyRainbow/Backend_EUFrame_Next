@@ -23,6 +23,9 @@ public class ChatMessage {
     private Long senderId;
     private Long receiverId;
 
+    @Column(length = 64)
+    private String clientId;
+
     @Column(columnDefinition = "TEXT")
     private String content;
 

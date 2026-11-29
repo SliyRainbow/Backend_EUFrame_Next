@@ -409,6 +409,8 @@ class PaymentServiceTest {
                 signedNotify(initiation.payNo(), "39.90", "T-SECOND", "TRADE_SUCCESS"));
 
         assertThat(answer).isEqualTo("success");
+        assertThat(service.handleNotify(signedNotify(initiation.payNo(), "39.90", "T-SECOND", "TRADE_SUCCESS"))).isEqualTo("success");
+        assertThat(orders.findEvents(order.id())).filteredOn(event -> event.note() != null && event.note().contains("T-SECOND")).hasSize(1);
         // 已记的那笔不被改写、订单只结算一次；第二笔记进订单事件，等人工按流水号退回
         assertThat(attempt(initiation.payNo()).channelTradeNo()).isEqualTo(TRADE_NO);
         assertThat(orders.findEvents(order.id()))

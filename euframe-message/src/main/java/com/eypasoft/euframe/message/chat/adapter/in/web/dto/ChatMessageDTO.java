@@ -17,6 +17,10 @@ public record ChatMessageDTO(
         String clientId
 ) {
     public static ChatMessageDTO from(ChatMessageView message) {
+        return from(message, null);
+    }
+
+    public static ChatMessageDTO from(ChatMessageView message, Long viewerId) {
         return new ChatMessageDTO(
                 message.id(),
                 message.senderId(),
@@ -25,7 +29,7 @@ public record ChatMessageDTO(
                 message.type(),
                 message.status(),
                 message.createdAt(),
-                null
+                message.senderId().equals(viewerId) ? message.clientId() : null
         );
     }
 }

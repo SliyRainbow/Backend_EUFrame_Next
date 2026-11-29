@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
+import org.springframework.messaging.simp.broker.BrokerAvailabilityEvent;
+import java.util.concurrent.ConcurrentHashMap;
 import com.eypasoft.euframe.message.realtime.application.SocketStatsService;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -23,6 +25,7 @@ public class VideoEpisodeWatchStatsListener {
     private static final Pattern STATS_TOPIC = Pattern.compile("^/topic/video-episode\\.stats\\.(\\d+)$");
     private static final String ROOM_PREFIX = "episode:";
 
+    private final Map<String, Integer> lastBroadcast = new ConcurrentHashMap<>();
     private final SocketStatsService stats;
     private final SimpMessagingTemplate messaging;
 
@@ -45,7 +48,7 @@ public class VideoEpisodeWatchStatsListener {
 
         String room = ROOM_PREFIX + topic.group(1);
         stats.handleJoin(room, sessionId, subscriptionId, viewerId);
-        publish(room);
+        publish(room, true);
     }
 
     @EventListener
@@ -53,7 +56,7 @@ public class VideoEpisodeWatchStatsListener {
         StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(event.getMessage(), StompHeaderAccessor.class);
         if (accessor == null || accessor.getSessionId() == null || accessor.getSubscriptionId() == null) return;
         String room = stats.handleLeave(accessor.getSessionId(), accessor.getSubscriptionId());
-        if (room != null) publish(room);
+        if (room != null) publish(room, true);
     }
 
     @EventListener
@@ -62,7 +65,7 @@ public class VideoEpisodeWatchStatsListener {
         String sessionId = accessor.getSessionId();
         if (sessionId == null) return;
         Set<String> rooms = stats.handleDisconnect(sessionId);
-        rooms.forEach(this::publish);
+        rooms.forEach(room -> publish(room, true));
     }
 
     private String viewerId(StompHeaderAccessor accessor) {
@@ -78,13 +81,25 @@ public class VideoEpisodeWatchStatsListener {
     /** Refresh live leases and broadcast expiry corrections to rooms with local subscribers. */
     @Scheduled(fixedDelayString = "${app.websocket.presence-renew-ms:15000}")
     public void refreshPresence() {
-        stats.renewLeases().forEach(this::publish);
+        var rooms = stats.renewLeases();
+        lastBroadcast.keySet().retainAll(rooms);
+        rooms.forEach(room -> publish(room, false));
     }
 
-    private void publish(String room) {
+    @EventListener
+    public void brokerAvailabilityChanged(BrokerAvailabilityEvent event) {
+        lastBroadcast.clear();
+    }
+
+    private void publish(String room, boolean membershipChanged) {
         if (!room.startsWith(ROOM_PREFIX)) return;
         String episodeId = room.substring(ROOM_PREFIX.length());
-        messaging.convertAndSend("/topic/video-episode.stats." + episodeId,
-                Map.of("watching", stats.getOnlineCount(room)));
+        lastBroadcast.compute(room, (key, previous) -> {
+            int count = stats.getOnlineCount(key);
+            if (membershipChanged || previous == null || previous != count) {
+                messaging.convertAndSend("/topic/video-episode.stats." + episodeId, Map.of("watching", count));
+            }
+            return count == 0 ? null : count;
+        });
     }
 }

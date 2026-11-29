@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.message.chat.application;
 
+import java.util.Optional;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -25,7 +26,7 @@ public class MessageService implements ChatMessageUseCase {
     private static final int DEFAULT_HISTORY_PAGE_SIZE = 30;
     private static final int MAX_HISTORY_PAGE_SIZE = 100;
     private static final int MAX_MESSAGE_LENGTH = 2000;
-    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9:_-]{0,64}");
+    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9:_-]{1,64}");
 
     private final ChatMessagePersistencePort messages;
     private final IdentityAccountDirectory accounts;
@@ -58,7 +59,7 @@ public class MessageService implements ChatMessageUseCase {
             var other = users.get(otherId);
             result.add(new ConversationView(otherId, other == null ? "用户 " + otherId : other.displayName(),
                     other == null ? "" : other.avatar(), message.content(), message.createdAt(),
-                    unreadCounts.getOrDefault(otherId, 0L).intValue()));
+                    unreadCounts.getOrDefault(otherId, 0L).intValue(), message.id()));
         }
         return result;
     }
@@ -81,7 +82,7 @@ public class MessageService implements ChatMessageUseCase {
 
     @Override
     @Transactional
-    public void sendPrivateMessage(Long senderId, SendPrivateMessage command) {
+    public Optional<ChatMessageView> sendPrivateMessage(Long senderId, SendPrivateMessage command) {
         requireActor(senderId);
         if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
         requireTarget(command.receiverId());
@@ -96,8 +97,18 @@ public class MessageService implements ChatMessageUseCase {
         if (!accounts.exists(command.receiverId())) throw new BusinessException(404, "接收用户不存在");
         // The shared conversation lock precedes ID allocation and is also acquired by read transitions.
         messages.lockConversation(senderId, command.receiverId());
-        ChatMessageView saved = messages.append(senderId, command.receiverId(), HtmlEscapeUtil.escape(content));
-        events.created(saved, senderId, command.clientId());
+        String encoded = HtmlEscapeUtil.escape(content);
+        String clientId = command.clientId();
+        if (clientId != null) {
+            var existing = messages.findByClientId(senderId, command.receiverId(), clientId);
+            if (existing.isPresent()) {
+                if (!encoded.equals(existing.get().content())) throw new BusinessException(409, "消息标识已用于其他内容");
+                return existing;
+            }
+        }
+        ChatMessageView saved = messages.append(senderId, command.receiverId(), encoded, clientId);
+        events.created(saved, senderId, clientId);
+        return Optional.empty();
     }
 
     @Override
@@ -112,11 +123,11 @@ public class MessageService implements ChatMessageUseCase {
 
     @Override
     @Transactional
-    public int markConversationAsRead(Long currentUserId, Long otherUserId) {
+    public int markConversationAsRead(Long currentUserId, Long otherUserId, long throughId) {
         requireActor(currentUserId);
         requireTarget(otherUserId);
         messages.lockConversation(currentUserId, otherUserId);
-        var result = messages.markConversationRead(otherUserId, currentUserId);
+        var result = messages.markConversationRead(otherUserId, currentUserId, throughId);
         if (result.affected() > 0) events.conversationRead(otherUserId, currentUserId, result.readThroughId());
         return result.affected();
     }

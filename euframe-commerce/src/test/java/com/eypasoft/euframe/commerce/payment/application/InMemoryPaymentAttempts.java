@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
+import java.util.HashSet;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
@@ -28,6 +29,13 @@ public final class InMemoryPaymentAttempts implements PaymentAttemptStoragePort 
             Set.of(PaymentAttemptStatus.CREATED, PaymentAttemptStatus.CLOSED);
 
     private final Map<Long, PaymentAttempt> stored = new LinkedHashMap<>();
+    private final Map<Long, Set<String>> additionalReceipts = new LinkedHashMap<>();
+
+    @Override
+    public boolean recordAdditionalReceipt(long attemptId, String tradeNo) {
+        return additionalReceipts.computeIfAbsent(attemptId, ignored -> new HashSet<>()).add(tradeNo);
+    }
+
     private final AtomicLong sequence = new AtomicLong();
 
     @Override

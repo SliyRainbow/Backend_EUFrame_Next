@@ -19,11 +19,15 @@ class ConversationReadIntegrationTest {
         try {
             jdbc.update("INSERT INTO message.chat_message(sender_id,receiver_id,content,status) SELECT 9801,9802,'hello',1 FROM generate_series(1,1200)");
             jdbc.update("INSERT INTO message.chat_message(sender_id,receiver_id,content,status) VALUES(9803,9802,'other',1)");
+            long visible = jdbc.queryForObject("SELECT max(id) FROM message.chat_message WHERE sender_id=9801", Long.class);
+            long unshown = jdbc.queryForObject("INSERT INTO message.chat_message(sender_id,receiver_id,content,status) "
+                    + "VALUES(9801,9802,'not displayed',1) RETURNING id", Long.class);
             var repository = new ConversationReadRepository(new NamedParameterJdbcTemplate(source));
-            var result = repository.markRead(9801, 9802);
+            var result = repository.markRead(9801, 9802, visible);
             assertThat(result.affected()).isEqualTo(1200);
-            assertThat(result.readThroughId()).isNotNull();
-            assertThat(repository.markRead(9801, 9802).affected()).isZero();
+            assertThat(result.readThroughId()).isEqualTo(visible);
+            assertThat(jdbc.queryForObject("SELECT status FROM message.chat_message WHERE id=?", Integer.class, unshown)).isEqualTo(1);
+            assertThat(repository.markRead(9801, 9802, visible).affected()).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM message.chat_message WHERE sender_id=9803 AND status=1", Long.class)).isEqualTo(1);
             long late = jdbc.queryForObject("INSERT INTO message.chat_message(sender_id,receiver_id,content,status) "
                     + "VALUES(9801,9802,'later',1) RETURNING id", Long.class);

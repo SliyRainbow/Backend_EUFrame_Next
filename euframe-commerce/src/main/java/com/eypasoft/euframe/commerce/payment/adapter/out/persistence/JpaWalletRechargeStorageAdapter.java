@@ -31,6 +31,11 @@ class JpaWalletRechargeStorageAdapter implements WalletRechargeStoragePort {
     }
 
     @Override
+    public boolean recordAdditionalReceipt(long rechargeId, String tradeNo) {
+        return recharges.insertAdditionalReceipt(rechargeId, tradeNo) == 1;
+    }
+
+    @Override
     public Optional<WalletRecharge> findByPayNo(String payNo) {
         return recharges.findByPayNo(payNo).map(JpaWalletRechargeStorageAdapter::toDomain);
     }

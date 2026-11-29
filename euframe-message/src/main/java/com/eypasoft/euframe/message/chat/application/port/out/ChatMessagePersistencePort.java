@@ -15,11 +15,12 @@ public interface ChatMessagePersistencePort {
     Map<Long, Long> unreadBySender(long userId, Collection<Long> senderIds);
     long unreadTotal(long userId);
     PageResult<ChatMessageView> history(long userId, long otherUserId, Long beforeId, PageWindow page);
-    ChatMessageView append(long senderId, long receiverId, String encodedContent);
+    ChatMessageView append(long senderId, long receiverId, String encodedContent, String clientId);
+    Optional<ChatMessageView> findByClientId(long senderId, long receiverId, String clientId);
     Optional<ChatMessageView> find(long messageId);
     int markRead(long messageId, long receiverId);
     void lockConversation(long firstUserId, long secondUserId);
-    ReadReceipt markConversationRead(long senderId, long receiverId);
+    ReadReceipt markConversationRead(long senderId, long receiverId, long throughId);
 
     record ReadReceipt(int affected, Long readThroughId) { }
 }

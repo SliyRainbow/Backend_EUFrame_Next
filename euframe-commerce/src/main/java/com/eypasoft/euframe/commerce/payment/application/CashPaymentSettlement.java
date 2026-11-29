@@ -182,6 +182,7 @@ class CashPaymentSettlement implements CashPaymentPort {
      * 同一单号重复下单；一笔尝试只记得下一笔收款，这一笔记进订单事件并告警，由人工按流水号退回。
      */
     private void recordSecondTrade(ShopOrder order, PaymentAttempt attempt, String tradeNo) {
+        if (!attempts.recordAdditionalReceipt(attempt.id(), tradeNo)) return;
         log.error("epay payment received twice payNo={} recordedTradeNo={} tradeNo={}",
                 attempt.payNo(), attempt.channelTradeNo(), tradeNo);
         orders.appendEvent(order.id(), order.status(), order.status(), OrderActor.SYSTEM, null,

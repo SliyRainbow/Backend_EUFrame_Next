@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +13,8 @@ import java.util.List;
 
 @Repository
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
+
+    Optional<ChatMessage> findBySenderIdAndReceiverIdAndClientId(long senderId, long receiverId, String clientId);
 
     /**
      * 分页加载与某用户的历史消息（按时间倒序，前端反转后正序展示）。

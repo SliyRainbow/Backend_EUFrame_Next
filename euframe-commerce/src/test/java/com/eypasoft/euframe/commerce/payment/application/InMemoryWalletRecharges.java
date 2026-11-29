@@ -5,6 +5,8 @@ import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -12,6 +14,13 @@ import java.util.concurrent.atomic.AtomicLong;
 final class InMemoryWalletRecharges implements WalletRechargeStoragePort {
 
     private final Map<Long, WalletRecharge> stored = new LinkedHashMap<>();
+    private final Map<Long, Set<String>> additionalReceipts = new LinkedHashMap<>();
+
+    @Override
+    public boolean recordAdditionalReceipt(long rechargeId, String tradeNo) {
+        return additionalReceipts.computeIfAbsent(rechargeId, ignored -> new HashSet<>()).add(tradeNo);
+    }
+
     private final AtomicLong sequence = new AtomicLong();
 
     @Override

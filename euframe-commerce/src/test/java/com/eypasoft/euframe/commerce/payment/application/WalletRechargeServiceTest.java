@@ -189,6 +189,9 @@ class WalletRechargeServiceTest {
 
         // 个别易支付实现允许同一单号重复下单：同一张充值单又成交了一笔。告警由人工退回，不再入账一次
         String answer = service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00", "T-SECOND"));
+        assertThat(service.handleVerifiedNotify(signedNotify(initiation.payNo(), "50.00", "T-SECOND"))).isEqualTo("success");
+        long rechargeId = recharges.findByPayNo(initiation.payNo()).orElseThrow().id();
+        assertThat(recharges.recordAdditionalReceipt(rechargeId, "T-SECOND")).isFalse();
 
         assertThat(answer).isEqualTo("success");
         verify(wallet, org.mockito.Mockito.times(1)).creditBalance(anyLong(), any(), anyString(),

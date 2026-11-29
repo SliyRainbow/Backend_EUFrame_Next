@@ -122,7 +122,8 @@ public class WalletRechargeService {
             // 渠道重发是常态，记过的流水直接确认。同一单号的另一笔成功流水是第二笔钱（个别易支付实现
             // 允许同一 out_trade_no 重复下单）：充值单只记得下一笔，告警后由人工按流水号退回
             if ("TRADE_SUCCESS".equals(params.get("trade_status"))
-                    && !params.get("trade_no").equals(recharge.channelTradeNo())) {
+                    && !params.get("trade_no").equals(recharge.channelTradeNo())
+                    && recharges.recordAdditionalReceipt(recharge.id(), params.get("trade_no"))) {
                 log.error("epay recharge received twice payNo={} recordedTradeNo={} tradeNo={}",
                         recharge.payNo(), recharge.channelTradeNo(), params.get("trade_no"));
             }

@@ -250,6 +250,7 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     private MediaUploadSessionPort.SessionView requireUploadable(UUID sessionId, long actorId) {
         MediaUploadSessionPort.SessionView session = sessions.get(sessionId, actorId);
+        if (session.status() == MediaUploadStatus.EXPIRED) throw new BusinessException(410, "上传会话已过期");
         if (session.status() != MediaUploadStatus.UPLOADING) {
             throw new BusinessException(409, "上传会话当前状态不允许上传分片：" + session.status());
         }

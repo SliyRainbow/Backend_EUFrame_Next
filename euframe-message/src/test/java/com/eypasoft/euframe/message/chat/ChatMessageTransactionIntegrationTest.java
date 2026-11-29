@@ -110,6 +110,10 @@ class ChatMessageTransactionIntegrationTest {
     @Test
     void persistedEventsKeepTextEncodingExactIdsAndClientCorrelation() throws Exception {
         service.sendPrivateMessage(SENDER, new SendPrivateMessage(READER, " <hello> ", "tmp:echo-1"));
+        var replay = service.sendPrivateMessage(SENDER, new SendPrivateMessage(READER, "<hello>", "tmp:echo-1")).orElseThrow();
+        assertThat(replay.clientId()).isEqualTo("tmp:echo-1");
+        assertThat(outboxCount()).isEqualTo(1);
+        assertThat(messageCount()).isEqualTo(1);
         var history = service.historyWithUser(SENDER, READER, 0, 30, null);
         assertThat(history.content()).hasSize(1);
         assertThat(history.content().getFirst().content()).isEqualTo("&lt;hello&gt;");
@@ -129,8 +133,8 @@ class ChatMessageTransactionIntegrationTest {
         service.markMessageAsRead(SENDER, id);
         assertThat(service.countUnreadTotal(READER)).isEqualTo(1);
         jdbc.update("INSERT INTO message.chat_message(sender_id,receiver_id,content,status) VALUES(?,?,'other',1)", OUTSIDER, READER);
-        assertThat(service.markConversationAsRead(READER, SENDER)).isEqualTo(1);
-        assertThat(service.markConversationAsRead(READER, SENDER)).isZero();
+        assertThat(service.markConversationAsRead(READER, SENDER, id)).isEqualTo(1);
+        assertThat(service.markConversationAsRead(READER, SENDER, id)).isZero();
         assertThat(service.countUnreadTotal(READER)).isEqualTo(1);
         service.sendPrivateMessage(SENDER, message("after"));
         assertThat(service.countUnreadTotal(READER)).isEqualTo(2);
@@ -171,7 +175,7 @@ class ChatMessageTransactionIntegrationTest {
             assertThat(writerPaused.await(5, TimeUnit.SECONDS)).isTrue();
             var reader = executor.submit(() -> {
                 readerStarted.countDown();
-                return service.markConversationAsRead(READER, SENDER);
+                return service.markConversationAsRead(READER, SENDER, allocated.get());
             });
             assertThat(readerStarted.await(5, TimeUnit.SECONDS)).isTrue();
             try {

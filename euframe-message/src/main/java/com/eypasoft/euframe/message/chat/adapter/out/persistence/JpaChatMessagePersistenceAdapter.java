@@ -50,14 +50,20 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
     }
 
     @Override
-    public ChatMessageView append(long senderId, long receiverId, String encodedContent) {
+    public ChatMessageView append(long senderId, long receiverId, String encodedContent, String clientId) {
         ChatMessage message = new ChatMessage();
         message.setSenderId(senderId);
         message.setReceiverId(receiverId);
+        message.setClientId(clientId);
         message.setContent(encodedContent);
         message.setType(1);
         message.setStatus(1);
         return view(messages.save(message));
+    }
+
+    @Override
+    public Optional<ChatMessageView> findByClientId(long senderId, long receiverId, String clientId) {
+        return messages.findBySenderIdAndReceiverIdAndClientId(senderId, receiverId, clientId).map(this::view);
     }
 
     @Override
@@ -70,13 +76,13 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
     public void lockConversation(long firstUserId, long secondUserId) { reads.lockConversation(firstUserId, secondUserId); }
 
     @Override
-    public ReadReceipt markConversationRead(long senderId, long receiverId) {
-        var result = reads.markRead(senderId, receiverId);
+    public ReadReceipt markConversationRead(long senderId, long receiverId, long throughId) {
+        var result = reads.markRead(senderId, receiverId, throughId);
         return new ReadReceipt(result.affected(), result.readThroughId());
     }
 
     private ChatMessageView view(ChatMessage message) {
         return new ChatMessageView(message.getId(), message.getSenderId(), message.getReceiverId(), message.getContent(),
-                message.getType(), message.getStatus(), message.getCreatedAt());
+                message.getType(), message.getStatus(), message.getCreatedAt(), message.getClientId());
     }
 }

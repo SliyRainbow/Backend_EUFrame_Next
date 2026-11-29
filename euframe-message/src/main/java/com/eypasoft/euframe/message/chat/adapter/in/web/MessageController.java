@@ -56,8 +56,9 @@ public class MessageController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        PageResult<ChatMessageView> result = messageService.historyWithUser(currentUserId(), withUserId, page, size, beforeId);
-        List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(ChatMessageDTO::from).toList());
+        long viewerId = currentUserId();
+        PageResult<ChatMessageView> result = messageService.historyWithUser(viewerId, withUserId, page, size, beforeId);
+        List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(message -> ChatMessageDTO.from(message, viewerId)).toList());
         Collections.reverse(ordered);
         return new ApiData<>(new MessageHistoryPageDTO(
                 ordered,
@@ -69,8 +70,9 @@ public class MessageController {
     }
 
     @PostMapping(value = "/conversations/{otherUserId}/read", produces = "application/json")
-    public ApiData<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId) {
-        int affected = messageService.markConversationAsRead(currentUserId(), otherUserId);
+    public ApiData<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId,
+                                                               @RequestParam @Positive long throughId) {
+        int affected = messageService.markConversationAsRead(currentUserId(), otherUserId, throughId);
         return new ApiData<>(Map.of("updated", affected));
     }
 
