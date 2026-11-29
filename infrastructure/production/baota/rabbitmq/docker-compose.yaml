@@ -27,9 +27,9 @@ services:
           cpus: '1'
           memory: 1G
     healthcheck:
-      test: [CMD-SHELL, 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity && rabbitmq-diagnostics -q check_port_listener 61613']
+      test: [CMD, bash, -ec, 'rabbitmq-diagnostics -q check_running && : </dev/tcp/127.0.0.1/5672 && : </dev/tcp/127.0.0.1/61613']
       interval: 10s
-      timeout: 10s
+      timeout: 20s
       retries: 18
       start_period: 30s
     logging:

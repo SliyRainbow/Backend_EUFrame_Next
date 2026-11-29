@@ -21,7 +21,7 @@ Redis 从宝塔插件迁移时先检查卸载保留目录及 RDB/AOF，恢复后
 
 PostgreSQL 19 已通过本项目完整回归；当前 Flyway 仍会提示超出其官方已测试范围，详见开发中间件文档。生产发布记录应保存构建哈希、源码清单、迁移版本、验证结果与回滚位置。清理只针对本项目已确认不用的镜像、旧插件文件和临时验证数据，不对服务器执行全局 prune。
 
-RabbitMQ 健康检查验证应用运行状态、现有监听端口连通性和 STOMP 端口 61613。Spring Boot 的 `/actuator/health/realtime` 单独报告应用到 STOMP 代理的连接状态。
+RabbitMQ 健康检查执行一次应用启动状态诊断，再连接 AMQP 5672 和 STOMP 61613。单次探测超时为 20 秒。Spring Boot 的 `/actuator/health/realtime` 单独报告应用到 STOMP 代理的连接状态。
 
 前端继续使用宝塔 Node 项目 `Frontend_euframe_community` 的启动脚本和 PID 文件。由短生命周期发布任务启动前端时，应创建独立的进程管理单元，避免发布任务退出后其整个进程组被回收；不能只依赖 `nohup` 或 `setsid` 脱离 systemd cgroup。宝塔 PID 状态与开机启动配置应在发布后核对。
 
