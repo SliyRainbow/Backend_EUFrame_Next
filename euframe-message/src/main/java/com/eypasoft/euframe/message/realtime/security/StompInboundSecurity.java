@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
@@ -94,7 +95,7 @@ public class StompInboundSecurity implements ChannelInterceptor {
         StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
         if (accessor == null) return message;
 
-        if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+        if (accessor.getCommand() == StompCommand.CONNECT || accessor.getCommand() == StompCommand.STOMP) {
             handleConnect(accessor);
             return message;
         }
@@ -148,6 +149,9 @@ public class StompInboundSecurity implements ChannelInterceptor {
                 log.warn("Reject STOMP CONNECT: invalid or expired WS ticket");
             }
         }
+
+        // A client presenting credentials must reconnect with a fresh ticket if verification fails.
+        if (authHeader != null && accessor.getUser() == null) throw new MessageDeliveryException("WebSocket authentication failed");
 
         // 游客设备 ID 落到 session attributes：CONNECT 帧的 nativeHeaders
         // 不会自动转发到后续帧，SUBSCRIBE / DISCONNECT 都从 attributes 取。

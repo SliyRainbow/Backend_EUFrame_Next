@@ -176,6 +176,11 @@ class PaymentHttpIntegrationTest {
                 java.math.BigDecimal.class, buyer.id())).isEqualByComparingTo("0.10");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE business_key = ?",
                 Integer.class, payNo)).isEqualTo(1);
+        String additional = repeatAdditionalNotification(payNo);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.additional_recharge_receipt WHERE channel_trade_no=?",
+                Integer.class, additional)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT balance FROM ledger.user_wallet WHERE user_id=?", java.math.BigDecimal.class, buyer.id()))
+                .isEqualByComparingTo("0.10");
         assertThat(jdbc.queryForObject("SELECT jsonb_exists(raw_notify, 'param') AND raw_notify->'param' = 'null'::jsonb"
                 + " FROM commerce.wallet_recharge WHERE pay_no = ?", Boolean.class, payNo)).isTrue();
     }
@@ -212,6 +217,21 @@ class PaymentHttpIntegrationTest {
                 Integer.class, orderId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT status FROM commerce.payment_attempt WHERE pay_no = ?", String.class, payNo))
                 .isEqualTo("PAID");
+        String additional = repeatAdditionalNotification(payNo);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.additional_payment_receipt WHERE channel_trade_no=?",
+                Integer.class, additional)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.order_event WHERE order_id=? AND position(? in note)>0",
+                Integer.class, orderId, additional)).isEqualTo(1);
+    }
+
+    private String repeatAdditionalNotification(String payNo) throws Exception {
+        var callback = paidNotification(payNo, "0.10");
+        String tradeNo = "extra-" + payNo;
+        callback.put("trade_no", tradeNo);
+        callback.put("sign", EpaySigner.sign(callback, KEY));
+        assertThat(notify(callback, "POST").body()).isEqualTo("success");
+        assertThat(notify(callback, "GET").body()).isEqualTo("success");
+        return tradeNo;
     }
 
     @Test

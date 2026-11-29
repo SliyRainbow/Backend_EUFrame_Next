@@ -17,6 +17,8 @@ import java.util.Optional;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.messaging.MessageDeliveryException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -245,7 +247,7 @@ class StompInboundSecurityTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
         accessor.setNativeHeader("Authorization", "Bearer access-token");
 
-        security.handleConnect(accessor);
+        assertThatThrownBy(() -> security.handleConnect(accessor)).isInstanceOf(MessageDeliveryException.class);
 
         assertThat(accessor.getUser()).isNull();
     }
@@ -261,7 +263,7 @@ class StompInboundSecurityTest {
         StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
         accessor.setNativeHeader("Authorization", "Bearer stale");
 
-        security.handleConnect(accessor);
+        assertThatThrownBy(() -> security.handleConnect(accessor)).isInstanceOf(MessageDeliveryException.class);
 
         assertThat(accessor.getUser()).isNull();
     }
