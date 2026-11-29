@@ -293,7 +293,7 @@ class RecommendationAuthorizationTest {
         @Bean RecordRecommendationExposureUseCase exposures() { return mock(RecordRecommendationExposureUseCase.class); }
         @Bean ManageViewHistoryUseCase history() {
             var useCase = mock(ManageViewHistoryUseCase.class);
-            when(useCase.page(anyLong(), any(), anyInt(), any())).thenReturn(new ViewHistoryView.Page(List.of(), null, false));
+            when(useCase.page(anyLong(), any(), anyInt(), any())).thenReturn(new ViewHistoryView.Page(List.of(), null, false, false));
             return useCase;
         }
         @Bean ManageRecommendationFeedbackUseCase feedback() { return mock(ManageRecommendationFeedbackUseCase.class); }

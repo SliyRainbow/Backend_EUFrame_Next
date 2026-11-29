@@ -2,6 +2,7 @@ name: eypa_postgresql
 services:
   postgresql:
     image: ${EUFRAME_POSTGRES_IMAGE:?Set the verified middleware image}
+    pull_policy: missing
     container_name: eypa_postgresql
     restart: unless-stopped
     command: [postgres, -c, shared_preload_libraries=pg_stat_statements]

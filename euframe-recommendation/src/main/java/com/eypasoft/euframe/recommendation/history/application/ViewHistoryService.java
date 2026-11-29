@@ -98,7 +98,7 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
                 .map(row -> new ViewHistoryView.Entry(row.lastViewedAt(), cards.get(row.articleId())))
                 .toList();
         // 游标取这一页最后一行（不是最后一张可见的卡）：看不到的行也要被翻过去
-        return new ViewHistoryView.Page(entries, hasMore ? page.getLast().position().toCursor() : null, hasMore);
+        return new ViewHistoryView.Page(entries, hasMore ? page.getLast().position().toCursor() : null, hasMore, !page.isEmpty());
     }
 
     @Override

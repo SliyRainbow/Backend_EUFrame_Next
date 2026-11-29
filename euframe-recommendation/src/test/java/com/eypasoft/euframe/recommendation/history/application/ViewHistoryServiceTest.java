@@ -68,6 +68,17 @@ class ViewHistoryServiceTest {
     }
 
     @Test
+    void storedHistoryCanBeClearedEvenWhenNoWorkOnThePageIsVisible() {
+        history.rows.add(viewed(3, 3));
+        content.invisible.add(3L);
+        var page = service.page(USER, null, 20, ContentRating.GENERAL);
+        assertThat(page.entries()).isEmpty();
+        assertThat(page.hasStoredEntries()).isTrue();
+        assertThat(service.clear(USER)).isEqualTo(1);
+        assertThat(service.page(USER, null, 20, ContentRating.GENERAL).hasStoredEntries()).isFalse();
+    }
+
+    @Test
     void aPageHidesWorksTheViewerCannotSeeButKeepsPagingPastThem() {
         history.rows.addAll(List.of(viewed(5, 5), viewed(4, 4), viewed(3, 3), viewed(2, 2), viewed(1, 1)));
         content.invisible.add(3L);

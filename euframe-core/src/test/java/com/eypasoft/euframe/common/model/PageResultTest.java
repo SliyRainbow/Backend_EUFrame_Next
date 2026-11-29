@@ -23,6 +23,15 @@ class PageResultTest {
     }
 
     @Test
+    void emptyPageKeepsItsRequestedPosition() {
+        assertThat(PageResult.empty(0, 20).first()).isTrue();
+        var later = PageResult.empty(2, 20);
+        assertThat(later.number()).isEqualTo(2);
+        assertThat(later.first()).isFalse();
+        assertThat(later.last()).isTrue();
+    }
+
+    @Test
     void preservesSpringPageCompatibleJsonFieldsWithoutSpringDataDependency() throws Exception {
         PageResult<String> page = new PageResult<>(List.of("value"), 3, 2, 0, 2,
                 true, false, false, 1);

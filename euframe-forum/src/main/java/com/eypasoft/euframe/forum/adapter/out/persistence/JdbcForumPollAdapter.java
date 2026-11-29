@@ -101,7 +101,6 @@ public class JdbcForumPollAdapter implements ForumPollPersistencePort {
                 INSERT INTO forum.poll_vote (poll_id, option_id, user_id)
                 SELECT :pollId, id, :userId FROM forum.poll_option
                 WHERE poll_id = :pollId AND id IN (:optionIds)
-                ON CONFLICT DO NOTHING
                 """, Map.of("pollId", pollId, "userId", userId, "optionIds", optionIds));
         jdbc.update("""
                 UPDATE forum.poll_option SET vote_count = vote_count + 1

@@ -2,6 +2,7 @@ name: eypa_redis
 services:
   redis:
     image: ${EUFRAME_REDIS_IMAGE:?Set the verified middleware image}
+    pull_policy: missing
     container_name: eypa_redis
     restart: unless-stopped
     command: [redis-server, /usr/local/etc/redis/redis.conf]

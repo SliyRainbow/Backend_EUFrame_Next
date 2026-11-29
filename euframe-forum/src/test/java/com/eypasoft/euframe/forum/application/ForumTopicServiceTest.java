@@ -112,8 +112,9 @@ class ForumTopicServiceTest {
     ) {
         // 未被禁言：SpeechGuard 拿到 empty 即放行
         var authority = new ForumModeratorAuthority(moderators);
-        var views = new ForumTopicViews(authors, tags, replies, polls, new JsoupForumContentSanitizer(), authority);
-        return new ForumTopicService(boards, topics, tags, replies, polls, views,
+        var access = new ForumTopicAccess(authority, replies);
+        var views = new ForumTopicViews(authors, tags, polls, new JsoupForumContentSanitizer(), access);
+        return new ForumTopicService(boards, topics, tags, replies, polls, views, access,
                 new JsoupForumContentSanitizer(), growth, notifications,
                 new ForumMentionNotifier(authors, notifications), sanctions,
                 authority, mock(ForumTopicScorePersistencePort.class),
@@ -384,15 +385,15 @@ class ForumTopicServiceTest {
         ForumTopicService service = service(false);
 
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.votePoll(TOPIC_ID, AUTHOR_ID + 1, List.of(1L))).getStatus());
+                () -> service.votePoll(TOPIC_ID, new Viewer(AUTHOR_ID + 1, false, false), List.of(1L))).getStatus());
         assertEquals(403, assertThrows(BusinessException.class,
-                () -> service.setFavorite(TOPIC_ID, AUTHOR_ID + 1, true)).getStatus());
+                () -> service.setFavorite(TOPIC_ID, new Viewer(AUTHOR_ID + 1, false, false), true)).getStatus());
         verify(topics, never()).addFavorite(anyLong(), anyLong());
 
         when(topics.hasFavorite(TOPIC_ID, AUTHOR_ID + 1)).thenReturn(true);
         when(topics.removeFavorite(TOPIC_ID, AUTHOR_ID + 1))
                 .thenReturn(Optional.of(new ForumTopicPersistencePort.ReactionResult(false, 0)));
-        assertEquals(false, service.setFavorite(TOPIC_ID, AUTHOR_ID + 1, false).active());
+        assertEquals(false, service.setFavorite(TOPIC_ID, new Viewer(AUTHOR_ID + 1, false, false), false).active());
     }
 
     /** 版主要能打开待审的帖子，否则前台的"通过/驳回"按钮永远到不了。 */
@@ -689,6 +690,31 @@ class ForumTopicServiceTest {
         new ForumTopicMaintenance(topics, businessClock(), runImmediatelyTaskLock()).purgeStaleViewMarks();
 
         verify(topics).purgeViewMarksBefore(BUSINESS_TODAY.minusDays(1));
+    }
+
+    @Test
+    void aMemberReadsThePollAfterMeetingBothBoardAndTopicRequirements() {
+        var restricted = new TopicRecord(TOPIC_ID, 3L, "chat", "聊天", AUTHOR_ID, "DISCUSSION", null,
+                "标题", "<p>正文</p>", "", "PUBLISHED", "REPLY", false, "NONE", false,
+                0, 0, 0, 0, 0, "VIP", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), true);
+        stubTopic(restricted);
+        var voter = new Viewer(AUTHOR_ID + 1, true, false);
+        var service = service(false);
+        var gate = service.getTopic(TOPIC_ID, voter, null);
+        assertEquals("REPLY", gate.viewAccess());
+        assertEquals(false, gate.accessible());
+        assertEquals("VIP", service.getTopic(TOPIC_ID, Viewer.GUEST, null).viewAccess());
+        assertEquals("REPLY", service.getTopic(TOPIC_ID, Viewer.GUEST, null).topicViewAccess());
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.votePoll(TOPIC_ID, voter, List.of(1L))).getStatus());
+
+        when(replies.hasUserReplied(TOPIC_ID, voter.id())).thenReturn(true);
+        when(polls.findByTopicId(TOPIC_ID)).thenReturn(Optional.of(new ForumPollPersistencePort.PollRecord(
+                99L, TOPIC_ID, "SINGLE", null, 0, List.of(
+                        new ForumPollPersistencePort.PollOptionRecord(1L, "选项", 0)))));
+        assertTrue(service.getTopic(TOPIC_ID, voter, null).accessible());
+        service.votePoll(TOPIC_ID, voter, List.of(1L));
+        verify(polls).vote(99L, voter.id(), List.of(1L));
     }
 
     @Test

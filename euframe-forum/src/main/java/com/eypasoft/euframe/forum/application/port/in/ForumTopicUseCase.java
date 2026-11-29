@@ -40,8 +40,7 @@ public interface ForumTopicUseCase {
     TopicPage listByAuthor(long authorId, String cursor, int size, Viewer viewer);
     /** 我收藏的帖子，按收藏时间倒序；游标 (favorited_at, topic_id)。 */
     TopicPage listFavorites(long userId, String cursor, int size, Viewer viewer);
-    ReactionStatus setFavorite(long topicId, long userId, boolean active);
-    /** 提问帖作者采纳一条主楼回复为最佳答案。 */
+    ReactionStatus setFavorite(long topicId, Viewer viewer, boolean active);
     /**
      * 治理队列列表（版主待审）：按状态取，限定在 boardIds 内；allBoards=true 时不限版块。
      * 放在这里而不是 ModerateBoardUseCase：列表的作者/标签装配逻辑都在本服务里，不该复制一份。
@@ -49,12 +48,13 @@ public interface ForumTopicUseCase {
     TopicPage listForModeration(String status, Collection<Long> boardIds, boolean allBoards,
                                 String cursor, int size);
 
+    /** 提问帖作者采纳一条主楼回复为最佳答案。 */
     void acceptReply(long topicId, long replyId, long actorId);
 
     /** 采纳答案；byModerator=true 时跳过"只有楼主"这一条（版主代为采纳，判权已在调用方做过）。 */
     void acceptReply(long topicId, long replyId, long actorId, boolean byModerator);
     /** 对帖子的投票投出所选选项；单选/PK 恰好一个，多选一到全部。 */
-    PollView votePoll(long topicId, long userId, List<Long> optionIds);
+    PollView votePoll(long topicId, Viewer viewer, List<Long> optionIds);
 
     /** SCORE = 最高评分，对齐老站论坛首页的同名栏目 */
     enum TopicSort { LATEST_REPLY, NEWEST, HOT, SCORE }
@@ -73,7 +73,7 @@ public interface ForumTopicUseCase {
         public boolean present() { return id != null && id > 0; }
     }
 
-    record PollSpec(String kind, Integer durationDays, List<String> options) {
+    record PollSpec(String kind, Integer durationDays, List<String> options, boolean keepDeadline) {
         public PollSpec { options = options == null ? List.of() : List.copyOf(options); }
     }
 
@@ -164,6 +164,8 @@ public interface ForumTopicUseCase {
             String contentHtml,
             String coverImage,
             String viewAccess,
+            /** 帖子自身的阅读设置，编辑回填使用此值。 */
+            String topicViewAccess,
             boolean accessible,
             AuthorView author,
             List<LabelView> labels,

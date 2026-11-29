@@ -93,7 +93,7 @@ public class MerchantDirectory {
                 IdentityAccountView owner = owners.get(merchant.ownerUserId());
                 avatar = owner == null ? null : safeAvatar(owner.avatar());
             }
-            summaries.put(merchant.id(), new MerchantSummary(merchant.id(), merchant.displayName(), avatar));
+            summaries.put(merchant.id(), new MerchantSummary(merchant.id(), merchant.displayName(), avatar, merchant.isActive()));
         }
         return Map.copyOf(summaries);
     }

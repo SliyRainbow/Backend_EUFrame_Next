@@ -38,7 +38,7 @@ public record EvaluationImages(List<String> urls) {
         List<String> cleaned = new ArrayList<>(values.size());
         for (String value : values) {
             String url = value == null ? "" : value.strip();
-            // 空位与重复静默丢弃（同一张图传两次是常见手滑），与商户图册同一口径
+            // 与商户图册一致，忽略空地址并保留重复图片首次出现的位置。
             if (url.isEmpty() || cleaned.contains(url)) continue;
             if (url.length() > URL_MAX_LENGTH) {
                 throw new BusinessException(400, "commerce.evaluation.image_url_too_long", "评价图片地址过长");

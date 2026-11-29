@@ -31,7 +31,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     private final ContentSearchReader reader;
     private final MediaAssetReader assets;
     private final MediaDeliveryPort delivery;
-    /** 与 ContentFeedQueryService 同款：用户模块可以整个不部署，届时作者信息留空而不是让查询挂掉 */
+    /** 未装配用户目录时，搜索结果保留作品信息，作者资料按缺省值返回。 */
     private final Optional<ArticleAuthorPort> authors;
 
     public ContentSearchQueryService(
@@ -83,11 +83,10 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             boolean popularFirst,
             ContentRating viewerRating
     ) {
-        if (keyword == null || keyword.isBlank()) return PageResult.empty(0, Math.max(1, size));
-        int pageIndex = Math.max(0, page - 1);
-        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
+        PageWindow window = pageRequest(page, size);
+        if (keyword == null || keyword.isBlank()) return PageResult.empty(window.number(), window.size());
         PageResult<ContentSearchReader.SearchRow> rows = reader.search(
-                keyword.trim(), type, new PageWindow(pageIndex, pageSize), popularFirst, viewerRating
+                keyword.trim(), type, window, popularFirst, viewerRating
         );
         return map(rows);
     }
@@ -121,9 +120,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     private PageWindow pageRequest(int page, int size) {
-        int pageIndex = Math.max(0, page - 1);
-        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
-        return new PageWindow(pageIndex, pageSize);
+        return PageSizePolicy.PUBLIC.fromOneBased(page, size);
     }
 
     private PageResult<ContentSearchView.Item> map(PageResult<ContentSearchReader.SearchRow> rows) {

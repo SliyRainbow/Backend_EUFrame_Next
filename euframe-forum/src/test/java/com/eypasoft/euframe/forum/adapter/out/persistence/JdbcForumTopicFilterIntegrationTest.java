@@ -119,6 +119,11 @@ class JdbcForumTopicFilterIntegrationTest {
     }
 
     @Test
+    void postingWindowAcceptsFullWidthAccountIds() {
+        adapter.lockAuthorPostingWindow(4_000_000_001L);
+    }
+
+    @Test
     void allReturnsEveryPublishedTopicOfTheBoard() {
         assertEquals(5, streamIds(StreamFilter.ALL, null).size());
     }

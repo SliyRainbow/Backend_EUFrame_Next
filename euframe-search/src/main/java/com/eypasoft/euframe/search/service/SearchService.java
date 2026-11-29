@@ -2,6 +2,7 @@ package com.eypasoft.euframe.search.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
@@ -102,17 +103,17 @@ public class SearchService {
     public PageResult<?> searchByType(String keyword, String type, int page, int size, ContentRating viewerRating,
                                      ForumSearchViewer viewer, String tag) {
         RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
+        var window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         if (tag != null && !tag.isBlank()) {
             ArticleType parsed = parseType(type);
             requireContentTypeAllowed(modules, parsed);
             if (parsed == null && "00000".equals(modules.contentMask())) {
-                return PageResult.empty(Math.max(0, page - 1), Math.max(1, size));
+                return PageResult.empty(window.number(), window.size());
             }
             return toContentViews(content.byTag(tag, keyword, parsed, page, size, viewerRating));
         }
         if ("USER".equalsIgnoreCase(type)) {
-            return toSearchUserViews(accounts.searchPublic(keyword, Math.max(0, page - 1),
-                    Math.min(Math.max(1, size), 50)));
+            return toSearchUserViews(accounts.searchPublic(keyword, window.number(), window.size()));
         }
         if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
             if (!modules.community()) {
@@ -126,7 +127,7 @@ public class SearchService {
         ArticleType parsed = parseType(type);
         requireContentTypeAllowed(modules, parsed);
         if (parsed == null && "00000".equals(modules.contentMask())) {
-            return PageResult.empty(Math.max(0, page - 1), Math.max(1, size));
+            return PageResult.empty(window.number(), window.size());
         }
         return toContentViews(content.search(keyword, parsed, page, size, false, viewerRating));
     }

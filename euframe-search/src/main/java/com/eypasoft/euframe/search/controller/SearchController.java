@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.search.controller;
 
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.search.dto.SearchResponse;
@@ -51,7 +53,7 @@ public class SearchController {
     }
 
     @GetMapping(value = "/result", produces = "application/json")
-    public ApiData<?> searchResult(
+    public ApiData<PageResult<?>> searchResult(
             @RequestParam(defaultValue = "") @Size(max = 200) String keyword,
             @RequestParam @Size(max = 32) String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -59,7 +61,10 @@ public class SearchController {
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             @RequestParam(required = false) @Size(max = 60) String tag
     ) {
-        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) return new ApiData<>(null);
+        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) {
+            var window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
+            return new ApiData<>(PageResult.empty(window.number(), window.size()));
+        }
         return new ApiData<>(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
     }
 

@@ -41,7 +41,7 @@ class StorefrontProductResponseTest {
         ProductView product = new ProductView(1L, 11L, null, "抱枕", null, null, null, ProductStatus.LISTED, null, null, null, NOW,
                 List.of(skus), List.of(), List.of());
         return StorefrontProductResponse.of(new StorefrontProductView(product,
-                new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png"), productDiscount));
+                new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png", true), productDiscount));
     }
 
     @Test

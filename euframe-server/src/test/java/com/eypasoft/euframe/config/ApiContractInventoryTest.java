@@ -75,7 +75,7 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
                 }
             }
         }
-        Path baseline = Path.of("..", "api", "operations.tsv");
+        Path baseline = Path.of("..", "doc", "api", "operations.tsv");
         String contents = "path\tmethod\taudience\turl_policy\tmethod_guard\thandler\tsuccess_status\tsuccess_body\n" + String.join("\n", rows) + "\n";
         if (Boolean.getBoolean("euframe.api.update-contract")) {
             Files.createDirectories(baseline.getParent());

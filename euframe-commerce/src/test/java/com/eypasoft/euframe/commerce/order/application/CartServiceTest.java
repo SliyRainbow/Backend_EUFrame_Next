@@ -153,7 +153,15 @@ class CartServiceTest {
         assertThat(views).hasSize(3);
         assertThat(views.get(0).available()).isTrue();
         assertThat(views.get(1).unavailableReason()).isEqualTo("库存不足");
+        assertThat(views.get(1).maxQuantity()).isEqualTo(1);
+        assertThat(service.changeQuantity(BUYER, views.get(1).itemId(), 1).available()).isTrue();
         assertThat(views.get(2).unavailableReason()).isEqualTo("商品已下架");
+        assertThat(views.get(2).maxQuantity()).isZero();
+        merchants.withShop(MERCHANT, OWNER, MerchantStatus.SUSPENDED);
+        assertThat(service.list(BUYER)).allSatisfy(line -> {
+            assertThat(line.available()).isFalse();
+            assertThat(line.maxQuantity()).isZero();
+        });
     }
 
     // ------------------------------------------------------------------

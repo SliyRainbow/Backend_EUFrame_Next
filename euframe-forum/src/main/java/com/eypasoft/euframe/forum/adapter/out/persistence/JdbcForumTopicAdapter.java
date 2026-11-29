@@ -174,8 +174,8 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public void lockAuthorPostingWindow(long authorId) {
-        jdbc.queryForObject("SELECT pg_advisory_xact_lock(202603, CAST(:authorId AS integer))",
-                Map.of("authorId", authorId), Object.class);
+        jdbc.queryForObject("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:key, 0))",
+                Map.of("key", "forum:topic-submission:" + authorId), Integer.class);
     }
 
     @Override
@@ -737,7 +737,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 Map.of("target", targetBoardId, "id", topicId));
         if (moved == 0) return false;
 
-        // 计数按明细重算而不是加减：移动是低频动作，一次全量重算换来的是"永远不会飘"
+        // 移帖后按明细重算受影响版块的统计值。
         jdbc.update("""
                 UPDATE forum.board b
                    SET topic_count = (SELECT count(*) FROM forum.topic t

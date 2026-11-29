@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.forum.application.port.in;
 
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
+
 /**
  * 帖子评分（加分 / 扣分）。
  *
@@ -18,7 +20,7 @@ public interface ScoreTopicUseCase {
      * @param delta 只接受 +1 / -1
      * @return 打分后的帖子总分与我的净分
      */
-    ScoreState rate(long topicId, long userId, int delta);
+    ScoreState rate(long topicId, Viewer viewer, int delta);
 
     /** 某人名下所有帖子的评分之和（个人主页展示的"累计评分"）。 */
     long authorTotal(long authorId);

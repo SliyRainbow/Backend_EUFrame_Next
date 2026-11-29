@@ -11,4 +11,9 @@ public enum PageSizePolicy {
     public int resolve(int requested) {
         return requested < 1 ? DEFAULT_SIZE : Math.min(requested, maximum);
     }
+
+    /** 将从 1 起算的请求页码和请求大小转换为模块间使用的分页窗口。 */
+    public PageWindow fromOneBased(int page, int size) {
+        return new PageWindow(Math.max(1, page) - 1, resolve(size));
+    }
 }

@@ -24,7 +24,7 @@ public record PassPlan(
     public static final int DESCRIPTION_MAX_LENGTH = 200;
     public static final int MAX_DURATION_DAYS = 3650;
     public static final int MAX_SORT_ORDER = 9999;
-    /** 续期最多往后攒到距今这么久：防止手滑连买几十次，也让到期时刻始终是个有意义的日期。 */
+    /** 续期后允许保留的最长剩余有效期，自本次续期时刻起算。 */
     public static final Duration MAX_REMAINING = Duration.ofDays(MAX_DURATION_DAYS);
 
     public PassPlan {

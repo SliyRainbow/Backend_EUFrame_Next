@@ -27,7 +27,6 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistenc
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +60,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final ForumReplyPersistencePort replies;
     private final ForumPollPersistencePort polls;
     private final ForumTopicViews views;
+    private final ForumTopicAccess access;
     private final ForumContentSanitizerPort sanitizer;
     private final ForumGrowthPort growth;
     private final ForumNotificationPort notifications;
@@ -80,27 +80,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                              ForumReplyPersistencePort replies,
                              ForumPollPersistencePort polls,
                              ForumTopicViews views,
-                             ForumContentSanitizerPort sanitizer,
-                             ForumGrowthPort growth,
-                             ForumNotificationPort notifications,
-                             ForumMentionNotifier mentions,
-                             UserSanctionQuery sanctions,
-                             ForumModeratorAuthority authority,
-                             ForumTopicScorePersistencePort scores,
-                             BusinessClock clock,
-                             boolean reviewBeforePublish) {
-        this(boards, topics, tags, replies, polls, views, sanitizer, growth, notifications, mentions,
-                sanctions, authority, scores, clock, reviewBeforePublish,
-                RuntimeSettingsProvider.DEFAULTS, null);
-    }
-
-    @Autowired
-    public ForumTopicService(ForumBoardPersistencePort boards,
-                             ForumTopicPersistencePort topics,
-                             ForumTagPersistencePort tags,
-                             ForumReplyPersistencePort replies,
-                             ForumPollPersistencePort polls,
-                             ForumTopicViews views,
+                             ForumTopicAccess access,
                              ForumContentSanitizerPort sanitizer,
                              ForumGrowthPort growth,
                              ForumNotificationPort notifications,
@@ -118,6 +98,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         this.replies = replies;
         this.polls = polls;
         this.views = views;
+        this.access = access;
         this.sanitizer = sanitizer;
         this.growth = growth;
         this.notifications = notifications;
@@ -189,11 +170,7 @@ public class ForumTopicService implements ForumTopicUseCase {
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
 
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
-        boolean boardAllowed = (safeViewer.present() && safeViewer.id() == topic.authorId())
-                || views.canModerate(topic, safeViewer) || "PUBLIC".equals(topic.boardViewAccess())
-                || ("SIGNIN".equals(topic.boardViewAccess()) && safeViewer.present())
-                || ("VIP".equals(topic.boardViewAccess()) && safeViewer.vip());
-        if (!boardAllowed) throw new BusinessException(404, "帖子不存在");
+        access.requireBoard(topic, safeViewer);
         int limit = size <= 0 ? 5 : Math.min(size, 10);
         List<TopicRecord> related = topics.listRelated(topic.boardId(), topicId, limit);
         return views.summaries(related);
@@ -216,7 +193,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         String contentHtml = validateContent(command.content());
         String coverImage = normalizeCover(command.coverImage());
         String viewAccess = normalizeViewAccess(command.viewAccess());
-        PollDraft pollDraft = normalizePoll(command.poll());
+        PollDraft pollDraft = normalizePoll(command.poll(), null);
         checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
         List<Long> tagIds = resolveLabels(authorId, command.topicName(), command.tagNames());
 
@@ -280,7 +257,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         String type = draft && command.type() != null
                 ? (command.type() == TopicType.QUESTION ? "QUESTION" : "DISCUSSION")
                 : null;
-        PollDraft pollDraft = draft ? normalizePoll(command.poll()) : null;
+        PollDraft pollDraft = draft ? normalizePoll(command.poll(), topicId) : null;
         if (!byModerator) {
             checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
         }
@@ -425,9 +402,12 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     @Override
     @Transactional
-    public ReactionStatus setFavorite(long topicId, long userId, boolean active) {
+    public ReactionStatus setFavorite(long topicId, Viewer viewer, boolean active) {
+        long userId = requireActor(viewer);
         if (active) {
-            topics.findById(topicId).ifPresent(topic -> BannedAuthorContent.requireInteractive(topic.authorInGoodStanding()));
+            TopicRecord topic = topics.findById(topicId).orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+            access.requireBoard(topic, viewer);
+            BannedAuthorContent.requireInteractive(topic.authorInGoodStanding());
         }
         var result = active ? topics.addFavorite(topicId, userId) : topics.removeFavorite(topicId, userId);
         return result
@@ -475,11 +455,14 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     @Override
     @Transactional
-    public PollView votePoll(long topicId, long userId, List<Long> optionIds) {
-        TopicRecord topic = topics.findById(topicId)
+    public PollView votePoll(long topicId, Viewer viewer, List<Long> optionIds) {
+        long userId = requireActor(viewer);
+        // Serialize ballots with topic edits and the vote tally until this transaction commits.
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
                 .filter(t -> "PUBLISHED".equals(t.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         BannedAuthorContent.requireInteractive(topic.authorInGoodStanding());
+        if (!access.body(topic, viewer).readable()) throw new BusinessException(403, "请先满足本帖的阅读条件");
         PollRecord poll = polls.findByTopicId(topicId)
                 .orElseThrow(() -> new BusinessException(404, "该帖没有投票"));
         if (poll.endAt() != null && poll.endAt().isBefore(Instant.now())) {
@@ -512,9 +495,9 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean visible = switch (topic.status()) {
             case "PUBLISHED" -> true;
             // 待审/被驳回：作者查看自己的投稿状态；本版版主与管理员要能进来审核
-            case "PENDING", "REJECTED" -> isAuthor || views.canModerate(topic, viewer);
+            case "PENDING", "REJECTED" -> isAuthor || access.canModerate(topic, viewer);
             // 已隐藏：只有治理方能看（恢复入口在这上面），作者看到的仍是 404
-            case "HIDDEN" -> views.canModerate(topic, viewer);
+            case "HIDDEN" -> access.canModerate(topic, viewer);
             // 草稿只有作者自己看得见——还没发布的东西不该进治理视野
             case "DRAFT" -> isAuthor;
             // DELETED 只在管理端回收站
@@ -665,7 +648,7 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     private record PollDraft(String kind, Instant endAt, List<String> options) { }
 
-    private static PollDraft normalizePoll(PollSpec spec) {
+    private PollDraft normalizePoll(PollSpec spec, Long draftTopicId) {
         if (spec == null || spec.options().isEmpty()) return null;
         String kind = switch (spec.kind() == null ? "" : spec.kind().toUpperCase(Locale.ROOT)) {
             case "MULTIPLE" -> "MULTIPLE";
@@ -684,6 +667,14 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         if (options.stream().anyMatch(option -> option.length() > 64)) {
             throw new BusinessException(400, "投票选项不能超过 64 字");
+        }
+        if (spec.keepDeadline()) {
+            if (draftTopicId == null || spec.durationDays() != null) {
+                throw new BusinessException(400, "保留截止时间仅适用于已有草稿投票，不能同时设置新的有效期");
+            }
+            PollRecord existing = polls.findByTopicId(draftTopicId)
+                    .orElseThrow(() -> new BusinessException(409, "草稿投票已变更，请重新加载"));
+            return new PollDraft(kind, existing.endAt(), options);
         }
         Instant endAt = spec.durationDays() == null || spec.durationDays() <= 0
                 ? null

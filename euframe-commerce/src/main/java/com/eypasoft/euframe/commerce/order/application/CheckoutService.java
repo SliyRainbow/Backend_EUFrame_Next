@@ -130,15 +130,14 @@ public class CheckoutService {
             if (!existing.isEmpty()) return existing;
         }
 
-        // 1) 解析条目来源，载入商品与规格
+        // 同一购物车条目只能结算一次。重试命中幂等收据时无需再次读取购物车。
+        if (cartItemIds != null && !cartItemIds.isEmpty()) carts.lockForWrite(buyerId);
         List<ResolvedItem> resolved = resolve(buyerId, items, cartItemIds);
 
         // 2) 校验：商品在售、规格在售、库存够；店铺在营业、买家不是店主
         requireCanBuy(buyerId, resolved);
 
-        // 3) 收货信息，要在扣库存之前解析完。
-        //    先做完全部纯校验再动数据——地址填错时事务当然会回滚，但那要先白扣一轮库存、
-        //    在热门规格上白拿一轮行锁，没有理由把一次必然失败的请求推到那么后面。
+        // 收货地址和确认金额在扣减库存前校验，缩短热门规格的持锁时间。
         Consignee consignee = resolveConsignee(buyerId, addressId);
 
         // 4) 定价，并与买家确认过的金额核对——同样要在扣库存之前
@@ -248,7 +247,7 @@ public class CheckoutService {
         } else if (cartItemIds != null && !cartItemIds.isEmpty()) {
             // 购物车条目归属必须与买家一致：拿别人的条目结算等于替别人下单
             Map<Long, CartItem> mine = new LinkedHashMap<>();
-            for (CartItem cartItem : carts.findByUser(buyerId)) mine.put(cartItem.id(), cartItem);
+            for (CartItem cartItem : carts.findByUserAndIds(buyerId, cartItemIds)) mine.put(cartItem.id(), cartItem);
             for (Long cartItemId : new LinkedHashSet<>(cartItemIds)) {
                 CartItem cartItem = mine.get(cartItemId);
                 if (cartItem == null) {

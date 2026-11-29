@@ -10,8 +10,13 @@ import java.util.Optional;
  */
 public interface CartStoragePort {
 
+    /** 串行化同一买家的购物车写入，锁随当前事务结束释放。 */
+    void lockForWrite(long userId);
+
     /** 该买家的全部条目，按 id 排。 */
     List<CartItem> findByUser(long userId);
+
+    List<CartItem> findByUserAndIds(long userId, List<Long> itemIds);
 
     Optional<CartItem> findByUserAndSku(long userId, long skuId);
 

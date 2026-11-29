@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.model.PageSizePolicy;
-
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.forum.application.port.in.SearchForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
@@ -38,22 +38,20 @@ public class ForumSearchQueryService implements SearchForumUseCase {
     @Override
     @Transactional(readOnly = true)
     public PageResult<ForumSearchView.Item> search(String keyword, int page, int size, ForumSearchViewer viewer) {
-        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         if (keyword == null || keyword.isBlank()) {
-            return PageResult.empty(pageIndex, pageSize);
+            return PageResult.empty(window.number(), window.size());
         }
+        long offset = window.offset();
         String trimmed = keyword.trim();
         long total = topics.countPublishedByKeyword(trimmed, viewer);
-        List<TopicRecord> rows = topics.searchPublished(trimmed, (long) pageIndex * pageSize, pageSize, viewer);
+        List<TopicRecord> rows = topics.searchPublished(trimmed, offset, window.size(), viewer);
         Map<Long, AuthorSummary> authorMap = authors.findByIds(
                 rows.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));
         List<ForumSearchView.Item> items = rows.stream()
                 .map(topic -> toItem(topic, authorMap.get(topic.authorId())))
                 .toList();
-        int totalPages = (int) Math.ceil(total / (double) pageSize);
-        return new PageResult<>(items, total, totalPages, pageIndex, pageSize,
-                pageIndex == 0, pageIndex >= totalPages - 1, items.isEmpty(), items.size());
+        return PageResult.of(items, window, total);
     }
 
     private ForumSearchView.Item toItem(TopicRecord topic, AuthorSummary author) {

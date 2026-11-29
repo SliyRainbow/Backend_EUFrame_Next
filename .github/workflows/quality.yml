@@ -58,11 +58,11 @@ jobs:
           npm test
           npm run check
 
-      - name: Verify dependency assessment guard
-        run: node --test scripts/dependency-exposure.test.mjs
+      - name: Verify middleware images and dependency assessments
+        run: node --test tools/middleware-images.test.mjs tools/dependency-exposure.test.mjs
 
       - name: Audit Maven dependencies against OSV
-        run: node scripts/audit-maven-sbom.mjs
+        run: node tools/audit-maven-sbom.mjs
 
       - name: Preserve dependency audit evidence
         if: always()

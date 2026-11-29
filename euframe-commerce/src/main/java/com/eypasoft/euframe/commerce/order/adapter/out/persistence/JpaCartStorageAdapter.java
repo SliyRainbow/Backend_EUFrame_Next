@@ -9,7 +9,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 
-/** 购物车存储端口的 JPA 实现。职责只有实体与领域互转。 */
+/** 购物车条目持久化及买家级事务锁。 */
 @Component
 class JpaCartStorageAdapter implements CartStoragePort {
 
@@ -24,6 +24,18 @@ class JpaCartStorageAdapter implements CartStoragePort {
     JpaCartStorageAdapter(CartItemRepository items, Clock clock) {
         this.items = items;
         this.clock = clock;
+    }
+
+    @Override
+    public void lockForWrite(long userId) {
+        items.lockForWrite(userId);
+    }
+
+    @Override
+    public List<CartItem> findByUserAndIds(long userId, List<Long> itemIds) {
+        return items.findByUserIdAndIdIn(userId, itemIds).stream()
+                .map(JpaCartStorageAdapter::toDomain)
+                .toList();
     }
 
     @Override
@@ -42,7 +54,7 @@ class JpaCartStorageAdapter implements CartStoragePort {
     public CartItem save(CartItem item) {
         CartItemEntity entity = item.id() == CartItem.UNSAVED_ID
                 ? new CartItemEntity(item.userId(), item.skuId())
-                : loadForUpdate(item.id());
+                : requireItem(item.id());
         entity.setQuantity(item.quantity());
         entity.setUpdatedAt(clock.instant());
         return toDomain(items.save(entity));
@@ -54,7 +66,7 @@ class JpaCartStorageAdapter implements CartStoragePort {
         items.deleteByUserIdAndIdIn(userId, itemIds);
     }
 
-    private CartItemEntity loadForUpdate(long id) {
+    private CartItemEntity requireItem(long id) {
         return items.findById(id).orElseThrow(() ->
                 new IllegalStateException("cart item disappeared before save: " + id));
     }

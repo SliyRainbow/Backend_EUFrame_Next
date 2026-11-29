@@ -12,7 +12,6 @@ import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort.PollRecord;
-import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort.LabelRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
@@ -32,20 +31,18 @@ import java.util.stream.Stream;
 public class ForumTopicViews {
     private final ForumAuthorDirectoryPort authors;
     private final ForumTagPersistencePort tags;
-    private final ForumReplyPersistencePort replies;
     private final ForumPollPersistencePort polls;
     private final ForumContentSanitizerPort sanitizer;
-    private final ForumModeratorAuthority authority;
+    private final ForumTopicAccess access;
 
     public ForumTopicViews(ForumAuthorDirectoryPort authors, ForumTagPersistencePort tags,
-                           ForumReplyPersistencePort replies, ForumPollPersistencePort polls,
-                           ForumContentSanitizerPort sanitizer, ForumModeratorAuthority authority) {
+                           ForumPollPersistencePort polls,
+                           ForumContentSanitizerPort sanitizer, ForumTopicAccess access) {
         this.authors = authors;
         this.tags = tags;
-        this.replies = replies;
         this.polls = polls;
         this.sanitizer = sanitizer;
-        this.authority = authority;
+        this.access = access;
     }
 
     TopicPage page(List<TopicRecord> pinned, List<TopicRecord> page, String cursor, boolean hasMore) {
@@ -60,32 +57,16 @@ public class ForumTopicViews {
     }
 
     TopicDetail detail(TopicRecord topic, Viewer viewer, boolean favorited, int myScore) {
-        boolean isAuthor = viewer.present() && viewer.id() == topic.authorId();
-        boolean moderator = canModerate(topic, viewer);
-        // 版主要审的帖子可能带阅读门槛，看不到正文就没法审——治理身份等同于作者的阅读权限
-        boolean privileged = isAuthor || moderator;
-        boolean masked = BannedAuthorContent.masked(topic.authorInGoodStanding(), moderator);
-        boolean hasReplied = viewer.present()
-                && ("REPLY".equals(topic.viewAccess()) || hasHiddenBlockNeed(topic.contentHtml()))
-                && replies.hasUserReplied(topic.id(), viewer.id());
-
-        // 版块级门槛与帖子级门槛取更严的那个：受限版块里的公开帖，仍然受版块的限制
-        String effectiveAccess = stricterAccess(topic.viewAccess(), topic.boardViewAccess());
-        boolean accessible = privileged || switch (effectiveAccess) {
-            case "SIGNIN" -> viewer.present();
-            case "REPLY" -> hasReplied;
-            case "VIP" -> viewer.vip();
-            default -> true;
-        };
-
+        var body = access.body(topic, viewer);
+        boolean masked = BannedAuthorContent.masked(topic.authorInGoodStanding(), body.moderator());
         String contentHtml = "";
-        if (accessible && !masked) {
+        if (body.readable() && !masked) {
             Set<String> granted = new HashSet<>();
-            if (privileged) {
+            if (body.privileged()) {
                 granted.addAll(Set.of("signin", "reply", "vip", "pay"));
             } else {
                 if (viewer.present()) granted.add("signin");
-                if (hasReplied) granted.add("reply");
+                if (body.replied()) granted.add("reply");
                 if (viewer.vip()) granted.add("vip");
             }
             contentHtml = sanitizer.gateHiddenBlocks(topic.contentHtml(), granted);
@@ -94,7 +75,7 @@ public class ForumTopicViews {
         AuthorSummary author = authors.findByIds(Set.of(topic.authorId())).get(topic.authorId());
         List<LabelRecord> labels = masked ? List.of() : tags.listByTopicIds(List.of(topic.id()))
                 .getOrDefault(topic.id(), List.of());
-        PollView poll = accessible && !masked ? loadPoll(topic.id(), viewer) : null;
+        PollView poll = body.readable() && !masked ? loadPoll(topic.id(), viewer) : null;
 
         return new TopicDetail(
                 String.valueOf(topic.id()),
@@ -107,8 +88,9 @@ public class ForumTopicViews {
                 masked ? "" : topic.title(),
                 contentHtml,
                 masked ? "" : topic.coverImage(),
-                effectiveAccess,
-                accessible,
+                body.requirement(),
+                topic.viewAccess(),
+                body.readable(),
                 ForumViewMapper.toAuthor(topic.authorId(), author),
                 mapLabels(labels),
                 poll,
@@ -125,10 +107,6 @@ public class ForumTopicViews {
                 !topic.authorInGoodStanding(),
                 masked
         );
-    }
-
-    private boolean hasHiddenBlockNeed(String html) {
-        return html != null && html.contains("data-hide");
     }
 
     private PollView loadPoll(long topicId, Viewer viewer) {
@@ -193,23 +171,4 @@ public class ForumTopicViews {
                 .map(label -> new LabelView(String.valueOf(label.id()), label.kind(), label.name()))
                 .toList();
     }
-
-    boolean canModerate(TopicRecord topic, Viewer viewer) {
-        if (viewer.moderator()) return true;
-        return viewer.present() && authority.canModerateBoard(topic.boardId(), viewer.id(), false);
-    }
-
-    private static String stricterAccess(String topicAccess, String boardAccess) {
-        return accessRank(boardAccess) > accessRank(topicAccess) ? boardAccess : topicAccess;
-    }
-
-    private static int accessRank(String access) {
-        return switch (access == null ? "PUBLIC" : access) {
-            case "SIGNIN" -> 1;
-            case "REPLY" -> 2;
-            case "VIP" -> 3;
-            default -> 0;
-        };
-    }
-
 }

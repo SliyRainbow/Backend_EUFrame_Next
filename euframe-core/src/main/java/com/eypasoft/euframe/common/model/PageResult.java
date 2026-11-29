@@ -27,7 +27,8 @@ public record PageResult<T>(
     }
 
     public static <T> PageResult<T> empty(int number, int size) {
-        return new PageResult<>(List.of(), 0, 0, Math.max(0, number), Math.max(0, size), true, true, true, 0);
+        int index = Math.max(0, number);
+        return new PageResult<>(List.of(), 0, 0, index, Math.max(0, size), index == 0, true, true, 0);
     }
 
     public static <T> PageResult<T> of(List<T> content, PageWindow page, long total) {

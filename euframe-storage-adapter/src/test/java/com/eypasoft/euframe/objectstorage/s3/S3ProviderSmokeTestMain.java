@@ -14,7 +14,7 @@ import java.util.UUID;
  * 真实 S3 兼容存储冒烟工具。仅在命令行显式传入环境变量时运行，
  * 使用随机 test key，并在 finally 中 abort/delete，避免污染桶。
  *
- * <p>用法见 infrastructure/object-storage/README.md。</p>
+ * <p>配置和运行方式见 doc/api/media.md 中的厂商联测说明。</p>
  */
 public final class S3ProviderSmokeTestMain {
 

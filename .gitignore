@@ -52,7 +52,6 @@ dependency-check-report.*
 *.cdx.json
 openapi.generated.json
 .flattened-pom.xml
-/docs/
 
 # ===== 操作系统 =====
 .DS_Store

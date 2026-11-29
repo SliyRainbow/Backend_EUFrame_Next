@@ -22,6 +22,18 @@ class SearchControllerTest {
     }
 
     @Test
+    void blankResultsKeepThePageContractWithoutSearching() {
+        var search = mock(SearchService.class);
+        var result = new SearchController(search, viewer -> ContentRating.GENERAL)
+                .searchResult("", "ALL", 2, 100, null, null).data();
+        assertThat(result.content()).isEmpty();
+        assertThat(result.number()).isOne();
+        assertThat(result.size()).isEqualTo(50);
+        assertThat(result.first()).isFalse();
+        verifyNoInteractions(search);
+    }
+
+    @Test
     void blankSuggestionKeywordReturnsEmptyResultWithoutSearching() {
         SearchService service = mock(SearchService.class);
         SearchController controller = new SearchController(service, viewer -> ContentRating.GENERAL);

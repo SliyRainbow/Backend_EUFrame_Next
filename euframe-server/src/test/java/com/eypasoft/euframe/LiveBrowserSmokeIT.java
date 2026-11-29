@@ -32,6 +32,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 () -> selectedBrowserSpecs().contains("forum-governance.spec.ts"));
     }
     private static final String R2_LOCATION = "r2-browser-smoke";
+    private static final String BROWSER_MEDIA_LOCATION = "browser-fixture-local";
     @TempDir Path mediaRoot;
     private final JdbcTemplate jdbc;
     private final Environment environment;
@@ -302,8 +303,12 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 .putShort((short) 1).putInt(8000).putInt(16000).putShort((short) 2).putShort((short) 16)
                 .put("data".getBytes(java.nio.charset.StandardCharsets.US_ASCII)).putInt(16000);
         Files.write(media.resolve("probe.wav"), wav.array());
-        jdbc.update("UPDATE system.storage_location SET settings_json=?,updated_at=CURRENT_TIMESTAMP WHERE location_code='local'",
-                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("root", mediaRoot.toString())));
+        locations.save(new StorageLocationAdminService.SaveLocation(BROWSER_MEDIA_LOCATION, "Browser fixture media", "local",
+                true, true, "application-stream", "", Map.of("root", mediaRoot.toString()), Map.of()));
+        long videoSize = Files.size(media.resolve("probe.mp4"));
+        assertThat(providers.require(BROWSER_MEDIA_LOCATION).headObject(StorageObjectRef.ofKey("browser/probe.mp4")))
+                .as("Playback fixture readable through its configured storage location")
+                .hasValueSatisfying(stat -> assertThat(stat.byteSize()).isEqualTo(videoSize));
         jdbc.update("""
                 INSERT INTO identity.user_account(id,username,nickname,password,role,status,created_at,updated_at,version,token_version)
                 VALUES(975001,'browser-fixture','Browser fixture','x','USER',1,now(),now(),0,0)
@@ -319,11 +324,11 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
         jdbc.update("""
                 INSERT INTO content.media_asset(id,owner_id,storage_location_code,bucket_name,storage_key,original_filename,
                                                 media_kind,mime_type,byte_size,sha256,status)
-                VALUES(975101,975001,'local','','browser/cover.png','cover.png','IMAGE','image/png',68,repeat('1',64),'READY'),
-                      (975102,975001,'local','','browser/probe.mp4','probe.mp4','VIDEO','video/mp4',12,repeat('2',64),'READY'),
-                      (975103,975001,'local','','browser/probe.wav','probe.wav','AUDIO','audio/wav',16044,repeat('3',64),'READY')
-                """);
-        jdbc.update("UPDATE content.media_asset SET byte_size=? WHERE id=975102", Files.size(media.resolve("probe.mp4")));
+                VALUES(975101,975001,?,'','browser/cover.png','cover.png','IMAGE','image/png',?,repeat('1',64),'READY'),
+                      (975102,975001,?,'','browser/probe.mp4','probe.mp4','VIDEO','video/mp4',?,repeat('2',64),'READY'),
+                      (975103,975001,?,'','browser/probe.wav','probe.wav','AUDIO','audio/wav',?,repeat('3',64),'READY')
+                """, BROWSER_MEDIA_LOCATION, Files.size(media.resolve("cover.png")), BROWSER_MEDIA_LOCATION, videoSize,
+                BROWSER_MEDIA_LOCATION, Files.size(media.resolve("probe.wav")));
         jdbc.update("""
                 INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,search_text,
                                             cover_asset_id,content_rating,published_at)
@@ -384,8 +389,8 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
             jdbc.update("""
                     INSERT INTO content.media_asset(id,owner_id,storage_location_code,bucket_name,storage_key,
                         original_filename,media_kind,mime_type,byte_size,status)
-                    VALUES(?,975001,'local','',?,?,'IMAGE','image/png',68,'READY')
-                    """, 975110 + index, "browser/" + filename, filename);
+                    VALUES(?,975001,?,'',?,?,'IMAGE','image/png',?,'READY')
+                    """, 975110 + index, BROWSER_MEDIA_LOCATION, "browser/" + filename, filename, Files.size(media.resolve(filename)));
         }
         jdbc.update("""
                 INSERT INTO content.literature_chapter(id,article_id,position,title,body_html,word_count,published_at)

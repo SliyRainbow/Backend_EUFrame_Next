@@ -15,7 +15,7 @@ import java.util.Objects;
  */
 public record OwnedItem(long userId, long itemId, Instant acquiredAt, Instant expiresAt) {
 
-    /** 续费最多往后攒到距今这么久：防止手滑连买几十次，也让到期时刻始终是个有意义的日期。 */
+    /** 续费后允许保留的最长剩余有效期，自本次续费时刻起算。 */
     public static final Duration MAX_REMAINING = Duration.ofDays(CatalogItem.MAX_DURATION_DAYS);
 
     public OwnedItem {

@@ -17,6 +17,16 @@ final class InMemoryCarts implements CartStoragePort {
     private final AtomicLong sequence = new AtomicLong();
 
     @Override
+    public void lockForWrite(long userId) {
+        // 单线程用例替身；事务锁由 PostgreSQL 集成测试覆盖。
+    }
+
+    @Override
+    public List<CartItem> findByUserAndIds(long userId, List<Long> itemIds) {
+        return findByUser(userId).stream().filter(item -> itemIds.contains(item.id())).toList();
+    }
+
+    @Override
     public List<CartItem> findByUser(long userId) {
         return stored.values().stream()
                 .filter(item -> item.userId() == userId)

@@ -1,6 +1,7 @@
 name: euframe_next
 
 x-service-defaults: &service-defaults
+  pull_policy: missing
   restart: unless-stopped
   logging:
     driver: local

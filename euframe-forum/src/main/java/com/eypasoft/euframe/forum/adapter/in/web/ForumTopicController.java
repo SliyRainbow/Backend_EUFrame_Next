@@ -163,9 +163,9 @@ public class ForumTopicController {
     public ApiData<ForumTopicUseCase.PollView> votePoll(
             @PathVariable long topicId,
             @Valid @RequestBody VotePollRequest request,
-            @AuthenticationPrincipal AuthenticatedUser user
+            @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return new ApiData<>(topics.votePoll(topicId, requireUserId(user), request.optionIds()));
+        return new ApiData<>(topics.votePoll(topicId, toViewer(user, authentication), request.optionIds()));
     }
 
     /** 帖子评分：delta 只接受 +1 / -1，每人对同一帖累计 ±5。 */
@@ -173,9 +173,9 @@ public class ForumTopicController {
     public ApiData<ScoreState> rate(
             @PathVariable long topicId,
             @Valid @RequestBody ScoreRequest request,
-            @AuthenticationPrincipal AuthenticatedUser user
+            @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return new ApiData<>(scores.rate(topicId, requireUserId(user), request.delta()));
+        return new ApiData<>(scores.rate(topicId, toViewer(user, authentication), request.delta()));
     }
 
 
@@ -216,7 +216,8 @@ public class ForumTopicController {
             PollRequest poll
     ) { }
 
-    record PollRequest(String kind, Integer durationDays, @Size(max = 8) List<@Size(max = 64) String> options) { }
+    record PollRequest(String kind, Integer durationDays, @Size(max = 8) List<@Size(max = 64) String> options,
+                       boolean keepDeadline) { }
 
     record VotePollRequest(@NotEmpty @Size(max = 8) List<Long> optionIds) { }
 
@@ -251,7 +252,7 @@ public class ForumTopicController {
     private static ForumTopicUseCase.PollSpec toPollSpec(PollRequest poll) {
         return poll == null
                 ? null
-                : new ForumTopicUseCase.PollSpec(poll.kind(), poll.durationDays(), poll.options());
+                : new ForumTopicUseCase.PollSpec(poll.kind(), poll.durationDays(), poll.options(), poll.keepDeadline());
     }
 
     /** 应用层不接触安全框架，请求方语境在这里解析成 Viewer。 */

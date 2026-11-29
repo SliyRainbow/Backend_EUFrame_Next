@@ -11,7 +11,15 @@ import java.util.Optional;
 /** Spring Data 仓储。只被同包的适配器调用。 */
 interface CartItemRepository extends JpaRepository<CartItemEntity, Long> {
 
+    @Query(value = """
+            SELECT 1 FROM pg_advisory_xact_lock(
+                hashtextextended(concat('commerce:cart:', CAST(:userId AS text)), 0))
+            """, nativeQuery = true)
+    int lockForWrite(@Param("userId") long userId);
+
     List<CartItemEntity> findByUserIdOrderByIdAsc(Long userId);
+
+    List<CartItemEntity> findByUserIdAndIdIn(long userId, List<Long> itemIds);
 
     Optional<CartItemEntity> findByUserIdAndSkuId(Long userId, Long skuId);
 

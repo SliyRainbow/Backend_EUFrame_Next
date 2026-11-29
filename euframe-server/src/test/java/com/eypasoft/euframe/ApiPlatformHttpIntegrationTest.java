@@ -235,7 +235,7 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
                 if (responses.has("204")) assertThat(responses.path("204").has("content")).as(key).isFalse();
             }));
         }
-        var inventory = Files.readAllLines(Path.of("..", "api", "operations.tsv"));
+        var inventory = Files.readAllLines(Path.of("..", "doc", "api", "operations.tsv"));
         for (String line : inventory.subList(1, inventory.size())) {
             String[] fields = line.split("\\t");
             String key = fields[1] + " " + fields[0];

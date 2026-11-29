@@ -223,7 +223,7 @@ public class UserService implements UserProfileUseCase {
             resp.setPostCount(provider.publishedTopicCount(targetUserId));
             if (isSelf) resp.setFavoriteTopicCount(provider.favoriteTopicCount(targetUserId));
         });
-        // 商城可以整个不部署（Optional），此时收藏商品数保持 0 而不是让资料接口挂掉
+        // 未装配商城统计服务时，资料页的收藏商品数使用默认值 0。
         if (isSelf) commerceStatisticsProvider.ifPresent(provider ->
                 resp.setFavoriteProductCount(provider.favoriteProductCount(targetUserId)));
         return resp;

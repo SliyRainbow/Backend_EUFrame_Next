@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.ReactionStatus;
 import jakarta.validation.constraints.Positive;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,12 +20,14 @@ public class MyFavoriteTopicsController {
     public MyFavoriteTopicsController(ForumTopicUseCase topics) { this.topics = topics; }
 
     @PutMapping(value = "/{topicId}", produces = "application/json")
-    public ApiData<ReactionStatus> add(@PathVariable @Positive long topicId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(topics.setFavorite(topicId, user.getId(), true));
+    public ApiData<ReactionStatus> add(@PathVariable @Positive long topicId, @AuthenticationPrincipal AuthenticatedUser user,
+                                       Authentication authentication) {
+        return new ApiData<>(topics.setFavorite(topicId, ForumViewerResolver.resolve(user, authentication), true));
     }
 
     @DeleteMapping(value = "/{topicId}", produces = "application/json")
-    public ApiData<ReactionStatus> remove(@PathVariable @Positive long topicId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(topics.setFavorite(topicId, user.getId(), false));
+    public ApiData<ReactionStatus> remove(@PathVariable @Positive long topicId, @AuthenticationPrincipal AuthenticatedUser user,
+                                       Authentication authentication) {
+        return new ApiData<>(topics.setFavorite(topicId, ForumViewerResolver.resolve(user, authentication), false));
     }
 }

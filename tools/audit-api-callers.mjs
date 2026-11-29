@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url'
 const backend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const frontend = path.resolve(process.argv[2] ?? path.join(backend, '..', '[Frontend]euframe-community'))
 const ts = createRequire(path.join(frontend, 'package.json'))('typescript')
-const rows = fs.readFileSync(path.join(backend, 'api/operations.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
+const contracts = path.join(backend, 'doc', 'api')
+const rows = fs.readFileSync(path.join(contracts, 'operations.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
 const operations = rows.map(row => {
   const [path, method, , , , , , body] = row.split('\t')
   return { path: path.replace(/\{[^}]+\}/g, '*'), method, body }
 })
 const paths = [...new Set(operations.map(operation => operation.path))]
-const legacy = [...fs.readFileSync(path.join(backend, 'api/naming.md'), 'utf8').matchAll(/\| \x60([^\x60]+)\x60 \| \x60([^\x60]+)\x60 \|/g)]
-  .map(match => match[1]).filter(value => !paths.includes(value.replace(/\{[^}]+\}/g, '*')))
+const legacy = fs.readFileSync(path.join(contracts, 'retired-routes.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
+  .map(row => row.split('\t')[0]).filter(value => !paths.includes(value.replace(/\{[^}]+\}/g, '*')))
 const findings = []
 let scanned = 0
 let candidates = 0

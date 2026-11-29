@@ -35,6 +35,15 @@ import static org.mockito.Mockito.when;
  */
 class ContentSearchQueryServiceTest {
 
+    @Test
+    void blankSearchPreservesWindowWithoutQueryingContent() {
+        var result = serviceWith(Map.of()).search("  ", null, 3, 60, false, ContentRating.GENERAL);
+        assertEquals(2, result.number());
+        assertEquals(50, result.size());
+        assertEquals(false, result.first());
+        org.mockito.Mockito.verifyNoInteractions(reader, assets);
+    }
+
     private final ContentSearchReader reader = mock(ContentSearchReader.class);
     private final MediaAssetReader assets = mock(MediaAssetReader.class);
     private final MediaDeliveryPort delivery = PreviewMediaDelivery.of(asset ->

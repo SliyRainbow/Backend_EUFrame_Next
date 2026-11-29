@@ -92,6 +92,7 @@ public class CartService {
         PurchaseSku target = java.util.Optional.ofNullable(products.findPurchaseSkus(List.of(skuId)).get(skuId)).orElseThrow(() ->
                 new BusinessException(404, "commerce.cart.sku_not_found", "规格不存在"));
         salePolicy.requireCanSellTo(List.of(target.merchantId()), buyerId);
+        carts.lockForWrite(buyerId);
         CartItem item = carts.findByUserAndSku(buyerId, skuId)
                 .map(existing -> existing.withQuantity(existing.quantity() + quantity))
                 .orElseGet(() -> CartItem.create(buyerId, skuId, quantity));
@@ -104,8 +105,8 @@ public class CartService {
     public CartItemView changeQuantity(long buyerId, long itemId, int quantity) {
         requireMallEnabled();
         OrderLine.requireValidQuantity(quantity);
-        CartItem item = carts.findByUser(buyerId).stream()
-                .filter(candidate -> candidate.id() == itemId)
+        carts.lockForWrite(buyerId);
+        CartItem item = carts.findByUserAndIds(buyerId, List.of(itemId)).stream()
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(404, "commerce.cart.item_not_found", "购物车条目不存在"));
         CartItem saved = carts.save(item.withQuantity(quantity));
@@ -119,6 +120,7 @@ public class CartService {
     @Transactional
     public void remove(long buyerId, List<Long> itemIds) {
         requireMallEnabled();
+        carts.lockForWrite(buyerId);
         carts.deleteByIds(buyerId, itemIds);
     }
 
@@ -135,17 +137,21 @@ public class CartService {
             return CartItemView.unavailable(item, "商品已删除");
         }
         ProductSku sku = product.sku();
-        String reason = null;
-        if (!product.status().isPurchasable()) reason = "商品已下架";
-        else if (!sku.isActive()) reason = "该规格已停售";
-        else if (!sku.canFulfill(item.quantity())) reason = "库存不足";
         MerchantSummary seller = sellers.get(product.merchantId());
+        String reason = null;
+        if (seller == null || !seller.active()) reason = "店铺暂停营业";
+        else if (!product.status().isPurchasable()) reason = "商品已下架";
+        else if (!sku.isActive()) reason = "该规格已停售";
+        int maxQuantity = reason == null
+                ? Math.min(OrderLine.MAX_QUANTITY, sku.stockQuantity() == null ? OrderLine.MAX_QUANTITY : sku.stockQuantity())
+                : 0;
+        if (reason == null && !sku.canFulfill(item.quantity())) reason = "库存不足";
         SkuPricing pricing = ProductDiscountService.effectivePricing(sku, sales.get(product.productId()));
         return new CartItemView(item.id(), item.skuId(), product.productId(), product.title(),
                 product.coverUrl(), sku.displayName(), pricing.amount(),
                 pricing.points(), item.quantity(), product.merchantId(),
                 seller == null ? null : seller.displayName(), seller == null ? null : seller.avatarUrl(),
-                reason == null, reason);
+                reason == null, reason, maxQuantity);
     }
 
     /**
@@ -154,14 +160,15 @@ public class CartService {
      * @param merchantAvatarUrl  店铺头像（店铺自己设的，否则店主头像）；都没有时为 null
      * @param available          是否可直接结算
      * @param unavailableReason  不可用时的买家可读原因
+     * @param maxQuantity        当前可购买的最大数量，停业、停售或售罄时为零
      */
     public record CartItemView(long itemId, long skuId, Long productId, String productTitle,
                                String coverUrl, String skuName, BigDecimal priceAmount,
                                Long pricePoints, int quantity, Long merchantId, String merchantName,
-                               String merchantAvatarUrl, boolean available, String unavailableReason) {
+                               String merchantAvatarUrl, boolean available, String unavailableReason, int maxQuantity) {
         static CartItemView unavailable(CartItem item, String reason) {
             return new CartItemView(item.id(), item.skuId(), null, null, null, null, null, null,
-                    item.quantity(), null, null, null, false, reason);
+                    item.quantity(), null, null, null, false, reason, 0);
         }
     }
 }

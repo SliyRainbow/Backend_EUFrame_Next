@@ -5,7 +5,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
-/** Reads the same immutable image baseline used by the local Compose stack. */
+/** Reads the immutable image references shared with the development and production Compose services. */
 public final class MiddlewareImages {
     private static final Properties BASELINE = load();
 

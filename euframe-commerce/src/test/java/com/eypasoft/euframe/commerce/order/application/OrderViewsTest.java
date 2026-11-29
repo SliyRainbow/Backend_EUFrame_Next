@@ -30,7 +30,7 @@ class OrderViewsTest {
 
     @Test
     void anOrderCarriesItsShopsNameAndAvatar() {
-        OrderView view = OrderViews.of(order(), new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png"));
+        OrderView view = OrderViews.of(order(), new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png", true));
 
         assertThat(view.merchantName()).isEqualTo("夜流的小铺");
         assertThat(view.merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");

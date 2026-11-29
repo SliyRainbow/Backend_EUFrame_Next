@@ -2,6 +2,7 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.port.in.ScoreTopicUseCase;
+import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.Viewer;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
@@ -16,12 +17,10 @@ import java.util.Map;
 /**
  * 帖子评分。
  *
- * 每次点击是 ±1，落到"我对这帖的净分"上，范围 ±{@link ScoreTopicUseCase#PER_USER_LIMIT}；
- * 反向点击先抵消（+3 的人点扣分变 +2），归零就删明细行。帖子总分永远由明细重算，
- * 不做 `score_total = score_total + 1` 这种累加——并发下会飘，而且老库回迁时也需要"从明细重建"。
+ * <p>每次评分按 ±1 调整用户净分，绝对值上限为 {@link ScoreTopicUseCase#PER_USER_LIMIT}。
+ * 净分为零时移除明细。事务内锁定帖子并按明细重算总分，与历史数据重建规则一致。</p>
  *
- * 与老站的一处**刻意不同**：老站允许作者给自己的帖子加分（老库里有 145 条），
- * 我们禁止新的自评。历史数据照迁不误，但声誉数字不该能自己刷。
+ * <p>保留迁入的历史自评记录，新增评分只允许评价其他作者的帖子。</p>
  */
 @Service
 public class ForumTopicScoreService implements ScoreTopicUseCase {
@@ -30,24 +29,29 @@ public class ForumTopicScoreService implements ScoreTopicUseCase {
     private final ForumTopicPersistencePort topics;
     private final ForumNotificationPort notifications;
     private final ForumGrowthPort growth;
+    private final ForumTopicAccess access;
 
     public ForumTopicScoreService(ForumTopicScorePersistencePort scores,
                                   ForumTopicPersistencePort topics,
                                   ForumNotificationPort notifications,
-                                  ForumGrowthPort growth) {
+                                  ForumGrowthPort growth, ForumTopicAccess access) {
         this.scores = scores;
         this.topics = topics;
         this.notifications = notifications;
         this.growth = growth;
+        this.access = access;
     }
 
     @Override
     @Transactional
-    public ScoreState rate(long topicId, long userId, int delta) {
+    public ScoreState rate(long topicId, Viewer viewer, int delta) {
+        if (viewer == null || !viewer.present()) throw new BusinessException(401, "请先登录");
+        long userId = viewer.id();
         if (delta != 1 && delta != -1) throw new BusinessException(400, "评分只能一次加或减一分");
-        TopicRecord topic = topics.findById(topicId)
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
                 .filter(record -> "PUBLISHED".equals(record.status()))
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        access.requireBoard(topic, viewer);
         if (topic.authorId() == userId) throw new BusinessException(403, "不能给自己的帖子评分");
         BannedAuthorContent.requireInteractive(topic.authorInGoodStanding());
 

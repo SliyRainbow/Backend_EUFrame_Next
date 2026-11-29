@@ -60,7 +60,7 @@ class MerchantDirectoryTest {
 
         MerchantSummary summary = directory.summaryOf(1).orElseThrow();
 
-        assertThat(summary).isEqualTo(new MerchantSummary(1, "店1", SHOP_AVATAR));
+        assertThat(summary).isEqualTo(new MerchantSummary(1, "店1", SHOP_AVATAR, true));
         verify(accounts, never()).findByIds(any());
     }
 
