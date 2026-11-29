@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.config;
 
+import com.eypasoft.euframe.common.security.WebSocketOrigins;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,7 +13,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CookieCsrfFilterTest {
 
-    private final CookieCsrfFilter filter = new CookieCsrfFilter();
+    private final CookieCsrfFilter filter = new CookieCsrfFilter(new WebSocketOrigins("https://next.eqmemory.cn"));
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xhr", "xhr_streaming", "xhr_send"})
+    void permitsSockJsTransportFromTheConfiguredBrowserOrigin(String transport) throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/ws/485/session/" + transport);
+        request.setCookies(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, "session"));
+        request.addHeader("Origin", "https://next.eqmemory.cn");
+        var chain = new MockFilterChain();
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+        assertThat(chain.getRequest()).isSameAs(request);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "https://unlisted.example"})
+    void transportWithoutATrustedOriginStillRequiresCsrfProof(String origin) throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/ws/485/session/xhr_send");
+        if (!origin.isEmpty()) request.addHeader("Origin", origin);
+        var response = new MockHttpServletResponse();
+        filter.doFilter(request, response, new MockFilterChain());
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void trustedOriginDoesNotExemptBusinessWrites() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/v1/commerce/payments/recharges");
+        request.addHeader("Origin", "https://next.eqmemory.cn");
+        var response = new MockHttpServletResponse();
+        filter.doFilter(request, response, new MockFilterChain());
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
 
     @Test
     void rejectsUnsafeApiRequestWithoutProofHeader() throws Exception {

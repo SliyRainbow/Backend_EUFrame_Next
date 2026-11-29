@@ -1,5 +1,14 @@
 # 宝塔生产中间件
 
+RabbitMQ 的插件清单从宿主机 `/www/dk_project/eypa_rabbitmq/config/enabled_plugins` 只读挂载。部署或迁移前，在本目录执行以下命令安装清单，再用宝塔原项目重建 RabbitMQ 容器。插件名可以公开读取，账号和密码继续由原项目环境提供。数据卷与节点名须沿用原配置。
+
+```sh
+install -d -m 0755 /www/dk_project/eypa_rabbitmq/config
+install -m 0644 rabbitmq/enabled_plugins /www/dk_project/eypa_rabbitmq/config/enabled_plugins
+```
+
+容器启动后用 `docker exec eypa_rabbitmq rabbitmq-diagnostics -q listeners` 确认 61613 上的 STOMP 监听。宝塔编排目录权限收紧曾使容器无法读取该目录中属主为 root 的插件清单。
+
 三个编排项目及容器分别使用 `eypa_postgresql`、`eypa_redis`、`eypa_rabbitmq`，加入现有外部网络 `baota_net`。项目文件存放于 `/www/server/panel/data/compose/<项目名>/docker-compose.yaml`，可通过宝塔 Docker「容器编排」页查看、启动、停止及读取日志。
 
 镜像版本从 `../../local-development/middleware-images.properties` 读取，发布时将相应的完整镜像引用写入各项目同目录的私有 `.env`。凭据也放在 `.env`，文件权限为 `0600`；Redis ACL 只保存密码哈希。不要维护另一套浮动版本标签。`createdBy: bt_apps`、明确的容器名称、标准 Compose 资源限制及有界 `json-file` 日志与现有宝塔环境保持一致。

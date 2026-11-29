@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.message.realtime.config;
 
+import com.eypasoft.euframe.common.security.WebSocketOrigins;
 import com.eypasoft.euframe.message.realtime.security.StompInboundSecurity;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -19,7 +20,7 @@ class WebSocketConfigTest {
     void inboundChannelIsWiredToTheSecurityInterceptor() {
         StompInboundSecurity security = mock(StompInboundSecurity.class);
         WebSocketConfig config = new WebSocketConfig(
-                "localhost", 61613, "guest", "guest", "http://localhost:3000", security, mock(com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity.class));
+                "localhost", 61613, "guest", "guest", new WebSocketOrigins("http://localhost:3000"), security, mock(com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity.class));
         ChannelRegistration registration = mock(ChannelRegistration.class);
 
         config.configureClientInboundChannel(registration);
@@ -29,11 +30,8 @@ class WebSocketConfigTest {
 
     @Test
     void blankOriginEntriesAreDroppedFromHandshakeWhitelist() {
-        WebSocketConfig config = new WebSocketConfig(
-                "localhost", 61613, "guest", "guest",
-                " http://a.com , ,http://b.com ", mock(StompInboundSecurity.class), mock(com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity.class));
-
-        assertThat(config.handshakeOrigins())
+        var origins = new WebSocketOrigins(" http://a.com , ,http://b.com ");
+        assertThat(origins.handshakePatterns())
                 .containsExactly("http://a.com", "http://b.com");
     }
 }

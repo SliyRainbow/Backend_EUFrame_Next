@@ -15,7 +15,12 @@ services:
       - '127.0.0.1:61613:61613'
     volumes:
       - /www/dk_project/eypa_rabbitmq/data:/var/lib/rabbitmq
-      - ./enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - type: bind
+        source: /www/dk_project/eypa_rabbitmq/config/enabled_plugins
+        target: /etc/rabbitmq/enabled_plugins
+        read_only: true
+        bind:
+          create_host_path: false
     deploy:
       resources:
         limits:

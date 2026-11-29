@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.common.security.WebSocketOrigins;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -11,7 +12,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Enumeration;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Browser API writes, including login, must carry a non-simple header.
@@ -28,6 +31,13 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
     public static final String HEADER_NAME = "X-EUFrame-CSRF";
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
+    private static final Pattern SOCKJS_XHR = Pattern.compile("/api/ws/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/(?:xhr|xhr_streaming|xhr_send)");
+    private final WebSocketOrigins socketOrigins;
+
+    public CookieCsrfFilter(WebSocketOrigins socketOrigins) {
+        this.socketOrigins = socketOrigins;
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (SAFE_METHODS.contains(request.getMethod())) return true;
@@ -36,6 +46,14 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
         if ("POST".equals(request.getMethod())
                 && ("/api/commerce/payments/epay/notify".equals(path)
                 || "/api/oauth/token".equals(path) || "/api/oauth/revoke".equals(path))) return true;
+
+        // Browser SockJS XHR cannot set custom headers. Its POSTs use an explicit
+        // origin check; STOMP still authenticates and authorizes the frames.
+        if ("POST".equals(request.getMethod()) && SOCKJS_XHR.matcher(path).matches()) {
+            Enumeration<String> origins = request.getHeaders("Origin");
+            if (origins.hasMoreElements() && socketOrigins.permitsTransportPost(origins.nextElement())
+                    && !origins.hasMoreElements()) return true;
+        }
 
         if (hasAuthenticationCookie(request)) return false;
         if ("POST".equals(request.getMethod()) && ("/api/v1/auth/native/sessions".equals(path)
