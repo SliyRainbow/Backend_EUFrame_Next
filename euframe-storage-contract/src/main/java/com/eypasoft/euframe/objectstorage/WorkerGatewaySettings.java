@@ -6,8 +6,8 @@ import com.eypasoft.euframe.objectstorage.StorageAdapterDescriptor.FieldType;
 import java.util.List;
 
 /**
- * Settings of {@link DeliveryMode#WORKER_GATEWAY}. They must match the gateway Worker's variables and secret
- * (see infrastructure/cloudflare/media-gateway), whichever adapter stores the objects.
+ * Settings of {@link DeliveryMode#WORKER_GATEWAY}. They must match the external edge gateway Worker's variables and secret,
+ * whichever adapter stores the objects.
  */
 public final class WorkerGatewaySettings {
 

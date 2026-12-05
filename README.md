@@ -16,6 +16,6 @@ java "-Dspring.profiles.active=dev" -jar euframe-server/target/euframe-server-1.
 
 - 接入方可从 [API 接入](doc/api/README.md)、[HTTP 操作台账](doc/api/operations.tsv) 或 [公开 OpenAPI 规范](doc/api/public-v1.openapi.json) 开始。
 - 开发人员可查阅[架构与业务规则](doc/architecture.md)、[数据库与迁移](doc/database.md)和[开发与验证](doc/development.md)。
-- 部署人员可查阅[运行与恢复](doc/operations/runbook.md)及[媒体网关运维](doc/operations/media-gateway.md)。
+- 部署人员可查阅[运行与恢复](doc/operations/runbook.md)。
 
 [完整文档目录](doc/README.md)

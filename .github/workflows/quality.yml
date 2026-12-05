@@ -42,22 +42,6 @@ jobs:
       - name: Generate production dependency SBOM
         run: mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
 
-      - name: Install media gateway dependencies
-        working-directory: infrastructure/cloudflare/media-gateway
-        run: npm ci
-
-      - name: Audit media gateway dependencies
-        working-directory: infrastructure/cloudflare/media-gateway
-        run: npm audit --audit-level=low
-
-      - name: Test and bundle media gateway
-        working-directory: infrastructure/cloudflare/media-gateway
-        env:
-          WRANGLER_SEND_METRICS: 'false'
-        run: |
-          npm test
-          npm run check
-
       - name: Verify middleware images and dependency assessments
         run: node --test tools/middleware-images.test.mjs tools/dependency-exposure.test.mjs
 

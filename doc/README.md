@@ -8,6 +8,5 @@
 | 实现改动、运行测试、维护接口台账、检查依赖 | [开发与验证](development.md) |
 | 对接网页、官方 App、开发者应用、收款或文件存储 | [API 接入](api/README.md) |
 | 发布、健康检查、备份恢复、轮换凭据、排查消息积压 | [运行与恢复](operations/runbook.md) |
-| 配置私有 R2 桶、Worker、缓存及下载核销 | [媒体网关运维](operations/media-gateway.md) |
 
 接口变更从 [操作台账](api/operations.tsv) 核对，外部目录客户端从 [OpenAPI 3.1 规范](api/public-v1.openapi.json) 生成请求。运行中的开发、预览实例还可提供按使用方分组的 Springdoc 规范。

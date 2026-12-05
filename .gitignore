@@ -38,11 +38,12 @@ runtime-logs/
 logs/
 *.log
 
-# ===== Node（infrastructure/cloudflare/media-gateway）=====
+# ===== Node 与外部网关本地目录 =====
 node_modules/
 .wrangler/
 dist/
 .output/
+infrastructure/cloudflare/
 infrastructure/local-development/.local-services/
 
 # ===== 报告与生成物 =====

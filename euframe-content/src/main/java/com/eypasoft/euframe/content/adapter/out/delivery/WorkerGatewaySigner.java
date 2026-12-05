@@ -19,8 +19,8 @@ import java.util.regex.Pattern;
 /**
  * Issues media gateway v2 links: one object, one browser session, a short lifetime.
  *
- * <p>The protocol is defined by {@code infrastructure/cloudflare/media-gateway/src/token.js}; the two
- * implementations share a test vector (WorkerGatewaySignerTest / test/token.test.js). The HMAC secret
+ * <p>The protocol signs canonical v2/v3 claims verified by the external edge media gateway Worker
+ * (sharing the static test vector in {@code WorkerGatewaySignerTest}). The HMAC secret
  * never leaves the server.</p>
  */
 public final class WorkerGatewaySigner {
