@@ -42,8 +42,8 @@ jobs:
       - name: Generate production dependency SBOM
         run: mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
 
-      - name: Verify middleware images and dependency assessments
-        run: node --test tools/middleware-images.test.mjs tools/dependency-exposure.test.mjs
+      - name: Verify dependency assessments
+        run: node --test tools/dependency-exposure.test.mjs
 
       - name: Audit Maven dependencies against OSV
         run: node tools/audit-maven-sbom.mjs

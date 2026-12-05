@@ -12,21 +12,6 @@
     <artifactId>euframe-testkit</artifactId>
     <description>EUFrame shared integration-test infrastructure</description>
 
-    <build>
-        <resources>
-            <resource>
-                <directory>src/main/resources</directory>
-            </resource>
-            <resource>
-                <directory>${project.basedir}/../infrastructure</directory>
-                <targetPath>META-INF/euframe</targetPath>
-                <includes>
-                    <include>middleware-images.properties</include>
-                </includes>
-            </resource>
-        </resources>
-    </build>
-
     <dependencies>
         <dependency>
             <groupId>com.zaxxer</groupId>

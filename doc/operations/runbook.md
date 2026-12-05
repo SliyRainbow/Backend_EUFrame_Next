@@ -6,26 +6,9 @@
 
 构建 JAR 与 Nuxt 输出时记录源码版本、依赖锁、数据库迁移和产物校验值。切换 API、Cookie 路径、媒体网关许可或 Outbox 载荷时协调前后端、Worker 与在途事件。Nuxt 生产构建显式配置 API 代理、公开 API 地址、WebSocket 地址和站点 URL。反向代理保留页面回跳、QQ/支付回调、WebSocket 升级和 SockJS 回退路由。[接口契约](../api/README.md)
 
-## 宝塔 Compose 项目
+## 中间件要求
 
-生产模板位于 [infrastructure/production/baota](../../infrastructure/production/baota)。项目和容器名为 `eypa_postgresql`、`eypa_redis`、`eypa_rabbitmq`，使用已有外部网络 `baota_net`。面板的编排目录为 `/www/server/panel/data/compose/<项目名>/`，持久卷使用模板指定的 `/www/dk_project/<项目名>/`。
-
-在后端根目录运行下列命令生成待发布文件。渲染器仅填入共享基线的镜像引用，输出保留目标主机的凭据和 LAN 地址占位符。将相应文件交给对应的面板项目，保留其现有私有 `.env`、ACL 和数据挂载。直接执行仓库模板时可改用 Compose 的两个 `--env-file` 参数。[镜像基线及升级顺序](middleware.md)
-
-```sh
-release_dir=$(mktemp -d)
-node tools/render-baota-compose.mjs postgresql > "$release_dir/postgresql.compose.yaml"
-node tools/render-baota-compose.mjs redis > "$release_dir/redis.compose.yaml"
-node tools/render-baota-compose.mjs rabbitmq > "$release_dir/rabbitmq.compose.yaml"
-```
-
-重建 RabbitMQ 前，在仓库根目录用下列命令安装宿主机插件清单。既有数据绑定节点 `rabbit@bt-rabbitmq`。健康探测同时检查应用运行状态、AMQP 5672 和 STOMP 61613。Redis 的账号 ACL 保留已有合法使用方。PostgreSQL 继续挂载数据目录的父级，并预加载 `pg_stat_statements`。
-
-```sh
-install -d -m 0755 /www/dk_project/eypa_rabbitmq/config
-install -m 0644 infrastructure/production/baota/rabbitmq/enabled_plugins /www/dk_project/eypa_rabbitmq/config/enabled_plugins
-docker exec eypa_rabbitmq rabbitmq-diagnostics -q listeners
-```
+PostgreSQL 启用 `pg_stat_statements`，19 版数据挂载在 `/var/lib/postgresql`。Redis 的账号 ACL 按各模块的 `src/main/resources/redis/*-permissions.txt` 授予最小权限。RabbitMQ 需启用 `rabbitmq_management`、`rabbitmq_prometheus`、`rabbitmq_stomp`、`rabbitmq_web_stomp` 插件，健康探测同时检查应用运行状态、AMQP 5672 和 STOMP 61613。[镜像基线及升级顺序](middleware.md)
 
 ## 健康与排查
 

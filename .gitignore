@@ -38,13 +38,12 @@ runtime-logs/
 logs/
 *.log
 
-# ===== Node 与外部网关本地目录 =====
+# ===== Node 与本地外部目录 =====
 node_modules/
 .wrangler/
 dist/
 .output/
-infrastructure/cloudflare/
-infrastructure/local-development/.local-services/
+/infrastructure/
 
 # ===== 报告与生成物 =====
 **/surefire-reports/

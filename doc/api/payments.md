@@ -15,8 +15,6 @@ EUFrame 使用易支付 V2 RSA。后端保存商户号、网关地址、商户�
 
 主动查单使用网关 `POST /api/pay/query`。退款以持久化的 `out_refund_no` 调用 `POST /api/pay/refund`。对于超时、未知退款结果或不一致的流水，保留状态，先核对渠道再决定后续处理。关闭现金支付入口后，旧交易仍可能收到回调、查单或触发售后，应按原交易保留渠道和验签材料。
 
-与旧站共用易支付平台时，两站按各自协议处理交易。随库的 PHP 补丁属于渠道侧维护材料，应用前须核对目标平台版本、回调 TLS 及其他商户兼容性。[渠道维护补丁](../../infrastructure/epay/patches)
-
 ## 验收
 
 使用受控账号与指定渠道验证订单、充值、已支付回跳、通知重复送达、查单、原路退款以及站内流水。区分由通知入账与由主动查单补记的结果。真实收款的验收需要渠道侧交易与通知回执，本地集成测试使用受控渠道。外部商户或支付平台升级时一并核对 HTTPS 验证、回执和冲正流程。[支付提交](https://order.eqmemory.cn/doc/pay_submit.html) · [支付通知](https://order.eqmemory.cn/doc/pay_notify.html) · [查询](https://order.eqmemory.cn/doc/pay_query.html) · [退款](https://order.eqmemory.cn/doc/pay_refund.html) · [签名](https://order.eqmemory.cn/doc/sign_note.html)

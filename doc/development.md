@@ -34,13 +34,13 @@ mvn -B test "-Dtest=LiveBrowserSmokeIT" "-Dsurefire.failIfNoSpecifiedTests=false
 ## 版本与依赖门禁
 
 ```sh
-node --test tools/middleware-images.test.mjs tools/dependency-exposure.test.mjs
+node --test tools/dependency-exposure.test.mjs
 mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
 node tools/audit-maven-sbom.mjs
 ```
 
-镜像检查使用 Docker Compose 解析开发及宝塔模板，比较实际镜像与统一基线。依赖审计应在 `verify` 之后执行。OSV 公告按精确组件版本核对，适用性评估需要对应测试证据、到期时间和修复条件。扫描失败与证据缺失会使门禁失败。[CI 配置](../.github/workflows/quality.yml) · [适用性评估](../config/dependency-exposure.json)
+依赖审计应在 `verify` 之后执行。OSV 公告按精确组件版本核对，适用性评估需要对应测试证据、到期时间和修复条件。扫描失败与证据缺失会使门禁失败。[CI 配置](../.github/workflows/quality.yml) · [适用性评估](../config/dependency-exposure.json)
 
 ## 文件归属
 
-`doc/` 保存维护文档和接口契约，`tools/` 保存质量检查，`config/` 保存静态规则，`infrastructure/` 保存可执行的编排、适配代码和部署模板。模块的 `src/test` 和 testkit 的 SQL、媒体、Dockerfile 是可复验的输入。Maven 的 `target/` 可重新生成。上传目录、运行密钥、数据库持久卷和备份按业务数据管理。
+`doc/` 保存维护文档和接口契约，`tools/` 保存质量检查，`config/` 保存静态规则。模块的 `src/test` 和 testkit 的 SQL、媒体、Dockerfile 是可复验的输入。Maven 的 `target/` 可重新生成。上传目录、运行密钥、数据库持久卷和备份按业务数据管理。
