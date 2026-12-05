@@ -29,4 +29,13 @@ class MvcDependencyExposureTest {
                 .because("CVE-2026-47890 requires SSE view fragments; real-time delivery uses STOMP")
                 .check(APPLICATION);
     }
+
+    @Test
+    void doesNotUseEscapedErrors() {
+        noClasses().should().dependOnClassesThat()
+                .haveNameMatching("org\\.springframework\\.web\\.(bind\\.EscapedErrors"
+                        + "|servlet\\.support\\.BindStatus)(\\$.*)?")
+                .because("CVE-2026-59281 requires EscapedErrors HTML form binding; API errors serialize as JSON")
+                .check(APPLICATION);
+    }
 }
