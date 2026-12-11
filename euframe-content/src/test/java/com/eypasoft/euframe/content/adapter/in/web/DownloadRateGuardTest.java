@@ -62,7 +62,7 @@ class DownloadRateGuardTest {
     @Test
     void passHolderUsesTheMoreGenerousPassTier() {
         withPolicy(true, 20, 200, 60, 600, 400);
-        when(accessPasses.activePassRating(7L)).thenReturn(Optional.of(ContentRating.MATURE));
+        when(accessPasses.activePassRating(7L)).thenReturn(Optional.of(ContentRating.ADULT));
         // 只 stub 通行证档的 60/600；若 Guard 错用了标准档 20/200，未 stub 的键默认 false 会导致 429，
         // 因此「不抛异常」本身证明用的是通行证档。
         when(rateLimiter.tryAcquire(eq("download:user:min:7"), eq(60), eq(60L))).thenReturn(true);

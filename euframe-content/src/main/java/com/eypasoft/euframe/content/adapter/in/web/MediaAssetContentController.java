@@ -367,9 +367,9 @@ public class MediaAssetContentController {
                 || mimeType.startsWith("audio/")
                 // ASS/SSA subtitles and lyrics are stored as UTF-8 plain text by the upload pipeline.
                 || "text/plain".equals(mimeType)
+                || "text/x-ssa".equals(mimeType)
                 || "text/vtt".equals(mimeType)
-                || "application/x-subrip".equals(mimeType)
-                || "application/ttml+xml".equals(mimeType);
+                || "application/x-subrip".equals(mimeType);
     }
 
     private static MediaType safeMediaType(String value) {

@@ -25,11 +25,11 @@ class FollowingFeedControllerTest {
                     return FollowingTimelineView.Page.empty(false);
                 },
                 (viewer, size) -> List.of(),
-                account -> "VIP".equals(account.getRole()) ? ContentRating.MATURE : ContentRating.TEEN);
+                account -> "VIP".equals(account.getRole()) ? ContentRating.ADULT : ContentRating.TEEN);
 
         controller.timeline(null, 20, null, null, account(7L, "VIP"));
 
-        assertThat(seen.get()).isEqualTo(new FollowingViewer(7L, ContentRating.MATURE, new ForumSearchViewer(7L, true, false)));
+        assertThat(seen.get()).isEqualTo(new FollowingViewer(7L, ContentRating.ADULT, new ForumSearchViewer(7L, true, false)));
     }
 
     @Test

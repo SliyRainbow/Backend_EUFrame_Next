@@ -47,7 +47,8 @@ class CreatorDashboardControllerTest {
         GetCreatorDashboardUseCase useCase = mock(GetCreatorDashboardUseCase.class);
         Instant now = Instant.parse("2026-08-06T00:00:00Z");
         var item = new CreatorDashboardView.Item(
-                "9007199254740993", "VIDEO", "PUBLISHED", "Title", "Summary", now, now,
+                "9007199254740993", "VIDEO", "PUBLISHED", "Title", "Summary",
+                "/api/v1/media/9001/content", now, now,
                 10, 5, 2, 1, 3, null);
         when(useCase.dashboard(7L)).thenReturn(new CreatorDashboardView.Dashboard(
                 Map.of("PUBLISHED", 1L), Map.of("VIDEO", 1L),
@@ -60,7 +61,8 @@ class CreatorDashboardControllerTest {
 
         mvc.perform(get("/api/v1/content/creator/dashboard"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.recentItems[0].id").value("9007199254740993"));
+                .andExpect(jsonPath("$.data.recentItems[0].id").value("9007199254740993"))
+                .andExpect(jsonPath("$.data.recentItems[0].coverUrl").value("/api/v1/media/9001/content"));
     }
 
     @Test

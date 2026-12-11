@@ -55,7 +55,7 @@ final class ArticleRevisionContent {
             content = new CreateContentArticleCommand.LiteratureCommand(chapters);
         }
         return new CreateContentArticleCommand(
-                command.type(), null, model.visibility(), model.slug(), model.title(), model.summary(),
+                command.type(), null, model.visibility(), model.title(), model.summary(),
                 model.sanitizedBodyHtml(), model.coverAssetId(), model.rating(), model.tags(),
                 model.taxonomy().stream().map(ContentArticleWriteModel.TaxonomyAssignment::termId).toList(), content, model.downloads()
         );
@@ -65,7 +65,7 @@ final class ArticleRevisionContent {
             CreateContentArticleCommand command, CreateContentArticleCommand.TypedContentCommand content
     ) {
         return new CreateContentArticleCommand(
-                command.type(), command.status(), command.visibility(), command.slug(), command.title(), command.summary(),
+                command.type(), command.status(), command.visibility(), command.title(), command.summary(),
                 command.bodyHtml(), command.coverAssetId(), command.rating(), command.tags(), command.taxonomyTermIds(),
                 content, command.downloads()
         );

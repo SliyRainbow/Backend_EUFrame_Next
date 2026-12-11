@@ -19,7 +19,6 @@ public record CreateContentArticleCommand(
         ArticleType type,
         ArticleStatus status,
         ArticleVisibility visibility,
-        String slug,
         String title,
         String summary,
         String bodyHtml,
@@ -30,10 +29,10 @@ public record CreateContentArticleCommand(
         TypedContentCommand content,
         ContentDownloadSettings downloads
 ) {
-    public CreateContentArticleCommand(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String slug, String title,
+    public CreateContentArticleCommand(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String title,
             String summary, String bodyHtml, Long coverAssetId, ContentRating rating, List<String> tags,
             List<Long> taxonomyTermIds, TypedContentCommand content) {
-        this(type, status, visibility, slug, title, summary, bodyHtml, coverAssetId, rating, tags, taxonomyTermIds, content, null);
+        this(type, status, visibility, title, summary, bodyHtml, coverAssetId, rating, tags, taxonomyTermIds, content, null);
     }
 
     public CreateContentArticleCommand {
@@ -187,15 +186,29 @@ public record CreateContentArticleCommand(
      */
     public record LiteratureChapterCommand(Long chapterId, String title, String bodyHtml) { }
 
-    /** @param releaseDate 游戏的首发日期；各版本另有自己的发行日期 */
+    /**
+     * @param releaseDate 游戏的首发日期；各版本另有自己的发行日期
+     * @param media       宣传视频与实机截图；为 {@code null} 表示未提交该字段（如旧版修订稿），落库时保留现有宣传素材
+     */
     public record GameCommand(
             String developer,
             String engine,
             LocalDate releaseDate,
-            List<GameReleaseCommand> releases
+            List<GameReleaseCommand> releases,
+            List<GameMediaCommand> media
     ) implements TypedContentCommand {
+        public GameCommand(
+                String developer,
+                String engine,
+                LocalDate releaseDate,
+                List<GameReleaseCommand> releases
+        ) {
+            this(developer, engine, releaseDate, releases, null);
+        }
+
         public GameCommand {
             releases = releases == null ? List.of() : List.copyOf(releases);
+            media = media == null ? null : List.copyOf(media);
         }
 
         @Override
@@ -203,6 +216,15 @@ public record CreateContentArticleCommand(
             return ArticleType.GAME;
         }
     }
+
+    /**
+     * 游戏详情首屏轮播展示的宣传视频或实机截图，持久化至 {@code content.article_asset (asset_role = 'PROMOTION')}。
+     */
+    public record GameMediaCommand(
+            long assetId,
+            int position,
+            String label
+    ) { }
 
     /** @param versionName 为空表示未标注版本 */
     public record GameReleaseCommand(

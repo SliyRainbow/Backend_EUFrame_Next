@@ -97,7 +97,7 @@ class AdminContentServiceTest {
         request.setTitle("revised title");
         request.setSummary("summary");
         request.setBodyHtml("<p>body</p>");
-        request.setRating(ContentRating.MATURE);
+        request.setRating(ContentRating.TEEN);
         request.setChapters(List.of(chapter));
         request.setGameMetadata(gameMetadata);
         request.setNote("补充章节与规格");
@@ -106,7 +106,7 @@ class AdminContentServiceTest {
         service.revise(11L, request, 7L);
 
         verify(content).revise(11L, new ManageContentUseCase.ReviewRevision(
-                "revised title", "summary", "<p>body</p>", null, ContentRating.MATURE,
+                "revised title", "summary", "<p>body</p>", null, ContentRating.TEEN,
                 List.of(), List.of(), List.of(),
                 List.of(new ManageContentUseCase.ChapterRevision(101L, "第一章", "<p>正文</p>")),
                 new ManageContentUseCase.GameMetadataRevision("溯光工作室", "Unity", LocalDate.of(2026, 8, 15)),

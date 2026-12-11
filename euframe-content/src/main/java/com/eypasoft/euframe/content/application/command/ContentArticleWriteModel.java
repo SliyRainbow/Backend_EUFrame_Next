@@ -27,7 +27,6 @@ public record ContentArticleWriteModel(
         ArticleType type,
         ArticleStatus status,
         ArticleVisibility visibility,
-        String slug,
         String title,
         String summary,
         String sanitizedBodyHtml,
@@ -40,10 +39,10 @@ public record ContentArticleWriteModel(
         TypedContentWriteModel content,
         ContentDownloadSettings downloads
 ) {
-    public ContentArticleWriteModel(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String slug, String title,
+    public ContentArticleWriteModel(ArticleType type, ArticleStatus status, ArticleVisibility visibility, String title,
             String summary, String sanitizedBodyHtml, List<Long> bodyImageAssetIds, Long coverAssetId, ContentRating rating,
             Instant publishedAt, List<String> tags, List<TaxonomyAssignment> taxonomy, TypedContentWriteModel content) {
-        this(type, status, visibility, slug, title, summary, sanitizedBodyHtml, bodyImageAssetIds, coverAssetId,
+        this(type, status, visibility, title, summary, sanitizedBodyHtml, bodyImageAssetIds, coverAssetId,
                 rating, publishedAt, tags, taxonomy, content, null);
     }
 
@@ -135,8 +134,21 @@ public record ContentArticleWriteModel(
     }
 
     public record GameWriteModel(
-            String developer, String engine, LocalDate releaseDate, List<GameReleaseWriteModel> releases
-    ) implements TypedContentWriteModel { }
+            String developer, String engine, LocalDate releaseDate, List<GameReleaseWriteModel> releases,
+            List<GameMediaWriteModel> media
+    ) implements TypedContentWriteModel {
+        public GameWriteModel(
+                String developer, String engine, LocalDate releaseDate, List<GameReleaseWriteModel> releases
+        ) {
+            this(developer, engine, releaseDate, releases, null);
+        }
+
+        public GameWriteModel {
+            releases = List.copyOf(Objects.requireNonNull(releases, "releases"));
+            media = media == null ? null : List.copyOf(media);
+        }
+    }
+    public record GameMediaWriteModel(long assetId, int position, String label) { }
     public record GameReleaseWriteModel(
             Long releaseId, String versionName, LocalDate releaseDate, String notes, int position,
             List<GamePackageWriteModel> packages, List<GameDownloadLinkWriteModel> links

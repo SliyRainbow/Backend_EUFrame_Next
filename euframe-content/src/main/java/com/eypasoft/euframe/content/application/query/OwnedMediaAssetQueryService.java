@@ -101,7 +101,8 @@ public class OwnedMediaAssetQueryService implements GetOwnedMediaAssetsUseCase {
             case AUDIO -> mimeType.startsWith("audio/");
             case SUBTITLE -> "text/vtt".equals(mimeType)
                     || "application/x-subrip".equals(mimeType)
-                    || "application/ttml+xml".equals(mimeType);
+                    || "text/plain".equals(mimeType)
+                    || "text/x-ssa".equals(mimeType);
             default -> false;
         };
     }

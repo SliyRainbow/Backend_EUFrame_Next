@@ -84,7 +84,7 @@ class AccessPassPersistenceIntegrationTest {
         persistence.passes().revoke(opened.id(), OTHER, NOW);
 
         assertThat(persistence.passes().findCurrent(BUYER)).isEmpty();
-        AccessPass reopened = persistence.passes().save(AccessPass.purchased(null, BUYER, PassRating.MATURE, null, null, NOW));
+        AccessPass reopened = persistence.passes().save(AccessPass.purchased(null, BUYER, PassRating.ADULT, null, null, NOW));
         assertThat(reopened.id()).isNotEqualTo(opened.id());
         assertThat(persistence.jdbc().queryForObject("SELECT count(*) FROM identity.content_access_pass WHERE user_id = ?",
                 Long.class, BUYER)).isEqualTo(2L);
@@ -101,7 +101,7 @@ class AccessPassPersistenceIntegrationTest {
         assertThat(persistence.plans().findListed()).extracting(PassPlan::id).containsExactly(first.id(), second.id());
         assertThat(persistence.plans().findAll()).extracting(PassPlan::id).containsExactly(hidden.id(), first.id(), second.id());
         assertThat(persistence.plans().countPurchases(List.of(first.id(), second.id()))).containsExactly(entry(first.id(), 2L));
-        PassPlan renamed = persistence.plans().save(new PassPlan(hidden.id(), "草稿·改", "说明", PassRating.MATURE, null,
+        PassPlan renamed = persistence.plans().save(new PassPlan(hidden.id(), "草稿·改", "说明", PassRating.TEEN, null,
                 new WalletPrice(null, new BigDecimal("9.90")), false, 5));
         assertThat(persistence.plans().findById(hidden.id())).contains(renamed);
         assertThatThrownBy(() -> persistence.plans().delete(first.id())).hasStackTraceContaining("fk_content_access_pass_purchase_plan");

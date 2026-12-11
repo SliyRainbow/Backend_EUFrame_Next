@@ -20,17 +20,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public class JdbcContentSearchReader implements ContentSearchReader {
     /**
-     * 标题、简介、作品正文命中，或小说某一章的标题、正文命中。
+     * 作品文本与小说章节联合检索谓词：匹配作品标题、简介、正文，或关联小说章节的标题与正文。
      *
-     * <p>作品与章节各有自己的索引（作品上是只收公开行的部分索引），写成 {@code a.id IN (… UNION …)} 让两边各走各的索引；
-     * 若在 OR 里再加一支章节子查询，那一支走不了索引，作品上的三个索引也就一起用不上了。
-     * 章节随作品可见，命中的章节映射回作品后由外层的作品可见性谓词把关。
-     * 章节只做子串匹配（三元组索引），不做全文分词——整章正文建全文索引的体量不划算。</p>
+     * <p>通过 {@code a.id IN (... UNION ...)} 使作品主表部分索引与章节三元组（trigram）子串索引各自独立命中，
+     * 避免顶层 {@code OR} 子查询导致作品主表索引失效；命中章节归并回作品 ID 后统一由外层可见性谓词校验访问权限。</p>
      */
     private static final String TEXT_MATCH = """
             a.id IN (
@@ -135,7 +135,9 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         var result = new java.util.EnumMap<ArticleType, PageResult<SearchRow>>(ArticleType.class);
         for (ArticleType type : OVERVIEW_TYPES) {
             var selected = rows.stream().filter(row -> row.item().type() == type).toList();
-            result.put(type, PageResult.of(selected.stream().map(OverviewRow::item).toList(),
+            List<SearchRow> pageItems = selected.stream().map(OverviewRow::item).toList();
+            if (type == ArticleType.GAME) pageItems = enrichGames(pageItems);
+            result.put(type, PageResult.of(pageItems,
                     new PageWindow(0, size), selected.isEmpty() ? 0 : selected.getFirst().total()));
         }
         return java.util.Map.copyOf(result);
@@ -208,7 +210,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         String selectedOrder = popularFirst
                 ? " ORDER BY selected.likes DESC, selected.id DESC "
                 : " ORDER BY selected.published_at DESC, selected.id DESC ";
-        List<SearchRow> items = jdbc.query(selected + selectedCardSelect() + selectedOrder, parameters, this::mapRow);
+        List<SearchRow> items = enrichGames(jdbc.query(selected + selectedCardSelect() + selectedOrder, parameters, this::mapRow));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE "
                 + predicate + typePredicate, parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
@@ -228,8 +230,8 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         }
         String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER + typePredicate
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        List<SearchRow> items = jdbc.query(cardSelect() + " WHERE " + predicate
-                + " ORDER BY a.published_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow);
+        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate
+                + " ORDER BY a.published_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
@@ -250,8 +252,8 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 a.author_id = :ownerId
                 AND a.deleted_at IS NULL
                 """ + typePredicate;
-        List<SearchRow> items = jdbc.query(cardSelect() + " WHERE " + predicate
-                + " ORDER BY a.updated_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow);
+        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate
+                + " ORDER BY a.updated_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
@@ -269,21 +271,38 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 JOIN collection.collection_article favorite ON favorite.article_id = a.id
                 JOIN collection.user_collection collection ON collection.id = favorite.collection_id
                 """;
-        // 分级过滤按「查看者」而非收藏夹主人：看自己的收藏夹同样受自己的分级上限约束，
-        // 迁移来的历史收藏里可能有如今被标为 ADULT 的文章。
-        // 不公开列出（UNLISTED）的作品只有收藏夹主人自己看得到：他收藏时拿着链接，别人没有
+        // 内容分级始终按当前查看者（viewerRatings）而非收藏夹所有者过滤，防止越级暴露历史收藏中的成人分级作品；
+        // 非公开列出（UNLISTED）的作品仅对收藏夹所有者本人可见。
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 """ + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        List<SearchRow> items = jdbc.query(cardSelect() + joins + " WHERE " + predicate
+        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + joins + " WHERE " + predicate
                 + " ORDER BY favorite.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
-                parameters, this::mapRow);
+                parameters, this::mapRow));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a " + joins + " WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
+    }
+
+    private List<SearchRow> enrichGames(List<SearchRow> items) {
+        if (items.isEmpty()) return items;
+        Map<Long, Long> coverByGameId = new LinkedHashMap<>();
+        items.forEach(row -> {
+            if (row.type() == ArticleType.GAME) coverByGameId.put(row.id(), row.coverAssetId());
+        });
+        if (coverByGameId.isEmpty()) return items;
+        Map<Long, JdbcGamePreviewBatchLoader.GameExtras> extrasByGame = JdbcGamePreviewBatchLoader.load(jdbc, coverByGameId);
+        return items.stream().map(row -> {
+            if (!(row.preview() instanceof ContentFeedReader.GameData game)) return row;
+            var extras = extrasByGame.getOrDefault(row.id(), JdbcGamePreviewBatchLoader.GameExtras.EMPTY);
+            var enriched = new ContentFeedReader.GameData(game.engine(), extras.platforms(), extras.screenshotAssetIds());
+            return new SearchRow(row.id(), row.authorId(), row.title(), row.summary(), row.coverAssetId(),
+                    row.type(), row.status(), row.rating(), row.tags(), row.viewCount(), row.likeCount(),
+                    row.createdAt(), row.updatedAt(), enriched, row.commentCount(), row.favoriteCount(), row.publishedAt());
+        }).toList();
     }
 
     private static String cardSelect() {

@@ -169,14 +169,14 @@ class ContentReviewQueryServiceTest {
                 5, type, status, 3, NOW, NOW, status == ArticleStatus.PUBLISHED ? NOW : null, null,
                 new ContentAdministrationView.ReviewAuthor(9, "author", "作者", 1, 0), List.of(), List.of())));
         when(articles.findById(5)).thenReturn(Optional.of(new ContentArticle(
-                5, 9, type, status, ArticleVisibility.PUBLIC, null, "线上标题", summary, "<p>介绍</p>", null,
+                5, 9, type, status, ArticleVisibility.PUBLIC, "线上标题", summary, "<p>介绍</p>", null,
                 ContentRating.GENERAL, status == ArticleStatus.PUBLISHED ? NOW : null, NOW, NOW, 3, List.of(),
                 new ArticleStatistics(0, 0, 0, 0), typed, null)));
     }
 
     private static CreateContentArticleCommand novel(String title) {
         return new CreateContentArticleCommand(
-                ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, null, title, "简介", "<p>介绍</p>", null,
+                ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, title, "简介", "<p>介绍</p>", null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.LiteratureCommand(List.of())
         );
     }

@@ -304,7 +304,7 @@ class LiteraturePersistenceIntegrationTest {
         for (int position = 0; position < specs.length; position++) chapters.add(specs[position].at(position));
         Instant publishedAt = status == ArticleStatus.PUBLISHED ? Instant.now() : null;
         return new ContentArticleWriteModel(
-                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, null, "章节测试小说", null,
+                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, "章节测试小说", null,
                 "<p>作品介绍</p>", List.of(), null, ContentRating.GENERAL, publishedAt, List.of(), List.of(),
                 new ContentArticleWriteModel.LiteratureWriteModel(chapters)
         );
@@ -334,7 +334,7 @@ class LiteraturePersistenceIntegrationTest {
 
     private static CreateContentArticleCommand revision(String title) {
         return new CreateContentArticleCommand(
-                ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, null, title, "新的简介", "<p>新的介绍</p>",
+                ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, title, "新的简介", "<p>新的介绍</p>",
                 null, ContentRating.GENERAL, List.of("修订"), List.of(), new CreateContentArticleCommand.LiteratureCommand(List.of(
                         new CreateContentArticleCommand.LiteratureChapterCommand(1L, "沿用正文的一章", null),
                         new CreateContentArticleCommand.LiteratureChapterCommand(null, "新加的一章", "<p>新章</p>")

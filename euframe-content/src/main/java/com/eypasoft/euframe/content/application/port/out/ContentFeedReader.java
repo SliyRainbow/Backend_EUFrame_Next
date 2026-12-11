@@ -11,21 +11,28 @@ import java.util.List;
 public interface ContentFeedReader {
     List<FeedRow> read(FeedRequest request);
 
-    /** 这些 id 里查看者看得到的作品卡片，顺序不保证（由调用方按自己的顺序重排）。 */
+    /**
+     * 按作品 ID 集合批量读取对指定分级上限可见的卡片投影；返回顺序不做保证，由调用方按业务顺序重排。
+     */
     List<FeedRow> readByIds(Collection<Long> articleIds, ContentRating viewerRating);
 
     /**
-     * LATEST 按发布时间；TRENDING 按随时间衰减的互动热度（首页「推荐」的游客版、各频道的「热门」）；
-     * CURATED 用于分区顶部 Hero 板块，优先按编辑精选排位返回可见作品，不足位自动按热度补齐。
+     * 信息流排序策略：
+     * <ul>
+     *   <li>{@link #LATEST}：按发布时间倒序；</li>
+     *   <li>{@link #TRENDING}：按随时间衰减的综合互动热度排序；</li>
+     *   <li>{@link #CURATED}：用于分区首屏精选位，优先按编辑精选顺位返回可见作品，不足部分按热度自动补齐。</li>
+     * </ul>
      */
     enum FeedSort { LATEST, TRENDING, CURATED }
 
     /**
-     * @param viewerRating 查看者分级上限；读取器只返回不超过它的文章
-     * @param termIds       子分类筛选：非空时只返回关联了其中任一子分类的文章；空表示不按分类筛选
-     * @param authorIds     作者筛选（关注动态）：非空时只返回这些作者的文章，只支持按发布时间排序；空表示不按作者筛选
-     * @param seed          「换一换」的随机种子，只配合 TRENDING：在热度前列里按名次加权随机排一遍，
-     *                      同一个种子得到同一个顺序（所以能翻页）；null 为不打乱
+     * 信息流分页查询参数。
+     *
+     * @param viewerRating 查看者内容分级上限，仅返回不超过该分级的作品
+     * @param termIds      分类词条筛选列表；非空时仅返回关联任一指定词条的作品，空列表表示不按分类筛选
+     * @param authorIds    作者 ID 筛选列表（用于关注动态）；非空时仅支持 {@link FeedSort#LATEST} 排序
+     * @param seed         热度加权轮换随机种子，仅配合 {@link FeedSort#TRENDING} 使用；相同种子生成确定性序列以保证游标翻页一致，{@code null} 表示不轮换
      */
     record FeedRequest(
             ArticleType type, FeedSort sort, FeedCursor cursor, int limit,
@@ -56,7 +63,7 @@ public interface ContentFeedReader {
         }
     }
 
-    /** keyset 锚点：LATEST 用 (publishedAt, id)，TRENDING 用 (rankKey, id)；用不到的那一项为 null / 0。 */
+    /** 游标分页锚点：{@link FeedSort#LATEST} 使用 {@code (publishedAt, id)}，{@link FeedSort#TRENDING} 使用 {@code (rankKey, id)}。 */
     record FeedCursor(Instant publishedAt, double rankKey, long id) {
         public static FeedCursor latest(Instant publishedAt, long id) {
             return new FeedCursor(publishedAt, 0, id);
@@ -80,7 +87,7 @@ public interface ContentFeedReader {
             long favoriteCount,
             List<String> tags,
             PreviewData preview,
-            /** TRENDING 的排序键（下一页游标要用）；其他排序恒为 0 */
+            /** {@link FeedSort#TRENDING} 模式下用于编码下一页游标的排序键值；其余排序模式固定为 {@code 0}。 */
             double rankKey,
             String editorRecommendation
     ) {
@@ -99,5 +106,14 @@ public interface ContentFeedReader {
     record MusicData(String artist, String album, Long durationMs) implements PreviewData { }
     record LiteratureData(int wordCount, int readingMinutes) implements PreviewData { }
     record GalleryData(String layoutStyle) implements PreviewData { }
-    record GameData(String engine) implements PreviewData { }
+    record GameData(String engine, List<String> platforms, List<Long> screenshotAssetIds) implements PreviewData {
+        public GameData {
+            platforms = platforms == null ? List.of() : List.copyOf(platforms);
+            screenshotAssetIds = screenshotAssetIds == null ? List.of() : List.copyOf(screenshotAssetIds);
+        }
+
+        public GameData(String engine) {
+            this(engine, List.of(), List.of());
+        }
+    }
 }

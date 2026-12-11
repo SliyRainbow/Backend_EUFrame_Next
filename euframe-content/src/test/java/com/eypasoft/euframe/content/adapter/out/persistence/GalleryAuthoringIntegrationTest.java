@@ -135,7 +135,7 @@ class GalleryAuthoringIntegrationTest {
 
     private ContentArticleWriteModel model(GalleryLayout layout, List<ContentArticleWriteModel.GalleryImageWriteModel> images) {
         return new ContentArticleWriteModel(
-                ArticleType.GALLERY, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, null, "图集投稿", null,
+                ArticleType.GALLERY, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, "图集投稿", null,
                 "<p>说明</p>", List.of(), null, ContentRating.GENERAL, null, List.of(), List.of(),
                 new ContentArticleWriteModel.GalleryWriteModel(layout, images)
         );

@@ -301,8 +301,8 @@ class JdbcArticleMediaRegistryIntegrationTest {
                 "GENERAL 上限拿不到 ADULT 文章的正片");
         assertFalse(accessReader.isReadableAt(SUBTITLE_FILE_ID, ContentRating.TEEN),
                 "2 跳来源（字幕）同样被分级挡住");
-        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.MATURE),
-                "MATURE 上限仍低于 ADULT");
+        assertFalse(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.TEEN),
+                "TEEN 上限仍低于 ADULT");
         assertTrue(accessReader.isReadableAt(VIDEO_FILE_ID, ContentRating.ADULT),
                 "达到上限即放行");
         assertTrue(accessReader.isReadableAt(AUDIO_FILE_ID, ContentRating.GENERAL),

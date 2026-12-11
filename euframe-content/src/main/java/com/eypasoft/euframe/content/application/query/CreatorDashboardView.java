@@ -36,6 +36,7 @@ public final class CreatorDashboardView {
     ) { }
 
     /**
+     * @param coverUrl       作品有效封面地址（优先取显式封面，缺省时按品类回退至首集海报、首曲封面或首张图集图片；无可用封面时为 null）
      * @param version        作品当前的版本号：列表里直接删除作品时带上它
      * @param revisionStatus 已发布作品的修订稿状态（DRAFT / IN_REVIEW / REJECTED），没有修订稿时为 null
      */
@@ -45,6 +46,7 @@ public final class CreatorDashboardView {
             String status,
             String title,
             String summary,
+            String coverUrl,
             Instant updatedAt,
             Instant createdAt,
             long views,

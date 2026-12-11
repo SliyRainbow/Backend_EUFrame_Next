@@ -117,7 +117,7 @@ class ArticleBodyImageIntegrationTest {
                 .map(id -> "<p><img src=\"/api/v1/media/" + id + "/content\" alt=\"\"></p>")
                 .reduce("<p>正文</p>", String::concat);
         return new ContentArticleWriteModel(
-                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null,
+                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
                 "带插图的作品", null, body, bodyImages, null, ContentRating.GENERAL,
                 Instant.parse("2026-09-26T00:00:00Z"), List.of(), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(new ContentArticleWriteModel.VideoEpisodeWriteModel(

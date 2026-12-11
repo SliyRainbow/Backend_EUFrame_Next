@@ -306,7 +306,7 @@ class ContentArticleControllerTest {
         )));
         return new ContentArticleDetailView(
                 "1", "9", ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                "video", "Video", "Summary", "<p>Body</p>", rating,
+                "Video", "Summary", "<p>Body</p>", rating,
                 now, now, 0, List.of("tag"), List.of(), null, null,
                 new ContentArticleDetailView.StatisticsView(1, 2, 3, 4), content
         );

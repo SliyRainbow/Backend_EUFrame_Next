@@ -9,7 +9,7 @@ import java.util.Optional;
  * {@link #allows} / {@link #atMost} 依赖这个顺序——新增分级必须插在正确的位置。
  */
 public enum ContentRating {
-    GENERAL, TEEN, MATURE, ADULT;
+    GENERAL, TEEN, ADULT;
 
     /** 该分级上限是否允许查看目标分级的内容。 */
     public boolean allows(ContentRating target) {

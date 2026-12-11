@@ -458,7 +458,7 @@ class MediaAssetContentControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"text/plain", "text/plain; charset=UTF-8", "text/vtt", "application/x-subrip"})
+    @ValueSource(strings = {"text/plain", "text/plain; charset=UTF-8", "text/vtt", "application/x-subrip", "text/x-ssa"})
     void servesAuthorizedTextTracksInline(String mimeType) throws Exception {
         MediaAsset asset = textAsset(mimeType);
         String content = "[Script Info]\nTitle: subtitle\n";

@@ -213,7 +213,7 @@ class UpdateContentArticleServiceTest {
 
     private CreateContentArticleCommand novel(ArticleStatus status, CreateContentArticleCommand.LiteratureChapterCommand... chapters) {
         return new CreateContentArticleCommand(
-                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, null, "小说", "简介", "<p>作品介绍</p>", null,
+                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, "小说", "简介", "<p>作品介绍</p>", null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.LiteratureCommand(List.of(chapters))
         );
     }
@@ -224,7 +224,7 @@ class UpdateContentArticleServiceTest {
 
     private CreateContentArticleCommand videoCommand(ArticleStatus status) {
         return new CreateContentArticleCommand(
-                ArticleType.VIDEO, status, ArticleVisibility.PUBLIC, "updated-video",
+                ArticleType.VIDEO, status, ArticleVisibility.PUBLIC,
                 " Updated ", "Summary", "<p>Body</p><script>x</script>", null, ContentRating.GENERAL, List.of("tag"), List.of(),
                 new CreateContentArticleCommand.VideoCommand(List.of(
                         new CreateContentArticleCommand.VideoEpisodeCommand(77L, "Episode", 0, 101, null, List.of())

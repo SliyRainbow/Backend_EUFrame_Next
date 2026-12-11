@@ -71,7 +71,7 @@ class PublicArticleCacheIntegrationTest {
             var article = mock(ContentArticle.class);
             var detail = new ContentArticleDetailView(
                     "42", "7", ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                    "published", "Published", "Summary", "<p>Body</p>", ContentRating.GENERAL,
+                    "Published", "Summary", "<p>Body</p>", ContentRating.GENERAL,
                     Instant.parse("2026-09-24T09:40:00Z"), Instant.parse("2026-09-24T10:00:00Z"), 1L,
                     List.of(), List.of(), null, new ContentArticleDetailView.AuthorView("7", "Author", null),
                     new ContentArticleDetailView.StatisticsView(0L, 0L, 0L, 0L),

@@ -32,10 +32,10 @@ class LiteratureChapterQueryServiceTest {
 
     @Test
     void readersWithinTheRatingSeeTheChapterOthersOnlyLearnItIsRestricted() {
-        chapter(ContentRating.MATURE);
+        chapter(ContentRating.TEEN);
 
-        assertInstanceOf(ReadLiteratureChapterUseCase.Readable.class, service.read(WORK, CHAPTER, 10L, ContentRating.MATURE));
-        assertInstanceOf(ReadLiteratureChapterUseCase.RatingRestricted.class, service.read(WORK, CHAPTER, 10L, ContentRating.TEEN));
+        assertInstanceOf(ReadLiteratureChapterUseCase.Readable.class, service.read(WORK, CHAPTER, 10L, ContentRating.TEEN));
+        assertInstanceOf(ReadLiteratureChapterUseCase.RatingRestricted.class, service.read(WORK, CHAPTER, 10L, ContentRating.GENERAL));
         // 游客、上限缺失都按最严处理
         assertInstanceOf(ReadLiteratureChapterUseCase.RatingRestricted.class, service.read(WORK, CHAPTER, null, null));
     }

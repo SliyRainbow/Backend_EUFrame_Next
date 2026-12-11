@@ -182,7 +182,7 @@ class ContentArticleDetailQueryServiceTest {
     void theEditorLoadsThePendingRevisionInsteadOfTheOnlineVersion() {
         Instant now = Instant.parse("2026-07-18T12:00:00Z");
         ContentArticle live = new ContentArticle(
-                3, 9, ArticleType.LITERATURE, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null, "线上标题", "简介",
+                3, 9, ArticleType.LITERATURE, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "线上标题", "简介",
                 "<p>介绍</p>", null, ContentRating.GENERAL, now, now, now, 5, List.of(), new ArticleStatistics(0, 0, 0, 0),
                 new LiteratureContent(30, 1, List.of(
                         new LiteratureContent.Chapter(301, 0, "第一章", 10, now),
@@ -197,7 +197,7 @@ class ContentArticleDetailQueryServiceTest {
                 "<p>第三章</p>", "第三章", RichTextSanitizerPort.EmbeddedImages.NONE));
         when(revisions.find(3)).thenReturn(Optional.of(new ArticleRevisionPort.StoredRevision(
                 ArticleRevisionStatus.REJECTED,
-                new CreateContentArticleCommand(ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, null, "修订后的标题",
+                new CreateContentArticleCommand(ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, "修订后的标题",
                         "简介", "<p>介绍</p>", null, ContentRating.GENERAL, List.of(), List.of(),
                         new CreateContentArticleCommand.LiteratureCommand(List.of(
                                 new CreateContentArticleCommand.LiteratureChapterCommand(301L, "第一章", null),
@@ -236,7 +236,7 @@ class ContentArticleDetailQueryServiceTest {
     private ContentArticle gameArticle(List<GameContent.GameMedia> media) {
         Instant now = Instant.parse("2026-07-18T12:00:00Z");
         return new ContentArticle(
-                2, 9, ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "game", "Game", "Summary",
+                2, 9, ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "Game", "Summary",
                 "<p>Body</p>", null, ContentRating.GENERAL, now, now, now, 0, List.of(),
                 new ArticleStatistics(0, 0, 0, 0),
                 new GameContent("Studio", "Godot", LocalDate.parse("2026-07-01"), List.of(
@@ -262,7 +262,7 @@ class ContentArticleDetailQueryServiceTest {
     private ContentArticle videoArticle(ArticleVisibility visibility) {
         Instant now = Instant.parse("2026-07-18T12:00:00Z");
         return new ContentArticle(
-                1, 9, ArticleType.VIDEO, ArticleStatus.PUBLISHED, visibility, "video", "Video", "Summary",
+                1, 9, ArticleType.VIDEO, ArticleStatus.PUBLISHED, visibility, "Video", "Summary",
                 "<p>Body</p>", null, ContentRating.GENERAL, now, now, now, 0, List.of("tag"),
                 new ArticleStatistics(10, 2, 3, 4),
                 new VideoContent(List.of(

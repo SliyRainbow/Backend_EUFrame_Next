@@ -134,16 +134,16 @@ class ContentPassShopServiceTest {
 
     @Test
     void adultRatingsNeedAnAttestationAndAreNeverSoldToAKnownMinor() {
-        PassPlan mature = plan("成人指导月卡", PassRating.ADULT, 30, true, 0);
+        PassPlan adult = plan("成人月卡", PassRating.ADULT, 30, true, 0);
 
-        assertRefused(() -> shop.purchase(BUYER, buy(mature, WalletAsset.POINTS, "500", "key-1", false, false)),
+        assertRefused(() -> shop.purchase(BUYER, buy(adult, WalletAsset.POINTS, "500", "key-1", false, false)),
                 400, "content_pass.age_attestation_required");
         store.bornOn(BUYER, LocalDate.of(2008, 10, 6));
         // 2026-10-05 时还差一天满 18：声明了也不卖
-        assertRefused(() -> shop.purchase(BUYER, buy(mature, WalletAsset.POINTS, "500", "key-2", false, true)),
+        assertRefused(() -> shop.purchase(BUYER, buy(adult, WalletAsset.POINTS, "500", "key-2", false, true)),
                 403, "content_pass.under_age");
         store.bornOn(BUYER, LocalDate.of(2008, 10, 5));
-        assertThat(shop.purchase(BUYER, buy(mature, WalletAsset.POINTS, "500", "key-3", false, true)).change())
+        assertThat(shop.purchase(BUYER, buy(adult, WalletAsset.POINTS, "500", "key-3", false, true)).change())
                 .isEqualTo(PassChange.GRANT);
         assertThat(wallet.debits()).hasSize(1);
     }

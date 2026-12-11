@@ -45,7 +45,7 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                     """, Map.of("articleId", articleId, "requestId", requestId, "actorId", actorId));
             return new CreateResult(articleId, 0, false);
         } catch (DuplicateKeyException exception) {
-            throw new BusinessException(409, "文章 slug、排序或媒体关系与现有数据冲突");
+            throw new BusinessException(409, "文章排序或媒体关系与现有数据冲突");
         }
     }
 
@@ -69,7 +69,6 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 .addValue("type", model.type().name())
                 .addValue("status", model.status().name())
                 .addValue("visibility", model.visibility().name())
-                .addValue("slug", model.slug())
                 .addValue("title", model.title())
                 .addValue("summary", model.summary())
                 .addValue("bodyHtml", model.sanitizedBodyHtml())
@@ -79,10 +78,10 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 .addValue("publishedAt", model.publishedAt() == null ? null : OffsetDateTime.ofInstant(model.publishedAt(), ZoneOffset.UTC));
         Long id = jdbc.queryForObject("""
                 INSERT INTO content.article (
-                    author_id, article_type, status, visibility, slug, title, summary, body_html, search_text,
+                    author_id, article_type, status, visibility, title, summary, body_html, search_text,
                     cover_asset_id, content_rating, published_at
                 ) VALUES (
-                    :authorId, :type, :status, :visibility, :slug, :title, :summary, :bodyHtml, :searchText,
+                    :authorId, :type, :status, :visibility, :title, :summary, :bodyHtml, :searchText,
                     :coverAssetId, :rating, :publishedAt
                 ) RETURNING id
                 """, parameters, Long.class);

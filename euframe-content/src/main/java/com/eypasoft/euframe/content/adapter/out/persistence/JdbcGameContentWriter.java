@@ -8,18 +8,22 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 游戏作品的组成：game_article 基本信息，版本（game_release）与挂在版本下的资源文件、网盘链接。
+ * 游戏作品的组成：game_article 基本信息、宣传视频与截图（article_asset PROMOTION），以及版本（game_release）下的资源文件与网盘链接。
  *
- * <p>三类子项都按稳定 id 原位更新，文件与链接可以在版本之间挪动。编辑时的顺序：
+ * <p>三类版本子项都按稳定 id 原位更新，文件与链接可以在版本之间挪动。编辑时的顺序：
  * 先删掉不再出现的文件与链接 → 所有版本挪到临时序号与临时版本号（避开「版本内排序唯一」「版本号唯一」两个约束，
- * 比如删掉 1.0 的同时把 0.9 改名为 1.0）→ 写版本 → 写文件与链接 → 最后删掉不再出现的版本。</p>
+ * 比如删掉 1.0 的同时把 0.9 改名为 1.0）→ 写版本 → 写文件与链接 → 最后删掉不再出现的版本。
+ * 宣传素材在 {@code game.media() != null} 时按最新顺序整组替换，未携带该字段（旧版修订稿等）时原样保留。</p>
  */
 final class JdbcGameContentWriter {
+
+    private static final String PROMOTION_ROLE = "PROMOTION";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -32,6 +36,9 @@ final class JdbcGameContentWriter {
                 INSERT INTO content.game_article (article_id, developer, engine, release_date)
                 VALUES (:articleId, :developer, :engine, :releaseDate)
                 """, headerParameters(articleId, game));
+        if (game.media() != null && !game.media().isEmpty()) {
+            insertMedia(articleId, game.media());
+        }
         for (ContentArticleWriteModel.GameReleaseWriteModel release : game.releases()) {
             if (release.releaseId() != null) throw new BusinessException("创建游戏时不能指定版本 ID");
             long releaseId = insertRelease(articleId, release);
@@ -53,6 +60,12 @@ final class JdbcGameContentWriter {
                 WHERE article_id = :articleId
                 """, headerParameters(articleId, game));
         if (updated != 1) throw new IllegalStateException("Article " + articleId + " is missing its GAME extension row");
+
+        if (game.media() != null) {
+            jdbc.update("DELETE FROM content.article_asset WHERE article_id = :articleId AND asset_role = :role",
+                    Map.of("articleId", articleId, "role", PROMOTION_ROLE));
+            insertMedia(articleId, game.media());
+        }
 
         Set<Long> retainedPackages = game.releases().stream().flatMap(release -> release.packages().stream())
                 .map(ContentArticleWriteModel.GamePackageWriteModel::packageId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -154,6 +167,24 @@ final class JdbcGameContentWriter {
                 WHERE id = :linkId AND article_id = :articleId
                 """, linkParameters(articleId, releaseId, link).addValue("linkId", link.linkId()));
         if (updated != 1) throw new BusinessException(409, "网盘链接在编辑期间已发生变化");
+    }
+
+    private void insertMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media) {
+        if (media.isEmpty()) return;
+        MapSqlParameterSource[] rows = new MapSqlParameterSource[media.size()];
+        for (int index = 0; index < media.size(); index++) {
+            ContentArticleWriteModel.GameMediaWriteModel item = media.get(index);
+            rows[index] = new MapSqlParameterSource()
+                    .addValue("articleId", articleId)
+                    .addValue("assetId", item.assetId())
+                    .addValue("role", PROMOTION_ROLE)
+                    .addValue("position", item.position())
+                    .addValue("caption", item.label());
+        }
+        jdbc.batchUpdate("""
+                INSERT INTO content.article_asset (article_id, asset_id, asset_role, position, caption)
+                VALUES (:articleId, :assetId, :role, :position, :caption)
+                """, rows);
     }
 
     private MapSqlParameterSource headerParameters(long articleId, ContentArticleWriteModel.GameWriteModel game) {

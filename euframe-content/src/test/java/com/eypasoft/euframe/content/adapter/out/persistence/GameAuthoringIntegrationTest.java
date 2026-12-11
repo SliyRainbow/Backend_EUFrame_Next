@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import javax.sql.DataSource;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +43,7 @@ class GameAuthoringIntegrationTest {
     private JdbcContentArticleReader reader;
     private JdbcContentAdministrationAdapter administration;
     private JdbcGameDownloadLinkReader links;
+    private JdbcMediaAssetVisibilityReader visibility;
     private UUID requestId;
     private Long articleId;
 
@@ -55,6 +57,7 @@ class GameAuthoringIntegrationTest {
         reader = new JdbcContentArticleReader(namedJdbc);
         administration = new JdbcContentAdministrationAdapter(namedJdbc);
         links = new JdbcGameDownloadLinkReader(namedJdbc);
+        visibility = new JdbcMediaAssetVisibilityReader(namedJdbc);
         cleanup();
         seed();
     }
@@ -100,6 +103,49 @@ class GameAuthoringIntegrationTest {
         update(0, List.of(release(releaseId, "1.1", 0, List.of(pkg(game().releases().getFirst().packages().getFirst().id(), 0, 0, "Game")), List.of())));
         assertEquals(List.of("Screenshot", "Trailer"), game().media().stream().map(GameContent.GameMedia::label).toList());
         assertEquals(2L, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE article_id=? AND role='PROMOTION'", Long.class, articleId));
+    }
+
+    @Test
+    void writesReordersAndExposesShowcaseMediaInlineRespectingArticleRatingAndHiddenBodyBlocks() {
+        jdbc.update("UPDATE content.media_asset SET media_kind='VIDEO',mime_type='video/mp4' WHERE id=?", PACKAGE_ASSETS.get(1));
+        jdbc.update("UPDATE content.media_asset SET media_kind='IMAGE',mime_type='image/png' WHERE id=?", PACKAGE_ASSETS.get(2));
+        requestId = UUID.randomUUID();
+        articleId = creates.create(requestId, AUTHOR_ID, REQUEST_HASH, new ContentArticleWriteModel(
+                ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "展示轮播游戏", null,
+                "<p>公开介绍</p><div data-hide='pass'><p>通行证隐藏彩蛋</p></div>", List.of(), null,
+                ContentRating.ADULT, Instant.now(), List.of(), List.of(),
+                new ContentArticleWriteModel.GameWriteModel("Studio", "Godot", LocalDate.of(2025, 5, 1),
+                        List.of(release(null, "1.0", 0, List.of(pkg(null, 0, 0, "本体")), List.of())),
+                        List.of(
+                                new ContentArticleWriteModel.GameMediaWriteModel(PACKAGE_ASSETS.get(1), 0, "实机演示"),
+                                new ContentArticleWriteModel.GameMediaWriteModel(PACKAGE_ASSETS.get(2), 1, "主菜单截图")
+                        ))
+        )).articleId();
+
+        assertEquals(List.of(PACKAGE_ASSETS.get(1), PACKAGE_ASSETS.get(2)),
+                game().media().stream().map(GameContent.GameMedia::assetId).toList());
+        assertEquals(List.of("实机演示", "主菜单截图"),
+                game().media().stream().map(GameContent.GameMedia::label).toList());
+
+        // ADULT 作品未持通行证不可读，持 ADULT 评级时即使正文含无关 data-hide 或同时存在下载记录也允许首屏内联读取
+        jdbc.update("INSERT INTO content.article_download(article_id, asset_id, policy, position) VALUES (?, ?, 'DISABLED', 0)",
+                articleId, PACKAGE_ASSETS.get(1));
+        assertTrue(visibility.readableReferences(PACKAGE_ASSETS.get(1), ContentRating.GENERAL, READER_ID).isEmpty());
+        var refs = visibility.readableReferences(PACKAGE_ASSETS.get(1), ContentRating.ADULT, READER_ID);
+        assertEquals(1, refs.size());
+        assertTrue(refs.getFirst().inlinePublic());
+
+        long releaseId = game().releases().getFirst().id();
+        long pkgId = game().releases().getFirst().packages().getFirst().id();
+        updates.update(articleId, AUTHOR_ID, 0, new ContentArticleWriteModel(
+                ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "展示轮播游戏", null,
+                "<p>公开介绍</p>", List.of(), null, ContentRating.GENERAL, Instant.now(), List.of(), List.of(),
+                new ContentArticleWriteModel.GameWriteModel("Studio", "Godot", LocalDate.of(2025, 5, 1),
+                        List.of(release(releaseId, "1.0", 0, List.of(pkg(pkgId, 0, 0, "本体")), List.of())),
+                        List.of(new ContentArticleWriteModel.GameMediaWriteModel(PACKAGE_ASSETS.get(2), 0, "单张截图")))
+        ));
+        assertEquals(List.of(PACKAGE_ASSETS.get(2)), game().media().stream().map(GameContent.GameMedia::assetId).toList());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE article_id=? AND role='PROMOTION'", Long.class, articleId));
     }
 
     @Test
@@ -151,9 +197,9 @@ class GameAuthoringIntegrationTest {
         assertTrue(links.findRevealable(linkId, READER_ID, ContentRating.ADULT).isEmpty());
         assertEquals(BAIDU, links.findRevealable(linkId, AUTHOR_ID, ContentRating.GENERAL).orElseThrow().url());
 
-        jdbc.update("UPDATE content.article SET status = 'PUBLISHED', published_at = now(), content_rating = 'MATURE' WHERE id = ?", articleId);
+        jdbc.update("UPDATE content.article SET status = 'PUBLISHED', published_at = now(), content_rating = 'TEEN' WHERE id = ?", articleId);
         assertTrue(links.findRevealable(linkId, READER_ID, ContentRating.GENERAL).isEmpty());
-        GameDownloadLinkReader.LinkSecret secret = links.findRevealable(linkId, READER_ID, ContentRating.MATURE).orElseThrow();
+        GameDownloadLinkReader.LinkSecret secret = links.findRevealable(linkId, READER_ID, ContentRating.TEEN).orElseThrow();
         assertEquals("x1y2", secret.extractionCode());
         assertEquals(articleId, secret.articleId());
     }
@@ -188,7 +234,7 @@ class GameAuthoringIntegrationTest {
 
     private ContentArticleWriteModel model(ArticleStatus status, List<ContentArticleWriteModel.GameReleaseWriteModel> releases) {
         return new ContentArticleWriteModel(
-                ArticleType.GAME, status, ArticleVisibility.PUBLIC, null, "游戏投稿", null,
+                ArticleType.GAME, status, ArticleVisibility.PUBLIC, "游戏投稿", null,
                 "<p>介绍</p>", List.of(), null, ContentRating.GENERAL, null, List.of(), List.of(),
                 new ContentArticleWriteModel.GameWriteModel("Studio", "Ren'Py", LocalDate.of(2023, 10, 29), releases)
         );

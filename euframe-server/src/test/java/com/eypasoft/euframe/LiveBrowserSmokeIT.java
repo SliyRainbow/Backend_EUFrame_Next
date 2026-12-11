@@ -330,9 +330,9 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 """, BROWSER_MEDIA_LOCATION, Files.size(media.resolve("cover.png")), BROWSER_MEDIA_LOCATION, videoSize,
                 BROWSER_MEDIA_LOCATION, Files.size(media.resolve("probe.wav")));
         jdbc.update("""
-                INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,search_text,
+                INSERT INTO content.article(id,author_id,article_type,status,visibility,title,summary,body_html,search_text,
                                             cover_asset_id,content_rating,published_at)
-                SELECT 976000+n,975001,'VIDEO','PUBLISHED','PUBLIC','browser-video-'||n,'Browser video '||n,
+                SELECT 976000+n,975001,'VIDEO','PUBLISHED','PUBLIC','Browser video '||n,
                     'Browser fixture','<p>Browser fixture article</p>','Browser fixture article',975101,'GENERAL',now()-make_interval(secs=>n)
                 FROM generate_series(1,60) n
                 """);
@@ -343,9 +343,9 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                 SELECT id,975102,975101,'Episode',0 FROM content.article WHERE author_id=975001
                 """);
         jdbc.update("""
-                INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,search_text,
+                INSERT INTO content.article(id,author_id,article_type,status,visibility,title,summary,body_html,search_text,
                                             cover_asset_id,content_rating,published_at)
-                VALUES(593,975001,'MUSIC','PUBLISHED','PUBLIC','browser-music','Poniryoshka','Browser music fixture',
+                VALUES(593,975001,'MUSIC','PUBLISHED','PUBLIC','Poniryoshka','Browser music fixture',
                        '<p>Music fixture</p>','Music fixture',975101,'GENERAL',now())
                 """);
         jdbc.update("INSERT INTO content.article_stat(article_id) VALUES(593)");

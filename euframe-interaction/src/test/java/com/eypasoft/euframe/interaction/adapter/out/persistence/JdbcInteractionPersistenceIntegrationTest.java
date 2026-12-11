@@ -27,7 +27,7 @@ class JdbcInteractionPersistenceIntegrationTest {
 
     private static CommentViewerPolicy.Audience audience() {
         return new CommentViewerPolicy.Audience(
-                List.of("GENERAL", "TEEN", "MATURE"), List.of("VIDEO", "MUSIC", "GALLERY", "LITERATURE", "GAME"));
+                List.of("GENERAL", "TEEN"), List.of("VIDEO", "MUSIC", "GALLERY", "LITERATURE", "GAME"));
     }
 
     @BeforeEach

@@ -7,6 +7,7 @@ import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.domain.model.ContentArticle;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.domain.model.GameContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
@@ -66,11 +67,11 @@ public class ArticleRevisionViewAssembler {
             Instant revisedAt
     ) {
         var downloads = proposed.downloads() == null ? live.downloads() : proposed.downloads();
-        Map<Long, MediaAsset> assets = assetReader.findAllById(DownloadViewMapping.includeAssets(assetIds(proposed), downloads));
+        Map<Long, MediaAsset> assets = assetReader.findAllById(DownloadViewMapping.includeAssets(assetIds(live, proposed), downloads));
         return new ContentArticleDetailView(
                 id(live.id()), id(live.authorId()), live.type(), live.status(),
                 proposed.visibility() == null ? live.visibility() : proposed.visibility(),
-                proposed.slug(), proposed.title(), nullToEmpty(proposed.summary()), nullToEmpty(proposed.bodyHtml()),
+                proposed.title(), nullToEmpty(proposed.summary()), nullToEmpty(proposed.bodyHtml()),
                 proposed.rating() == null ? live.rating() : proposed.rating(),
                 live.publishedAt(), revisedAt, live.version(), proposed.tags(),
                 taxonomy(live, proposed.taxonomyTermIds()), mapping.referencedMedia(proposed.coverAssetId(), assets), author,
@@ -151,7 +152,8 @@ public class ArticleRevisionViewAssembler {
                                     optionalId(link.linkId()), link.label(), link.platform(), host(link.url()),
                                     link.position(), link.url(), link.extractionCode(), link.downloadPolicy()
                             )).toList()
-                    )).toList()
+                    )).toList(),
+                    gameMedia(live, game, assets)
             );
             case CreateContentArticleCommand.LiteratureCommand literature -> literature(live, literature);
         };
@@ -182,7 +184,25 @@ public class ArticleRevisionViewAssembler {
         );
     }
 
-    private static Set<Long> assetIds(CreateContentArticleCommand proposed) {
+    private List<ContentArticleDetailView.GameMediaView> gameMedia(
+            ContentArticle live, CreateContentArticleCommand.GameCommand proposed, Map<Long, MediaAsset> assets
+    ) {
+        if (proposed.media() != null) {
+            return proposed.media().stream()
+                    .map(item -> new ContentArticleDetailView.GameMediaView(
+                            item.position(), nullToEmpty(item.label()), mapping.referencedMedia(item.assetId(), assets)))
+                    .toList();
+        }
+        if (live.content() instanceof GameContent current) {
+            return current.media().stream()
+                    .map(item -> new ContentArticleDetailView.GameMediaView(
+                            item.position(), nullToEmpty(item.label()), mapping.referencedMedia(item.assetId(), assets)))
+                    .toList();
+        }
+        return List.of();
+    }
+
+    private static Set<Long> assetIds(ContentArticle live, CreateContentArticleCommand proposed) {
         Set<Long> ids = new LinkedHashSet<>();
         add(ids, proposed.coverAssetId());
         switch (proposed.content()) {
@@ -197,8 +217,14 @@ public class ArticleRevisionViewAssembler {
                 track.lyrics().forEach(lyrics -> add(ids, lyrics.sourceAssetId()));
             });
             case CreateContentArticleCommand.GalleryCommand gallery -> gallery.images().forEach(image -> add(ids, image.imageAssetId()));
-            case CreateContentArticleCommand.GameCommand game -> game.releases().forEach(release ->
-                    release.packages().forEach(item -> add(ids, item.assetId())));
+            case CreateContentArticleCommand.GameCommand game -> {
+                game.releases().forEach(release -> release.packages().forEach(item -> add(ids, item.assetId())));
+                if (game.media() != null) {
+                    game.media().forEach(item -> add(ids, item.assetId()));
+                } else if (live.content() instanceof GameContent current) {
+                    current.media().forEach(item -> add(ids, item.assetId()));
+                }
+            }
             case CreateContentArticleCommand.LiteratureCommand ignored -> { }
         }
         return ids;

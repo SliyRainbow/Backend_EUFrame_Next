@@ -19,13 +19,13 @@ public class ViewerContentRatingService implements GetViewerContentRatingUseCase
     @Override
     public ContentRating viewerRating(AuthenticatedAccount viewer) {
         if (viewer == null || viewer.getId() == null) {
-            return ContentRating.MATURE;
+            return ContentRating.TEEN;
         }
         // 审核职责需要看到全部内容；与 MediaAssetContentController 的版主判定同一组角色
         String role = viewer.getRole();
         if ("ADMIN".equals(role) || "EDITOR".equals(role)) return ContentRating.ADULT;
 
         return passes.activePassRating(viewer.getId()).filter(rating -> rating == ContentRating.ADULT)
-                .orElse(ContentRating.MATURE);
+                .orElse(ContentRating.TEEN);
     }
 }

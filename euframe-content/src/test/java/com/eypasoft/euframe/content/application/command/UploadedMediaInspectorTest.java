@@ -48,6 +48,33 @@ class UploadedMediaInspectorTest {
         assertThat(stored.mimeType()).isEqualTo("image/png");
     }
 
+    @Test
+    void localAudioUploadExtractsDurationFromStreamPrefix() {
+        long packed = ((44_100L & 0xFFFFFL) << 44) | (1L << 41) | (15L << 36) | ((44_100L * 180L) & 0xFFFFFFFFFL);
+        byte[] flac = ByteBuffer.allocate(64)
+                .put(new byte[]{'f', 'L', 'a', 'C', (byte) 0x80, 0, 0, 34})
+                .position(18)
+                .putLong(packed)
+                .array();
+        ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
+        var descriptor = mock(ProviderDescriptor.class);
+        when(provider.describe()).thenReturn(descriptor);
+        when(descriptor.supports(StorageCapability.LOCAL_BYTES)).thenReturn(true);
+        StorageObjectRef object = StorageObjectRef.ofKey("content/9/2026/10/13/track.flac");
+        when(provider.headObject(object)).thenReturn(Optional.of(new ObjectStat(flac.length, "audio/flac", "etag", Instant.EPOCH)));
+        when(provider.openObjectForInspection(any())).thenAnswer(invocation -> new ByteArrayInputStream(flac));
+
+        Instant now = Instant.parse("2026-10-13T00:00:00Z");
+        var session = new MediaUploadSessionPort.SessionView(
+                UUID.randomUUID(), 9, "local", "", object.storageKey(), "track.flac", MediaKind.AUDIO,
+                "audio/flac", flac.length, now.plusSeconds(3600), UploadStrategy.PROXY_MULTIPART, (long) flac.length, 1, "upload-2",
+                null, now, MediaUploadStatus.COMPLETING, null, null, null, null, UploadPurpose.WORK);
+
+        var stored = new UploadedMediaInspector().inspect(provider, session, object);
+        assertThat(stored.mimeType()).isEqualTo("audio/flac");
+        assertThat(stored.durationMs()).isEqualTo(180_000L);
+    }
+
     private MediaUploadSessionPort.StoredMediaObject inspect(byte[] content, UploadPurpose purpose) {
         ObjectStorageProvider provider = mock(ObjectStorageProvider.class);
         var descriptor = mock(ProviderDescriptor.class);

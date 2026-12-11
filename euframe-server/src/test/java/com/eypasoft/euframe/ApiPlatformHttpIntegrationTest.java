@@ -45,7 +45,6 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
         String auth = "Bearer " + bearer;
         long owner = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='catalogowner'", Long.class);
         long general = work(owner, "PUBLIC", "GENERAL");
-        long mature = work(owner, "PUBLIC", "MATURE");
         long teen = work(owner, "PUBLIC", "TEEN");
         for (long excluded : new long[]{work(owner, "PUBLIC", "ADULT"), work(owner, "PRIVATE", "GENERAL"),
                 work(owner, "UNLISTED", "GENERAL"), work(owner, "MEMBERS_ONLY", "GENERAL")}) {
@@ -54,7 +53,7 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
             assertThat(denied.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/problem+json");
             assertThat(tree(denied).path("requestId").asText()).isEqualTo(denied.headers().firstValue("X-Request-ID").orElseThrow());
         }
-        for (long id : new long[]{general, mature, teen}) {
+        for (long id : new long[]{general, teen}) {
             var item = data(get("/api/v1/articles/" + id, auth));
             assertThat(item.path("id").isTextual()).isTrue();
             assertThat(item.has("bodyHtml") || item.has("downloads") || item.has("authorId")).isFalse();

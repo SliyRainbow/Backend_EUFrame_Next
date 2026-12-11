@@ -156,7 +156,7 @@ class RuntimeSettingsProviderImplTest {
     @Test
     void globalBlocklistAppliesAcrossMediaKindsWhileSizesRemainIndependent() {
         when(configs.getConfig("upload_policy")).thenReturn(Map.of(
-                "extensionMode", "BLOCKLIST", "extensions", List.of(".APK", "txt", "ttml"),
+                "extensionMode", "BLOCKLIST", "extensions", List.of(".APK", "txt", "ssa"),
                 "imageMaxSizeMb", 1024, "videoMaxSizeMb", 5120,
                 "audioMaxSizeMb", 2048, "archiveMaxSizeMb", 10240));
 
@@ -165,7 +165,7 @@ class RuntimeSettingsProviderImplTest {
         assertThat(policy.rule(UploadCategory.ARCHIVE).extensions()).containsExactly("zip", "7z", "rar");
         assertThat(policy.rule(UploadCategory.DOCUMENT).extensions()).containsExactly("pdf");
         assertThat(policy.rule(UploadCategory.LYRICS).extensions()).containsExactly("lrc");
-        assertThat(policy.rule(UploadCategory.SUBTITLE).extensions()).containsExactly("vtt", "srt");
+        assertThat(policy.rule(UploadCategory.SUBTITLE).extensions()).containsExactly("vtt", "srt", "ass");
         assertThat(policy.rule(UploadCategory.IMAGE).maxBytes()).isEqualTo(1024L * 1024 * 1024);
         assertThat(policy.rule(UploadCategory.SITE_IMAGE)).isEqualTo(policy.rule(UploadCategory.IMAGE));
         assertThat(policy.rule(UploadCategory.VIDEO).maxBytes()).isEqualTo(5L * 1024 * 1024 * 1024);
@@ -216,7 +216,7 @@ class RuntimeSettingsProviderImplTest {
     @Test
     void legacyListsMergeConservativelyIncludingSharedSuffixesAndSiteImages() {
         when(configs.getConfig("upload_policy")).thenReturn(Map.of(
-                "subtitleExtensions", List.of("vtt"), "lyricsExtensions", List.of("ttml", "txt"),
+                "subtitleExtensions", List.of("vtt"), "lyricsExtensions", List.of("txt"),
                 "imageExtensions", List.of("png", "jpg"), "siteImageExtensions", List.of("png"),
                 "imageMaxSizeMb", 25, "siteImageMaxSizeMb", 5));
         UploadPolicy policy = provider.uploadPolicy();

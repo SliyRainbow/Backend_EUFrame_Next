@@ -57,6 +57,6 @@ public class JdbcPublicCatalog implements ReadPublicCatalog {
     }
 
     private static MapSqlParameterSource parameters() {
-        return new MapSqlParameterSource("viewerRatings", ContentRating.MATURE.atMostNames());
+        return new MapSqlParameterSource("viewerRatings", ContentRating.TEEN.atMostNames());
     }
 }

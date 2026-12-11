@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.content.domain.model.LyricsFormat;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 
@@ -78,12 +79,13 @@ final class MusicContentPreparer {
     ) {
         validateAttachmentId(item.lyricsId(), existingTrack, "歌词");
         requireLanguageTag(item.languageTag());
+        LyricsFormat format = Objects.requireNonNull(item.format(), "lyrics format");
         if ((item.contentText() == null || item.contentText().isBlank()) && item.sourceAssetId() == null) {
             throw new BusinessException("歌词必须包含正文或歌词文件");
         }
         assets.optional(item.sourceAssetId(), MediaKind.LYRICS, "歌词文件");
         return new ContentArticleWriteModel.MusicLyricsWriteModel(
-                item.lyricsId(), item.languageTag(), Objects.requireNonNull(item.format(), "lyrics format"),
+                item.lyricsId(), item.languageTag(), format,
                 optionalText(item.contentText(), 200_000), item.sourceAssetId(), item.offsetMs(), item.defaultLyrics()
         );
     }

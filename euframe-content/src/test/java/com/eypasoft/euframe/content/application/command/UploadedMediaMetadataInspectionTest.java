@@ -5,7 +5,9 @@ import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
+import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.ObjectStat;
+import com.eypasoft.euframe.objectstorage.ObjectStorageException;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
@@ -16,6 +18,7 @@ import com.eypasoft.euframe.objectstorage.StorageCapability;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,6 +26,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -175,6 +179,73 @@ class UploadedMediaMetadataInspectionTest {
         assertThatThrownBy(() -> inspector().inspect(provider, session(size, "text/plain", MediaKind.DOCUMENT), OBJECT))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("4 MiB");
         verify(provider, never()).readObjectPrefix(any(), any(), anyInt());
+        verify(provider, never()).openObjectForInspection(any());
+    }
+
+    @Test
+    void remoteFiveGibMp4ExtractsTrailingMoovDurationViaBoundedRangeWithoutFullDownload() {
+        var descriptor = provider.describe();
+        when(descriptor.supports(StorageCapability.RANGE_READ)).thenReturn(true);
+
+        byte[] mvhd = ByteBuffer.allocate(28)
+                .putInt(28).put("mvhd".getBytes(StandardCharsets.ISO_8859_1))
+                .putInt(0).putInt(0).putInt(0).putInt(1000).putInt(219_000).array();
+        byte[] moov = ByteBuffer.allocate(8 + mvhd.length)
+                .putInt(8 + mvhd.length).put("moov".getBytes(StandardCharsets.ISO_8859_1))
+                .put(mvhd).array();
+        long mdatSize = FIVE_GIB - 16 - moov.length;
+        long moovOffset = 16 + mdatSize;
+
+        byte[] prefix = ByteBuffer.allocate(4096)
+                .putInt(16).put("ftypisom\0\0\0\0".getBytes(StandardCharsets.ISO_8859_1))
+                .putInt(1).put("mdat".getBytes(StandardCharsets.ISO_8859_1)).putLong(mdatSize)
+                .array();
+        ObjectStat stat = new ObjectStat(FIVE_GIB, "video/mp4", "\"etag-5g\"", Instant.EPOCH);
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
+        when(provider.readObjectPrefix(OBJECT, stat, 4096)).thenReturn(Optional.of(prefix));
+
+        AtomicLong rangeBytes = new AtomicLong();
+        when(provider.openObjectRange(any(), any())).thenAnswer(invocation -> {
+            ObjectReadRange range = invocation.getArgument(1);
+            rangeBytes.addAndGet(range.length());
+            byte[] slice = new byte[(int) range.length()];
+            for (int i = 0; i < slice.length; i++) {
+                long pos = range.offset() + i;
+                if (pos >= moovOffset && pos < moovOffset + moov.length) {
+                    slice[i] = moov[(int) (pos - moovOffset)];
+                }
+            }
+            return new ByteArrayInputStream(slice);
+        });
+
+        var result = inspector().inspect(provider, session(FIVE_GIB, "video/mp4", MediaKind.VIDEO), OBJECT);
+
+        assertThat(result.durationMs()).isEqualTo(219_000L);
+        assertThat(rangeBytes.get()).isLessThanOrEqualTo(16 * 1024);
+        assertThat(result.metadata()).containsEntry("inspectedBytes", 4096);
+        verify(provider, never()).openObjectForInspection(any());
+    }
+
+    @Test
+    void rangeFailureDuringDurationProbeDegradesGracefullyWithoutFailingUpload() {
+        var descriptor = provider.describe();
+        when(descriptor.supports(StorageCapability.RANGE_READ)).thenReturn(true);
+
+        long mdatSize = FIVE_GIB - 16 - 64;
+        byte[] prefix = ByteBuffer.allocate(4096)
+                .putInt(16).put("ftypisom\0\0\0\0".getBytes(StandardCharsets.ISO_8859_1))
+                .putInt(1).put("mdat".getBytes(StandardCharsets.ISO_8859_1)).putLong(mdatSize)
+                .array();
+        ObjectStat stat = new ObjectStat(FIVE_GIB, "video/mp4", "\"etag-err\"", Instant.EPOCH);
+        when(provider.headObject(OBJECT)).thenReturn(Optional.of(stat));
+        when(provider.readObjectPrefix(OBJECT, stat, 4096)).thenReturn(Optional.of(prefix));
+        when(provider.openObjectRange(any(), any()))
+                .thenThrow(new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT, "simulated range outage"));
+
+        var result = inspector().inspect(provider, session(FIVE_GIB, "video/mp4", MediaKind.VIDEO), OBJECT);
+
+        assertThat(result.mimeType()).isEqualTo("video/mp4");
+        assertThat(result.durationMs()).isNull();
         verify(provider, never()).openObjectForInspection(any());
     }
 

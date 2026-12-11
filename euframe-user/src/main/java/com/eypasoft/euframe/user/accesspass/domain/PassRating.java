@@ -11,7 +11,6 @@ import java.util.Optional;
  */
 public enum PassRating {
     TEEN,
-    MATURE,
     ADULT;
 
     public static Optional<PassRating> parse(String raw) {
@@ -27,7 +26,7 @@ public enum PassRating {
         return ordinal() > other.ordinal();
     }
 
-    /** 成人指导与仅限成人：只卖给声明已满 18 周岁的人。 */
+    /** 仅限成人档位：只卖给声明已满 18 周岁的人。 */
     public boolean adultsOnly() {
         return this != TEEN;
     }

@@ -61,9 +61,10 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         var grouped = reader.overview(keyword.trim(), pageSize, viewerRating);
         var ids = new LinkedHashSet<Long>();
         var authorIds = new LinkedHashSet<Long>();
-        // 跨所有分组收集一次，而不是每组各查一遍——概览一次最多五组，那就是五倍往返
+        // 跨全部作品类型分组统一收集媒体资产 ID 与作者 ID 并执行单次批量查询，避免按分组重复发起往返读取。
         grouped.values().forEach(page -> page.content().forEach(row -> {
             if (row.coverAssetId() != null) ids.add(row.coverAssetId());
+            ContentCardPreview.collectAssetIds(row.preview(), ids);
             authorIds.add(row.authorId());
         }));
         var covers = assets.findAllById(ids);
@@ -128,6 +129,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         LinkedHashSet<Long> authorIds = new LinkedHashSet<>();
         rows.content().forEach(row -> {
             if (row.coverAssetId() != null) assetIds.add(row.coverAssetId());
+            ContentCardPreview.collectAssetIds(row.preview(), assetIds);
             authorIds.add(row.authorId());
         });
         Map<Long, MediaAsset> covers = assets.findAllById(assetIds);
@@ -135,7 +137,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         return rows.map(row -> toView(row, covers, authorDirectory));
     }
 
-    /** 一页一次批量查询；作者多半重复（同一作者的作品列表尤其），去重后往往只剩一个 id。 */
+    /** 按当前页去重后的作者 ID 集合执行单次批量查询。 */
     private Map<Long, AuthorSummary> authorDirectory(Set<Long> authorIds) {
         return authors.map(port -> port.findByIds(authorIds)).orElseGet(Map::of);
     }
@@ -156,7 +158,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
                 row.title(), row.summary(), coverView == null ? null : coverView.url(), row.type(), row.status(), row.rating(),
                 row.tags(), row.viewCount(), row.likeCount(), row.createdAt(), row.updatedAt(),
                 coverView == null ? null : coverView.width(), coverView == null ? null : coverView.height(),
-                ContentCardPreview.from(row.preview(), coverView), row.commentCount(), row.favoriteCount(), row.publishedAt()
+                ContentCardPreview.from(row.preview(), coverView, covers, delivery), row.commentCount(), row.favoriteCount(), row.publishedAt()
         );
     }
 }

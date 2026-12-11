@@ -35,8 +35,6 @@ public class CreateContentArticleRequest {
     private ArticleStatus status;
     private ArticleVisibility visibility;
 
-    @Size(max = 200)
-    private String slug;
     @NotBlank
     @Size(max = 200)
     private String title;
@@ -95,7 +93,7 @@ public class CreateContentArticleRequest {
             case LITERATURE -> onlyPayload(literature, "literature").toCommand();
         };
         return new CreateContentArticleCommand(
-                type, status, visibility, slug, title, summary, bodyHtml, coverAssetId, rating, tags,
+                type, status, visibility, title, summary, bodyHtml, coverAssetId, rating, tags,
                 taxonomyTermIds, content, downloads == null ? null : downloads.toCommand()
         );
     }
@@ -322,12 +320,31 @@ public class CreateContentArticleRequest {
         @Valid
         @Size(max = 20)
         private List<GameReleasePayload> releases;
+        @Valid
+        @Size(max = 20)
+        private List<GameMediaPayload> media;
 
         CreateContentArticleCommand.GameCommand toCommand() {
             return new CreateContentArticleCommand.GameCommand(
                     developer, engine, releaseDate,
-                    releases == null ? List.of() : releases.stream().map(GameReleasePayload::toCommand).toList()
+                    releases == null ? List.of() : releases.stream().map(GameReleasePayload::toCommand).toList(),
+                    media == null ? null : media.stream().map(GameMediaPayload::toCommand).toList()
             );
+        }
+    }
+
+    @Data
+    public static class GameMediaPayload {
+        @Positive
+        private long assetId;
+        @PositiveOrZero
+        @Max(1_000_000)
+        private int position;
+        @Size(max = 100)
+        private String label;
+
+        CreateContentArticleCommand.GameMediaCommand toCommand() {
+            return new CreateContentArticleCommand.GameMediaCommand(assetId, position, label);
         }
     }
 

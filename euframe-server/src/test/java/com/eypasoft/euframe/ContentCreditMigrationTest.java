@@ -258,6 +258,6 @@ class ContentCreditMigrationTest {
 
     private ContentArticleWriteModel model(ArticleType type, TypedContentWriteModel content) {
         return new ContentArticleWriteModel(type, ArticleStatus.DRAFT, ArticleVisibility.PRIVATE,
-                null, "Title changed", null, "", List.of(), null, ContentRating.GENERAL, null, List.of(), List.of(), content);
+                "Title changed", null, "", List.of(), null, ContentRating.GENERAL, null, List.of(), List.of(), content);
     }
 }

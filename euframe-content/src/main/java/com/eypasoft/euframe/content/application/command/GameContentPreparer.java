@@ -4,10 +4,12 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.domain.model.GameArchitecture;
 import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +24,7 @@ import static com.eypasoft.euframe.content.application.command.ContentInputRules
 
 
 /**
- * 游戏内容：开发者、引擎、首发日期，以及按版本组织的资源文件与网盘链接。
+ * 游戏内容：开发者、引擎、首发日期、宣传展示素材，以及按版本组织的资源文件与网盘链接。
  *
  * <p>网盘链接只收 https，且域名必须在管理员配置的白名单里（download_policy.linkHosts）——
  * 地址会被发放给读者，不能成为任意外链的跳板。提交审核时整部游戏至少要有一个资源（文件或链接）。</p>
@@ -34,8 +36,11 @@ final class GameContentPreparer {
     static final int MAX_PACKAGES_PER_RELEASE = 20;
     static final int MAX_PACKAGES = 100;
     static final int MAX_LINKS_PER_RELEASE = 10;
+    static final int MAX_MEDIA = 20;
+    static final int MAX_VIDEOS = 6;
     /** 新上传的资源文件是 ARCHIVE；老站迁入的包记作 OTHER，作者编辑老游戏时要能原样保存。 */
     private static final Set<MediaKind> PACKAGE_KINDS = EnumSet.of(MediaKind.ARCHIVE, MediaKind.OTHER);
+    private static final Set<MediaKind> MEDIA_KINDS = EnumSet.of(MediaKind.IMAGE, MediaKind.VIDEO);
     private static final Pattern EXTRACTION_CODE = Pattern.compile("\\S{1,32}");
     private static final int MAX_POSITION = 1_000_000;
 
@@ -47,6 +52,11 @@ final class GameContentPreparer {
 
     void collectAssetIds(CreateContentArticleCommand.GameCommand game, Set<Long> ids) {
         game.releases().forEach(release -> release.packages().forEach(item -> ReferencedAssets.collect(ids, item.assetId())));
+        if (game.media() != null) {
+            game.media().forEach(item -> {
+                if (item != null) ReferencedAssets.collect(ids, item.assetId());
+            });
+        }
     }
 
     ContentArticleWriteModel.GameWriteModel prepare(
@@ -70,11 +80,35 @@ final class GameContentPreparer {
         ensureUniqueIds(links.stream().map(CreateContentArticleCommand.GameDownloadLinkCommand::linkId).toList(), "网盘链接 ID");
         ensureUnique(packages.stream().map(CreateContentArticleCommand.GamePackageCommand::assetId).toList(), "游戏里的同一个资源文件");
 
+        List<ContentArticleWriteModel.GameMediaWriteModel> media = prepareMedia(game.media(), preparation);
         RuntimeSettingsProvider.DownloadPolicy policy = links.isEmpty() ? null : settings.downloadPolicy();
         return new ContentArticleWriteModel.GameWriteModel(
                 optionalText(game.developer(), 200), optionalText(game.engine(), 100), game.releaseDate(),
-                releases.stream().map(release -> prepareRelease(release, preparation, policy)).toList()
+                releases.stream().map(release -> prepareRelease(release, preparation, policy)).toList(),
+                media
         );
+    }
+
+    private List<ContentArticleWriteModel.GameMediaWriteModel> prepareMedia(
+            List<CreateContentArticleCommand.GameMediaCommand> items, ContentPreparation preparation
+    ) {
+        if (items == null) return null;
+        if (items.size() > MAX_MEDIA) throw new BusinessException("一个游戏最多配置 " + MAX_MEDIA + " 个宣传素材");
+        ensureUnique(items.stream().map(CreateContentArticleCommand.GameMediaCommand::position).toList(), "宣传素材排序");
+        ensureUnique(items.stream().map(CreateContentArticleCommand.GameMediaCommand::assetId).toList(), "同一个宣传素材");
+        List<ContentArticleWriteModel.GameMediaWriteModel> prepared = new ArrayList<>(items.size());
+        int videoCount = 0;
+        for (CreateContentArticleCommand.GameMediaCommand item : items) {
+            position(item.position(), "宣传素材排序");
+            MediaAsset asset = preparation.assets().require(item.assetId(), MEDIA_KINDS, "游戏宣传素材");
+            if (asset.kind() == MediaKind.VIDEO && ++videoCount > MAX_VIDEOS) {
+                throw new BusinessException("一个游戏最多配置 " + MAX_VIDEOS + " 个宣传视频");
+            }
+            prepared.add(new ContentArticleWriteModel.GameMediaWriteModel(
+                    item.assetId(), item.position(), optionalText(item.label(), 100)
+            ));
+        }
+        return prepared;
     }
 
     private ContentArticleWriteModel.GameReleaseWriteModel prepareRelease(

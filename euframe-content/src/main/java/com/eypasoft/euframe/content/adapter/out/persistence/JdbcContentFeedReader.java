@@ -201,7 +201,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         } else if (request.sort() == FeedSort.TRENDING) {
             candidateSql = trendingCandidates(filters, request, parameters);
         } else {
-            // 按发布时间取候选用不到统计表，不 join 它
+            // 按发布时间倒序检索候选集无需关联统计表，仅扫描文章主表索引。
             candidateSql = "SELECT a.id, a.published_at FROM content.article a " + WHERE_PUBLIC + filters
                     + " ORDER BY a.published_at DESC,a.id DESC LIMIT :limit";
         }
@@ -259,16 +259,28 @@ public class JdbcContentFeedReader implements ContentFeedReader {
             }
             return null;
         });
-        return rows.stream().map(row -> row.toFeedRow(tags.getOrDefault(row.id(), List.of()))).toList();
+        Map<Long, Long> coverByGameId = new LinkedHashMap<>();
+        rows.forEach(row -> {
+            if (row.type() == ArticleType.GAME) coverByGameId.put(row.id(), row.coverAssetId());
+        });
+        Map<Long, JdbcGamePreviewBatchLoader.GameExtras> gameExtras = JdbcGamePreviewBatchLoader.load(jdbc, coverByGameId);
+        return rows.stream().map(row -> {
+            PreviewData preview = row.preview();
+            if (preview instanceof GameData game) {
+                var extras = gameExtras.getOrDefault(row.id(), JdbcGamePreviewBatchLoader.GameExtras.EMPTY);
+                preview = new GameData(game.engine(), extras.platforms(), extras.screenshotAssetIds());
+            }
+            return row.toFeedRow(tags.getOrDefault(row.id(), List.of()), preview);
+        }).toList();
     }
 
     /**
      * 热度候选页使用游标固定的业务日期计算近期浏览，第一页使用当前业务日期。
      * 历史热度作为无近期样本时的回退；互动数据变化后新请求反映新的排序。
      *
-     * <p>带种子时按完整可见目录进行加权轮换，热度名次的平方根控制偏好强度，
-     * 使低热度作品仍有进入首屏的机会。键 = ln(u) × (sqrt(名次) + {@value #SHUFFLE_SMOOTHING})；
-     * u 由 (文章 id, 种子) 哈希得到，同一种子每次算出同一个顺序，翻页时不会前后打架。</p>
+     * <p>携带随机种子时在完整可见候选池上执行加权随机轮换，以热度名次的平方根平滑头部偏好强度，
+     * 使中长尾作品具备进入首屏的概率。轮换排序键定义为 {@code ln(u) * (sqrt(rank) + SHUFFLE_SMOOTHING)}，
+     * 其中 {@code u} 由 {@code (article_id, seed)} 确定性哈希映射生成，保障同一随机种子下跨页顺序严格一致。</p>
      *
      * <p>冷路径须为符合筛选的作品计算热度并排序；LIMIT 只限制返回的候选与后续卡片装配。
      * 第一页缓存减少重复执行，但不保证扫描成本有界。容量复核由
@@ -331,12 +343,12 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     }
 
     /**
-     * 关注动态的候选页：对每位作者沿 idx_article_author_public_published 各取最新的 limit 篇，再归并取前 limit 篇。
+     * 关注动态候选查询：对每位被关注作者沿 {@code idx_article_author_public_published} 索引各取最新 {@code :limit} 篇，
+     * 再执行外层有序归并截取前 {@code :limit} 篇。
      *
-     * <p>不写成 {@code author_id IN (...) ORDER BY published_at LIMIT n}：那条查询要么顺着全站最新索引一路过滤，
-     * 关注的人很久没发文时几乎扫完全表；要么先把这些作者的全部文章捞出来再排序，成本随他们的历史总量增长。
-     * 每位作者只返回前 limit 篇，之后归并的数据量不超过关注人数乘页大小；
-     * 实际索引扫描仍取决于可见性过滤和匹配分布。</p>
+     * <p>通过 {@code unnest + CROSS JOIN LATERAL} 将中间归并规模上界约束为「关注作者数 × 页大小」，
+     * 避免 {@code author_id IN (...) ORDER BY published_at LIMIT n} 在低频发文场景下退化为全站时间线索引扫描
+     * 或全量拉取作者历史作品后排序。</p>
      */
     private static String authorTimelineCandidates(CharSequence filters) {
         return "SELECT picked.id, picked.published_at"
@@ -377,9 +389,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
             java.time.Instant publishedAt, long viewCount, long likeCount, long commentCount,
             long favoriteCount, PreviewData preview, double rankKey, String editorRecommendation
     ) {
-        FeedRow toFeedRow(List<String> tags) {
+        FeedRow toFeedRow(List<String> tags, PreviewData resolvedPreview) {
             return new FeedRow(id, authorId, type, title, summary, coverAssetId, publishedAt,
-                    viewCount, likeCount, commentCount, favoriteCount, tags, preview, rankKey, editorRecommendation);
+                    viewCount, likeCount, commentCount, favoriteCount, tags, resolvedPreview, rankKey, editorRecommendation);
         }
     }
 }

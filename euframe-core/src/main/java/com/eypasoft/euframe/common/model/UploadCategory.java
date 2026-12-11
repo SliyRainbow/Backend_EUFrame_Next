@@ -31,9 +31,9 @@ public enum UploadCategory {
             format("ogg", "audio/ogg"), format("wav", "audio/wav", "audio/x-wav"), format("aac", "audio/aac"))),
     SUBTITLE("subtitle", megabytes(10), megabytes(50), List.of(
             format("vtt", "text/vtt"), format("srt", "application/x-subrip", "text/plain"),
-            format("ttml", "application/ttml+xml"))),
+            format("ass", "text/plain", "text/x-ssa"), format("ssa", "text/plain", "text/x-ssa"))),
     LYRICS("lyrics", megabytes(10), megabytes(50), List.of(
-            format("lrc", "text/plain"), format("ttml", "application/ttml+xml"), format("txt", "text/plain"))),
+            format("lrc", "text/plain"), format("txt", "text/plain"))),
     /** 游戏资源文件 */
     ARCHIVE("archive", gigabytes(2), gigabytes(20), List.of(
             format("zip", "application/zip", "application/x-zip-compressed"),

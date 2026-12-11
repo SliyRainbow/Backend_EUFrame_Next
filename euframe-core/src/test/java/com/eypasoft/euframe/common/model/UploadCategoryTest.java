@@ -54,6 +54,8 @@ class UploadCategoryTest {
         assertThat(UploadCategory.AUDIO.supportsMimeType("video/mp4")).isFalse();
         assertThat(UploadCategory.SUBTITLE.format("SRT")).map(UploadCategory.Format::canonicalMimeType)
                 .contains("application/x-subrip");
+        assertThat(UploadCategory.SUBTITLE.defaultExtensions()).containsExactly("vtt", "srt", "ass", "ssa");
+        assertThat(UploadCategory.LYRICS.defaultExtensions()).containsExactly("lrc", "txt");
     }
 
     @Test

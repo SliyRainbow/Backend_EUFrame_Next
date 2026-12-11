@@ -70,7 +70,8 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                 )
                 UNION ALL
                 SELECT a.id, a.author_id,
-                    bool_or(media.source_kind NOT IN ('ARTICLE_ASSET', 'LITERATURE_CHAPTER_IMAGE')) AS inline_public,
+                    bool_or(media.source_kind NOT IN ('ARTICLE_ASSET', 'LITERATURE_CHAPTER_IMAGE')
+                        OR media.role = 'PROMOTION') AS inline_public,
                     CASE WHEN a.article_type = 'LITERATURE' THEN
                              CASE WHEN a.body_html LIKE '%%data-hide%%' OR EXISTS (
                                  SELECT 1 FROM content.literature_chapter ch WHERE ch.article_id = a.id
@@ -82,7 +83,7 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                 JOIN content.article a ON a.id = media.article_id
                 WHERE media.asset_id = :assetId AND %s
                   AND media.source_kind <> 'ARTICLE_DOWNLOAD'
-                  AND (media.source_kind <> 'ARTICLE_ASSET' OR media.role = 'BODY_IMAGE' OR NOT EXISTS (
+                  AND (media.source_kind <> 'ARTICLE_ASSET' OR media.role IN ('BODY_IMAGE', 'PROMOTION') OR NOT EXISTS (
                       SELECT 1 FROM content.article_download d WHERE d.article_id = a.id AND d.asset_id = :assetId)) GROUP BY a.id
                 """.formatted(ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"),
                 Map.of("assetId", assetId, "viewerRatings", effective.atMostNames(), "viewerId", authenticatedViewerId),

@@ -13,7 +13,6 @@ public record ContentArticle(
         ArticleType type,
         ArticleStatus status,
         ArticleVisibility visibility,
-        String slug,
         String title,
         String summary,
         String bodyHtml,
@@ -29,11 +28,11 @@ public record ContentArticle(
         String rejectionReason,
         ContentDownloadSettings downloads
 ) {
-    public ContentArticle(long id, long authorId, ArticleType type, ArticleStatus status, ArticleVisibility visibility, String slug,
+    public ContentArticle(long id, long authorId, ArticleType type, ArticleStatus status, ArticleVisibility visibility,
             String title, String summary, String bodyHtml, Long coverAssetId, ContentRating rating, Instant publishedAt,
             Instant createdAt, Instant updatedAt, long version, List<String> tags, ArticleStatistics statistics,
             ArticleContent content, String rejectionReason) {
-        this(id, authorId, type, status, visibility, slug, title, summary, bodyHtml, coverAssetId, rating,
+        this(id, authorId, type, status, visibility, title, summary, bodyHtml, coverAssetId, rating,
                 publishedAt, createdAt, updatedAt, version, tags, statistics, content, rejectionReason, null);
     }
 

@@ -20,7 +20,6 @@ class ViewerContentRatingServiceTest {
             ContentRating ceiling = service.viewerRating(viewer);
             assertThat(ceiling.allows(ContentRating.GENERAL)).isTrue();
             assertThat(ceiling.allows(ContentRating.TEEN)).isTrue();
-            assertThat(ceiling.allows(ContentRating.MATURE)).isTrue();
             assertThat(ceiling.allows(ContentRating.ADULT)).isFalse();
         }
     }
@@ -30,9 +29,9 @@ class ViewerContentRatingServiceTest {
         when(passes.activePassRating(7L)).thenReturn(Optional.of(ContentRating.ADULT));
         assertThat(service.viewerRating(member("USER"))).isEqualTo(ContentRating.ADULT);
         when(passes.activePassRating(7L)).thenReturn(Optional.empty());
-        assertThat(service.viewerRating(member("USER"))).isEqualTo(ContentRating.MATURE);
+        assertThat(service.viewerRating(member("USER"))).isEqualTo(ContentRating.TEEN);
         when(passes.activePassRating(7L)).thenReturn(Optional.of(ContentRating.TEEN));
-        assertThat(service.viewerRating(member("USER"))).isEqualTo(ContentRating.MATURE);
+        assertThat(service.viewerRating(member("USER"))).isEqualTo(ContentRating.TEEN);
     }
 
     @Test

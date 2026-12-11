@@ -39,7 +39,6 @@ class MediaUploadCategoriesTest {
                 entry("audio/aac", bytes(0xFF, 0xF1)),
                 entry("text/vtt", utf8("WEBVTT\n\n00:00.000 --> 00:01.000\n你好")),
                 entry("application/x-subrip", utf8("1\n00:00:00,000 --> 00:00:01,000\n你好")),
-                entry("application/ttml+xml", utf8("<tt xmlns=\"http://www.w3.org/ns/ttml\"></tt>")),
                 entry("text/plain", utf8("[00:00.00]歌词")),
                 entry("application/zip", bytes(0x50, 0x4B, 0x03, 0x04)),
                 entry("application/x-7z-compressed", bytes(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)),

@@ -61,7 +61,6 @@ class ContentArticleTest {
                 type,
                 ArticleStatus.PUBLISHED,
                 ArticleVisibility.PUBLIC,
-                "article",
                 "Article",
                 "Summary",
                 "<p>Body</p>",

@@ -35,7 +35,7 @@ import com.eypasoft.euframe.content.domain.model.VideoContent;
 public class JdbcContentArticleReader implements ContentArticleReader {
 
     private static final String SELECT_ARTICLE = """
-            SELECT a.id, a.author_id, a.article_type, a.status, a.visibility, a.slug, a.title,
+            SELECT a.id, a.author_id, a.article_type, a.status, a.visibility, a.title,
                    a.summary, a.body_html, a.cover_asset_id, a.content_rating, a.published_at,
                    a.created_at, a.updated_at, a.version, a.rejection_reason,
                    COALESCE(s.view_count, 0) AS view_count,
@@ -89,7 +89,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
 
         return Optional.of(new ContentArticle(
                 article.id(), article.authorId(), article.type(), article.status(), article.visibility(),
-                article.slug(), article.title(), article.summary(), article.bodyHtml(), article.coverAssetId(),
+                article.title(), article.summary(), article.bodyHtml(), article.coverAssetId(),
                 article.rating(), article.publishedAt(), article.createdAt(), article.updatedAt(), article.version(),
                 tags, article.statistics(), typedContent, article.rejectionReason(), new JdbcContentDownloadReader(jdbc).settings(articleId)
         ));
@@ -277,7 +277,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
         return new ArticleRow(
                 rs.getLong("id"), rs.getLong("author_id"), ArticleType.valueOf(rs.getString("article_type")),
                 ArticleStatus.valueOf(rs.getString("status")), ArticleVisibility.valueOf(rs.getString("visibility")),
-                rs.getString("slug"), rs.getString("title"), rs.getString("summary"), rs.getString("body_html"),
+                rs.getString("title"), rs.getString("summary"), rs.getString("body_html"),
                 nullableLong(rs, "cover_asset_id"), ContentRating.valueOf(rs.getString("content_rating")),
                 nullableInstant(rs, "published_at"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(), rs.getLong("version"),
@@ -303,7 +303,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
 
     private record ArticleRow(
             long id, long authorId, ArticleType type, ArticleStatus status, ArticleVisibility visibility,
-            String slug, String title, String summary, String bodyHtml, Long coverAssetId, ContentRating rating,
+            String title, String summary, String bodyHtml, Long coverAssetId, ContentRating rating,
             java.time.Instant publishedAt, java.time.Instant createdAt, java.time.Instant updatedAt, long version,
             ArticleStatistics statistics, String rejectionReason
     ) { }

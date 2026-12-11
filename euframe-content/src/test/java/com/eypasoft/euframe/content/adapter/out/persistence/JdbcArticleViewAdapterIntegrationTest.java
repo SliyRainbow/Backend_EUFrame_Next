@@ -152,14 +152,14 @@ class JdbcArticleViewAdapterIntegrationTest {
                 """, TEST_USER_ID, "article-view-it-" + TEST_USER_ID);
         jdbc.update("""
                 INSERT INTO content.article
-                    (id, author_id, article_type, status, visibility, slug, title, body_html, published_at)
-                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'article-view-it', 'View IT', '<p>Body</p>', CURRENT_TIMESTAMP)
+                    (id, author_id, article_type, status, visibility, title, body_html, published_at)
+                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'View IT', '<p>Body</p>', CURRENT_TIMESTAMP)
                 """, ARTICLE_ID, TEST_USER_ID);
         jdbc.update("INSERT INTO content.article_stat (article_id) VALUES (?)", ARTICLE_ID);
         jdbc.update("""
                 INSERT INTO content.article
-                    (id, author_id, article_type, status, visibility, slug, title, body_html, published_at)
-                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'article-view-it-no-stat', 'View IT no stat', '<p>Body</p>', CURRENT_TIMESTAMP)
+                    (id, author_id, article_type, status, visibility, title, body_html, published_at)
+                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'View IT no stat', '<p>Body</p>', CURRENT_TIMESTAMP)
                 """, ARTICLE_WITHOUT_STAT_ID, TEST_USER_ID);
     }
 

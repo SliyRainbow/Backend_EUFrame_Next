@@ -17,12 +17,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcCreatorDashboardReaderIntegrationTest {
     private static final long OWNER_ID = 9_700_001L;
     private static final long OTHER_OWNER_ID = 9_700_002L;
     private static final long ARTICLE_ID_BASE = 9_710_000L;
+    private static final long ASSET_ID_BASE = 9_720_000L;
 
     private JdbcTemplate jdbc;
     private CreatorDashboardQueryService service;
@@ -117,7 +119,33 @@ class JdbcCreatorDashboardReaderIntegrationTest {
         assertEquals("Video high likes", viewsPageTwo.content().getFirst().title());
         assertEquals("Video high likes", likes.content().getFirst().title());
         assertEquals("Draft", updated.content().getFirst().title());
+        assertNull(updated.content().getFirst().coverUrl());
         assertTrue(updated.content().stream().noneMatch(item -> item.title().equals("Other")));
+    }
+
+    @Test
+    void resolvesExplicitCoverAndTypeSpecificFallbackCovers() {
+        long explicitCoverId = insertMediaAsset(1, OWNER_ID);
+        long galleryImageId = insertMediaAsset(2, OWNER_ID);
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Explicit cover video", 1, stats(10, 1, 0, 0), explicitCoverId);
+        insertArticle(2, OWNER_ID, "GALLERY", "DRAFT", "Fallback gallery cover", 2, null, null);
+        long galleryArticleId = ARTICLE_ID_BASE + 2;
+        jdbc.update("""
+                INSERT INTO content.gallery_article (article_id, layout_style)
+                VALUES (?, 'MASONRY')
+                """, galleryArticleId);
+        jdbc.update("""
+                INSERT INTO content.gallery_image (article_id, image_asset_id, position, title)
+                VALUES (?, ?, 0, 'Cover image')
+                """, galleryArticleId, galleryImageId);
+
+        var worksPage = service.works(OWNER_ID, null, null, WorkSort.UPDATED, 1, 20);
+        CreatorDashboardView.Dashboard dashboard = service.dashboard(OWNER_ID);
+
+        assertEquals("/api/v1/media/" + galleryImageId + "/content", worksPage.content().get(0).coverUrl());
+        assertEquals("/api/v1/media/" + explicitCoverId + "/content", worksPage.content().get(1).coverUrl());
+        assertEquals("/api/v1/media/" + galleryImageId + "/content", dashboard.recentItems().get(0).coverUrl());
+        assertEquals("/api/v1/media/" + explicitCoverId + "/content", dashboard.topItems().getFirst().coverUrl());
     }
 
     private void insertUser(long id) {
@@ -139,16 +167,29 @@ class JdbcCreatorDashboardReaderIntegrationTest {
             int day,
             long[] stats
     ) {
+        insertArticle(sequence, ownerId, type, status, title, day, stats, null);
+    }
+
+    private void insertArticle(
+            int sequence,
+            long ownerId,
+            String type,
+            String status,
+            String title,
+            int day,
+            long[] stats,
+            Long coverAssetId
+    ) {
         long id = ARTICLE_ID_BASE + sequence + (ownerId == OTHER_OWNER_ID ? 100 : 0);
         articleIds.add(id);
         OffsetDateTime timestamp = OffsetDateTime.parse("2026-07-01T00:00:00Z").plusDays(day);
         jdbc.update("""
                 INSERT INTO content.article (
                     id, author_id, article_type, status, visibility, title, summary,
-                    body_html, published_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'PUBLIC', ?, ?, '',
+                    cover_asset_id, body_html, published_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'PUBLIC', ?, ?, ?, '',
                           CASE WHEN ? = 'PUBLISHED' THEN ? ELSE NULL END, ?, ?)
-                """, id, ownerId, type, status, title, title + " summary", status,
+                """, id, ownerId, type, status, title, title + " summary", coverAssetId, status,
                 timestamp, timestamp, timestamp);
         if (stats != null) {
             jdbc.update("""
@@ -157,6 +198,17 @@ class JdbcCreatorDashboardReaderIntegrationTest {
                     ) VALUES (?, ?, ?, ?, ?)
                     """, id, stats[0], stats[1], stats[2], stats[3]);
         }
+    }
+
+    private long insertMediaAsset(int sequence, long ownerId) {
+        long assetId = ASSET_ID_BASE + sequence;
+        jdbc.update("""
+                INSERT INTO content.media_asset (
+                    id, owner_id, storage_location_code, bucket_name, storage_key,
+                    original_filename, media_kind, mime_type, byte_size, status
+                ) VALUES (?, ?, 'local', '', ?, 'cover.png', 'IMAGE', 'image/png', 1024, 'READY')
+                """, assetId, ownerId, "test/creator-cover-" + assetId + ".png");
+        return assetId;
     }
 
     private void insertDeletedArticle(int sequence, long ownerId) {
@@ -172,6 +224,7 @@ class JdbcCreatorDashboardReaderIntegrationTest {
     private void cleanup() {
         if (jdbc == null) return;
         jdbc.update("DELETE FROM content.article WHERE id >= ? AND id < ?", ARTICLE_ID_BASE, ARTICLE_ID_BASE + 1_000);
+        jdbc.update("DELETE FROM content.media_asset WHERE id >= ? AND id < ?", ASSET_ID_BASE, ASSET_ID_BASE + 1_000);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
         articleIds.clear();
     }

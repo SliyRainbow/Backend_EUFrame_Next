@@ -3,8 +3,10 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import static com.eypasoft.euframe.content.application.command.ContentInputRules.ensureUnique;
@@ -52,7 +54,10 @@ final class VideoContentPreparer {
         ensureUnique(episode.subtitles().stream().map(CreateContentArticleCommand.VideoSubtitleCommand::position).toList(), "字幕排序");
         ensureUniqueIds(episode.subtitles().stream().map(CreateContentArticleCommand.VideoSubtitleCommand::subtitleId).toList(), "字幕 ID");
         ensureUnique(episode.subtitles().stream().filter(CreateContentArticleCommand.VideoSubtitleCommand::defaultSubtitle)
-                .map(CreateContentArticleCommand.VideoSubtitleCommand::languageTag).toList(), "同一语言的默认字幕");
+                .map(sub -> normalizeLanguageKey(sub.languageTag())).toList(), "同一语言的默认字幕");
+        ensureUnique(episode.subtitles().stream()
+                .map(sub -> normalizeLanguageKey(sub.languageTag()) + ":" + sub.assetId()).toList(),
+                "同一分集下相同语言的字幕文件");
         boolean existingEpisode = preparation.allowExistingChildIds() && episode.episodeId() != null;
         List<ContentArticleWriteModel.VideoSubtitleWriteModel> subtitles = episode.subtitles().stream()
                 .map(subtitle -> prepareSubtitle(subtitle, existingEpisode, preparation.assets()))
@@ -69,11 +74,16 @@ final class VideoContentPreparer {
         validateAttachmentId(subtitle.subtitleId(), existingEpisode, "字幕");
         if (subtitle.position() < 0 || subtitle.position() > Short.MAX_VALUE) throw new BusinessException("字幕排序超出允许范围");
         requireLanguageTag(subtitle.languageTag());
+        SubtitleFormat format = Objects.requireNonNull(subtitle.format(), "subtitle format");
         assets.require(subtitle.assetId(), MediaKind.SUBTITLE, "字幕文件");
         return new ContentArticleWriteModel.VideoSubtitleWriteModel(
                 subtitle.subtitleId(), subtitle.assetId(), subtitle.languageTag(), optionalText(subtitle.label(), 100),
-                Objects.requireNonNull(subtitle.format(), "subtitle format"),
+                format,
                 subtitle.defaultSubtitle(), subtitle.position()
         );
+    }
+
+    private static String normalizeLanguageKey(String languageTag) {
+        return languageTag == null ? "" : languageTag.trim().toLowerCase(Locale.ROOT);
     }
 }

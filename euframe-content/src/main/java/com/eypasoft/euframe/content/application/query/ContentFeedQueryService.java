@@ -44,9 +44,9 @@ import org.springframework.cache.annotation.CacheConfig;
 @Service
 @CacheConfig(cacheResolver = "revisionCacheResolver")
 public class ContentFeedQueryService implements GetContentFeedUseCase, ListContentByAuthorsUseCase, ListContentByIdsUseCase {
-    /** 发布时间游标使用完整时间戳，仅接受当前版本。 */
+    /** 发布时间游标协议版本号（保留完整时间戳精度）。 */
     private static final String CURSOR_VERSION = "3";
-    /** 热度排序的游标带排序键与种子，格式与按时间的不同，单独一个版本号。 */
+    /** 热度排序游标协议版本号（包含热度排序键、随机种子与基准业务日期）。 */
     private static final String TRENDING_CURSOR_VERSION = "t2";
 
     private final ContentFeedReader reader;
@@ -122,12 +122,12 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         List<Long> termIds = List.of();
         if (normalizedCategory != null) {
             if (articleType == null) {
-                // 子分类必须配合具体分区（维度按分区定义）；没有分区时忽略分类而不是跨区乱筛。
+                // 分类维度绑定于具体作品类型，未指定作品类型时忽略子分类参数。
                 normalizedCategory = null;
             } else {
                 termIds = resolveTermIds(articleType, normalizedCategory);
                 if (termIds.isEmpty()) {
-                    // 指定了分类却匹配不到 active 子分类 → 返回空，而不是误当作不筛选。
+                    // 指定分类在当前分区下无匹配的启用词条时直接返回空页，避免退化为无筛选查询。
                     return new ContentFeedView.Page(List.of(), null, false, pageSize);
                 }
             }
@@ -203,12 +203,12 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
                 + effective(viewerRating).name() + ':' + normalizedCategory;
     }
 
-    /** 上限缺失按最严处理，与读取器的兜底方向一致。 */
+    /** 分级上限缺省时回退至最严格的 {@link ContentRating#GENERAL}，保证访问控制默认收紧。 */
     private static ContentRating effective(ContentRating viewerRating) {
         return viewerRating == null ? ContentRating.GENERAL : viewerRating;
     }
 
-    /** 一页里的作者与封面各批量取一次，再逐行装配卡片。 */
+    /** 按页批量加载作者资料、封面与预览媒体资产，避免逐条回表引发 N+1 查询。 */
     private List<ContentFeedView.Item> toItems(List<ContentFeedReader.FeedRow> rows) {
         if (rows.isEmpty()) return List.of();
         Set<Long> authorIds = new LinkedHashSet<>();
@@ -216,6 +216,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         rows.forEach(row -> {
             authorIds.add(row.authorId());
             if (row.coverAssetId() != null) assetIds.add(row.coverAssetId());
+            ContentCardPreview.collectAssetIds(row.preview(), assetIds);
         });
         Map<Long, AuthorSummary> authorDirectory = authors
                 .map(port -> port.findByIds(authorIds)).orElseGet(Map::of);
@@ -247,7 +248,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
                 new ContentFeedView.StatisticsView(
                         row.viewCount(), row.likeCount(), row.commentCount(), row.favoriteCount()
                 ),
-                row.publishedAt(), row.tags(), ContentCardPreview.from(row.preview(), coverView), row.editorRecommendation()
+                row.publishedAt(), row.tags(), ContentCardPreview.from(row.preview(), coverView, coverAssets, delivery), row.editorRecommendation()
         );
     }
 
@@ -320,12 +321,12 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         }
     }
 
-    /** 解出来的翻页位置：keyset 锚点，加上「换一换」的种子（没打乱时为 null）。 */
+    /** 解码后的分页锚点上下文，包含 keyset 游标、可选随机种子与热度计算基准日期。 */
     private record Anchor(ContentFeedReader.FeedCursor cursor, Long seed, LocalDate rankingDay) { }
 
     /**
-     * 热度游标包含类型、分类、排序键、种子、作品 ID 与固定业务日期。前端翻页只需传回游标，
-     * 服务端据此接着同一个打乱顺序往下给；第一页的种子来自请求参数。
+     * 编码热度排序游标：封装作品类型、分类标识、排序键值、随机种子、作品 ID 与基准业务日期，
+     * 使后续分页请求无需重复传递首页随机种子即可沿同一确定性序列继续翻页。
      */
     private static String encodeTrendingCursor(ArticleType type, String category, Long seed, LocalDate day, ContentFeedReader.FeedRow row) {
         String payload = String.join("|", TRENDING_CURSOR_VERSION, type == null ? "ALL" : type.name(),
@@ -347,7 +348,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
             double rankKey = Double.parseDouble(parts[3]);
             Long seed = "none".equals(parts[4]) ? null : Long.parseLong(parts[4]);
             long id = Long.parseLong(parts[5]);
-            // 请求里再带一个不同的种子：说不清要接着哪个顺序翻，拒绝而不是猜
+            // 游标内已固化随机种子，若请求参数携带不一致的种子则视为非法游标并拒绝。
             if (!Double.isFinite(rankKey) || id <= 0 || (requestedSeed != null && !requestedSeed.equals(seed))) {
                 throw new BusinessException("内容游标无效");
             }

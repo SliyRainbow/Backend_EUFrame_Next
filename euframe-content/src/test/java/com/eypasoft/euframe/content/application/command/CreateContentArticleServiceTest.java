@@ -180,7 +180,7 @@ class CreateContentArticleServiceTest {
 
         assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, galleryCommand("", List.of())));
         var draft = new CreateContentArticleCommand(
-                ArticleType.GALLERY, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, null, "空图集草稿", null, "", null,
+                ArticleType.GALLERY, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, "空图集草稿", null, "", null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.GalleryCommand(null, List.of())
         );
         assertEquals("91", service.create(UUID.randomUUID(), 9, draft).articleId());
@@ -230,7 +230,7 @@ class CreateContentArticleServiceTest {
 
     private CreateContentArticleCommand novel(ArticleStatus status, CreateContentArticleCommand.LiteratureChapterCommand... chapters) {
         return new CreateContentArticleCommand(
-                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, null, "小说", null, "<p>作品介绍</p>", null,
+                ArticleType.LITERATURE, status, ArticleVisibility.PUBLIC, "小说", null, "<p>作品介绍</p>", null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.LiteratureCommand(List.of(chapters))
         );
     }
@@ -337,6 +337,66 @@ class CreateContentArticleServiceTest {
     }
 
     @Test
+    void validatesGameShowcaseMediaKindsDuplicatesAndVideoQuota() {
+        MediaAssetReader assets = mock(MediaAssetReader.class);
+        CreateContentArticlePort port = mock(CreateContentArticlePort.class);
+        when(port.create(any(), eq(9L), anyString(), any())).thenReturn(new CreateContentArticlePort.CreateResult(95, 0, false));
+        when(assets.findAllById(any())).thenReturn(Map.of(
+                301L, asset(301, 9, MediaKind.ARCHIVE, null),
+                311L, asset(311, 9, MediaKind.VIDEO, 30_000L),
+                312L, asset(312, 9, MediaKind.IMAGE, null),
+                313L, asset(313, 9, MediaKind.VIDEO, 10_000L),
+                314L, asset(314, 9, MediaKind.VIDEO, 10_000L),
+                315L, asset(315, 9, MediaKind.VIDEO, 10_000L),
+                316L, asset(316, 9, MediaKind.VIDEO, 10_000L),
+                317L, asset(317, 9, MediaKind.VIDEO, 10_000L),
+                318L, asset(318, 9, MediaKind.VIDEO, 10_000L)
+        ));
+        CreateContentArticleService service = service(assets, port, gameSettings());
+        var validRelease = List.of(gameRelease("1.0", 0, List.of(gamePackage(301, 0, GamePlatform.WINDOWS)), List.of()));
+
+        assertEquals("95", service.create(UUID.randomUUID(), 9, new CreateContentArticleCommand(
+                ArticleType.GAME, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "Game", null, "", null,
+                ContentRating.GENERAL, List.of(), List.of(),
+                new CreateContentArticleCommand.GameCommand("Studio", "Godot", null, validRelease, List.of(
+                        new CreateContentArticleCommand.GameMediaCommand(311, 0, " 宣传片 "),
+                        new CreateContentArticleCommand.GameMediaCommand(312, 1, null)
+                ))
+        )).articleId());
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, new CreateContentArticleCommand(
+                ArticleType.GAME, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, "Game", null, "", null,
+                ContentRating.GENERAL, List.of(), List.of(),
+                new CreateContentArticleCommand.GameCommand("Studio", null, null, validRelease, List.of(
+                        new CreateContentArticleCommand.GameMediaCommand(301, 0, "压缩包不能当宣传素材")
+                ))
+        )));
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, new CreateContentArticleCommand(
+                ArticleType.GAME, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, "Game", null, "", null,
+                ContentRating.GENERAL, List.of(), List.of(),
+                new CreateContentArticleCommand.GameCommand("Studio", null, null, validRelease, List.of(
+                        new CreateContentArticleCommand.GameMediaCommand(312, 0, "A"),
+                        new CreateContentArticleCommand.GameMediaCommand(312, 1, "B")
+                ))
+        )));
+
+        assertThrows(BusinessException.class, () -> service.create(UUID.randomUUID(), 9, new CreateContentArticleCommand(
+                ArticleType.GAME, ArticleStatus.DRAFT, ArticleVisibility.PUBLIC, "Game", null, "", null,
+                ContentRating.GENERAL, List.of(), List.of(),
+                new CreateContentArticleCommand.GameCommand("Studio", null, null, validRelease, List.of(
+                        new CreateContentArticleCommand.GameMediaCommand(311, 0, null),
+                        new CreateContentArticleCommand.GameMediaCommand(313, 1, null),
+                        new CreateContentArticleCommand.GameMediaCommand(314, 2, null),
+                        new CreateContentArticleCommand.GameMediaCommand(315, 3, null),
+                        new CreateContentArticleCommand.GameMediaCommand(316, 4, null),
+                        new CreateContentArticleCommand.GameMediaCommand(317, 5, null),
+                        new CreateContentArticleCommand.GameMediaCommand(318, 6, null)
+                ))
+        )));
+    }
+
+    @Test
     void requiresAtLeastOneTrackWhenSubmittingMusic() {
         MediaAssetReader assets = mock(MediaAssetReader.class);
         CreateContentArticlePort port = mock(CreateContentArticlePort.class);
@@ -344,7 +404,7 @@ class CreateContentArticleServiceTest {
         when(settings.requireReviewBeforePublish()).thenReturn(false);
         CreateContentArticleService service = service(assets, port, settings);
         var command = new CreateContentArticleCommand(
-                ArticleType.MUSIC, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null,
+                ArticleType.MUSIC, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
                 "Music", null, "", null, ContentRating.GENERAL, List.of(), List.of(),
                 new CreateContentArticleCommand.MusicCommand(null, null, null, List.of())
         );
@@ -458,7 +518,7 @@ class CreateContentArticleServiceTest {
 
     private CreateContentArticleCommand videoCommand(String html, List<Long> taxonomyTermIds) {
         return new CreateContentArticleCommand(
-                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "video", "Video",
+                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "Video",
                 "Summary", html, null, ContentRating.GENERAL, List.of("tag"), taxonomyTermIds,
                 new CreateContentArticleCommand.VideoCommand(List.of(
                         new CreateContentArticleCommand.VideoEpisodeCommand(
@@ -475,7 +535,7 @@ class CreateContentArticleServiceTest {
             String html, List<CreateContentArticleCommand.GalleryImageCommand> images
     ) {
         return new CreateContentArticleCommand(
-                ArticleType.GALLERY, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null, "图集", null, html, null,
+                ArticleType.GALLERY, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "图集", null, html, null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.GalleryCommand(null, images)
         );
     }
@@ -492,7 +552,7 @@ class CreateContentArticleServiceTest {
             ArticleStatus status, List<CreateContentArticleCommand.GameReleaseCommand> releases
     ) {
         return new CreateContentArticleCommand(
-                ArticleType.GAME, status, ArticleVisibility.PUBLIC, null, "游戏", null, "<p>介绍</p>", null,
+                ArticleType.GAME, status, ArticleVisibility.PUBLIC, "游戏", null, "<p>介绍</p>", null,
                 ContentRating.GENERAL, List.of(), List.of(),
                 new CreateContentArticleCommand.GameCommand(" Studio ", null, null, releases)
         );

@@ -53,19 +53,17 @@ class MediaContentInspectorTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"text/vtt", "application/ttml+xml"})
-    void textSignaturesMayCrossReaderBufferBoundaries(String mimeType) throws IOException {
-        String signature = mimeType.equals("text/vtt") ? "WEBVTT\n\n你好" : "<tt>你好</tt>";
-        byte[] bytes = (" ".repeat(8191) + signature).getBytes(StandardCharsets.UTF_8);
-        var inspection = MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, mimeType);
-        assertThat(inspection.mimeType()).isEqualTo(mimeType);
+    @Test
+    void textSignaturesMayCrossReaderBufferBoundaries() throws IOException {
+        byte[] bytes = (" ".repeat(8191) + "WEBVTT\n\n你好").getBytes(StandardCharsets.UTF_8);
+        var inspection = MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, "text/vtt");
+        assertThat(inspection.mimeType()).isEqualTo("text/vtt");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"text/plain", "text/vtt", "application/ttml+xml"})
+    @ValueSource(strings = {"text/plain", "text/vtt", "text/x-ssa"})
     void rejectsMalformedUtf8AfterAValidPrefix(String mimeType) {
-        byte[] bytes = ("WEBVTT\n<tt>" + "valid".repeat(2048)).getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = ("WEBVTT\n" + "valid".repeat(2048)).getBytes(StandardCharsets.UTF_8);
         bytes[bytes.length - 1] = (byte) 0xC3;
         assertThatThrownBy(() -> MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, mimeType))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("signature");
@@ -91,8 +89,10 @@ class MediaContentInspectorTest {
 
     @Test
     void unsupportedTextTypesAndPartialTextPrefixesCannotBypassValidation() {
-        byte[] bytes = "<html>text</html>".getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = "<tt>text</tt>".getBytes(StandardCharsets.UTF_8);
         assertThatThrownBy(() -> MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, "text/html"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("signature");
+        assertThatThrownBy(() -> MediaContentInspector.inspect(new ByteArrayInputStream(bytes), bytes.length, "application/ttml+xml"))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("signature");
         assertThatThrownBy(() -> MediaContentInspector.inspectPrefix(bytes, bytes.length + 1, "text/plain"))
                 .isInstanceOf(IllegalArgumentException.class);

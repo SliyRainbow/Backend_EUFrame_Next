@@ -24,11 +24,9 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import static com.eypasoft.euframe.content.application.command.ContentInputRules.optionalText;
 import static com.eypasoft.euframe.content.application.command.ContentInputRules.requiredText;
@@ -49,8 +47,6 @@ import com.eypasoft.euframe.content.domain.model.MediaKind;
 @Service
 @CacheConfig(cacheResolver = "revisionCacheResolver")
 public class CreateContentArticleService implements CreateContentArticleUseCase, ContentArticleWriteModelPreparer {
-
-    private static final Pattern SLUG = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
 
     private final MediaAssetReader assetReader;
     private final CreateContentArticlePort createPort;
@@ -136,7 +132,6 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         }
         String title = requiredText(command.title(), "标题", 200);
         String summary = optionalText(command.summary(), 500);
-        String slug = normalizeSlug(command.slug());
         List<String> tags = normalizeTags(command.tags());
         RichTextSanitizerPort.SanitizedBody sanitizedBody = sanitizer.sanitizeBody(command.bodyHtml());
         String bodyHtml = sanitizedBody.html();
@@ -175,7 +170,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy = resolveTaxonomy(command.type(), command.taxonomyTermIds());
 
         return new ContentArticleWriteModel(
-                command.type(), effectiveStatus, visibility, slug, title, summary, bodyHtml, bodyImages.siteAssetIds(),
+                command.type(), effectiveStatus, visibility, title, summary, bodyHtml, bodyImages.siteAssetIds(),
                 command.coverAssetId(), rating, publishedAt, tags, taxonomy, typedContent,
                 prepareDownloads(command.downloads(), assets)
         );
@@ -232,14 +227,6 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         }
     }
 
-    private static String normalizeSlug(String value) {
-        String slug = optionalText(value, 200);
-        if (slug == null) return null;
-        slug = slug.toLowerCase(Locale.ROOT);
-        if (!SLUG.matcher(slug).matches()) throw new BusinessException("slug 只能包含小写字母、数字和单个连字符");
-        return slug;
-    }
-
     private static List<String> normalizeTags(List<String> values) {
         if (values == null) return List.of();
         List<String> tags = values.stream().filter(Objects::nonNull).map(String::trim)
@@ -290,6 +277,11 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
             case CreateContentArticleCommand.GameCommand gameCmd -> {
                 matcher.requireClean(gameCmd.developer(), "开发商");
                 matcher.requireClean(gameCmd.engine(), "游戏引擎");
+                if (gameCmd.media() != null) {
+                    for (var mediaItem : gameCmd.media()) {
+                        if (mediaItem != null) matcher.requireClean(mediaItem.label(), "宣传素材说明");
+                    }
+                }
                 for (var release : gameCmd.releases()) {
                     if (release == null) continue;
                     matcher.requireClean(release.versionName(), "版本名称");

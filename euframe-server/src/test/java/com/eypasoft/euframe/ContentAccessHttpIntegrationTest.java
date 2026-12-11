@@ -88,12 +88,12 @@ class ContentAccessHttpIntegrationTest extends ApplicationHttpTestSupport {
         String chapterPath = "/api/v1/content/articles/" + members + "/chapters/" + chapter;
         assertThat(get(guest, chapterPath).statusCode()).isEqualTo(401);
         assertThat(get(member, chapterPath).statusCode()).isEqualTo(200);
-        assertThat(media.isReadableBy(asset, ContentRating.MATURE, null)).isFalse();
-        assertThat(media.isReadableBy(asset, ContentRating.MATURE, reader)).isTrue();
+        assertThat(media.isReadableBy(asset, ContentRating.TEEN, null)).isFalse();
+        assertThat(media.isReadableBy(asset, ContentRating.TEEN, reader)).isTrue();
 
         assertThat(get(guest, "/api/v1/recommendations?type=LITERATURE").statusCode()).isEqualTo(200);
         settings.saveConfig("feature_modules", null, Map.of("literature", false), null);
-        assertThat(media.isReadableBy(asset, ContentRating.MATURE, reader)).isFalse();
+        assertThat(media.isReadableBy(asset, ContentRating.TEEN, reader)).isFalse();
         assertThat(get(member, chapterPath).statusCode()).isEqualTo(403);
         assertThat(get(moderator, chapterPath).statusCode()).isEqualTo(200);
         assertThat(get(guest, "/api/v1/content/articles/" + general).statusCode()).isEqualTo(403);

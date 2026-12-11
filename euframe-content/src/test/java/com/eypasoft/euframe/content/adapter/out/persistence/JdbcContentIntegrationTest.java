@@ -134,7 +134,7 @@ class JdbcContentIntegrationTest {
         createRequestId = UUID.randomUUID();
         var model = new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                "jdbc-writer-integration", "Writer integration", "Summary", "<p>Body</p>", List.of(),
+                "Writer integration", "Summary", "<p>Body</p>", List.of(),
                 null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"),
                 List.of("writer-integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
@@ -224,7 +224,7 @@ class JdbcContentIntegrationTest {
         );
         var model = new ContentArticleWriteModel(
                 ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
-                "jdbc-integration-updated", "Updated title", "Updated summary", "<p>Updated</p>", List.of(),
+                "Updated title", "Updated summary", "<p>Updated</p>", List.of(),
                 null, ContentRating.GENERAL, Instant.parse("2026-07-19T00:00:00Z"), List.of("integration"), List.of(),
                 new ContentArticleWriteModel.VideoWriteModel(List.of(
                         new ContentArticleWriteModel.VideoEpisodeWriteModel(
@@ -269,8 +269,8 @@ class JdbcContentIntegrationTest {
         ));
         jdbc.update("""
                 INSERT INTO content.article
-                    (id, author_id, article_type, status, visibility, slug, title, body_html, published_at)
-                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'jdbc-integration', 'JDBC integration', '<p>Body</p>', CURRENT_TIMESTAMP)
+                    (id, author_id, article_type, status, visibility, title, body_html, published_at)
+                VALUES (?, ?, 'VIDEO', 'PUBLISHED', 'PUBLIC', 'JDBC integration', '<p>Body</p>', CURRENT_TIMESTAMP)
                 """, ARTICLE_ID, TEST_USER_ID);
         jdbc.update("INSERT INTO content.article_stat (article_id, view_count, like_count) VALUES (?, 7, 2)", ARTICLE_ID);
         jdbc.update("INSERT INTO content.tag (id, name, normalized_name) VALUES (9100001, 'integration', 'integration')");

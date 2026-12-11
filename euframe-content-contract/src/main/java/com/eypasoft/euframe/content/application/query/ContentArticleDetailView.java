@@ -21,7 +21,6 @@ public record ContentArticleDetailView(
         ArticleType type,
         ArticleStatus status,
         ArticleVisibility visibility,
-        String slug,
         String title,
         String summary,
         String bodyHtml,
@@ -38,10 +37,10 @@ public record ContentArticleDetailView(
         DownloadsView downloads
 ) {
     public ContentArticleDetailView(String id, String authorId, ArticleType type, ArticleStatus status,
-            ArticleVisibility visibility, String slug, String title, String summary, String bodyHtml,
+            ArticleVisibility visibility, String title, String summary, String bodyHtml,
             ContentRating rating, Instant publishedAt, Instant updatedAt, long version, List<String> tags,
             List<TaxonomyView> taxonomy, MediaSourceView cover, AuthorView author, StatisticsView stats, TypedContentView content) {
-        this(id, authorId, type, status, visibility, slug, title, summary, bodyHtml, rating, publishedAt, updatedAt,
+        this(id, authorId, type, status, visibility, title, summary, bodyHtml, rating, publishedAt, updatedAt,
                 version, tags, taxonomy, cover, author, stats, content, null);
     }
 
@@ -51,12 +50,12 @@ public record ContentArticleDetailView(
             DownloadPolicy policy, boolean allowed) { }
 
     public ContentArticleDetailView withDownloads(DownloadsView value) {
-        return new ContentArticleDetailView(id, authorId, type, status, visibility, slug, title, summary, bodyHtml,
+        return new ContentArticleDetailView(id, authorId, type, status, visibility, title, summary, bodyHtml,
                 rating, publishedAt, updatedAt, version, tags, taxonomy, cover, author, stats, content, value);
     }
 
     public ContentArticleDetailView withBodyHtml(String visibleBody) {
-        return new ContentArticleDetailView(id, authorId, type, status, visibility, slug, title, summary, visibleBody,
+        return new ContentArticleDetailView(id, authorId, type, status, visibility, title, summary, visibleBody,
                 rating, publishedAt, updatedAt, version, tags, taxonomy, cover, author, stats, content, downloads);
     }
 

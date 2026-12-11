@@ -57,7 +57,7 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
     @Test
     void writesAssignmentsOnCreateAndReadsThemBackWithNames() {
         var created = creator.create(UUID.randomUUID(), USER_ID, "a".repeat(64),
-                videoModel("itw-create", List.of(
+                videoModel(List.of(
                         new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_1, 0),
                         new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_2, 1)
                 )));
@@ -79,13 +79,13 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
     @Test
     void replacesAssignmentsOnUpdate() {
         var created = creator.create(UUID.randomUUID(), USER_ID, "b".repeat(64),
-                videoModel("itw-update", List.of(
+                videoModel(List.of(
                         new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_1, 0)
                 )));
         createdArticleId = created.articleId();
 
         updater.update(createdArticleId, USER_ID, created.version(),
-                videoModel("itw-update", List.of(
+                videoModel(List.of(
                         new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_2, 0)
                 )));
 
@@ -94,9 +94,9 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
                 .containsExactly(TERM_2);
     }
 
-    private ContentArticleWriteModel videoModel(String slug, List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy) {
+    private ContentArticleWriteModel videoModel(List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy) {
         return new ContentArticleWriteModel(
-                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, slug,
+                ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC,
                 "Taxonomy write", "Summary", "<p>Body</p>", List.of(), null, ContentRating.GENERAL,
                 Instant.parse("2026-07-19T00:00:00Z"), List.of(), taxonomy,
                 new ContentArticleWriteModel.VideoWriteModel(List.of(

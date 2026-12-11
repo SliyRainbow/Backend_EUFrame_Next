@@ -1,6 +1,14 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
+import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.domain.model.LyricsFormat;
+import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -14,14 +22,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.GalleryLayout;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
 
 /**
  * 修订稿以写入命令的 JSON 存库：五类作品都要原样读回，品类登记不能漏，命令以后加字段不影响读旧数据。
@@ -58,14 +60,15 @@ class ArticleRevisionJsonTest {
                                 List.of(new CreateContentArticleCommand.GamePackageCommand(
                                         61L, 401, "本体", GamePlatform.WINDOWS, GameArchitecture.X64, 0)),
                                 List.of(new CreateContentArticleCommand.GameDownloadLinkCommand(
-                                        null, "网盘", "https://pan.baidu.com/s/1abc", "qwer", GamePlatform.OTHER, 0))))),
+                                        null, "网盘", "https://pan.baidu.com/s/1abc", "qwer", GamePlatform.OTHER, 0)))),
+                        List.of(new CreateContentArticleCommand.GameMediaCommand(402, 0, "实机演示"))),
                 new CreateContentArticleCommand.LiteratureCommand(List.of(
                         new CreateContentArticleCommand.LiteratureChapterCommand(71L, "沿用正文", null),
                         new CreateContentArticleCommand.LiteratureChapterCommand(null, "新章", "<p>正文</p>")))
         );
         for (CreateContentArticleCommand.TypedContentCommand content : contents) {
             CreateContentArticleCommand command = new CreateContentArticleCommand(
-                    content.type(), null, ArticleVisibility.UNLISTED, "slug", "标题", "简介", "<p>正文</p>", 9L,
+                    content.type(), null, ArticleVisibility.UNLISTED, "标题", "简介", "<p>正文</p>", 9L,
                     ContentRating.TEEN, List.of("标签"), List.of(3L), content
             );
             assertEquals(command, json.readValue(json.writeValueAsString(command), CreateContentArticleCommand.class),
@@ -86,8 +89,7 @@ class ArticleRevisionJsonTest {
         var video = (CreateContentArticleCommand.VideoCommand) read.content();
         assertEquals(11L, video.episodes().getFirst().episodeId());
         assertEquals(103L, video.episodes().getFirst().subtitles().getFirst().assetId());
-        assertEquals(com.eypasoft.euframe.content.domain.model.DownloadPolicy.PASS,
-                read.downloads().resources().getFirst().policy());
+        assertEquals(DownloadPolicy.PASS, read.downloads().resources().getFirst().policy());
         String saved = json.writeValueAsString(read);
         assertTrue(!json.readTree(saved).at("/content/episodes/0").has("preview"));
         assertEquals(read, json.readValue(saved, CreateContentArticleCommand.class));
@@ -103,5 +105,15 @@ class ArticleRevisionJsonTest {
         assertEquals("旧修订稿", read.title());
         assertTrue(read.content() instanceof CreateContentArticleCommand.LiteratureCommand literature
                 && literature.chapters().getFirst().chapterId() == 1L);
+    }
+
+    @Test
+    void legacyGameRevisionWithoutMediaFieldDeserializesAsUnspecified() throws Exception {
+        CreateContentArticleCommand read = json.readValue("""
+                {"type":"GAME","title":"旧游戏修订稿","tags":[],"taxonomyTermIds":[],
+                 "content":{"kind":"GAME","developer":"Studio","engine":"Unity","releases":[]}}
+                """, CreateContentArticleCommand.class);
+        var game = (CreateContentArticleCommand.GameCommand) read.content();
+        assertNull(game.media());
     }
 }

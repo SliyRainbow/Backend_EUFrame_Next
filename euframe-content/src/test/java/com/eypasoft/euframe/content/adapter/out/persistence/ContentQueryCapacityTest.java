@@ -47,10 +47,10 @@ class ContentQueryCapacityTest {
                 + "VALUES(?,'capacity-probe','x','USER',1,now(),now(),0,0)", owner);
         try {
             jdbc.update("""
-                    INSERT INTO content.article(id,author_id,article_type,status,visibility,slug,title,summary,body_html,
+                    INSERT INTO content.article(id,author_id,article_type,status,visibility,title,summary,body_html,
                                                 search_text,content_rating,published_at)
                     SELECT ? + n, ?, (ARRAY['VIDEO','MUSIC','GALLERY','LITERATURE','GAME'])[1+n%5],
-                        CASE WHEN n%11=0 THEN 'DRAFT' ELSE 'PUBLISHED' END, 'PUBLIC','capacity-'||n,
+                        CASE WHEN n%11=0 THEN 'DRAFT' ELSE 'PUBLISHED' END, 'PUBLIC',
                         'content '||n, 'summary', '<p>财务安全验证关键字；数据一致性</p>',
                         'content '||n||' 财务安全验证关键字 数据一致性',
                         CASE WHEN n%13=0 THEN 'ADULT' ELSE 'GENERAL' END, now()-make_interval(secs=>n)

@@ -72,14 +72,14 @@ class ArticleRevisionApplierTest {
 
     private static CreateContentArticleCommand command() {
         return new CreateContentArticleCommand(
-                ArticleType.GALLERY, null, ArticleVisibility.PUBLIC, null, "改后的标题", null, "", null,
+                ArticleType.GALLERY, null, ArticleVisibility.PUBLIC, "改后的标题", null, "", null,
                 ContentRating.GENERAL, List.of(), List.of(), new CreateContentArticleCommand.GalleryCommand(null, List.of())
         );
     }
 
     private static ContentArticleWriteModel model(String title) {
         return new ContentArticleWriteModel(
-                ArticleType.GALLERY, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, null, title, null, "", List.of(),
+                ArticleType.GALLERY, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, title, null, "", List.of(),
                 null, ContentRating.GENERAL, PUBLISHED_AT, List.of(), List.of(),
                 new ContentArticleWriteModel.GalleryWriteModel(GalleryLayout.MASONRY, List.of())
         );

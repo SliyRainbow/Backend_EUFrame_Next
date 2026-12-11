@@ -44,7 +44,11 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                                  SELECT 1 FROM content.literature_chapter_image image WHERE image.chapter_id = chapter.id
                              )
                        ) AS blank_chapter_ids,
-                       ARRAY(SELECT asset_id FROM content.article_download WHERE article_id = a.id) AS download_asset_ids
+                       ARRAY(
+                           SELECT asset_id FROM content.article_download WHERE article_id = a.id
+                           UNION
+                           SELECT asset_id FROM content.article_media WHERE article_id = a.id
+                       ) AS download_asset_ids
                 FROM content.article a
                 WHERE a.id = :articleId AND a.deleted_at IS NULL
                 """, Map.of("articleId", articleId), (rs, rowNumber) -> new ArticleEditState(
@@ -64,7 +68,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 .addValue("articleId", articleId).addValue("actorId", authorId)
                 .addValue("expectedVersion", expectedVersion).addValue("type", model.type().name())
                 .addValue("status", model.status().name()).addValue("visibility", model.visibility().name())
-                .addValue("slug", model.slug()).addValue("title", model.title())
+                .addValue("title", model.title())
                 .addValue("summary", model.summary()).addValue("bodyHtml", model.sanitizedBodyHtml())
                 .addValue("searchText", ArticleSearchText.from(model.title(), model.summary(), model.sanitizedBodyHtml()))
                 .addValue("coverAssetId", model.coverAssetId()).addValue("rating", model.rating().name())
@@ -73,7 +77,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
         try {
             Long newVersion = jdbc.query("""
                     UPDATE content.article
-                    SET status = :status, visibility = :visibility, slug = :slug, title = :title,
+                    SET status = :status, visibility = :visibility, title = :title,
                         summary = :summary, body_html = :bodyHtml, search_text = :searchText, cover_asset_id = :coverAssetId,
                         content_rating = :rating, published_at = :publishedAt,
                         updated_at = CURRENT_TIMESTAMP, version = version + 1
@@ -85,7 +89,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
             aggregateWriter.replace(articleId, model);
             return newVersion;
         } catch (DuplicateKeyException exception) {
-            throw new BusinessException(409, "文章 slug、排序或媒体关系与现有数据冲突");
+            throw new BusinessException(409, "文章排序或媒体关系与现有数据冲突");
         }
     }
 

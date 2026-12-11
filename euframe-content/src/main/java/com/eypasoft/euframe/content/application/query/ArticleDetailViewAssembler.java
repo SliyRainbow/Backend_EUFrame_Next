@@ -85,7 +85,7 @@ public class ArticleDetailViewAssembler {
 
         return new ContentArticleDetailView(
                 id(article.id()), id(article.authorId()), article.type(), article.status(), article.visibility(),
-                article.slug(), article.title(), article.summary() == null ? "" : article.summary(), article.bodyHtml(),
+                article.title(), article.summary() == null ? "" : article.summary(), article.bodyHtml(),
                 article.rating(), article.publishedAt(), article.updatedAt(), article.version(), article.tags(),
                 taxonomy, optional(article.coverAssetId(), assets, complete), author(article),
                 new ContentArticleDetailView.StatisticsView(

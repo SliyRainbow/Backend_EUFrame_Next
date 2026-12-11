@@ -36,7 +36,7 @@ class PassPlanTest {
 
     @Test
     void unsupportedRatingsAndDurationsAreNeverSold() {
-        for (PassPlan retired : new PassPlan[]{plan(PassRating.TEEN, 30), plan(PassRating.MATURE, 15),
+        for (PassPlan retired : new PassPlan[]{plan(PassRating.TEEN, 30), plan(PassRating.TEEN, 15),
                 plan(PassRating.ADULT, 3), plan(PassRating.ADULT, null), plan(PassRating.ADULT, 365)}) {
             assertThat(retired.outcomeFor(null, NOW)).isEqualTo(new PlanOutcome.Unavailable(UnavailableReason.PLAN_RETIRED));
         }

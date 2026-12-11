@@ -80,8 +80,6 @@ public final class MediaContentInspector {
         char[] buffer = new char[8192];
         StringBuilder header = new StringBuilder(7);
         boolean firstCharacter = true;
-        String tail = "";
-        boolean ttmlRoot = false;
         try {
             int read;
             while ((read = reader.read(buffer)) != -1) {
@@ -92,12 +90,6 @@ public final class MediaContentInspector {
                             if (buffer[index] == '\uFEFF') continue;
                         }
                         if (!header.isEmpty() || !Character.isWhitespace(buffer[index])) header.append(buffer[index]);
-                    }
-                } else if (mimeType.equals("application/ttml+xml")) {
-                    if (!ttmlRoot) {
-                        String chunk = tail + new String(buffer, 0, read);
-                        ttmlRoot = chunk.contains("<tt");
-                        tail = chunk.substring(Math.max(0, chunk.length() - 2));
                     }
                 } else {
                     for (int index = 0; index < read; index++) {
@@ -110,8 +102,7 @@ public final class MediaContentInspector {
         }
         boolean valid = switch (mimeType) {
             case "text/vtt" -> validWebVttHeader(header.toString());
-            case "application/ttml+xml" -> ttmlRoot;
-            case "application/x-subrip", "text/plain" -> true;
+            case "application/x-subrip", "text/plain", "text/x-ssa" -> true;
             default -> false;
         };
         if (!valid) throw invalidSignature();
@@ -169,8 +160,7 @@ public final class MediaContentInspector {
             case "audio/aac" -> bytes.length >= 2
                     && unsigned(bytes[0]) == 0xFF && (unsigned(bytes[1]) & 0xF6) == 0xF0;
             case "text/vtt" -> validUtf8(bytes) && validWebVttHeader(withoutByteOrderMark(text(bytes)));
-            case "application/ttml+xml" -> validUtf8(bytes) && text(bytes).contains("<tt");
-            case "application/x-subrip", "text/plain" -> validUtf8(bytes) && !containsNull(bytes);
+            case "application/x-subrip", "text/plain", "text/x-ssa" -> validUtf8(bytes) && !containsNull(bytes);
             case "application/pdf" -> asciiAt(bytes, 0, "%PDF-");
             case "application/zip", "application/x-zip-compressed", "application/vnd.android.package-archive" ->
                     starts(bytes, 0x50, 0x4B, 0x03, 0x04) || starts(bytes, 0x50, 0x4B, 0x05, 0x06)
@@ -224,8 +214,7 @@ public final class MediaContentInspector {
     }
 
     private static boolean isTextType(String mimeType) {
-        return mimeType.startsWith("text/") || mimeType.equals("application/x-subrip")
-                || mimeType.equals("application/ttml+xml");
+        return mimeType.startsWith("text/") || mimeType.equals("application/x-subrip");
     }
 
     private static boolean containsNull(byte[] bytes) {

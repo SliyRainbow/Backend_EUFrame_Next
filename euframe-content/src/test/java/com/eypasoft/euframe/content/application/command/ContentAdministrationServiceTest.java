@@ -236,10 +236,10 @@ class ContentAdministrationServiceTest {
         reviewTarget(2L);
         when(content.isUsableReviewImage(11L, 23L, 7L)).thenReturn(true);
         when(sanitizer.sanitize("<script>x</script><p>body</p>")).thenReturn("<p>body</p>");
-        when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", 23L, ContentRating.MATURE, 2L)).thenReturn(1);
+        when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", 23L, ContentRating.TEEN, 2L)).thenReturn(1);
 
         ManageContentUseCase.ReviewRevision ratedRevision = new ManageContentUseCase.ReviewRevision(
-                "title", "summary", "<script>x</script><p>body</p>", 23L, ContentRating.MATURE,
+                "title", "summary", "<script>x</script><p>body</p>", 23L, ContentRating.TEEN,
                 List.of(), List.of(), List.of(), List.of(), null, "fixed metadata and rating", 2L
         );
         long version = service.revise(11L, ratedRevision, 7L);
