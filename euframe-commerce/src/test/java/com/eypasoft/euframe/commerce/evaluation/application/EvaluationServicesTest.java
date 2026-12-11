@@ -206,14 +206,22 @@ class EvaluationServicesTest {
     }
 
     @Test
-    void neverNamesTheBuyerBehindASystemDefault() {
+    void showsBuyerProfileForSystemDefaultWhileKeepingAnonymousEvaluationPrivate() {
         product(1L, MERCHANT, ProductStatus.LISTED);
+        evaluation(1L, 5, true, List.of());
         systemDefault(1L, NOW);
 
-        // 买家本人从没选择发布任何东西，露出名字等于替他公开"买过这件商品"
-        EvaluationView view = storefront().list(1L, EvaluationFilter.ALL, new PageWindow(0, 10)).content().getFirst();
-        assertThat(view.evaluation().systemDefault()).isTrue();
-        assertThat(view.author()).isNull();
+        List<EvaluationView> list = storefront().list(1L, EvaluationFilter.ALL, new PageWindow(0, 10)).content();
+        assertThat(list).hasSize(2);
+        EvaluationView anonymousWritten = list.get(0);
+        assertThat(anonymousWritten.evaluation().anonymous()).isTrue();
+        assertThat(anonymousWritten.author()).isNull();
+
+        EvaluationView visibleDefaultBuyer = list.get(1);
+        assertThat(visibleDefaultBuyer.evaluation().systemDefault()).isTrue();
+        assertThat(visibleDefaultBuyer.author()).isNotNull();
+        assertThat(visibleDefaultBuyer.author().displayName()).isEqualTo("小皮");
+        assertThat(visibleDefaultBuyer.author().avatar()).isEqualTo("/api/v1/media/9001/content");
     }
 
     @Test
@@ -245,7 +253,11 @@ class EvaluationServicesTest {
 
         // 全部里看得到（它确实出现在商品页上），但不算待回复——买家什么也没说
         List<EvaluationView> all = service.list(SHOPKEEPER, ReplyFilter.ALL, new PageWindow(0, 10)).content();
-        assertThat(all).singleElement().satisfies(view -> assertThat(view.author()).isNull());
+        assertThat(all).singleElement().satisfies(view -> {
+            assertThat(view.evaluation().systemDefault()).isTrue();
+            assertThat(view.author()).isNotNull();
+            assertThat(view.author().displayName()).isEqualTo("小皮");
+        });
         assertThat(service.list(SHOPKEEPER, ReplyFilter.UNREPLIED, new PageWindow(0, 10)).content()).isEmpty();
         assertThatThrownBy(() -> service.reply(SHOPKEEPER, automatic.id(), "谢谢支持"))
                 .isInstanceOf(BusinessException.class)

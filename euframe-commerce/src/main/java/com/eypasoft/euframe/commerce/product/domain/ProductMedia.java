@@ -9,13 +9,14 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 商品图册与参数列表，按输入顺序规范化连续序号。
+ * 商品头图视频、图册与参数列表，按输入顺序规范化连续序号。
  *
  * <p>与 {@link ProductListing} 采用相同的商户编辑和审核规则。
- * 参数名在商品内唯一，图片和参数均保持有序。</p>
+ * 头图视频可空，参数名在商品内唯一，图片和参数均保持有序。</p>
  */
-public record ProductMedia(List<String> imageUrls, List<ProductAttribute> attributes) {
+public record ProductMedia(String videoUrl, List<String> imageUrls, List<ProductAttribute> attributes) {
 
+    public static final int VIDEO_URL_MAX_LENGTH = 500;
     public static final int IMAGE_URL_MAX_LENGTH = 500;
     public static final int ATTRIBUTE_NAME_MAX_LENGTH = 40;
     public static final int ATTRIBUTE_VALUE_MAX_LENGTH = 200;
@@ -23,20 +24,35 @@ public record ProductMedia(List<String> imageUrls, List<ProductAttribute> attrib
     public static final int MAX_IMAGES = 20;
     public static final int MAX_ATTRIBUTES = 30;
 
-    private static final ProductMedia EMPTY = new ProductMedia(List.of(), List.of());
+    private static final ProductMedia EMPTY = new ProductMedia(null, List.of(), List.of());
+
+    public ProductMedia(List<String> imageUrls, List<ProductAttribute> attributes) {
+        this(null, imageUrls, attributes);
+    }
 
     public ProductMedia {
+        videoUrl = normalizeVideoUrl(videoUrl);
         imageUrls = normalizeImages(imageUrls);
         attributes = normalizeAttributes(attributes);
     }
 
-    /** 没有图册也没有参数——虚拟商品与刚建的草稿都是这个形态。 */
+    /** 没有头图视频、图册与参数的空媒体形态。 */
     public static ProductMedia empty() {
         return EMPTY;
     }
 
     public boolean isEmpty() {
-        return imageUrls.isEmpty() && attributes.isEmpty();
+        return videoUrl == null && imageUrls.isEmpty() && attributes.isEmpty();
+    }
+
+    private static String normalizeVideoUrl(String value) {
+        if (value == null) return null;
+        String trimmed = value.strip();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > VIDEO_URL_MAX_LENGTH) {
+            throw new BusinessException(400, "commerce.product.video_url_too_long", "商品介绍视频地址过长");
+        }
+        return trimmed;
     }
 
     private static List<String> normalizeImages(List<String> values) {
@@ -103,11 +119,13 @@ public record ProductMedia(List<String> imageUrls, List<ProductAttribute> attrib
     public boolean equals(Object other) {
         if (this == other) return true;
         if (!(other instanceof ProductMedia media)) return false;
-        return imageUrls.equals(media.imageUrls) && attributes.equals(media.attributes);
+        return Objects.equals(videoUrl, media.videoUrl)
+                && imageUrls.equals(media.imageUrls)
+                && attributes.equals(media.attributes);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(imageUrls, attributes);
+        return Objects.hash(videoUrl, imageUrls, attributes);
     }
 }

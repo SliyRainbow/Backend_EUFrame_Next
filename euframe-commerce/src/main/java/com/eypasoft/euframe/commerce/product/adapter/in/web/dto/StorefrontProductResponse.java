@@ -23,6 +23,7 @@ import java.util.List;
  * @param originalPoints 最低积分价对应规格的活动前价；没有活动或未减价时为 null
  * @param skuCount       在售规格数，卡片用来提示"多规格可选"
  * @param soldOut        全部规格都没货
+ * @param videoUrl       详情页主图介绍视频地址；未设置或列表响应里为 null
  * @param imageUrls      详情页图册，按商户设定的顺序；列表响应里恒为空
  * @param attributes     商品参数（尺寸/材质…），按顺序成表展示；列表响应里恒为空
  * @param productDiscount 此刻生效的商品折扣，价格已计算；限时活动展示截止时间，长期活动的结束时间为空
@@ -34,6 +35,7 @@ public record StorefrontProductResponse(
         String subtitle,
         String description,
         String coverUrl,
+        String videoUrl,
         Instant listedAt,
         long merchantId,
         String merchantName,
@@ -61,6 +63,7 @@ public record StorefrontProductResponse(
                 product.subtitle(),
                 product.description(),
                 product.coverUrl(),
+                product.videoUrl(),
                 product.listedAt(),
                 product.merchantId(),
                 view.merchantName(),
@@ -86,7 +89,7 @@ public record StorefrontProductResponse(
      */
     public StorefrontProductResponse withoutSkus() {
         return new StorefrontProductResponse(id, categoryId, title, subtitle, null,
-                coverUrl, listedAt, merchantId, merchantName, merchantAvatarUrl, minPriceAmount, minPricePoints,
+                coverUrl, null, listedAt, merchantId, merchantName, merchantAvatarUrl, minPriceAmount, minPricePoints,
                 originalAmount, originalPoints, skuCount, soldOut, List.of(), List.of(), List.of(), productDiscount);
     }
 

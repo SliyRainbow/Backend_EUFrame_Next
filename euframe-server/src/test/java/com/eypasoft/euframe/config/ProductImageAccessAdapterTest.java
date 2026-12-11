@@ -38,6 +38,32 @@ class ProductImageAccessAdapterTest {
         assertThatThrownBy(() -> adapter.requireUsable(10, Set.of(1L), Set.of())).isInstanceOf(BusinessException.class);
     }
 
+    @Test
+    void validatesShowcaseVideoKindReadinessAndOwnership() {
+        when(assets.findAllById(Set.of(8L, 9L))).thenReturn(Map.of(
+                8L, asset(8, 10, MediaKind.VIDEO, MediaAssetStatus.READY),
+                9L, asset(9, 20, MediaKind.VIDEO, MediaAssetStatus.READY)));
+        assertThatCode(() -> adapter.requireUsableVideos(10, Set.of(8L, 9L), Set.of(9L)))
+                .doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> adapter.requireUsableVideos(10, Set.of(8L, 9L), Set.of()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    org.assertj.core.api.Assertions.assertThat(e.getStatus()).isEqualTo(403);
+                    org.assertj.core.api.Assertions.assertThat(e.getMessageKey())
+                            .isEqualTo("commerce.product.video_forbidden");
+                });
+
+        for (var invalid : new MediaAsset[] {
+                asset(8, 10, MediaKind.IMAGE, MediaAssetStatus.READY),
+                asset(8, 10, MediaKind.VIDEO, MediaAssetStatus.DELETED) }) {
+            when(assets.findAllById(Set.of(8L))).thenReturn(Map.of(8L, invalid));
+            assertThatThrownBy(() -> adapter.requireUsableVideos(10, Set.of(8L), Set.of(8L)))
+                    .isInstanceOfSatisfying(BusinessException.class, e ->
+                            org.assertj.core.api.Assertions.assertThat(e.getMessageKey())
+                                    .isEqualTo("commerce.product.video_invalid"));
+        }
+    }
+
     private MediaAsset asset(long id, long owner, MediaKind kind, MediaAssetStatus status) {
         return new MediaAsset(id, owner, "local", "", "image.png", null, "image.png", kind, "image/png", 128,
                 null, 800, 600, null, status, Map.of(), Instant.EPOCH, Instant.EPOCH, 0);

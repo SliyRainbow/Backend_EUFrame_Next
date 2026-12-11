@@ -38,7 +38,8 @@ class StorefrontProductResponseTest {
     }
 
     private static StorefrontProductResponse responseOf(ProductDiscount productDiscount, ProductSkuView... skus) {
-        ProductView product = new ProductView(1L, 11L, null, "抱枕", null, null, null, ProductStatus.LISTED, null, null, null, NOW,
+        ProductView product = new ProductView(1L, 11L, null, "抱枕", null, null, null,
+                "/api/v1/media/5698/content", ProductStatus.LISTED, null, null, null, NOW,
                 List.of(skus), List.of(), List.of());
         return StorefrontProductResponse.of(new StorefrontProductView(product,
                 new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png", true), productDiscount));
@@ -117,13 +118,15 @@ class StorefrontProductResponseTest {
 
     @Test
     void listVariantKeepsTheCardFieldsButDropsTheDetailPayload() {
-        StorefrontProductResponse response = responseOf(sku(1L, "默认", "20.00", "30.00", true))
-                .withoutSkus();
+        StorefrontProductResponse detail = responseOf(sku(1L, "默认", "20.00", "30.00", true));
+        StorefrontProductResponse response = detail.withoutSkus();
 
+        assertThat(detail.videoUrl()).isEqualTo("/api/v1/media/5698/content");
         // 卡片要画的派生值必须活过 withoutSkus——否则列表页永远没有划线价和规格数
         assertThat(response.minPriceAmount()).isEqualByComparingTo("20.00");
         assertThat(response.originalAmount()).isEqualByComparingTo("30.00");
         assertThat(response.skuCount()).isEqualTo(1);
+        assertThat(response.videoUrl()).isNull();
         assertThat(response.skus()).isEmpty();
         assertThat(response.imageUrls()).isEmpty();
         assertThat(response.attributes()).isEmpty();

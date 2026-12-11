@@ -379,6 +379,28 @@ class ProductPersistenceIntegrationTest {
         return ProductSku.create(null, name, new SkuPricing(amount, points, null), stock, 0, null);
     }
 
+    @Test
+    void persistsAndClearsProductShowcaseVideoUrl() {
+        Product draft = Product.draft(
+                merchantId,
+                listing("带介绍视频的桌游"),
+                new ProductMedia("/api/v1/media/5698/content", List.of("https://example.test/cover.png"), List.of()));
+        draft.addSku(sku("首发装", new BigDecimal("128.00"), null, 15));
+        Product saved = storage.save(draft);
+
+        assertThat(saved.media().videoUrl()).isEqualTo("/api/v1/media/5698/content");
+        assertThat(storage.findById(saved.id()).orElseThrow().media().videoUrl())
+                .isEqualTo("/api/v1/media/5698/content");
+
+        saved.editByMerchant(
+                listing("带介绍视频的桌游"),
+                new ProductMedia(null, List.of("https://example.test/cover.png"), List.of()),
+                false);
+        Product cleared = storage.save(saved);
+        assertThat(cleared.media().videoUrl()).isNull();
+        assertThat(storage.findById(saved.id()).orElseThrow().media().videoUrl()).isNull();
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> T transactional(T repository, PlatformTransactionManager transactions) {
         ProxyFactory proxy = new ProxyFactory(repository);

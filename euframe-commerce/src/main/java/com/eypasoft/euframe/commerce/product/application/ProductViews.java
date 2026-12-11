@@ -33,6 +33,7 @@ final class ProductViews {
                 product.listing().subtitle(),
                 product.listing().description(),
                 product.listing().coverUrl(),
+                product.media().videoUrl(),
                 product.status(),
                 product.reviewerUserId(),
                 product.reviewNote(),

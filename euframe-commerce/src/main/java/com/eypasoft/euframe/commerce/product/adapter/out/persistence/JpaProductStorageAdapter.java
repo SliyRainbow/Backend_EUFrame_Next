@@ -85,7 +85,7 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         return products.findById(productId)
                 .map(entity -> toDomain(entity,
                         skus.findByProductIdOrderByPositionAscIdAsc(entity.getId()),
-                        loadMedia(entity.getId())));
+                        loadMedia(entity)));
     }
 
     @Override
@@ -289,20 +289,24 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         return entities.stream()
                 .map(entity -> toDomain(entity,
                         bySkuOwner.getOrDefault(entity.getId(), List.of()),
-                        toMedia(byImageOwner.getOrDefault(entity.getId(), List.of()),
+                        toMedia(entity.getVideoUrl(),
+                                byImageOwner.getOrDefault(entity.getId(), List.of()),
                                 byAttributeOwner.getOrDefault(entity.getId(), List.of()))))
                 .toList();
     }
 
-    private ProductMedia loadMedia(Long productId) {
-        return toMedia(images.findByProductIdOrderBySortOrderAsc(productId),
-                attributes.findByProductIdOrderBySortOrderAsc(productId));
+    private ProductMedia loadMedia(ProductEntity entity) {
+        return toMedia(entity.getVideoUrl(),
+                images.findByProductIdOrderBySortOrderAsc(entity.getId()),
+                attributes.findByProductIdOrderBySortOrderAsc(entity.getId()));
     }
 
-    private static ProductMedia toMedia(List<ProductImageEntity> imageRows,
+    private static ProductMedia toMedia(String videoUrl,
+                                        List<ProductImageEntity> imageRows,
                                         List<ProductAttributeEntity> attributeRows) {
-        if (imageRows.isEmpty() && attributeRows.isEmpty()) return ProductMedia.empty();
+        if (videoUrl == null && imageRows.isEmpty() && attributeRows.isEmpty()) return ProductMedia.empty();
         return new ProductMedia(
+                videoUrl,
                 imageRows.stream().map(ProductImageEntity::getImageUrl).toList(),
                 attributeRows.stream()
                         .map(row -> new ProductMedia.ProductAttribute(row.getName(), row.getValue()))
@@ -345,6 +349,7 @@ class JpaProductStorageAdapter implements ProductStoragePort {
         entity.setSubtitle(listing.subtitle());
         entity.setDescription(listing.description());
         entity.setCoverUrl(listing.coverUrl());
+        entity.setVideoUrl(product.media().videoUrl());
         entity.setStatus(product.status().name());
         entity.setReviewerUserId(product.reviewerUserId());
         entity.setReviewNote(product.reviewNote());

@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
  * 把一页评价装配成展示视图：作者（及处置人）、所购规格、商品标题与主图各批量取一次。
  *
  * <p>四个服务（店面、买家、商户、平台）都要做这件事，差别只在两处——
- * 要不要露出作者、要不要带商品信息。收在这里，「匿名评价与系统默认好评不下发作者」
+ * 要不要露出匿名作者、要不要带商品信息。收在这里，「匿名评价不下发作者」
  * 这条隐私规则就只有一处实现，不会有哪个入口漏掉。</p>
  *
  * <p>每种关联数据一页只查一次（三次 IN 查询），不随评价条数增长。</p>
@@ -38,7 +38,7 @@ class EvaluationViewAssembler {
         this.accounts = accounts;
     }
 
-    /** 店面：不带商品标题（本来就在那件商品的页面上），匿名与默认好评不露作者。 */
+    /** 店面：不带商品标题（本来就在那件商品的页面上），匿名评价不露作者；非匿名的默认好评正常展示买家昵称与头像。 */
     List<EvaluationView> forStorefront(List<ProductEvaluation> evaluations) {
         return assemble(evaluations, false, false);
     }
@@ -103,9 +103,9 @@ class EvaluationViewAssembler {
         return accountIds.isEmpty() ? Map.of() : accounts.findByIds(accountIds);
     }
 
-    /** 这一条的作者要不要藏起来：平台视图一律露出，其余视图藏匿名评价与默认好评的作者。 */
+    /** 这一条的作者要不要藏起来：平台视图一律露出，其余视图仅藏匿名评价的作者。 */
     private static boolean authorWithheld(ProductEvaluation evaluation, boolean revealAuthors) {
-        return !revealAuthors && (evaluation.anonymous() || evaluation.systemDefault());
+        return !revealAuthors && evaluation.anonymous();
     }
 
     private static EvaluationAuthor authorOf(ProductEvaluation evaluation, Map<Long, IdentityAccountView> authors,

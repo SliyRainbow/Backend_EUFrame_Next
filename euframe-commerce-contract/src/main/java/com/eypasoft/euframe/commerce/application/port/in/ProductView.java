@@ -22,6 +22,7 @@ public record ProductView(
         String subtitle,
         String description,
         String coverUrl,
+        String videoUrl,
         ProductStatus status,
         Long reviewerUserId,
         String reviewNote,
@@ -33,6 +34,27 @@ public record ProductView(
         List<String> imageUrls,
         List<ProductAttributeView> attributes
 ) {
+    public ProductView(
+            long id,
+            long merchantId,
+            Long categoryId,
+            String title,
+            String subtitle,
+            String description,
+            String coverUrl,
+            ProductStatus status,
+            Long reviewerUserId,
+            String reviewNote,
+            Instant reviewedAt,
+            Instant listedAt,
+            List<ProductSkuView> skus,
+            List<String> imageUrls,
+            List<ProductAttributeView> attributes
+    ) {
+        this(id, merchantId, categoryId, title, subtitle, description, coverUrl, null,
+                status, reviewerUserId, reviewNote, reviewedAt, listedAt, skus, imageUrls, attributes);
+    }
+
     public ProductView {
         skus = List.copyOf(skus == null ? List.of() : skus);
         imageUrls = List.copyOf(imageUrls == null ? List.of() : imageUrls);

@@ -92,4 +92,20 @@ class ProductMediaTest {
         assertThat(media.isEmpty()).isTrue();
         assertThat(media).isEqualTo(ProductMedia.empty());
     }
+
+    @Test
+    void normalizesOptionalShowcaseVideoAndValidatesLength() {
+        ProductMedia withVideo = new ProductMedia("  /api/v1/media/5698/content  ", List.of("/a.jpg"), List.of());
+        assertThat(withVideo.videoUrl()).isEqualTo("/api/v1/media/5698/content");
+        assertThat(withVideo.isEmpty()).isFalse();
+
+        ProductMedia blankVideo = new ProductMedia("   ", List.of(), List.of());
+        assertThat(blankVideo.videoUrl()).isNull();
+        assertThat(blankVideo.isEmpty()).isTrue();
+
+        String oversized = "/" + "v".repeat(ProductMedia.VIDEO_URL_MAX_LENGTH);
+        assertThatThrownBy(() -> new ProductMedia(oversized, List.of(), List.of()))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getMessageKey()).isEqualTo("commerce.product.video_url_too_long"));
+    }
 }

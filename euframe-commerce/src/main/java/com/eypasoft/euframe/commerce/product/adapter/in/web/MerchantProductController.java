@@ -193,6 +193,7 @@ public class MerchantProductController {
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,
             @Size(max = ProductListing.DESCRIPTION_MAX_LENGTH) String description,
             @Size(max = ProductListing.COVER_URL_MAX_LENGTH) String coverUrl,
+            @Size(max = ProductMedia.VIDEO_URL_MAX_LENGTH) String videoUrl,
             Long categoryId,
             @Size(max = ProductMedia.MAX_IMAGES) List<@Size(max = ProductMedia.IMAGE_URL_MAX_LENGTH) String> imageUrls,
             @Size(max = ProductMedia.MAX_ATTRIBUTES) @Valid List<AttributeRequest> attributes
@@ -203,6 +204,7 @@ public class MerchantProductController {
 
         ProductMedia toMedia() {
             return new ProductMedia(
+                    videoUrl,
                     imageUrls == null ? List.of() : imageUrls,
                     attributes == null ? List.of()
                             : attributes.stream().map(AttributeRequest::toAttribute).toList());
@@ -214,6 +216,7 @@ public class MerchantProductController {
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,
             @Size(max = ProductListing.DESCRIPTION_MAX_LENGTH) String description,
             @Size(max = ProductListing.COVER_URL_MAX_LENGTH) String coverUrl,
+            @Size(max = ProductMedia.VIDEO_URL_MAX_LENGTH) String videoUrl,
             Long categoryId,
             @Size(max = ProductMedia.MAX_IMAGES) List<@Size(max = ProductMedia.IMAGE_URL_MAX_LENGTH) String> imageUrls,
             @Size(max = ProductMedia.MAX_ATTRIBUTES) @Valid List<AttributeRequest> attributes,
@@ -226,6 +229,7 @@ public class MerchantProductController {
 
         ProductMedia toMedia() {
             return new ProductMedia(
+                    videoUrl,
                     imageUrls == null ? List.of() : imageUrls,
                     attributes == null ? List.of()
                             : attributes.stream().map(AttributeRequest::toAttribute).toList());

@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProductResponseTest {
 
     private static final ProductView PRODUCT = new ProductView(1L, 11L, 3L, "抱枕", null, null, null,
+            "/api/v1/media/5698/content",
             ProductStatus.LISTED, 42L, null, null, Instant.parse("2026-10-01T08:00:00Z"), List.of(),
             List.of("https://cdn.example.com/1.png", "https://cdn.example.com/2.png"),
             List.of(new ProductAttributeView("尺寸", "40×80cm")));
@@ -23,6 +24,7 @@ class ProductResponseTest {
         ProductResponse response = ProductResponse.ofMerchant(PRODUCT);
 
         // 编辑是整体替换：这里少了哪样，「只改个标题」就会把哪样清空
+        assertThat(response.videoUrl()).isEqualTo("/api/v1/media/5698/content");
         assertThat(response.imageUrls()).containsExactly("https://cdn.example.com/1.png",
                 "https://cdn.example.com/2.png");
         assertThat(response.attributes()).containsExactly(new ProductAttributeView("尺寸", "40×80cm"));

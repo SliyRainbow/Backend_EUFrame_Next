@@ -22,6 +22,7 @@ public record ProductResponse(
         String subtitle,
         String description,
         String coverUrl,
+        String videoUrl,
         ProductStatus status,
         String reviewNote,
         Instant reviewedAt,
@@ -45,7 +46,7 @@ public record ProductResponse(
     private static ProductResponse from(ProductView view, List<ProductSkuView> skus, Long reviewerUserId) {
         return new ProductResponse(
                 view.id(), view.merchantId(), view.categoryId(), view.title(),
-                view.subtitle(), view.description(), view.coverUrl(),
+                view.subtitle(), view.description(), view.coverUrl(), view.videoUrl(),
                 view.status(), view.reviewNote(), view.reviewedAt(), view.listedAt(),
                 skus.stream().map(ProductSkuResponse::of).toList(), view.imageUrls(), view.attributes(),
                 reviewerUserId);

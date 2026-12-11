@@ -46,6 +46,9 @@ public class ProductEntity {
     @Column(name = "cover_url", length = 500)
     private String coverUrl;
 
+    @Column(name = "video_url", length = 500)
+    private String videoUrl;
+
     @Column(name = "status", nullable = false, length = 24)
     private String status;
 
@@ -127,6 +130,14 @@ public class ProductEntity {
 
     void setCoverUrl(String coverUrl) {
         this.coverUrl = coverUrl;
+    }
+
+    String getVideoUrl() {
+        return videoUrl;
+    }
+
+    void setVideoUrl(String videoUrl) {
+        this.videoUrl = videoUrl;
     }
 
     String getStatus() {

@@ -393,4 +393,83 @@ class MerchantProductServiceTest {
         guarded.deleteMine(listed.id(), OWNER);
         assertThat(products.contains(listed.id())).isFalse();
     }
+
+    @Test
+    void showcaseVideoValidatesVideoAssetOwnershipAndTriggersReviewWhenModifiedOnListedProduct() {
+        java.util.Set<Long> checkedImages = new java.util.LinkedHashSet<>();
+        java.util.Set<Long> checkedVideos = new java.util.LinkedHashSet<>();
+        java.util.Set<Long> syncedAssets = new java.util.LinkedHashSet<>();
+
+        var accessPort = new com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort() {
+            @Override
+            public void requireUsable(long actorId, java.util.Set<Long> assetIds, java.util.Set<Long> retained) {
+                checkedImages.clear();
+                checkedImages.addAll(assetIds);
+            }
+
+            @Override
+            public void requireUsableVideos(long actorId, java.util.Set<Long> assetIds, java.util.Set<Long> retained) {
+                checkedVideos.clear();
+                checkedVideos.addAll(assetIds);
+            }
+        };
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, OWNER);
+        MerchantProductService mediaAware = new MerchantProductService(
+                products,
+                merchants.workspace(),
+                categories,
+                settings,
+                new ProductDescriptionService(
+                        new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)),
+                new ProductMediaAssetService(accessPort, (productId, assetIds) -> {
+                    syncedAssets.clear();
+                    syncedAssets.addAll(assetIds);
+                }),
+                productId -> false,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        when(settings.requireProductReview()).thenReturn(false);
+        ProductView created = mediaAware.createWorkspace(
+                OWNER,
+                new ProductListing("限定桌游礼盒", null, null, "/api/v1/media/101/content", null),
+                new ProductMedia("/api/v1/media/202/content",
+                        java.util.List.of("/api/v1/media/101/content"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        null, "BG-01", "首发版", new BigDecimal("199.00"), null, null, 30, null, true)),
+                true);
+
+        assertThat(created.status()).isEqualTo(ProductStatus.LISTED);
+        assertThat(created.videoUrl()).isEqualTo("/api/v1/media/202/content");
+        assertThat(checkedImages).containsExactly(101L);
+        assertThat(checkedVideos).containsExactly(202L);
+        assertThat(syncedAssets).containsExactlyInAnyOrder(101L, 202L);
+
+        when(settings.requireProductReview()).thenReturn(true);
+        long skuId = created.skus().getFirst().id();
+        ProductView repricedOnly = mediaAware.updateWorkspace(
+                created.id(),
+                OWNER,
+                new ProductListing("限定桌游礼盒", null, null, "/api/v1/media/101/content", null),
+                new ProductMedia("/api/v1/media/202/content",
+                        java.util.List.of("/api/v1/media/101/content"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        skuId, "BG-01", "首发版", new BigDecimal("189.00"), null, null, 25, null, true)),
+                false);
+        assertThat(repricedOnly.status()).isEqualTo(ProductStatus.LISTED);
+
+        ProductView videoChanged = mediaAware.updateWorkspace(
+                created.id(),
+                OWNER,
+                new ProductListing("限定桌游礼盒", null, null, "/api/v1/media/101/content", null),
+                new ProductMedia("/api/v1/media/203/content",
+                        java.util.List.of("/api/v1/media/101/content"), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        skuId, "BG-01", "首发版", new BigDecimal("189.00"), null, null, 25, null, true)),
+                false);
+        assertThat(videoChanged.status()).isEqualTo(ProductStatus.IN_REVIEW);
+        assertThat(videoChanged.videoUrl()).isEqualTo("/api/v1/media/203/content");
+        assertThat(syncedAssets).containsExactlyInAnyOrder(101L, 203L);
+    }
 }

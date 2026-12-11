@@ -404,8 +404,7 @@
             "type": "string",
             "enum": [
               "GENERAL",
-              "TEEN",
-              "MATURE"
+              "TEEN"
             ]
           },
           "publishedAt": {
