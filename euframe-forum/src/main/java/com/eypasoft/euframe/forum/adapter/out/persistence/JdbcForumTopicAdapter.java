@@ -198,7 +198,11 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
         return jdbc.query(SUMMARY_SELECT + """
                 WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId
-                ORDER BY t.last_reply_at DESC, t.id DESC
+                ORDER BY (SELECT count(*)
+                          FROM forum.topic_tag src
+                          JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
+                          WHERE src.topic_id = :excludeId AND dst.topic_id = t.id) DESC,
+                         t.last_reply_at DESC, t.id DESC
                 LIMIT :limit
                 """.formatted(LISTED), Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
     }

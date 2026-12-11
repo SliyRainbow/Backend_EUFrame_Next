@@ -1,13 +1,18 @@
 package com.eypasoft.euframe.user.growth.adapter.in.web;
 
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,6 +26,7 @@ import java.util.List;
  */
 @RestController
 @RequestMapping("/api/v1/growth")
+@Validated
 public class UserGrowthController {
 
     private final UserGrowthUseCase userGrowthService;
@@ -66,6 +72,18 @@ public class UserGrowthController {
     public ApiData<GrowthViews.UserGrowthStatsVO> getUserGrowthStats() {
         Long userId = requireCurrentUserId();
         return new ApiData<>(userGrowthService.getUserGrowthStats(userId));
+    }
+
+    /**
+     * 分页拉取当前用户近 30 天内的经验变动记录。页码对外 1 起、对内 0 起。
+     */
+    @GetMapping(value = "/experience-logs", produces = "application/json")
+    public ApiData<PageResult<GrowthViews.ExpLogVO>> getExperienceLogs(
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size
+    ) {
+        Long userId = requireCurrentUserId();
+        return new ApiData<>(userGrowthService.getExperienceLogs(userId, new PageWindow(page - 1, size)));
     }
 
     /**

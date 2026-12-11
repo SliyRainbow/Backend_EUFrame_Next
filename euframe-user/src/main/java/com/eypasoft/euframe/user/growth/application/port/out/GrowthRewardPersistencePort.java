@@ -1,11 +1,14 @@
 package com.eypasoft.euframe.user.growth.application.port.out;
 
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Immutable reward and experience facts retain the business key required for idempotency. */
+/** Immutable reward facts retain the business key required for idempotency; experience logs support bounded retention. */
 public interface GrowthRewardPersistencePort {
     Optional<Reward> find(Long userId, String businessKey);
     long completedTaskCount(Long userId, String taskCode, Instant since);
@@ -13,6 +16,8 @@ public interface GrowthRewardPersistencePort {
     void record(Reward reward);
     void appendExperience(ExperienceChange change);
     List<ExperienceLog> recentExperience(Long userId, int limit);
+    PageResult<ExperienceLog> experienceLogs(Long userId, Instant since, PageWindow page);
+    int deleteExperienceBefore(Instant cutoff, int limit);
 
     record Reward(Long userId, String businessType, String businessKey, String taskCode,
                   long experienceAmount, long pointsAmount, Long operatorUserId, String description) { }

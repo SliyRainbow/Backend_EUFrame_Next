@@ -1,6 +1,9 @@
 package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
@@ -56,5 +59,21 @@ public class JpaGrowthRewardAdapter implements GrowthRewardPersistencePort {
     public List<ExperienceLog> recentExperience(Long userId, int limit) {
         return entries.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, Math.max(1, Math.min(limit, 100))))
                 .stream().map(entry -> new ExperienceLog(entry.getDescription(), entry.getAmount(), entry.getCreatedAt())).toList();
+    }
+
+    @Override
+    public PageResult<ExperienceLog> experienceLogs(Long userId, Instant since, PageWindow page) {
+        page.offset();
+        Page<ExperienceEntry> result = entries.findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDescIdDesc(
+                userId, since, PageRequest.of(page.number(), page.size()));
+        List<ExperienceLog> content = result.getContent().stream()
+                .map(entry -> new ExperienceLog(entry.getDescription(), entry.getAmount(), entry.getCreatedAt()))
+                .toList();
+        return PageResult.of(content, page, result.getTotalElements());
+    }
+
+    @Override
+    public int deleteExperienceBefore(Instant cutoff, int limit) {
+        return entries.deleteCreatedBeforeBatch(cutoff, Math.max(1, Math.min(limit, 1000)));
     }
 }

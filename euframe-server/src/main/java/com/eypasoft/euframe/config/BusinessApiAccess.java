@@ -133,9 +133,10 @@ final class BusinessApiAccess {
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/users/**"),
             // 系统商城的货架与别人穿着的装扮对游客开放，只读；买与穿戴在 /api/v1/me/decorations，上面已要求登录
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/decorations/**"),
-            // Growth levels are public; calendar, stats and sign-in are account-specific.
+            // Growth levels are public; calendar, stats, experience logs and sign-in are account-specific.
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/growth/levels"),
-            new Rule(null, Access.USER, "/api/v1/growth/signin", "/api/v1/growth/signin/**", "/api/v1/growth/stats"),
+            new Rule(null, Access.USER, "/api/v1/growth/signin", "/api/v1/growth/signin/**",
+                    "/api/v1/growth/stats", "/api/v1/growth/experience-logs"),
             new Rule(HttpMethod.POST, Access.USER, "/api/v1/content/**"));
 
     private BusinessApiAccess() { }

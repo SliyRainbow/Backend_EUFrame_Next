@@ -196,7 +196,11 @@ public interface ForumTopicUseCase {
         }
     }
 
-    record AuthorView(String id, String displayName, String avatarUrl) { }
+    record AuthorView(String id, String displayName, String avatarUrl, Integer level) {
+        public AuthorView(String id, String displayName, String avatarUrl) {
+            this(id, displayName, avatarUrl, null);
+        }
+    }
 
     record ReactionStatus(boolean active, long count) { }
 }

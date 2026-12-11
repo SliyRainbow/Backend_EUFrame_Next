@@ -59,11 +59,20 @@ public interface ArticleInteractionUseCase {
             boolean authorGuest,
             boolean replyToGuest,
             boolean pending,
-            long childCount
+            long childCount,
+            Integer authorLevel
     ) {
         public CommentView {
             children = List.copyOf(children);
             mentions = List.copyOf(mentions);
+        }
+
+        public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
+                           Instant createdAt, long likes, boolean liked, String replyToUserId, String replyToUser,
+                           List<CommentMention> mentions, List<CommentView> children, boolean authorBanned,
+                           boolean authorGuest, boolean replyToGuest, boolean pending, long childCount) {
+            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked, replyToUserId,
+                    replyToUser, mentions, children, authorBanned, authorGuest, replyToGuest, pending, childCount, null);
         }
 
         public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
@@ -118,6 +127,23 @@ public interface ArticleInteractionUseCase {
             long articleId,
             String articleTitle,
             String articleType,
-            String articleCover
-    ) { }
+            String articleCover,
+            String articleSummary,
+            String articleAuthorName,
+            long likeCount,
+            String replyToUser,
+            String replyExcerpt
+    ) {
+        public UserCommentView(
+                long id,
+                String content,
+                Instant createTime,
+                long articleId,
+                String articleTitle,
+                String articleType,
+                String articleCover
+        ) {
+            this(id, content, createTime, articleId, articleTitle, articleType, articleCover, null, null, 0L, null, null);
+        }
+    }
 }

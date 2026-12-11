@@ -185,6 +185,33 @@ class JdbcForumTopicTimelineIntegrationTest {
         assertThat(ids(adapter.listPublishedByAuthors(followed, null, 10, VIP))).containsExactly(signin, vip);
     }
 
+    @Test
+    void relatedTopicsRankSharedLabelsAheadOfNewerUnrelatedBoardTopics() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long olderSharedTag = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(120));
+        long newerUnrelated = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(60));
+        jdbc.update("UPDATE forum.topic SET last_reply_at = ? WHERE id = ?",
+                Timestamp.from(T.minusSeconds(120)), olderSharedTag);
+        jdbc.update("UPDATE forum.topic SET last_reply_at = ? WHERE id = ?",
+                Timestamp.from(T.plusSeconds(60)), newerUnrelated);
+
+        long tagId = jdbc.queryForObject("""
+                INSERT INTO forum.tag (kind, name, created_by)
+                VALUES ('TAG', '站点反馈测试-' || ?, ?)
+                RETURNING id
+                """, Long.class, current, ALICE);
+        try {
+            jdbc.update("INSERT INTO forum.topic_tag (topic_id, tag_id) VALUES (?, ?), (?, ?)",
+                    current, tagId, olderSharedTag, tagId);
+
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 5)))
+                    .containsExactly(olderSharedTag, newerUnrelated);
+        } finally {
+            jdbc.update("DELETE FROM forum.topic_tag WHERE tag_id = ?", tagId);
+            jdbc.update("DELETE FROM forum.tag WHERE id = ?", tagId);
+        }
+    }
+
     private static NewTopic topic(long authorId, String status) {
         return new NewTopic(PUBLIC_BOARD, authorId, "DISCUSSION", "时间线测试帖", "<p>正文</p>", "", status, "PUBLIC");
     }

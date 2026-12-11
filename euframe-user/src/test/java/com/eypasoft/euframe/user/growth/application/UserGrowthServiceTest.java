@@ -1,10 +1,14 @@
 package com.eypasoft.euframe.user.growth.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthAccountPersistencePort.Account;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.ExperienceLog;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.Reward;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRulePersistencePort;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
@@ -12,8 +16,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,6 +125,46 @@ class UserGrowthServiceTest {
         when(accounts.signInState(7L)).thenReturn(Optional.of(
                 new GrowthAccountPersistencePort.SignInState(1L, 7L, 1, java.time.LocalDate.of(2026, 7, 27))));
         assertThat(service.getSignInCalendar(7L, 2026, 7).getNextCycleDay()).isEqualTo(2);
+    }
+
+    @Test
+    void experienceLogsQueryUsesThirtyDayRetentionWindowAndFormatsBusinessZoneMinutes() {
+        when(accounts.find(7L)).thenReturn(Optional.of(new Account(7L, 2, 120, 0L)));
+        PageWindow window = new PageWindow(0, 10);
+        Instant expectedCutoff = Instant.parse("2026-06-28T12:00:00Z");
+        when(rewards.experienceLogs(7L, expectedCutoff, window)).thenReturn(PageResult.of(
+                List.of(new ExperienceLog("每日签到", 5L, Instant.parse("2026-07-28T01:30:00Z"))),
+                window,
+                1L
+        ));
+
+        var page = service.getExperienceLogs(7L, window);
+        assertThat(page.totalElements()).isEqualTo(1L);
+        assertThat(page.content()).hasSize(1);
+        assertThat(page.content().getFirst().getDescription()).isEqualTo("每日签到");
+        assertThat(page.content().getFirst().getChangeExp()).isEqualTo(5L);
+        assertThat(page.content().getFirst().getCreateTime()).isEqualTo("2026-07-28 09:30");
+    }
+
+    @Test
+    void retentionJobPurgesExpiredExperienceEntriesUntilPartialBatch() {
+        BusinessTimeProvider fixedTime = new BusinessTimeProvider(
+                Clock.fixed(Instant.parse("2026-07-28T12:00:00Z"), ZoneId.of("UTC")),
+                ZoneId.of("Asia/Shanghai"));
+        ScheduledTaskRunner runner = mock(ScheduledTaskRunner.class);
+        when(runner.tryRun(anyString(), any(Duration.class), any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.<Runnable>getArgument(2).run();
+            return true;
+        });
+        Instant expectedCutoff = Instant.parse("2026-06-28T12:00:00Z");
+        when(rewards.deleteExperienceBefore(expectedCutoff, ExperienceLogRetentionJob.PURGE_BATCH_SIZE))
+                .thenReturn(ExperienceLogRetentionJob.PURGE_BATCH_SIZE, 42);
+
+        ExperienceLogRetentionJob job = new ExperienceLogRetentionJob(rewards, fixedTime, runner, 30);
+        job.purgeExpired();
+
+        verify(rewards, org.mockito.Mockito.times(2))
+                .deleteExperienceBefore(expectedCutoff, ExperienceLogRetentionJob.PURGE_BATCH_SIZE);
     }
 
     private static GrowthRuleDTO.Task task(String code, int limit, int exp, int points) {

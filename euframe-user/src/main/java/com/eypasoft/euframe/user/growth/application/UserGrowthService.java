@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.user.growth.application;
 
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.growth.domain.GrowthAccount;
@@ -17,10 +19,13 @@ import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersist
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.ExperienceChange;
 import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
 import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -33,6 +38,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class UserGrowthService implements UserGrowthUseCase {
+    public static final int DEFAULT_EXP_LOG_RETENTION_DAYS = 30;
     private static final Instant FAR_PAST = Instant.parse("2000-01-01T00:00:00Z");
     private static final int DEFAULT_REWARD_POINTS = 5;
     private static final int DEFAULT_REWARD_EXP = 5;
@@ -42,14 +48,31 @@ public class UserGrowthService implements UserGrowthUseCase {
     private final GrowthRulePersistencePort rules;
     private final GrowthRewardPersistencePort rewards;
     private final BusinessTimeProvider time;
+    private final Duration experienceLogRetention;
 
     public UserGrowthService(GrowthAccountPersistencePort accounts, UserWalletService wallets,
                              GrowthRulePersistencePort rules, GrowthRewardPersistencePort rewards, BusinessTimeProvider time) {
+        this(accounts, wallets, rules, rewards, time, DEFAULT_EXP_LOG_RETENTION_DAYS);
+    }
+
+    @Autowired
+    public UserGrowthService(
+            GrowthAccountPersistencePort accounts,
+            UserWalletService wallets,
+            GrowthRulePersistencePort rules,
+            GrowthRewardPersistencePort rewards,
+            BusinessTimeProvider time,
+            @Value("${app.growth.experience-log-retention-days:30}") int retentionDays
+    ) {
+        if (retentionDays < 1) {
+            throw new IllegalArgumentException("app.growth.experience-log-retention-days 必须为正数");
+        }
         this.accounts = accounts;
         this.wallets = wallets;
         this.rules = rules;
         this.rewards = rewards;
         this.time = time;
+        this.experienceLogRetention = Duration.ofDays(retentionDays);
     }
 
     @Override
@@ -101,14 +124,8 @@ public class UserGrowthService implements UserGrowthUseCase {
             (once ? onceTasks : dailyTasks).add(view);
         }
 
-        List<GrowthViews.ExpLogVO> recentLogs = rewards.recentExperience(userId, 20)
-                .stream()
-                .map(entry -> GrowthViews.ExpLogVO.builder()
-                        .description(entry.description())
-                        .changeExp(entry.amount())
-                        .createTime(time.formatMinute(entry.createdAt()))
-                        .build())
-                .toList();
+        // 经验记录通过 /api/v1/growth/experience-logs 按需分页读取（限定近 30 天），首屏聚合不再白查流水表。
+        List<GrowthViews.ExpLogVO> recentLogs = List.of();
 
         List<GrowthViews.LevelRuleVO> ruleViews = levelRules.stream()
                 .map(rule -> GrowthViews.LevelRuleVO.builder()
@@ -127,6 +144,20 @@ public class UserGrowthService implements UserGrowthUseCase {
                 .recentLogs(recentLogs)
                 .levelRules(ruleViews)
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<GrowthViews.ExpLogVO> getExperienceLogs(Long userId, PageWindow page) {
+        requireGrowth(userId);
+        page.offset();
+        Instant since = time.now().minus(experienceLogRetention);
+        return rewards.experienceLogs(userId, since, page)
+                .map(entry -> GrowthViews.ExpLogVO.builder()
+                        .description(entry.description())
+                        .changeExp(entry.amount())
+                        .createTime(time.formatMinute(entry.createdAt()))
+                        .build());
     }
 
     @Override

@@ -149,7 +149,7 @@ public class ForumTopicViews {
                         topic.acceptedReplyId() != null,
                         topic.title(),
                         ForumTopicListing.excerpt(topic, sanitizer),
-                        topic.coverImage(),
+                        ForumTopicListing.summaryCover(topic),
                         ForumViewMapper.toAuthor(topic.authorId(), authorMap.get(topic.authorId())),
                         mapLabels(labelMap.get(topic.id())),
                         topic.pinnedScope(),

@@ -34,6 +34,6 @@ public class AuthorDirectoryAdapter implements ArticleAuthorPort, ForumAuthorDir
     }
 
     private static AuthorSummary summary(IdentityAccountView account) {
-        return new AuthorSummary(account.id(), account.displayName(), account.avatar());
+        return new AuthorSummary(account.id(), account.displayName(), account.avatar(), account.level());
     }
 }

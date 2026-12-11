@@ -9,6 +9,7 @@ import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.interaction.application.port.in.ArticleInteractionUseCase;
 import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
+import com.eypasoft.euframe.interaction.application.port.out.CommentArticleSnapshotPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentAuthorDirectoryPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentContentSanitizerPort;
 import com.eypasoft.euframe.interaction.application.port.out.CommentNotificationPort;
@@ -23,8 +24,10 @@ import org.springframework.cache.annotation.CacheEvict;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheConfig;
 
 @Service
@@ -47,6 +50,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     private final UserSanctionQuery sanctions;
     private final RuntimeSettingsProvider settings;
     private final CommentViewerPolicy viewers;
+    private final CommentArticleSnapshotPort articleSnapshots;
 
     public ArticleInteractionService(
             InteractionPersistencePort persistence,
@@ -59,6 +63,23 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             RuntimeSettingsProvider settings,
             CommentViewerPolicy viewers
     ) {
+        this(persistence, access, authors, notifications, engagementChanges, sanitizer, sanctions, settings,
+                viewers, Optional.empty());
+    }
+
+    @Autowired
+    public ArticleInteractionService(
+            InteractionPersistencePort persistence,
+            ArticleInteractionAccessPort access,
+            CommentAuthorDirectoryPort authors,
+            CommentNotificationPort notifications,
+            EngagementChangePort engagementChanges,
+            CommentContentSanitizerPort sanitizer,
+            UserSanctionQuery sanctions,
+            RuntimeSettingsProvider settings,
+            CommentViewerPolicy viewers,
+            Optional<CommentArticleSnapshotPort> articleSnapshots
+    ) {
         this.persistence = persistence;
         this.access = access;
         this.authors = authors;
@@ -68,6 +89,9 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         this.sanctions = sanctions;
         this.settings = settings;
         this.viewers = viewers;
+        this.articleSnapshots = articleSnapshots == null
+                ? CommentArticleSnapshotPort.NONE
+                : articleSnapshots.orElse(CommentArticleSnapshotPort.NONE);
     }
 
     @Override
@@ -273,10 +297,42 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         int offset = Math.multiplyExact(safePage - 1, safeSize);
         InteractionPersistencePort.UserCommentSlice slice = persistence.findUserComments(userId, offset, safeSize, viewers.audience(viewerId));
         int totalPages = slice.total() == 0 ? 0 : (int) Math.ceil((double) slice.total() / safeSize);
-        var content = slice.items().stream().map(item -> new UserCommentView(
-                item.id(), item.content(), item.createdAt(), item.articleId(), item.articleTitle(),
-                item.articleType(), null
-        )).toList();
+
+        Set<Long> articleIds = new LinkedHashSet<>();
+        Set<Long> replyUserIds = new LinkedHashSet<>();
+        for (InteractionPersistencePort.UserCommentRecord item : slice.items()) {
+            articleIds.add(item.articleId());
+            if (item.guestReplyToName() == null && item.replyToUserId() != null && item.replyToUserId() > 0) {
+                replyUserIds.add(item.replyToUserId());
+            }
+        }
+        Map<Long, CommentArticleSnapshotPort.ArticleSnapshot> snapshots = articleIds.isEmpty()
+                ? Map.of() : articleSnapshots.findByIds(articleIds, viewerId);
+        Map<Long, AuthorSummary> replyDirectory = replyUserIds.isEmpty()
+                ? Map.of() : authors.findByIds(replyUserIds);
+
+        var content = slice.items().stream().map(item -> {
+            CommentArticleSnapshotPort.ArticleSnapshot snapshot = snapshots.get(item.articleId());
+            String replyToUser = item.guestReplyToName();
+            if (replyToUser == null && item.replyToUserId() != null) {
+                AuthorSummary replyAuthor = replyDirectory.get(item.replyToUserId());
+                replyToUser = replyAuthor == null ? null : replyAuthor.displayName();
+            }
+            return new UserCommentView(
+                    item.id(),
+                    item.content(),
+                    item.createdAt(),
+                    item.articleId(),
+                    item.articleTitle(),
+                    item.articleType(),
+                    snapshot == null ? null : snapshot.coverUrl(),
+                    snapshot == null ? null : snapshot.summary(),
+                    snapshot == null ? null : snapshot.authorName(),
+                    item.likeCount(),
+                    replyToUser,
+                    item.replyExcerpt()
+            );
+        }).toList();
         return new UserCommentPage(
                 content, slice.total(), totalPages, safePage - 1, safeSize,
                 safePage == 1, totalPages == 0 || safePage >= totalPages,
@@ -351,6 +407,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         String authorName = authorGuest ? comment.guestAuthorName()
                 : author == null ? "用户" + comment.userId() : author.displayName();
         String avatarUrl = authorGuest || author == null || author.avatarUrl() == null ? "" : author.avatarUrl();
+        Integer authorLevel = authorGuest || author == null ? null : author.level();
         String replyToName = replyToGuest ? comment.guestReplyToName() : reply == null ? null : reply.displayName();
         return new CommentView(
                 Long.toString(comment.id()), Long.toString(comment.userId()), authorName, avatarUrl,
@@ -360,7 +417,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
                 replyToName,
                 masked ? List.of() : mentions(comment, directory),
                 comment.children().stream().map(child -> view(child, directory, false)).toList(),
-                masked, authorGuest, replyToGuest, pending, comment.childCount()
+                masked, authorGuest, replyToGuest, pending, comment.childCount(), authorLevel
         );
     }
 

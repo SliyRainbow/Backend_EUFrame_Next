@@ -28,6 +28,18 @@ final class ForumTopicListing {
         return publiclyReadable(topic) ? topic.previewImages() : List.of();
     }
 
+    /**
+     * 列表与相关推荐卡片的缩略图解析：优先采用作者显式配置的封面图，
+     * 未单独设置封面且帖子处于公开可读状态时回退为正文首张公开配图（隐藏块配图在写入时已排除）。
+     */
+    static String summaryCover(TopicRecord topic) {
+        if (topic.coverImage() != null && !topic.coverImage().isBlank()) {
+            return topic.coverImage();
+        }
+        List<String> previews = previewImages(topic);
+        return previews.isEmpty() ? "" : previews.getFirst();
+    }
+
     /** 摘要与配图是否因阅读权限被隐去。 */
     static boolean withheld(TopicRecord topic) {
         return !publiclyReadable(topic);

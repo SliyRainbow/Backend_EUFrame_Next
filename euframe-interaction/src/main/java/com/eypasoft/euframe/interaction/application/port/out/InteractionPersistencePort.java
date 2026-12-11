@@ -68,6 +68,21 @@ public interface InteractionPersistencePort {
             Instant createdAt,
             long articleId,
             String articleTitle,
-            String articleType
-    ) { }
+            String articleType,
+            long likeCount,
+            Long replyToUserId,
+            String guestReplyToName,
+            String replyExcerpt
+    ) {
+        public UserCommentRecord(
+                long id,
+                String content,
+                Instant createdAt,
+                long articleId,
+                String articleTitle,
+                String articleType
+        ) {
+            this(id, content, createdAt, articleId, articleTitle, articleType, 0L, null, null, null);
+        }
+    }
 }

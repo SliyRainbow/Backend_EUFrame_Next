@@ -335,17 +335,36 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 AND a.deleted_at IS NULL
                 """ + " AND " + COMMENTER_IN_GOOD_STANDING + " AND " + AccountStandingSql.inGoodStanding("a.author_id") + " ";
         List<UserCommentRecord> items = jdbc.query("""
-                SELECT c.id, c.content_text, c.created_at,
+                SELECT c.id, c.content_text, c.created_at, c.like_count,
+                       CASE WHEN c.parent_id IS NOT NULL THEN COALESCE(c.reply_to_user_id, root.user_id) ELSE NULL END AS effective_reply_to_user_id,
+                       CASE
+                           WHEN c.parent_id IS NULL THEN NULL
+                           WHEN c.guest_reply_to_name IS NOT NULL THEN c.guest_reply_to_name
+                           WHEN c.reply_to_user_id IS NULL AND root.guest_author_name IS NOT NULL THEN root.guest_author_name
+                           ELSE NULL
+                       END AS effective_guest_reply_to_name,
+                       CASE
+                           WHEN root.id IS NOT NULL
+                                AND (c.reply_to_user_id IS NULL OR c.reply_to_user_id = root.user_id)
+                                AND %s
+                           THEN LEFT(root.content_text, 120)
+                           ELSE NULL
+                       END AS reply_excerpt,
                        a.id AS article_id, a.title AS article_title, a.article_type
                 FROM interaction.comment c
                 JOIN content.article a ON a.id = c.article_id
-                WHERE """ + " " + predicate + """
+                LEFT JOIN interaction.comment root ON root.id = c.parent_id AND root.status = 'VISIBLE'
+                WHERE """.formatted(AccountStandingSql.inGoodStanding("root.user_id")) + " " + predicate + """
                 ORDER BY c.created_at DESC, c.id DESC
                 LIMIT :limit OFFSET :offset
                 """, parameters, (rs, rowNumber) -> new UserCommentRecord(
                 rs.getLong("id"), rs.getString("content_text"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type")
+                rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type"),
+                rs.getLong("like_count"),
+                nullableLong(rs, "effective_reply_to_user_id"),
+                rs.getString("effective_guest_reply_to_name"),
+                rs.getString("reply_excerpt")
         ));
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
