@@ -136,7 +136,7 @@ final class BusinessApiAccess {
             // Growth levels are public; calendar, stats, experience logs and sign-in are account-specific.
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/growth/levels"),
             new Rule(null, Access.USER, "/api/v1/growth/signin", "/api/v1/growth/signin/**",
-                    "/api/v1/growth/stats", "/api/v1/growth/experience-logs"),
+                    "/api/v1/growth/stats", "/api/v1/growth/experience"),
             new Rule(HttpMethod.POST, Access.USER, "/api/v1/content/**"));
 
     private BusinessApiAccess() { }

@@ -46,8 +46,10 @@ class ContentCreatorRankingQueryServiceTest {
 
             assertThat(ranking.topCreators(60, ContentRating.GENERAL))
                     .extracting(ContentCreatorView::authorId).containsExactly(1L);
+            assertThat(ranking.topCreators(60, ContentRating.TEEN))
+                    .extracting(ContentCreatorView::authorId).containsExactly(2L);
             assertThat(ranking.topCreators(60, ContentRating.ADULT))
-                    .extracting(ContentCreatorView::authorId).containsExactly(4L);
+                    .extracting(ContentCreatorView::authorId).containsExactly(3L);
         }
     }
 

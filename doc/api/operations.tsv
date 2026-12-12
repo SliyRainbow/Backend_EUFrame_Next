@@ -328,6 +328,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/forum/topics/{topicId}/score	POST	first-party	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumTopicController#rate	200	data
 /api/v1/forum/users/{userId}/score	GET	first-party	PUBLIC	-	com.eypasoft.euframe.forum.adapter.in.web.ForumProfileController#authorScore	200	data
 /api/v1/forum/users/{userId}/topics	GET	first-party	PUBLIC	-	com.eypasoft.euframe.forum.adapter.in.web.ForumProfileController#listUserTopics	200	data
+/api/v1/growth/experience	GET	first-party	USER	-	com.eypasoft.euframe.user.growth.adapter.in.web.UserGrowthController#getExperienceLogs	200	data
 /api/v1/growth/levels	GET	first-party	PUBLIC	-	com.eypasoft.euframe.user.growth.adapter.in.web.UserGrowthController#getLevelRules	200	data
 /api/v1/growth/signin	POST	first-party	USER	-	com.eypasoft.euframe.user.growth.adapter.in.web.UserGrowthController#signIn	200	data
 /api/v1/growth/signin/calendar	GET	first-party	USER	-	com.eypasoft.euframe.user.growth.adapter.in.web.UserGrowthController#getSignInCalendar	200	data

@@ -77,7 +77,7 @@ public class UserGrowthController {
     /**
      * 分页拉取当前用户近 30 天内的经验变动记录。页码对外 1 起、对内 0 起。
      */
-    @GetMapping(value = "/experience-logs", produces = "application/json")
+    @GetMapping(value = "/experience", produces = "application/json")
     public ApiData<PageResult<GrowthViews.ExpLogVO>> getExperienceLogs(
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size

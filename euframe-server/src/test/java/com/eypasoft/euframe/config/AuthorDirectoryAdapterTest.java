@@ -25,8 +25,8 @@ class AuthorDirectoryAdapterTest {
                 2L, new IdentityAccountView(2L, " fallback ", " ", "", "", "USER", 1, 0L, 1)));
         var adapter = new AuthorDirectoryAdapter(accounts);
         assertThat(adapter.findByIds(Set.of(1L, 2L, 3L))).containsExactlyInAnyOrderEntriesOf(Map.of(
-                1L, new AuthorSummary(1L, "nickname", "avatar"),
-                2L, new AuthorSummary(2L, "fallback", "")));
+                1L, new AuthorSummary(1L, "nickname", "avatar", 10),
+                2L, new AuthorSummary(2L, "fallback", "", 1)));
         verify(accounts, times(1)).findByIds(any());
         verify(accounts, never()).findById(any());
         assertThat(adapter.findByIds(Set.of())).isEmpty();
