@@ -165,6 +165,7 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
     @Override
     public Optional<AccessGrant> directRead(MediaAsset asset, Disposition disposition) {
         if (asset.isExternalLink()) return Optional.of(externalGrant(asset));
+        if (deliversThroughGateway(asset)) return Optional.empty();
         ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
         if (provider.describe().supports(StorageCapability.LOCAL_BYTES)) return Optional.empty();
         return Optional.of(providerReadGrant(asset, disposition));

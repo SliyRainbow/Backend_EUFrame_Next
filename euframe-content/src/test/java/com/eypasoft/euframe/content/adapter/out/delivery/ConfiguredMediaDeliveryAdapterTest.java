@@ -102,6 +102,7 @@ class ConfiguredMediaDeliveryAdapterTest {
         MediaAsset image = asset("r2-legacy", null, MediaKind.IMAGE);
 
         assertTrue(adapter.deliversThroughGateway(image));
+        assertTrue(adapter.directRead(image, MediaDeliveryPort.Disposition.INLINE).isEmpty());
         assertEquals("/api/v1/media/55/content", adapter.publicUrl(image));
         // Signing needs no storage credential: the Worker reads the bucket itself.
         adapter.gatewayLink(image, MediaDeliveryPort.Disposition.INLINE, SESSION, MediaDeliveryPort.Exposure.PUBLIC);

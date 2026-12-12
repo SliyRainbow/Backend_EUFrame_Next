@@ -68,13 +68,17 @@ public class MediaAccessGrantController {
             throw new BusinessException(403, "media.preview_unsupported", "此文件不支持在线预览");
         }
         Grant grant = viewer != null && viewer.isNativeClient()
-                ? nativeGrant(asset, disposition, input.articleId(), viewer)
+                ? nativeGrant(asset, disposition, input.articleId(), viewer, request, response)
                 : browserGrant(asset, disposition, input.articleId(), request, response);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
                 .varyBy("Cookie", "Authorization").body(new ApiData<>(grant));
     }
 
-    private Grant nativeGrant(MediaAsset asset, MediaDeliveryPort.Disposition disposition, Long articleId, AuthenticatedAccount viewer) {
+    private Grant nativeGrant(MediaAsset asset, MediaDeliveryPort.Disposition disposition, Long articleId,
+                              AuthenticatedAccount viewer, HttpServletRequest request, HttpServletResponse response) {
+        if (delivery.deliversThroughGateway(asset)) {
+            return readGrant(delivery.gatewayLink(asset, disposition, sessions.ensure(request, response), authorization.exposure(asset)), "include");
+        }
         var direct = delivery.directRead(asset, disposition);
         if (direct.isPresent()) return readGrant(direct.get(), "omit");
         String usage = disposition == MediaDeliveryPort.Disposition.ATTACHMENT ? "attachment" : "inline";

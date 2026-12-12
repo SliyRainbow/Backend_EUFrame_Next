@@ -118,6 +118,29 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
     }
 
     @Test
+    void nativeBearerClientReceivesWorkerGatewayGrantInsteadOfRawStorageEndpoint(
+            @Autowired JdbcTemplate jdbc,
+            @Autowired StorageLocationAdminService locations,
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService sysConfigs,
+            @Autowired CloudPlugin plugin) throws Exception {
+        sysConfigs.saveConfig("site_basic", "基础设置", Map.of("siteUrl", "https://example.com"), "");
+        String bearer = nativeLogin("gateway-native-media");
+        long owner = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='gateway-native-media'", Long.class);
+        locations.save(new StorageLocationAdminService.SaveLocation("grant-gateway", "Worker gateway", "test-cloud-plugin", true, false,
+                "worker-gateway", "https://file.example.com",
+                Map.of("workerGatewayAudience", "file.example.com", "workerGatewayKeyId", "k1"),
+                Map.of("workerGatewayTokenSecret", java.util.Base64.getEncoder().encodeToString(new byte[32]))));
+        long asset = asset(jdbc, owner, "grant-gateway", "uploads/9/pony.mp4", 4096);
+        var response = call("POST", "/api/v1/media/" + asset + "/grants", bearer, Map.of("purpose", "PREVIEW"));
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().allValues("Set-Cookie")).anyMatch(value -> value.startsWith("euframe_media="));
+        JsonNode grant = body(response).path("data");
+        assertThat(grant.path("url").asText()).startsWith("https://file.example.com/v2/o/");
+        assertThat(grant.path("credentials").asText()).isEqualTo("include");
+        verify(plugin.provider, never()).createReadGrant(any());
+    }
+
+    @Test
     void browserDownloadConsumesItsLocalTicketOnlyWhenTransferringBytes(
             @Autowired JdbcTemplate jdbc, @Autowired StorageLocationAdminService locations) throws Exception {
         var registered = call("POST", "/api/v1/auth/register", null, Map.of(
@@ -206,7 +229,7 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
         }
         @Override public StorageAdapterDescriptor descriptor() {
             return new StorageAdapterDescriptor("test-cloud-plugin", "Fixture provider", "Independent plugin",
-                    List.of(), List.of(DeliveryMode.PROVIDER_PRESIGN));
+                    List.of(), List.of(DeliveryMode.PROVIDER_PRESIGN, DeliveryMode.WORKER_GATEWAY));
         }
         @Override public ObjectStorageProvider create(StorageLocationDefinition location) { return provider; }
     }
