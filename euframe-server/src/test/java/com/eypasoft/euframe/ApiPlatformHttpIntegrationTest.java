@@ -1,27 +1,29 @@
 package com.eypasoft.euframe;
 
-import java.nio.file.Path;
-import java.nio.file.Files;
-import java.util.Locale;
-import java.util.HashMap;
-import java.util.Set;
-import java.util.List;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.user.developer.domain.PkceChallenge;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,131 +32,184 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper json = new ObjectMapper();
     @Autowired private JdbcTemplate jdbc;
-    @Autowired private com.eypasoft.euframe.system.service.SysConfigService settings;
 
     @Test
-    void applicationCatalogHonorsVisibilityOwnershipRotationAndRevocation() throws Exception {
-        String cookie = login("catalogowner");
-        String other = login("catalogother");
-        var created = json("POST", "/api/v1/me/applications", cookie, Map.of("name", "Catalog reader"));
-        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
-        var client = data(created);
-        String resource = "/api/v1/me/applications/" + client.path("clientId").asText();
-        String basic = basic(client);
-        String bearer = token(basic, Map.of("grant_type", "client_credentials", "scope", "catalog:read")).path("access_token").asText();
-        String auth = "Bearer " + bearer;
-        long owner = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='catalogowner'", Long.class);
-        long general = work(owner, "PUBLIC", "GENERAL");
-        long teen = work(owner, "PUBLIC", "TEEN");
-        for (long excluded : new long[]{work(owner, "PUBLIC", "ADULT"), work(owner, "PRIVATE", "GENERAL"),
-                work(owner, "UNLISTED", "GENERAL"), work(owner, "MEMBERS_ONLY", "GENERAL")}) {
-            var denied = get("/api/v1/articles/" + excluded, auth);
-            assertThat(denied.statusCode()).as(denied.body()).isEqualTo(404);
-            assertThat(denied.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/problem+json");
-            assertThat(tree(denied).path("requestId").asText()).isEqualTo(denied.headers().firstValue("X-Request-ID").orElseThrow());
-        }
-        for (long id : new long[]{general, teen}) {
-            var item = data(get("/api/v1/articles/" + id, auth));
-            assertThat(item.path("id").isTextual()).isTrue();
-            assertThat(item.has("bodyHtml") || item.has("downloads") || item.has("authorId")).isFalse();
-        }
-        var first = tree(get("/api/v1/articles?type=VIDEO&pageSize=1", auth));
-        assertThat(first.path("data").size()).isOne();
-        String next = first.path("nextPageToken").textValue();
-        assertThat(next).isNotBlank();
-        var second = tree(get("/api/v1/articles?type=VIDEO&pageSize=1&pageToken=" + next, auth));
-        assertThat(first.at("/data/0/id")).isNotEqualTo(second.at("/data/0/id"));
-        assertThat(get("/api/v1/articles?type=MUSIC&pageToken=" + next, auth).statusCode()).isEqualTo(400);
-        assertThat(get("/api/v1/taxonomy", auth).statusCode()).isEqualTo(200);
-        settings.saveConfig("feature_modules", null, Map.of("video", false), null);
-        try {
-            assertThat(get("/api/v1/articles/" + general, auth).statusCode()).isEqualTo(404);
-            assertThat(tree(get("/api/v1/articles?type=VIDEO", auth)).path("data").size()).isZero();
-        } finally {
-            settings.saveConfig("feature_modules", null, Map.of("video", true), null);
-        }
-        settings.saveConfig("user_policy", null, Map.of("allowGuestBrowse", false), null);
-        try {
-            assertThat(get("/api/v1/articles", auth).statusCode()).isEqualTo(403);
-        } finally {
-            settings.saveConfig("user_policy", null, Map.of("allowGuestBrowse", true), null);
-        }
-        assertThat(get("/api/v1/me/profile", auth).statusCode()).isEqualTo(403);
-        assertThat(get("/api/v1/me/profile", auth).statusCode()).isEqualTo(403);
-        assertThat(json("DELETE", resource, other, null).statusCode()).isEqualTo(404);
-        assertThat(get("/api/v1/me/applications", cookie).body()).doesNotContain(client.path("clientSecret").asText());
-        var rotated = data(json("POST", resource + "/secret", cookie, null));
-        assertThat(get("/api/v1/taxonomy", auth).statusCode()).isEqualTo(401);
-        assertThat(form("/api/oauth/token", basic, Map.of("grant_type", "client_credentials")).statusCode()).isEqualTo(401);
-        String replacement = token(basic(rotated), Map.of("grant_type", "client_credentials")).path("access_token").asText();
-        assertThat(form("/api/oauth/revoke", basic(rotated), Map.of("token", replacement)).statusCode()).isEqualTo(200);
-        assertThat(get("/api/v1/taxonomy", "Bearer " + replacement).statusCode()).isEqualTo(401);
-        assertThat(json("DELETE", resource, cookie, null).statusCode()).isEqualTo(204);
-        assertThat(form("/api/oauth/token", basic(rotated), Map.of("grant_type", "client_credentials")).statusCode()).isEqualTo(401);
-        assertThat(get("/api/v1/users/9223372036854775807", null).statusCode()).isEqualTo(404);
-    }
+    void oauthAuthorizationCodePkceSupportsConfidentialAndPublicClientsWithRotationAndRevocation() throws Exception {
+        String developerCookie = login("oauthdev");
+        String playerCookie = login("oauthplayer");
 
-    @Test
-    void passwordLoginAndNativeRefreshRequireNoBrowserSessionOrRedirect() throws Exception {
-        String cookie = login("nativeperson");
-        String base = "/api/v1/auth/native/sessions";
-        // Use a fresh client with no Cookie, browser state, CSRF header or app secret.
-        var credentials = Map.of("account", "nativeperson", "password", "Password1234");
-        assertThat(nativePost(base, Map.of("account", "nativeperson", "password", "WrongPassword123")).statusCode()).isEqualTo(401);
-        var login = nativePost(base, credentials);
-        assertThat(login.statusCode()).as("native login").isEqualTo(200);
-        assertThat(login.headers().allValues("Set-Cookie")).isEmpty();
-        assertThat(login.headers().firstValue("Location")).isEmpty();
-        assertThat(login.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
-        var issued = data(login);
-        assertThat(issued.path("expiresIn").asInt()).isEqualTo(900);
-        String access = "Bearer " + issued.path("accessToken").asText();
-        assertThat(data(get("/api/v1/me/profile", access)).path("username").asText()).isEqualTo("nativeperson");
-        var mixed = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me/profile"))
-                .header("Cookie", cookie).header("Authorization", access).build();
-        assertThat(http.send(mixed, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(400);
-        assertThat(json("POST", "/api/v1/auth/logout", access, Map.of()).statusCode()).isEqualTo(403);
-        assertThat(data(json("PATCH", "/api/v1/me/profile", access, Map.of("nickname", "Native"))).path("nickname").asText()).isEqualTo("Native");
-        assertThat(json("PATCH", "/api/v1/me/profile", access, Map.of("role", "ADMIN")).statusCode()).isEqualTo(400);
+        String callback = "https://third-party.example.test/oauth/callback";
+        assertThat(json("POST", "/api/v1/me/applications", developerCookie,
+                Map.of("name", "Unsafe redirect", "redirectUris", List.of("http://evil.example.test/cb"))).statusCode())
+                .isEqualTo(400);
+
+        var createdConfidential = json("POST", "/api/v1/me/applications", developerCookie,
+                Map.of("name", "Pony Reader Web", "confidential", true, "redirectUris", List.of(callback)));
+        assertThat(createdConfidential.statusCode()).as(createdConfidential.body()).isEqualTo(201);
+        JsonNode confidentialApp = data(createdConfidential);
+        String clientId = confidentialApp.path("clientId").asText();
+        String basic = basic(confidentialApp);
+
+        // Secret is shown only on creation/rotation, never in GET listings.
+        assertThat(get("/api/v1/me/applications", developerCookie).body())
+                .doesNotContain(confidentialApp.path("clientSecret").asText());
+
+        String verifier = "v".repeat(64);
+        String challenge = PkceChallenge.computeS256(verifier);
+
+        // Unregistered redirect_uri must fail at inspection without ever producing a redirect target.
+        assertThat(get("/api/v1/me/authorizations/requests?clientId=" + clientId
+                + "&redirectUri=" + URLEncoder.encode("https://phishing.example.test/cb", StandardCharsets.UTF_8)
+                + "&responseType=code&codeChallenge=" + challenge + "&codeChallengeMethod=S256", playerCookie).statusCode())
+                .isEqualTo(400);
+
+        var inspect = get("/api/v1/me/authorizations/requests?clientId=" + clientId
+                + "&redirectUri=" + URLEncoder.encode(callback, StandardCharsets.UTF_8)
+                + "&responseType=code&codeChallenge=" + challenge + "&codeChallengeMethod=S256", playerCookie);
+        assertThat(inspect.statusCode()).as(inspect.body()).isEqualTo(200);
+        assertThat(data(inspect).path("applicationName").asText()).isEqualTo("Pony Reader Web");
+        assertThat(data(inspect).path("previouslyAuthorized").asBoolean()).isFalse();
+
+        // User denial redirects with error=access_denied and no code.
+        var denied = json("POST", "/api/v1/me/authorizations", playerCookie, Map.of(
+                "clientId", clientId, "redirectUri", callback, "responseType", "code",
+                "codeChallenge", challenge, "codeChallengeMethod", "S256", "state", "xyz-1", "approved", false));
+        assertThat(denied.statusCode()).isEqualTo(200);
+        assertThat(data(denied).path("redirectTo").asText()).contains("error=access_denied").contains("state=xyz-1");
+
+        // User approval issues a single-use authorization code.
+        var approved = json("POST", "/api/v1/me/authorizations", playerCookie, Map.of(
+                "clientId", clientId, "redirectUri", callback, "responseType", "code",
+                "codeChallenge", challenge, "codeChallengeMethod", "S256", "state", "xyz-2", "approved", true));
+        assertThat(approved.statusCode()).as(approved.body()).isEqualTo(200);
+        URI redirectTo = URI.create(data(approved).path("redirectTo").asText());
+        Map<String, String> queryParams = parseQuery(redirectTo.getRawQuery());
+        assertThat(queryParams).containsEntry("state", "xyz-2").containsKey("code");
+        String code = queryParams.get("code");
+
+        // Confidential client cannot exchange without Basic secret.
+        assertThat(form("/api/oauth/token", null, Map.of(
+                "grant_type", "authorization_code", "client_id", clientId, "code", code,
+                "redirect_uri", callback, "code_verifier", verifier)).statusCode()).isEqualTo(401);
+
+        JsonNode issued = token(basic, Map.of(
+                "grant_type", "authorization_code", "code", code,
+                "redirect_uri", callback, "code_verifier", verifier));
+        assertThat(issued.path("expires_in").asInt()).isEqualTo(900);
+        assertThat(issued.path("scope").asText()).isEqualTo("site:user");
+
+        // Single-use code replay is rejected.
+        assertThat(form("/api/oauth/token", basic, Map.of(
+                "grant_type", "authorization_code", "code", code,
+                "redirect_uri", callback, "code_verifier", verifier)).statusCode()).isEqualTo(400);
+
+        String access = "Bearer " + issued.path("access_token").asText();
+        assertThat(data(get("/api/v1/me/profile", access)).path("username").asText()).isEqualTo("oauthplayer");
+        assertThat(json("PATCH", "/api/v1/me/profile", access, Map.of("nickname", "OAuth Player")).statusCode()).isEqualTo(200);
         assertThat(json("POST", "/api/v1/auth/socket/ticket", access, null).statusCode()).isEqualTo(200);
-        jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE username='nativeperson'");
-        assertThat(get("/api/v1/admin/dashboard/stats", cookie).statusCode()).isEqualTo(200);
+
+        // High-risk sovereignty & admin endpoints are strictly blocked on Bearer tokens even for an ADMIN user.
+        jdbc.update("UPDATE identity.user_account SET role='ADMIN' WHERE username='oauthplayer'");
+        assertThat(get("/api/v1/admin/dashboard/stats", playerCookie).statusCode()).isEqualTo(200);
         assertThat(get("/api/v1/admin/dashboard/stats", access).statusCode()).isEqualTo(403);
         assertThat(get("/api/v1/me/applications", access).statusCode()).isEqualTo(403);
-        String refresh = issued.path("refreshToken").asText();
-        assertThat(json("POST", "/api/v1/auth/refresh", "euframe_refresh=" + refresh, Map.of()).statusCode()).isEqualTo(401);
-        var rotation = nativePost(base + "/refresh", Map.of("refreshToken", refresh));
-        assertThat(rotation.statusCode()).isEqualTo(200);
-        String next = data(rotation).path("refreshToken").asText();
-        assertThat(next).isNotBlank().isNotEqualTo(refresh);
-        assertThat(nativePost(base + "/refresh", Map.of("refreshToken", refresh)).statusCode()).isEqualTo(401);
-        assertThat(get("/api/v1/me/profile", "Bearer " + data(rotation).path("accessToken").asText()).statusCode()).isEqualTo(401);
-        var independent = data(nativePost(base, credentials));
-        assertThat(nativePost(base + "/revoke", Map.of("refreshToken", independent.path("refreshToken").asText())).statusCode()).isEqualTo(204);
-        assertThat(get("/api/v1/me/profile", "Bearer " + independent.path("accessToken").asText()).statusCode()).isEqualTo(401);
-        assertThat(get("/api/v1/me/profile", cookie).statusCode()).isEqualTo(200);
-        assertThat(tree(form("/api/oauth/token", null, Map.of("grant_type", "password"))).path("error").asText()).isEqualTo("unsupported_grant_type");
+        assertThat(get("/api/v1/me/tokens", access).statusCode()).isEqualTo(403);
+        assertThat(get("/api/v1/me/authorizations", access).statusCode()).isEqualTo(403);
+        assertThat(json("PUT", "/api/v1/me/password", access,
+                Map.of("oldPassword", "Password1234", "newPassword", "NewPassword1234")).statusCode()).isEqualTo(403);
+        assertThat(json("POST", "/api/v1/me/email/code", access,
+                Map.of("email", "newmail@example.test")).statusCode()).isEqualTo(403);
+        assertThat(json("POST", "/api/v1/auth/logout", access, Map.of()).statusCode()).isEqualTo(403);
+
+        // Mixing Cookie and Bearer credentials in one request is rejected.
+        var mixed = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me/profile"))
+                .header("Cookie", playerCookie).header("Authorization", access).build();
+        assertThat(http.send(mixed, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(400);
+
+        // Refresh rotation and reuse-theft family revocation.
+        String firstRefresh = issued.path("refresh_token").asText();
+        JsonNode rotated = token(basic, Map.of("grant_type", "refresh_token", "refresh_token", firstRefresh));
+        String secondRefresh = rotated.path("refresh_token").asText();
+        String secondAccess = "Bearer " + rotated.path("access_token").asText();
+        assertThat(secondRefresh).isNotBlank().isNotEqualTo(firstRefresh);
+        assertThat(get("/api/v1/me/profile", secondAccess).statusCode()).isEqualTo(200);
+        // Replaying the already-rotated refresh token revokes the entire session family immediately.
+        assertThat(form("/api/oauth/token", basic, Map.of("grant_type", "refresh_token", "refresh_token", firstRefresh)).statusCode())
+                .isEqualTo(400);
+        assertThat(get("/api/v1/me/profile", secondAccess).statusCode()).isEqualTo(401);
+
+        // Public PKCE client (e.g. Official Mobile App or pure-SPA third-party frontend) needs no secret.
+        String appCallback = "eqmemory://oauth/callback";
+        var createdPublic = json("POST", "/api/v1/me/applications", developerCookie,
+                Map.of("name", "Official Mobile Client", "confidential", false, "redirectUris", List.of(appCallback)));
+        assertThat(createdPublic.statusCode()).as(createdPublic.body()).isEqualTo(201);
+        JsonNode publicApp = data(createdPublic);
+        assertThat(publicApp.path("clientSecret").isNull()).isTrue();
+        String publicClientId = publicApp.path("clientId").asText();
+
+        var publicApproved = json("POST", "/api/v1/me/authorizations", playerCookie, Map.of(
+                "clientId", publicClientId, "redirectUri", appCallback, "responseType", "code",
+                "codeChallenge", challenge, "codeChallengeMethod", "S256", "approved", true));
+        String publicCode = parseQuery(URI.create(data(publicApproved).path("redirectTo").asText()).getRawQuery()).get("code");
+        JsonNode publicIssued = token(null, Map.of(
+                "grant_type", "authorization_code", "client_id", publicClientId, "code", publicCode,
+                "redirect_uri", appCallback, "code_verifier", verifier));
+        String publicAccess = "Bearer " + publicIssued.path("access_token").asText();
+        assertThat(get("/api/v1/me/profile", publicAccess).statusCode()).isEqualTo(200);
+
+        // User revokes authorization from their account dashboard -> active token immediately stops working.
+        assertThat(data(get("/api/v1/me/authorizations", playerCookie)).size()).isEqualTo(2);
+        assertThat(json("DELETE", "/api/v1/me/authorizations/" + publicClientId, playerCookie, null).statusCode()).isEqualTo(204);
+        assertThat(get("/api/v1/me/profile", publicAccess).statusCode()).isEqualTo(401);
+
+        // Legacy password grant and retired native session endpoints remain absent.
+        assertThat(tree(form("/api/oauth/token", basic, Map.of("grant_type", "password"))).path("error").asText())
+                .isEqualTo("unsupported_grant_type");
+        assertThat(json("POST", "/api/v1/auth/native/sessions", null,
+                Map.of("account", "oauthplayer", "password", "Password1234")).statusCode()).isGreaterThanOrEqualTo(400);
     }
 
     @Test
-    void webAndNativePasswordAttemptsShareOneAccountLimit() throws Exception {
-        login("sharedattempts");
-        var wrong = Map.of("account", "sharedattempts", "password", "incorrect");
-        for (int i = 0; i < 4; i++) {
-            var response = i % 2 == 0 ? nativePost("/api/v1/auth/native/sessions", wrong)
-                    : json("POST", "/api/v1/auth/login", null, wrong);
-            assertThat(response.statusCode()).isEqualTo(401);
-            assertThat(tree(response).path("code").asText()).isEqualTo("auth.invalid_credentials");
-        }
-        var valid = Map.of("account", "sharedattempts", "password", "Password1234");
-        assertThat(nativePost("/api/v1/auth/native/sessions", valid).statusCode()).isEqualTo(429);
-        assertThat(json("POST", "/api/v1/auth/login", null, valid).statusCode()).isEqualTo(429);
-    }
+    void personalAccessTokensAndDualTrackCorsSupportScriptsAndCustomWebFrontendsSafely() throws Exception {
+        String cookie = login("patdeveloper");
+        var created = json("POST", "/api/v1/me/tokens", cookie, Map.of("name", "Sync Bot", "expiresInDays", 30));
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        JsonNode tokenData = data(created);
+        String rawPat = tokenData.path("token").asText();
+        String tokenId = tokenData.path("id").asText();
+        assertThat(rawPat).startsWith("efp_");
 
-    private HttpResponse<String> nativePost(String path, Object body) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
-        return http.send(request, HttpResponse.BodyHandlers.ofString());
+        // Listing tokens never leaks the full raw token value.
+        assertThat(get("/api/v1/me/tokens", cookie).body()).doesNotContain(rawPat);
+
+        String bearer = "Bearer " + rawPat;
+        assertThat(data(get("/api/v1/me/profile", bearer)).path("username").asText()).isEqualTo("patdeveloper");
+        assertThat(json("POST", "/api/v1/auth/socket/ticket", bearer, null).statusCode()).isEqualTo(200);
+        assertThat(get("/api/v1/me/tokens", bearer).statusCode()).isEqualTo(403);
+        assertThat(json("PUT", "/api/v1/me/password", bearer,
+                Map.of("oldPassword", "Password1234", "newPassword", "ChangedPass123")).statusCode()).isEqualTo(403);
+
+        // Dual-track CORS: external custom web frontends get credential-free wildcard CORS on open endpoints,
+        // while first-party login & sovereignty endpoints reject cross-origin browser requests.
+        var openCors = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me/profile"))
+                .header("Origin", "https://custom-pony-ui.example.test")
+                .header("Authorization", bearer)
+                .GET().build();
+        var openCorsRes = http.send(openCors, HttpResponse.BodyHandlers.ofString());
+        assertThat(openCorsRes.statusCode()).isEqualTo(200);
+        assertThat(openCorsRes.headers().firstValue("Access-Control-Allow-Origin")).contains("*");
+        assertThat(openCorsRes.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+
+        var loginPreflight = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/auth/login"))
+                .header("Origin", "https://custom-pony-ui.example.test")
+                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Headers", "content-type,x-euframe-csrf")
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+        assertThat(http.send(loginPreflight, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+
+        // Revoking the PAT immediately invalidates subsequent API requests.
+        assertThat(json("DELETE", "/api/v1/me/tokens/" + tokenId, cookie, null).statusCode()).isEqualTo(204);
+        assertThat(get("/api/v1/me/profile", bearer).statusCode()).isEqualTo(401);
     }
 
     @Test
@@ -195,9 +250,16 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
     @Test
     void developerAndInternalSpecificationsDescribeTheirOwnAudiences() throws Exception {
         var publicSpec = tree(get("/api/v1/openapi.json", null));
-        assertThat(publicSpec.at("/paths").size()).isEqualTo(3);
+        assertThat(publicSpec.at("/paths").size()).isGreaterThan(50);
+        assertThat(publicSpec.at("/paths/~1api~1v1~1me~1profile/get/security").isArray()).isTrue();
+        assertThat(publicSpec.at("/paths/~1api~1v1~1admin~1users").isMissingNode()).isTrue();
+        assertThat(publicSpec.at("/paths/~1api~1v1~1me~1applications").isMissingNode()).isTrue();
+        assertThat(publicSpec.at("/paths/~1api~1v1~1me~1password").isMissingNode()).isTrue();
+
         var site = tree(get("/v3/api-docs/site", null));
-        assertThat(site.at("/paths/~1api~1v1~1articles/get/x-audience").asText()).isEqualTo("catalog");
+        assertThat(site.at("/paths/~1api~1v1~1content~1feed/get/x-audience").asText()).isEqualTo("open-api");
+        assertThat(site.at("/paths/~1api~1v1~1me~1applications/get/x-url-access").asText()).isEqualTo("WEB_USER");
+        assertThat(site.at("/paths/~1api~1v1~1me~1password/put/x-url-access").asText()).isEqualTo("WEB_USER");
         assertThat(site.at("/paths/~1api~1v1~1me~1profile/get/security").isArray()).isTrue();
         var createAddress = site.at("/paths/~1api~1v1~1commerce~1addresses/post/responses");
         assertThat(createAddress.has("201")).isTrue();
@@ -291,9 +353,9 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
                 INSERT INTO commerce.shipping_address(user_id,receiver_name,receiver_phone,province,city,district,detail,is_default)
                 VALUES (?,'Buyer','13800000000','P','C','D','Test street',true)
                 """, buyerId);
-        var items = java.util.List.of(Map.of("skuId", sku, "quantity", 1));
+        var items = List.of(Map.of("skuId", sku, "quantity", 1));
         JsonNode quote = data(json("POST", "/api/v1/commerce/orders/quote", buyer, Map.of("items", items))).get(0);
-        var totals = java.util.List.of(Map.of("merchantId", shop, "totalAmount", quote.path("totalAmount").asText(),
+        var totals = List.of(Map.of("merchantId", shop, "totalAmount", quote.path("totalAmount").asText(),
                 "totalPoints", quote.path("totalPoints").asLong()));
         var payload = Map.of("items", items, "confirmedTotals", totals);
         var first = checkout(buyer, payload);
@@ -305,7 +367,7 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(receipt.path("cashPayable").asBoolean()).isTrue();
         assertThat(receipt.has("shipment")).isFalse();
         assertThat(data(checkout(buyer, payload))).isEqualTo(data(first));
-        var conflict = checkout(buyer, Map.of("items", java.util.List.of(Map.of("skuId", sku, "quantity", 2)), "confirmedTotals", totals));
+        var conflict = checkout(buyer, Map.of("items", List.of(Map.of("skuId", sku, "quantity", 2)), "confirmedTotals", totals));
         assertThat(conflict.statusCode()).isEqualTo(409);
         assertThat(tree(conflict).path("code").asText()).isEqualTo("commerce.order.idempotency_conflict");
         assertThat(jdbc.queryForObject("SELECT stock_quantity FROM commerce.product_sku WHERE id=?", Integer.class, sku)).isEqualTo(4);
@@ -317,13 +379,6 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
                 .header("X-EUFrame-CSRF", "1").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
-    }
-
-    private long work(long owner, String visibility, String rating) {
-        return jdbc.queryForObject("""
-                INSERT INTO content.article(author_id,article_type,status,visibility,content_rating,title,body_html,published_at)
-                VALUES (?,'VIDEO','PUBLISHED',?,?,'Catalog work','Protected text',now()) RETURNING id
-                """, Long.class, owner, visibility, rating);
     }
 
     private String login(String name) throws Exception {
@@ -342,8 +397,22 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
 
     private JsonNode token(String authorization, Map<String, String> fields) throws Exception {
         var issued = form("/api/oauth/token", authorization, fields);
-        assertThat(issued.statusCode()).as("OAuth token response").isEqualTo(200);
+        assertThat(issued.statusCode()).as("OAuth token response: " + issued.body()).isEqualTo(200);
         return tree(issued);
+    }
+
+    private static Map<String, String> parseQuery(String rawQuery) {
+        Map<String, String> result = new HashMap<>();
+        if (rawQuery == null || rawQuery.isEmpty()) return result;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                result.put(
+                        URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8),
+                        URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));
+            }
+        }
+        return result;
     }
 
     private HttpResponse<String> form(String path, String authorization, Map<String, String> fields) throws Exception {

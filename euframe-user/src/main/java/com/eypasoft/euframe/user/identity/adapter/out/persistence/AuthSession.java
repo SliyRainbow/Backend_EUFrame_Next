@@ -15,6 +15,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * 刷新令牌会话注册表（V41）。
@@ -42,6 +43,10 @@ public class AuthSession {
     /** 同一次登录派生的令牌链共享 family；family 撤销按 (userId, familyId) 扫描。 */
     @Column(name = "family_id", nullable = false, updatable = false)
     private Long familyId;
+
+    /** OAuth 2.0 授权会话绑定的应用标识；Web Cookie 会话与个人访问令牌会话为空。 */
+    @Column(name = "application_id", updatable = false)
+    private UUID applicationId;
 
     /** 刷新令牌查询键，43 字符 base64url；客户端持有「selector.verifier」。 */
     @Column(name = "refresh_selector", nullable = false, updatable = false, length = 43)

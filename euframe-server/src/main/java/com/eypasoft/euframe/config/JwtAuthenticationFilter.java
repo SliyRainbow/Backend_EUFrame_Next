@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
 import com.eypasoft.euframe.common.utils.JwtUtil;
 import com.eypasoft.euframe.common.utils.TokenBlacklistService;
@@ -24,6 +25,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 
 @Component
 @Slf4j
@@ -44,16 +46,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final AccessSessionVerifier sessions;
 
     public JwtAuthenticationFilter(JwtUtil jwtUtil,
-                                   TokenBlacklistService tokenBlacklist, AccessSessionVerifier sessions) {
+                                   TokenBlacklistService tokenBlacklist,
+                                   AccessSessionVerifier sessions) {
         this.jwtUtil = jwtUtil;
         this.tokenBlacklist = tokenBlacklist;
         this.sessions = sessions;
-    }
-
-    @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
-        // The preceding catalog filter has already checked this opaque token and rejected mixed credentials.
-        return request.getAttribute(CatalogAccessFilter.CLIENT_ATTRIBUTE) != null;
     }
 
     @Override
@@ -64,15 +61,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             ApiErrorResponses.write(request, response, HttpStatus.BAD_REQUEST, "请只使用一种会话凭据");
             return;
         }
-        String jwt = bearer != null ? bearer : readTokenFromCookie(request);
+        String credential = bearer != null ? bearer : readTokenFromCookie(request);
 
-        if (jwt != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+        if (credential != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                authenticate(jwt, bearer != null, request);
+                authenticate(credential, bearer != null, request);
             } catch (RuntimeException failure) {
                 // Credentials could not be checked: do not silently turn this request into a guest request.
                 SecurityContextHolder.clearContext();
-                log.error("JWT authentication unavailable exceptionType={}", failure.getClass().getSimpleName());
+                log.error("Token authentication unavailable exceptionType={}", failure.getClass().getSimpleName());
                 response.setHeader(HttpHeaders.RETRY_AFTER, "5");
                 ApiErrorResponses.write(request, response, HttpStatus.SERVICE_UNAVAILABLE, "登录校验暂不可用，请稍后再试");
                 return;
@@ -81,8 +78,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (Boolean.TRUE.equals(request.getAttribute(NATIVE_CLIENT_ATTRIBUTE))) {
             String path = MaintenanceModeFilter.extractPath(request);
-            if (path.startsWith("/api/v1/admin/") || path.equals("/api/v1/auth/logout") || path.equals("/api/v1/auth/refresh")) {
-                ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "原生用户会话无权使用该入口");
+            if (path.startsWith("/api/v1/admin/")
+                    || path.equals("/api/v1/auth/logout")
+                    || path.equals("/api/v1/auth/refresh")
+                    || WebSessionOnlyPaths.matches(path)) {
+                ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "外部访问令牌无权操作后台或账号主权入口");
                 return;
             }
         }
@@ -90,14 +90,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private void authenticate(String jwt, boolean fromBearer, HttpServletRequest request) {
+    private void authenticate(String credential, boolean fromBearer, HttpServletRequest request) {
+        if (fromBearer && credential.startsWith(AccessSessionVerifier.PERSONAL_TOKEN_PREFIX)) {
+            AuthenticatedAccount user = sessions.authenticatePersonalToken(credential).orElse(null);
+            if (user == null || !user.isNativeClient()) return;
+            establishPrincipal(user, true, null, request);
+            return;
+        }
+
         JwtUtil.VerifiedToken token;
         try {
-            token = jwtUtil.verifyToken(jwt);
+            token = jwtUtil.verifyToken(credential);
         } catch (io.jsonwebtoken.ExpiredJwtException expired) {
-            // jjwt 先验签后检查 exp——ExpiredJwtException 意味着签名有效、只是过期。
-            // 请求保持游客（公开 URL 可继续浏览），但给入口点留下信号：
-            // 受保护 URL 会以 auth.access_expired 拒绝，客户端据此单飞刷新。
             Object scope = expired.getClaims().get("scope");
             if (fromBearer ? JwtUtil.NATIVE_SCOPE.equals(scope) : JwtUtil.ACCESS_SCOPE.equals(scope)) {
                 request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
@@ -105,7 +109,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             log.debug("JWT expired; request continues anonymous");
             return;
         } catch (JwtException | IllegalArgumentException invalidToken) {
-            // JWT parser messages can contain attacker-controlled claims; only log the exception type.
             log.debug("JWT verification rejected exceptionType={}", invalidToken.getClass().getSimpleName());
             return;
         }
@@ -117,7 +120,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || token.userId() <= 0 || token.tokenVersion() < 0) return;
         if (token.jti() != null && tokenBlacklist.isRevoked(token.jti())) return;
         if (tokenBlacklist.isUserTokenRevoked(token.userId(), token.issuedAtMillis())) return;
-        // Legacy tokens without a session claim must renew through the refresh cookie.
         if (token.sessionId() == null) {
             request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
             return;
@@ -126,8 +128,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         var user = sessions.authenticate(token.userId(), token.sessionId(), token.tokenVersion()).orElse(null);
         if (user == null || nativeAccess != user.isNativeClient()) return;
 
+        establishPrincipal(user, nativeAccess, mediaAccess ? token.media() : null, request);
+    }
+
+    private static void establishPrincipal(
+            AuthenticatedAccount user,
+            boolean nativeAccess,
+            MediaTicketContext media,
+            HttpServletRequest request
+    ) {
         if (nativeAccess) request.setAttribute(NATIVE_CLIENT_ATTRIBUTE, Boolean.TRUE);
-        if (mediaAccess) request.setAttribute(MediaTicketContext.REQUEST_ATTRIBUTE, token.media());
+        if (media != null) request.setAttribute(MediaTicketContext.REQUEST_ATTRIBUTE, media);
         String role = user.getRole() == null ? "USER" : user.getRole();
         var authentication = new UsernamePasswordAuthenticationToken(user, null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));
@@ -141,7 +152,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String disposition = request.getParameter("disposition");
         if (!media.disposition().equals(disposition == null ? "inline" : disposition)) return false;
         String article = request.getParameter("articleId");
-        return java.util.Objects.equals(article, media.articleId() == null ? null : media.articleId().toString());
+        return Objects.equals(article, media.articleId() == null ? null : media.articleId().toString());
     }
 
     private String readTokenFromCookie(HttpServletRequest request) {
@@ -150,7 +161,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         for (Cookie cookie : cookies) {
             if (AUTH_COOKIE_NAME.equals(cookie.getName())) {
                 String value = cookie.getValue();
-                return value == null || value.isEmpty() ? null : value;
+                if (value != null && !value.isEmpty()) return value;
             }
         }
         return null;
@@ -158,11 +169,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private String readTokenFromAuthHeader(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
-        return isBearer(header) ? header.substring(7) : null;
+        if (isBearer(header)) {
+            return header.substring(7);
+        }
+        return null;
     }
 
-    static boolean isBearer(String authorization) {
-        return authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+    static boolean isBearer(String header) {
+        return header != null && header.length() > 7 && header.regionMatches(true, 0, "Bearer ", 0, 7);
     }
-
 }

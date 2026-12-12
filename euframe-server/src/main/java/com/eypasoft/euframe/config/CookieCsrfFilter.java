@@ -56,8 +56,6 @@ public class CookieCsrfFilter extends OncePerRequestFilter {
         }
 
         if (hasAuthenticationCookie(request)) return false;
-        if ("POST".equals(request.getMethod()) && ("/api/v1/auth/native/sessions".equals(path)
-                || "/api/v1/auth/native/sessions/refresh".equals(path) || "/api/v1/auth/native/sessions/revoke".equals(path))) return true;
 
         String authorization = request.getHeader("Authorization");
         return JwtAuthenticationFilter.isBearer(authorization);

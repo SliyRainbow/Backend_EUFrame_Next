@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.identity.domain.RefreshSession;
 import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
+import com.eypasoft.euframe.user.identity.domain.RefreshSession;
 import org.springframework.stereotype.Repository;
-import java.util.Optional;
+
 import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
@@ -22,6 +24,12 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
     @Override public Optional<RefreshSession> findById(Long id) { return repository.findById(id).map(JpaRefreshSessionAdapter::toSession); }
     @Override public RefreshSession save(RefreshSession session) { return toSession(repository.saveAndFlush(toEntity(session))); }
     @Override public void revokeFamily(Long userId, Long familyId, Instant at) { repository.revokeFamily(userId, familyId, at); }
+    @Override public void revokeByUserAndApplication(Long userId, UUID applicationId, Instant at) {
+        repository.revokeByUserAndApplication(userId, applicationId, at);
+    }
+    @Override public void revokeByApplication(UUID applicationId, Instant at) {
+        repository.revokeByApplication(applicationId, at);
+    }
     @Override public void revokeAllForUser(Long userId, Instant at) { repository.revokeAllForUser(userId, at); }
     @Override public int deleteExpiredBatch(Instant cutoff, int limit) { return repository.deleteExpiredBatch(cutoff, limit); }
 
@@ -30,6 +38,7 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
         target.setId(source.getId());
         target.setUserId(source.getUserId());
         target.setFamilyId(source.getFamilyId());
+        target.setApplicationId(source.getApplicationId());
         target.setClientChannel(source.getClientChannel());
         target.setRefreshSelector(source.getRefreshSelector());
         target.setRefreshVerifierHash(source.getRefreshVerifierHash());
@@ -47,6 +56,7 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
         target.setId(source.getId());
         target.setUserId(source.getUserId());
         target.setFamilyId(source.getFamilyId());
+        target.setApplicationId(source.getApplicationId());
         target.setClientChannel(source.getClientChannel());
         target.setRefreshSelector(source.getRefreshSelector());
         target.setRefreshVerifierHash(source.getRefreshVerifierHash());

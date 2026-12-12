@@ -1,14 +1,14 @@
 package com.eypasoft.euframe.config;
 
-import io.swagger.v3.oas.models.Operation;
+import com.eypasoft.euframe.common.exception.ApiProblem;
 import io.swagger.v3.core.converter.ModelConverters;
+import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.headers.Header;
-import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
-import com.eypasoft.euframe.common.exception.ApiProblem;
+import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
 import org.springdoc.core.customizers.GlobalOperationCustomizer;
@@ -22,7 +22,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import java.util.ArrayList;
 import java.util.List;
 
-/** First-party documentation follows the registered operations and the ordered Spring Security URL policy. */
+/** First-party and open developer documentation follows registered operations and the ordered Spring Security URL policy. */
 @Configuration
 public class ApiDocumentationGroups {
     @Bean
@@ -98,23 +98,28 @@ public class ApiDocumentationGroups {
     }
 
     static String audience(String path) {
-        if (path.equals("/api/v1/articles") || path.equals("/api/v1/articles/{articleId}") || path.equals("/api/v1/taxonomy")) return "catalog";
         if (path.equals("/api/commerce/payments/epay/notify") || path.equals("/oauth/qq/callback")) return "provider-callback";
         if (path.startsWith("/api/v1/admin/")) return "operations";
         if (path.startsWith("/api/v1/commerce/merchant/") || path.startsWith("/api/v1/commerce/merchants/applications")) return "merchant";
-        if (path.startsWith("/api/v1/me/applications")) return "developer-console";
+        if (WebSessionOnlyPaths.matches(path)) {
+            return path.equals("/api/v1/me/password") || path.startsWith("/api/v1/me/email")
+                    ? "account-security" : "developer-console";
+        }
         if (path.startsWith("/api/oauth/") || path.startsWith("/api/v1/auth/")) return "authorization";
         if (path.equals("/api/v1/openapi.json")) return "specification";
-        return "first-party";
+        return "open-api";
     }
 
     static String urlAccess(String path, HttpMethod method) {
-        if ("catalog".equals(audience(path))) return "USER_OR_CATALOG_TOKEN";
-        if (path.startsWith("/api/v1/me/applications")) return "WEB_USER";
+        if (WebSessionOnlyPaths.matches(path)) return "WEB_USER";
         if (path.startsWith("/api/v1/me/") || path.equals("/api/v1/checkouts")) return "USER";
-        if (path.startsWith("/api/oauth/") || path.startsWith("/api/v1/auth/native/sessions") || path.equals("/api/v1/openapi.json")) return "PROTOCOL_ENTRY";
+        if (path.startsWith("/api/oauth/") || path.equals("/api/v1/openapi.json")) return "PROTOCOL_ENTRY";
         var access = BusinessApiAccess.forOperation(method, path);
         return access == null ? "DENY" : access.name();
+    }
+
+    static boolean isDocumentedInPublicSpec(String path) {
+        return !"/api/v1/openapi.json".equals(path) && CorsConfig.isExternalOpenApiPath(path);
     }
 
     private static void describe(String path, HttpMethod method, Operation operation) {
@@ -122,8 +127,8 @@ public class ApiDocumentationGroups {
         operation.addExtension("x-url-access", urlAccess(path, method));
         operation.addExtension("x-api-contract", path.startsWith("/api/v1/") ? "v1" : "protocol");
         if (path.equals("/api/oauth/token") || path.equals("/api/oauth/revoke")) {
-            operation.setSecurity(List.of(new SecurityRequirement().addList("clientBasic")));
-            operation.setDescription("Registered confidential applications authenticate with HTTP Basic.");
+            operation.setSecurity(List.of(new SecurityRequirement().addList("clientBasic"), new SecurityRequirement()));
+            operation.setDescription("Confidential OAuth clients authenticate via HTTP Basic; public PKCE clients identify via form client_id.");
             return;
         }
         if (path.equals("/api/commerce/payments/epay/notify")) {
@@ -131,20 +136,21 @@ public class ApiDocumentationGroups {
             operation.addExtension("x-channel-authentication", "epay-signature");
             return;
         }
-        boolean catalog = "catalog".equals(audience(path));
         var gate = BusinessApiAccess.forOperation(method, path);
-        boolean methodGuard = operation.getExtensions().containsKey("x-method-authorization");
-        boolean publicEntry = path.equals("/api/v1/openapi.json") || path.startsWith("/api/v1/auth/native/sessions")
-                || gate == BusinessApiAccess.Access.PUBLIC && !methodGuard;
+        boolean methodGuard = operation.getExtensions() != null && operation.getExtensions().containsKey("x-method-authorization");
+        boolean publicEntry = path.equals("/api/v1/openapi.json")
+                || (gate == BusinessApiAccess.Access.PUBLIC && !methodGuard && !WebSessionOnlyPaths.matches(path));
         if (publicEntry) {
             operation.setSecurity(List.of());
         } else {
             var options = new ArrayList<SecurityRequirement>();
             options.add(new SecurityRequirement().addList("cookieAuth"));
-            if (!path.startsWith("/api/v1/admin/") && !path.startsWith("/api/v1/me/applications")) {
+            if (!path.startsWith("/api/v1/admin/")
+                    && !WebSessionOnlyPaths.matches(path)
+                    && !WebSessionOnlyPaths.isBrowserCookieAuthOnly(path)) {
                 options.add(new SecurityRequirement().addList("bearerAuth"));
+                options.add(new SecurityRequirement().addList("oauth2", "site:user"));
             }
-            if (catalog) options.add(new SecurityRequirement().addList("catalogOAuth", "catalog:read"));
             operation.setSecurity(options);
         }
     }

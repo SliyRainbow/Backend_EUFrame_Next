@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.List;
 
-/** Security schemes and server metadata shared by the internal Springdoc groups. */
+/** Security schemes and server metadata shared by the internal Springdoc groups and public OpenAPI export. */
 @Configuration
 public class OpenApiConfig {
 
@@ -28,7 +28,17 @@ public class OpenApiConfig {
         SecurityScheme bearerAuth = new SecurityScheme()
                 .type(SecurityScheme.Type.HTTP)
                 .scheme("bearer")
-                .bearerFormat("JWT");
+                .bearerFormat("JWT or PAT (efp_*)")
+                .description("OAuth 2.0 access token or user-minted Personal Access Token (efp_*).");
+
+        SecurityScheme oauth2 = new SecurityScheme()
+                .type(SecurityScheme.Type.OAUTH2)
+                .description("OAuth 2.0 Authorization Code flow with mandatory PKCE (S256).")
+                .flows(new OAuthFlows().authorizationCode(new OAuthFlow()
+                        .authorizationUrl("/oauth/authorize")
+                        .tokenUrl("/api/oauth/token")
+                        .refreshUrl("/api/oauth/token")
+                        .scopes(new Scopes().addString("site:user", "Access non-administrator user and public endpoints"))));
 
         return new OpenAPI()
                 .info(new Info()
@@ -44,8 +54,6 @@ public class OpenApiConfig {
                         .addSecuritySchemes("cookieAuth", cookieAuth)
                         .addSecuritySchemes("bearerAuth", bearerAuth)
                         .addSecuritySchemes("clientBasic", new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("basic"))
-                        .addSecuritySchemes("catalogOAuth", new SecurityScheme().type(SecurityScheme.Type.OAUTH2)
-                                .flows(new OAuthFlows().clientCredentials(new OAuthFlow().tokenUrl("/api/oauth/token")
-                                        .scopes(new Scopes().addString("catalog:read", "Read public catalog metadata"))))));
+                        .addSecuritySchemes("oauth2", oauth2));
     }
 }

@@ -4,52 +4,75 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * CORS 配置。
+ * 双轨 CORS 安全策略。
  *
- * 安全要点：
- * - 启用 cookie 鉴权后，origin 必须是**白名单具体值**（不能是 "*"）。
- *   浏览器规范：Access-Control-Allow-Origin: * 与 Allow-Credentials: true 同时存在 → 浏览器拒绝。
- * - 白名单从 application.yml 的 app.security.allowed-origins 读取，支持 dev / prod 不同配置。
+ * <ul>
+ *   <li><strong>第一方官方域名轨道：</strong>白名单具体 Origin 匹配并允许 {@code Allow-Credentials: true}，支撑浏览器 {@code HttpOnly Cookie} 会话；</li>
+ *   <li><strong>第三方开放 API 轨道：</strong>面向外部自定义前端网页开放无凭据跨域（{@code Access-Control-Allow-Origin: *} 且 {@code Allow-Credentials: false}），
+ *       仅覆盖 OAuth 2.0 令牌端点与非管理后台、非账号主权的开放 {@code /api/v1/**} 路径，浏览器物理上不会自动附带官网 Cookie。</li>
+ * </ul>
  */
 @Configuration
 public class CorsConfig {
+
+    private static final List<String> ALLOWED_METHODS = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
+    private static final List<String> EXPOSED_HEADERS = List.of(
+            "X-Request-ID",
+            "Content-Disposition",
+            "Authorization",
+            "Retry-After"
+    );
 
     @Value("${app.security.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}")
     private String allowedOriginsRaw;
 
     @Bean
     public CorsFilter corsFilter() {
-        CorsConfiguration config = new CorsConfiguration();
-
-        List<String> origins = Arrays.stream(allowedOriginsRaw.split(","))
+        List<String> officialOrigins = Arrays.stream(allowedOriginsRaw.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
-        config.setAllowedOrigins(origins);
 
-        config.addAllowedHeader("*");
-        // 明确列举允许的 HTTP 方法。
-        // 之前用 "*" 等同于"任何方法都放行"，包括 TRACE 等存在 XST 风险的方法；
-        // 我们的接口只用得到这几个动词，列举出来既精准又便于安全审计。
-        config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        // 浏览器在 cookie 鉴权场景下要求 Allow-Credentials=true 与 Allow-Origin 是具体值匹配
-        config.setAllowCredentials(true);
+        CorsConfiguration firstPartyConfig = new CorsConfiguration();
+        firstPartyConfig.setAllowedOrigins(officialOrigins);
+        firstPartyConfig.addAllowedHeader("*");
+        firstPartyConfig.setAllowedMethods(ALLOWED_METHODS);
+        firstPartyConfig.setAllowCredentials(true);
+        firstPartyConfig.setExposedHeaders(EXPOSED_HEADERS);
 
-        config.setExposedHeaders(Arrays.asList(
-                "X-Request-ID",
-                "Content-Disposition",
-                "Authorization"
-        ));
+        CorsConfiguration openApiConfig = new CorsConfiguration();
+        openApiConfig.addAllowedOrigin("*");
+        openApiConfig.addAllowedHeader("*");
+        openApiConfig.setAllowedMethods(ALLOWED_METHODS);
+        openApiConfig.setAllowCredentials(false);
+        openApiConfig.setExposedHeaders(EXPOSED_HEADERS);
 
-        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/**", config);
+        CorsConfigurationSource source = request -> {
+            String origin = request.getHeader("Origin");
+            if (origin == null || officialOrigins.contains(origin)) {
+                return firstPartyConfig;
+            }
+            String path = MaintenanceModeFilter.extractPath(request);
+            return isExternalOpenApiPath(path) ? openApiConfig : firstPartyConfig;
+        };
         return new CorsFilter(source);
+    }
+
+    static boolean isExternalOpenApiPath(String path) {
+        if (path == null) return false;
+        if ("/api/oauth/token".equals(path) || "/api/oauth/revoke".equals(path) || "/api/v1/openapi.json".equals(path)) {
+            return true;
+        }
+        if (!path.startsWith("/api/v1/")) return false;
+        if (path.startsWith("/api/v1/admin/")) return false;
+        if (WebSessionOnlyPaths.matches(path)) return false;
+        return !WebSessionOnlyPaths.isBrowserCookieAuthOnly(path);
     }
 }

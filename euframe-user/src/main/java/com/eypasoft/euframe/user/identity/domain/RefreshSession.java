@@ -2,7 +2,9 @@ package com.eypasoft.euframe.user.identity.domain;
 
 import lombok.Getter;
 import lombok.Setter;
+
 import java.time.Instant;
+import java.util.UUID;
 
 /** Refresh credential state; raw verifiers are never retained in this model. */
 @Getter
@@ -11,6 +13,7 @@ public class RefreshSession {
     private Long id;
     private Long userId;
     private Long familyId;
+    private UUID applicationId;
     private String refreshSelector;
     private SessionChannel clientChannel = SessionChannel.WEB;
     private String refreshVerifierHash;

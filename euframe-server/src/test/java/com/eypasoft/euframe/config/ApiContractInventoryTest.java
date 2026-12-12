@@ -4,34 +4,50 @@ import com.eypasoft.euframe.ApplicationHttpTestSupport;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.util.ClassUtils;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
-import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.util.ClassUtils;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Pins every business method/path and independently checks the downloadable external specification. */
+/** Pins every business method/path and independently checks the downloadable external OpenAPI specification. */
 class ApiContractInventoryTest extends ApplicationHttpTestSupport {
+    private static final String SCHEMA_REF_PREFIX = "#/components/schemas/";
+
     private final RequestMappingHandlerMapping mappings;
+    private final HttpClient http = HttpClient.newHttpClient();
+    @LocalServerPort private int serverPort;
 
     @Autowired
     ApiContractInventoryTest(@Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) {
@@ -41,7 +57,7 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
     @Test
     void businessRoutesMatchTheReviewedInventory() throws Exception {
         var rows = new TreeSet<String>();
-        Set<String> publicPaths = new TreeSet<>();
+        Set<String> expectedOpenOperations = new TreeSet<>();
         for (var entry : mappings.getHandlerMethods().entrySet()) {
             var info = entry.getKey();
             var method = entry.getValue().getMethod();
@@ -56,46 +72,180 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
                     }
                 }
                 for (var verb : info.getMethodsCondition().getMethods()) {
-                    var http = HttpMethod.valueOf(verb.name());
+                    var httpVerb = HttpMethod.valueOf(verb.name());
                     if (!path.startsWith("/api/v1/")) {
-                        assertThat(http.name() + " " + path).as("unversioned protocol entry").isIn(
+                        assertThat(httpVerb.name() + " " + path).as("unversioned protocol entry").isIn(
                                 "GET /oauth/qq/callback",
                                 "GET /api/commerce/payments/epay/notify", "POST /api/commerce/payments/epay/notify",
                                 "POST /api/oauth/token", "POST /api/oauth/revoke");
                     }
                     String audience = ApiDocumentationGroups.audience(path);
-                    String access = ApiDocumentationGroups.urlAccess(path, http);
+                    String access = ApiDocumentationGroups.urlAccess(path, httpVerb);
                     var guard = AnnotatedElementUtils.findMergedAnnotation(method, PreAuthorize.class);
                     if (guard == null) guard = AnnotatedElementUtils.findMergedAnnotation(type, PreAuthorize.class);
-                    rows.add(String.join("\t", path, http.name(), audience, access, guard == null ? "-" : guard.value(),
-                            type.getName() + "#" + method.getName(), successContract(path, http, method)));
-                    var probe = new MockHttpServletRequest(http.name(), path.replaceAll("\\{[^}]+}", "1"));
-                    assertThat(CatalogAccessFilter.isResource(probe)).as("%s %s", http, path).isEqualTo("catalog".equals(audience));
-                    if ("catalog".equals(audience)) publicPaths.add(http.name() + " " + path);
+                    rows.add(String.join("\t", path, httpVerb.name(), audience, access, guard == null ? "-" : guard.value(),
+                            type.getName() + "#" + method.getName(), successContract(path, httpVerb, method)));
+                    if (ApiDocumentationGroups.isDocumentedInPublicSpec(path)) {
+                        expectedOpenOperations.add(httpVerb.name() + " " + path);
+                    }
                 }
             }
         }
+
         Path baseline = Path.of("..", "doc", "api", "operations.tsv");
-        String contents = "path\tmethod\taudience\turl_policy\tmethod_guard\thandler\tsuccess_status\tsuccess_body\n" + String.join("\n", rows) + "\n";
+        Path publicSpecFile = Path.of("..", "doc", "api", "public-v1.openapi.json");
+        String contents = "path\tmethod\taudience\turl_policy\tmethod_guard\thandler\tsuccess_status\tsuccess_body\n"
+                + String.join("\n", rows) + "\n";
+
+        var mapper = new ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         if (Boolean.getBoolean("euframe.api.update-contract")) {
             Files.createDirectories(baseline.getParent());
             Files.writeString(baseline, contents, StandardCharsets.UTF_8);
+            ObjectNode generatedSpec = buildPublicOpenApiDocument(mapper);
+            String formattedJson = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(generatedSpec)
+                    .replace("\r\n", "\n") + "\n";
+            Files.writeString(publicSpecFile, formattedJson, StandardCharsets.UTF_8);
+            Path targetSpec = Path.of("target", "classes", "api", "public-v1.openapi.json");
+            if (Files.exists(targetSpec.getParent())) {
+                Files.writeString(targetSpec, formattedJson, StandardCharsets.UTF_8);
+            }
         }
+
         assertThat(Files.readAllLines(baseline)).containsExactlyElementsOf(contents.lines().toList());
-        var mapper = new ObjectMapper();
+
         JsonNode document;
-        try (var stream = new ClassPathResource("api/public-v1.openapi.json").getInputStream()) { document = mapper.readTree(stream); }
-        Set<String> paths = new TreeSet<>();
-        Set<String> ids = new HashSet<>();
-        document.path("paths").properties().forEach(entry -> entry.getValue().properties().forEach(operation -> {
-            paths.add(operation.getKey().toUpperCase(java.util.Locale.ROOT) + " /api/v1" + entry.getKey());
-            assertThat(ids.add(operation.getValue().path("operationId").asText())).isTrue();
-            assertThat(operation.getValue().path("responses").has("200")).isTrue();
+        try (var stream = new ClassPathResource("api/public-v1.openapi.json").getInputStream()) {
+            document = mapper.readTree(stream);
+        }
+        Set<String> documentedOperations = new TreeSet<>();
+        Set<String> operationIds = new HashSet<>();
+        document.path("paths").properties().forEach(route -> route.getValue().properties().forEach(operation -> {
+            String key = operation.getKey().toUpperCase(Locale.ROOT) + " " + route.getKey();
+            documentedOperations.add(key);
+            assertThat(operationIds.add(operation.getValue().path("operationId").asText()))
+                    .as("unique operationId for %s", key).isTrue();
+            assertThat(operation.getValue().toString()).doesNotContain("cookieAuth");
         }));
-        assertThat(paths).isEqualTo(publicPaths);
-        assertThat(publicPaths).hasSize(3);
-        assertThat(document.at("/components/securitySchemes/application/flows/clientCredentials/scopes").properties())
-                .extracting(java.util.Map.Entry::getKey).containsExactlyElementsOf(List.of("catalog:read"));
+        assertThat(documentedOperations).isEqualTo(expectedOpenOperations);
+        assertThat(documentedOperations).doesNotContain(
+                "GET /api/v1/admin/users",
+                "GET /api/v1/me/applications",
+                "GET /api/v1/me/tokens",
+                "PUT /api/v1/me/password",
+                "POST /api/v1/auth/login");
+        assertThat(documentedOperations).contains(
+                "POST /api/oauth/token",
+                "POST /api/oauth/revoke",
+                "GET /api/v1/me/profile",
+                "GET /api/v1/content/feed",
+                "GET /api/v1/content/taxonomy",
+                "GET /api/v1/recommendations");
+        assertThat(document.at("/components/securitySchemes/bearerAuth/scheme").asText()).isEqualTo("bearer");
+        assertThat(document.at("/components/securitySchemes/oauth2/flows/authorizationCode/scopes").properties())
+                .extracting(Map.Entry::getKey).containsExactlyElementsOf(List.of("site:user"));
+    }
+
+    private ObjectNode buildPublicOpenApiDocument(ObjectMapper mapper) throws Exception {
+        JsonNode site = fetchGroupSpec(mapper, "/v3/api-docs/site");
+        JsonNode protocols = fetchGroupSpec(mapper, "/v3/api-docs/protocols");
+
+        ObjectNode root = mapper.createObjectNode();
+        root.put("openapi", site.path("openapi").asText("3.0.1"));
+        ObjectNode info = root.putObject("info");
+        info.put("title", "EUFrame Community Open API");
+        info.put("version", "1.1.0");
+        info.put("description", "马国记忆（EUFrame NEXT）开放业务接口与 OAuth 2.0 认证协议规范。"
+                + "覆盖全站非管理后台业务能力，支持个人访问令牌（PAT）与 OAuth 2.0 授权码 + PKCE（S256）接入。所有响应均携带 X-Request-ID。");
+
+        ArrayNode servers = root.putArray("servers");
+        servers.addObject().put("url", "/");
+
+        Map<String, ObjectNode> sortedPaths = new TreeMap<>();
+        Map<String, JsonNode> allSchemas = new TreeMap<>();
+        collectSchemas(site, allSchemas);
+        collectSchemas(protocols, allSchemas);
+
+        collectPublicPaths(mapper, site, sortedPaths);
+        collectPublicPaths(mapper, protocols, sortedPaths);
+
+        ObjectNode pathsNode = root.putObject("paths");
+        sortedPaths.forEach(pathsNode::set);
+
+        Set<String> reachableSchemas = findReachableSchemas(pathsNode, allSchemas);
+        ObjectNode components = root.putObject("components");
+        ObjectNode securitySchemes = components.putObject("securitySchemes");
+        JsonNode sourceSchemes = site.at("/components/securitySchemes");
+        for (String schemeName : List.of("bearerAuth", "clientBasic", "oauth2")) {
+            if (sourceSchemes.has(schemeName)) {
+                securitySchemes.set(schemeName, sourceSchemes.get(schemeName).deepCopy());
+            }
+        }
+        ObjectNode schemasNode = components.putObject("schemas");
+        for (String schemaName : new TreeSet<>(reachableSchemas)) {
+            JsonNode schema = allSchemas.get(schemaName);
+            if (schema != null) schemasNode.set(schemaName, schema.deepCopy());
+        }
+        return root;
+    }
+
+    private JsonNode fetchGroupSpec(ObjectMapper mapper, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort + path)).GET().build();
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(path).isEqualTo(200);
+        return mapper.readTree(response.body());
+    }
+
+    private static void collectSchemas(JsonNode source, Map<String, JsonNode> target) {
+        source.at("/components/schemas").properties().forEach(entry -> target.putIfAbsent(entry.getKey(), entry.getValue()));
+    }
+
+    private static void collectPublicPaths(ObjectMapper mapper, JsonNode source, Map<String, ObjectNode> target) {
+        source.path("paths").properties().forEach(route -> {
+            String path = route.getKey();
+            if (!ApiDocumentationGroups.isDocumentedInPublicSpec(path)) return;
+            ObjectNode item = target.computeIfAbsent(path, ignored -> mapper.createObjectNode());
+            Map<String, JsonNode> operations = new TreeMap<>();
+            route.getValue().properties().forEach(op -> operations.put(op.getKey(), sanitizePublicOperation(mapper, op.getValue())));
+            operations.forEach(item::set);
+        });
+    }
+
+    private static JsonNode sanitizePublicOperation(ObjectMapper mapper, JsonNode rawOperation) {
+        ObjectNode copy = rawOperation.deepCopy();
+        JsonNode security = copy.get("security");
+        if (security != null && security.isArray()) {
+            ArrayNode filtered = mapper.createArrayNode();
+            for (JsonNode requirement : security) {
+                if (!requirement.has("cookieAuth")) {
+                    filtered.add(requirement);
+                }
+            }
+            copy.set("security", filtered);
+        }
+        return copy;
+    }
+
+    private static Set<String> findReachableSchemas(JsonNode pathsNode, Map<String, JsonNode> allSchemas) {
+        Set<String> visited = new HashSet<>();
+        Deque<JsonNode> queue = new ArrayDeque<>();
+        queue.add(pathsNode);
+        while (!queue.isEmpty()) {
+            JsonNode current = queue.poll();
+            if (current == null) continue;
+            if (current.isObject()) {
+                JsonNode ref = current.get("$ref");
+                if (ref != null && ref.isTextual() && ref.asText().startsWith(SCHEMA_REF_PREFIX)) {
+                    String schemaName = ref.asText().substring(SCHEMA_REF_PREFIX.length());
+                    if (visited.add(schemaName) && allSchemas.containsKey(schemaName)) {
+                        queue.add(allSchemas.get(schemaName));
+                    }
+                }
+                current.properties().forEach(entry -> queue.add(entry.getValue()));
+            } else if (current.isArray()) {
+                current.forEach(queue::add);
+            }
+        }
+        return visited;
     }
 
     private static String successContract(String path, HttpMethod verb, Method handler) {
@@ -104,7 +254,6 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
         if (path.equals("/api/commerce/payments/epay/notify")) return "200\ttext";
         if (path.equals("/api/oauth/token")) return "200\toauth-token";
         if (path.equals("/api/v1/openapi.json")) return "200\topenapi";
-        if (path.equals("/api/v1/articles")) return "200\tdata-page";
 
         var annotation = AnnotatedElementUtils.findMergedAnnotation(handler, ResponseStatus.class);
         String status = annotation == null ? "200" : Integer.toString(annotation.code().value());

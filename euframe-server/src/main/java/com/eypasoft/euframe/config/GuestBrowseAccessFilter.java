@@ -1,8 +1,6 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
-import org.springframework.http.HttpStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.lang.NonNull;
@@ -45,10 +43,6 @@ public class GuestBrowseAccessFilter extends RuntimePolicyFilter {
 
         String path = MaintenanceModeFilter.extractPath(request);
         if (!runtimeSettings.allowGuestBrowse() && !isAllowedWhenGuestBrowseDisabled(method, path)) {
-            if (request.getAttribute(CatalogAccessFilter.CLIENT_ATTRIBUTE) != null) {
-                ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "站点已关闭游客访问");
-                return false;
-            }
             entryPoint.commence(request, response, null);
             return false;
         }

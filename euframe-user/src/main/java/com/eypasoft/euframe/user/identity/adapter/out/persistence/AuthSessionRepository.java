@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> {
@@ -32,6 +33,17 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> 
     @Query("update AuthSession s set s.revokedAt = :at where s.userId = :userId"
             + " and s.familyId = :familyId and s.revokedAt is null and s.expiresAt > :at")
     int revokeFamily(Long userId, Long familyId, Instant at);
+
+    /** 用户撤销指定 OAuth 应用授权或应用密钥轮换时，立即终止相关会话。 */
+    @Modifying
+    @Query("update AuthSession s set s.revokedAt = :at where s.userId = :userId"
+            + " and s.applicationId = :applicationId and s.revokedAt is null and s.expiresAt > :at")
+    int revokeByUserAndApplication(Long userId, UUID applicationId, Instant at);
+
+    @Modifying
+    @Query("update AuthSession s set s.revokedAt = :at where s.applicationId = :applicationId"
+            + " and s.revokedAt is null and s.expiresAt > :at")
+    int revokeByApplication(UUID applicationId, Instant at);
 
     /** 管理端强制下线：同 revokeFamily 的存活语义。 */
     @Modifying

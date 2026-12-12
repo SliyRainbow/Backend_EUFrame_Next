@@ -27,6 +27,11 @@ previous	current
 /api/v1/admin/system/storage/delivery-modes	/api/v1/admin/system/storage/delivery
 /api/v1/admin/system/upload-policy/catalog	/api/v1/admin/system/uploads/policy/catalog
 /api/v1/admin/users/{id}/content-access-pass	/api/v1/admin/users/{id}/pass
+/api/v1/articles	/api/v1/content/feed
+/api/v1/articles/{articleId}	/api/v1/content/articles/{articleId}
+/api/v1/auth/native/sessions	/api/oauth/token
+/api/v1/auth/native/sessions/refresh	/api/oauth/token
+/api/v1/auth/native/sessions/revoke	/api/oauth/revoke
 /api/v1/auth/password-reset	/api/v1/auth/password/reset
 /api/v1/auth/password-reset/email-code	/api/v1/auth/password/reset/code
 /api/v1/auth/register/email-code	/api/v1/auth/register/code
@@ -83,5 +88,6 @@ previous	current
 /api/v1/recommendations/interest-profile	/api/v1/recommendations/profile
 /api/v1/recommendations/privacy-setting	/api/v1/recommendations/privacy
 /api/v1/system/storage/browser-origins	/api/v1/system/storage/origins
+/api/v1/taxonomy	/api/v1/content/taxonomy
 /api/v1/view-history	/api/v1/me/history
 /api/v1/view-history/{articleId}	/api/v1/me/history/{articleId}

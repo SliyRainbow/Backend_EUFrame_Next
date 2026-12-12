@@ -156,9 +156,15 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
         var registered = call("POST", "/api/v1/auth/register", null,
                 Map.of("username", account, "email", account + "@example.test", "password", "Password1234"));
         assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);
-        var result = call("POST", "/api/v1/auth/native/sessions", null, Map.of("account", account, "password", "Password1234"));
-        assertThat(result.statusCode()).as("native login").isEqualTo(200);
-        return "Bearer " + body(result).path("data").path("accessToken").asText();
+        var login = call("POST", "/api/v1/auth/login", null, Map.of("account", account, "password", "Password1234"));
+        assertThat(login.statusCode()).as("web login").isEqualTo(200);
+        String cookie = login.headers().allValues("Set-Cookie").stream()
+                .filter(value -> value.startsWith("euframe_token=")).findFirst().orElseThrow().split(";", 2)[0];
+        var issued = raw(HttpRequest.newBuilder(uri("/api/v1/me/tokens"))
+                .header("Cookie", cookie).header("X-EUFrame-CSRF", "1").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("name", "Media client", "expiresInDays", 7)))));
+        assertThat(issued.statusCode()).as("issue personal token").isEqualTo(201);
+        return "Bearer " + body(issued).path("data").path("token").asText();
     }
 
     private long asset(JdbcTemplate jdbc, long owner, String location, String key, long size) {

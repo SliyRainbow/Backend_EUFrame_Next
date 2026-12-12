@@ -122,16 +122,10 @@ public class AuthService implements AuthenticationUseCase {
     @Transactional
     @Override
     public LoginResult login(PasswordLoginCommand req) {
-        return authenticate(req, SessionChannel.WEB);
+        return authenticate(req);
     }
 
-    @Override
-    @Transactional
-    public LoginResult loginNative(PasswordLoginCommand req) {
-        return authenticate(req, SessionChannel.NATIVE);
-    }
-
-    private LoginResult authenticate(PasswordLoginCommand req, SessionChannel channel) {
+    private LoginResult authenticate(PasswordLoginCommand req) {
         IdentityAccount user = accounts.lockByLogin(req.account()).orElse(null);
 
         // Missing accounts and incorrect passwords share the same public failure.
@@ -165,9 +159,8 @@ public class AuthService implements AuthenticationUseCase {
         // 访问令牌绑定本次刷新会话的 ID，撤销会话后访问令牌也随之失效。
         long version = tokenVersion(updatedUser);
         long userId = updatedUser.getId();
-        var refresh = refreshSessions.openSession(userId, version, channel);
-        String token = channel == SessionChannel.NATIVE ? jwtUtil.generateNativeToken(userId, version, refresh.sessionId())
-                : jwtUtil.generateToken(userId, version, refresh.sessionId());
+        var refresh = refreshSessions.openSession(userId, version, SessionChannel.WEB);
+        String token = jwtUtil.generateToken(userId, version, refresh.sessionId());
 
         return new LoginResult(token, AccountSummary.from(updatedUser), refresh);
     }
