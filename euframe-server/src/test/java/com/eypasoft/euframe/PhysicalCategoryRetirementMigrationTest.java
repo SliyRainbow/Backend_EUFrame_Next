@@ -23,7 +23,7 @@ class PhysicalCategoryRetirementMigrationTest {
             jdbc.update("INSERT INTO commerce.product_category(slug,display_name) VALUES ('test-badges','徽章')");
             var categories = jdbc.queryForList("SELECT * FROM commerce.product_category WHERE slug <> 'physical' ORDER BY id");
             var products = jdbc.queryForList("SELECT * FROM commerce.product ORDER BY id");
-            var flyway = Flyway.configure().dataSource(source).load();
+            var flyway = Flyway.configure().dataSource(source).target("127").load();
             flyway.migrate();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM commerce.product_category WHERE slug='physical'", Long.class)).isZero();
             assertThat(jdbc.queryForList("SELECT * FROM commerce.product_category ORDER BY id")).isEqualTo(categories);
@@ -59,7 +59,7 @@ class PhysicalCategoryRetirementMigrationTest {
             }
             var before = jdbc.queryForList("SELECT * FROM commerce.product_category ORDER BY id");
             var products = jdbc.queryForList("SELECT * FROM commerce.product ORDER BY id");
-            Flyway.configure().dataSource(source).load().migrate();
+            Flyway.configure().dataSource(source).target("127").load().migrate();
             assertThat(jdbc.queryForList("SELECT * FROM commerce.product_category ORDER BY id")).isEqualTo(before);
             assertThat(jdbc.queryForList("SELECT * FROM commerce.product ORDER BY id")).isEqualTo(products);
         }
