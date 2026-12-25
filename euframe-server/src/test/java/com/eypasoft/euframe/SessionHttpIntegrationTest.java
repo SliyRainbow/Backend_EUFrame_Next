@@ -1,17 +1,35 @@
 package com.eypasoft.euframe;
 
-
+import com.eypasoft.euframe.config.WordPressPasswordEncoder;
+import com.eypasoft.euframe.security.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.UnsupportedJwtException;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.DigestAuthenticationFilter;
+import org.springframework.web.method.annotation.ModelAttributeMethodProcessor;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+
 import static org.assertj.core.api.Assertions.assertThat;
-import org.springframework.beans.factory.annotation.Autowired;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Session and authorization checks through the actual HTTP application. */
 class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
@@ -66,6 +84,51 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
                 .as("application HTTP routes must write response bodies: %s", handler).isTrue());
         assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltView.class)).isEmpty();
         assertThat(context.getBeansOfType(org.springframework.web.servlet.view.xslt.XsltViewResolver.class)).isEmpty();
+    }
+
+    @Test
+    void usesServletMvcOnTomcat(@Autowired ServletWebServerApplicationContext context) {
+        assertThat(context.getWebServer()).isInstanceOf(TomcatWebServer.class);
+        assertThat(context.getBean("requestMappingHandlerAdapter")).isInstanceOf(RequestMappingHandlerAdapter.class);
+    }
+
+    @Test
+    void applicationRoutesDoNotBindModelProperties(@Autowired ServletWebServerApplicationContext context) {
+        var mapping = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+        var adapter = context.getBean("requestMappingHandlerAdapter", RequestMappingHandlerAdapter.class);
+        var resolvers = adapter.getArgumentResolvers();
+        assertThat(resolvers).isNotEmpty();
+        var handlers = mapping.getHandlerMethods().values().stream()
+                .filter(handler -> handler.getBeanType().getName().startsWith("com.eypasoft.euframe.")).toList();
+        assertThat(handlers).isNotEmpty();
+        for (var handler : handlers) {
+            for (var parameter : handler.getMethodParameters()) {
+                var selected = resolvers.stream().filter(resolver -> resolver.supportsParameter(parameter)).findFirst();
+                assertThat(selected).as("MVC resolver for %s", parameter).isPresent();
+                assertThat(selected.get()).as("binding for %s", parameter).isNotInstanceOf(ModelAttributeMethodProcessor.class);
+            }
+        }
+    }
+
+    @Test
+    void usesOnlyApplicationSecurityChain(@Autowired ServletWebServerApplicationContext context) {
+        var chains = context.getBeansOfType(SecurityFilterChain.class);
+        assertThat(chains).containsOnlyKeys("filterChain");
+        assertThat(chains.get("filterChain").getFilters()).noneMatch(DigestAuthenticationFilter.class::isInstance);
+        assertThat(context.getBean(PasswordEncoder.class)).isInstanceOf(WordPressPasswordEncoder.class);
+    }
+
+    @Test
+    void rejectsCompressedAndEncryptedTokens(@Autowired JwtUtil tokens) {
+        assertThat(tokens.verifyToken(tokens.generateToken(42L, 1L)).userId()).isEqualTo(42L);
+        var key = Keys.hmacShaKeyFor("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+        for (String parameter : List.of("zip", "calg")) {
+            String token = Jwts.builder().setHeaderParam(parameter, "DEF").setIssuer("euframe")
+                    .setAudience("euframe-web").claim("userId", 42L).signWith(key).compact();
+            assertThatThrownBy(() -> tokens.verifyToken(token))
+                    .isInstanceOf(UnsupportedJwtException.class).hasMessage("Compressed tokens are not supported");
+        }
+        assertThatThrownBy(() -> tokens.verifyToken("e30.e30.e30.e30.e30")).isInstanceOf(JwtException.class);
     }
 
     @Test

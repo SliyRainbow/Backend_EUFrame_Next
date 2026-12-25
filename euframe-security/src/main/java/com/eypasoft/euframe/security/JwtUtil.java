@@ -3,9 +3,11 @@ package com.eypasoft.euframe.security;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Header;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +64,13 @@ public class JwtUtil {
         if (expirationTime <= 0) throw new IllegalStateException("jwt.expiration must be positive");
         this.key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
         this.parser = Jwts.parserBuilder().setSigningKey(key)
+                // All EUFrame tickets are uncompressed JWS. Never resolve an input-selected decompressor.
+                .setCompressionCodecResolver(header -> {
+                    if (header.containsKey(Header.COMPRESSION_ALGORITHM) || header.containsKey(Header.DEPRECATED_COMPRESSION_ALGORITHM)) {
+                        throw new UnsupportedJwtException("Compressed tokens are not supported");
+                    }
+                    return null;
+                })
                 .requireIssuer(issuer).requireAudience(audience).build();
     }
 
