@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
 
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.decoration.application.Appearance;
 import com.eypasoft.euframe.user.decoration.application.WardrobeService;

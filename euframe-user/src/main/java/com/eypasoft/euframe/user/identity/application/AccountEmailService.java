@@ -5,7 +5,6 @@ import com.eypasoft.euframe.user.identity.application.port.out.AccountCredential
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore.Account;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.regex.Pattern;
 
@@ -38,10 +37,15 @@ public class AccountEmailService {
         verification.send(EmailVerificationPurpose.CHANGE_EMAIL, email, userId, account.username());
     }
 
-    /** @return 换上的邮箱（已规范成小写） */
-    @Transactional
+    /**
+     * 核对当前密码并消费新邮箱验证码后原子替换邮箱。
+     *
+     * <p>密码哈希比对与验证码核销均置于数据库写锁之外，避免占用连接池或与验证码失败计数的独立事务产生连接争用。</p>
+     *
+     * @return 规范化为小写的新邮箱地址
+     */
     public String change(long userId, String newEmail, String code, String currentPassword) {
-        Account account = accounts.lockById(userId).orElseThrow(() -> new BusinessException(404, "用户不存在"));
+        Account account = accounts.findById(userId).orElseThrow(() -> new BusinessException(404, "用户不存在"));
         if (currentPassword == null || !passwords.matches(currentPassword, account.passwordHash())) {
             throw new BusinessException("当前密码不正确");
         }

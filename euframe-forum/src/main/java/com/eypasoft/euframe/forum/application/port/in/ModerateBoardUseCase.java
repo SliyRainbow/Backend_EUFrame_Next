@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.application.port.in;
 
+
 import java.time.Instant;
 import java.util.List;
 
@@ -35,7 +36,7 @@ public interface ModerateBoardUseCase {
     void pinTopicInBoard(long topicId, boolean pinned, long actorId, boolean siteWide);
     void featureTopic(long topicId, boolean featured, long actorId, boolean siteWide);
     void lockTopic(long topicId, boolean locked, long actorId, boolean siteWide);
-    void hideTopic(long topicId, String reason, long actorId, boolean siteWide);
+    void takeDownTopic(long topicId, String reason, long actorId, boolean siteWide);
     void restoreTopic(long topicId, long actorId, boolean siteWide);
     void deleteTopic(long topicId, String reason, long actorId, boolean siteWide);
     void deleteReply(long replyId, String reason, long actorId, boolean siteWide);

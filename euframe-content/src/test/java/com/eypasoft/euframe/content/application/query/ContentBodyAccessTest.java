@@ -12,7 +12,7 @@ import com.eypasoft.euframe.content.application.port.out.LiteratureFileWriter;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.LiteratureExportFormat;
 import org.junit.jupiter.api.Test;
 
@@ -82,7 +82,7 @@ class ContentBodyAccessTest {
                 ContentPolicyTestFixture.allowingReads());
         when(downloads.readableReferences(42, ContentRating.GENERAL, null, 10L)).thenReturn(List.of(
                 new com.eypasoft.euframe.content.application.port.out.ContentDownloadReader.Permission(1, 9,
-                        com.eypasoft.euframe.content.domain.model.DownloadPolicy.PASS)));
+                        com.eypasoft.euframe.content.api.model.DownloadPolicy.PASS)));
         assertThat(media.isReadableBy(42, ContentRating.GENERAL, 10L)).isTrue();
         assertThat(media.isDownloadableBy(42, ContentRating.GENERAL, 10L)).isFalse();
         when(passes.activePassRating(10)).thenReturn(Optional.of(ContentRating.ADULT));
@@ -108,8 +108,8 @@ class ContentBodyAccessTest {
         var writer = mock(LiteratureFileWriter.class);
         when(books.read(eq(1L), eq(10L), eq(ContentRating.GENERAL), anyLong())).thenReturn(Optional.of(
                 new LiteratureExportBook(1, 9, "Book", "", List.of(new LiteratureExportBook.Chapter(1, "Chapter", BODY)))));
-        when(downloads.settings(1)).thenReturn(new com.eypasoft.euframe.content.domain.model.ContentDownloadSettings(
-                List.of(), com.eypasoft.euframe.content.domain.model.DownloadPolicy.ALLOW));
+        when(downloads.settings(1)).thenReturn(new com.eypasoft.euframe.content.api.model.ContentDownloadSettings(
+                List.of(), com.eypasoft.euframe.content.api.model.DownloadPolicy.ALLOW));
         var export = new LiteratureExportService(books, writer, mock(ArticleAuthorPort.class), access, downloads,
                 ContentPolicyTestFixture.allowingReads());
         for (var format : LiteratureExportFormat.values()) {

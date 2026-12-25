@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.stereotype.Component;
@@ -27,11 +27,11 @@ import java.util.stream.Collectors;
 @Component
 class EvaluationViewAssembler {
 
-    private final OrderStoragePort orders;
-    private final ProductStoragePort products;
+    private final OrderPersistencePort orders;
+    private final ProductPersistencePort products;
     private final IdentityAccountDirectory accounts;
 
-    EvaluationViewAssembler(OrderStoragePort orders, ProductStoragePort products,
+    EvaluationViewAssembler(OrderPersistencePort orders, ProductPersistencePort products,
                             IdentityAccountDirectory accounts) {
         this.orders = orders;
         this.products = products;
@@ -76,11 +76,11 @@ class EvaluationViewAssembler {
 
         Map<Long, String> skuNames = orders.findSkuNamesByLineIds(lineIds);
         Map<Long, IdentityAccountView> userMap = lookupAccounts(accountIds);
-        Map<Long, ProductStoragePort.ProductBrief> productBriefs = productIds.isEmpty()
+        Map<Long, ProductPersistencePort.ProductBrief> productBriefs = productIds.isEmpty()
                 ? Map.of() : products.findBriefs(productIds);
 
         return evaluations.stream().map(evaluation -> {
-            ProductStoragePort.ProductBrief brief = withProducts ? productBriefs.get(evaluation.productId()) : null;
+            ProductPersistencePort.ProductBrief brief = withProducts ? productBriefs.get(evaluation.productId()) : null;
             String hiddenByName = null;
             if (moderationView && evaluation.hiding() != null && evaluation.hiding().hiddenBy() != null) {
                 IdentityAccountView moderator = userMap.get(evaluation.hiding().hiddenBy());

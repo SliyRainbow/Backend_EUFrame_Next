@@ -4,7 +4,7 @@ import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCa
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
 import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
@@ -55,7 +55,7 @@ class ProductEvaluationPersistenceIntegrationTest {
     private static final Instant T0 = Instant.parse("2026-09-24T08:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private ProductEvaluationStoragePort storage;
+    private ProductEvaluationPersistencePort storage;
     private long merchantId;
     private long otherMerchantId;
     private long productId;

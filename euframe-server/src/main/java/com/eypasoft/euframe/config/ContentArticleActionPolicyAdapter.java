@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.collection.application.port.out.ArticleCollectionAccessPort;
+import com.eypasoft.euframe.engagement.collection.application.port.out.ArticleCollectionAccessPort;
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
-import com.eypasoft.euframe.interaction.application.port.out.ArticleInteractionAccessPort;
+import com.eypasoft.euframe.engagement.interaction.application.port.out.ArticleInteractionAccessPort;
 import org.springframework.stereotype.Component;
 
 /** Composition-root bridge that keeps interaction and collection independent from content internals. */

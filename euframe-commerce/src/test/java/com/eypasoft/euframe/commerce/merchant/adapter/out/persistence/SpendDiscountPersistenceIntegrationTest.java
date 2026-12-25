@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -43,7 +43,7 @@ class SpendDiscountPersistenceIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-20T08:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private SpendDiscountStoragePort discounts;
+    private SpendDiscountPersistencePort discounts;
     private long merchantId;
     private long otherMerchantId;
 

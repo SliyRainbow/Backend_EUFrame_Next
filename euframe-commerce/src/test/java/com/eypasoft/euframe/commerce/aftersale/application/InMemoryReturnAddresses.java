@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 
 import java.util.HashMap;
@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /** 店铺退货地址的内存替身：一家店一份，整份替换。 */
-final class InMemoryReturnAddresses implements ReturnAddressStoragePort {
+final class InMemoryReturnAddresses implements ReturnAddressPersistencePort {
 
     private final Map<Long, Consignee> byMerchant = new HashMap<>();
 

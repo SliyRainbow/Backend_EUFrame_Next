@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.model.PageWindow;
 
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.util.List;
 
@@ -17,8 +17,8 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -377,17 +377,13 @@ class JdbcContentFeedIntegrationTest {
     @Test
     void filtersFeedBySubcategory() {
         jdbc.update("""
-                INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, selection_mode)
-                VALUES (?, 'VIDEO', 'feed-format', '视频形式', 'Format', 'MULTI')
-                """, TAXO_DIM_ID);
+                INSERT INTO content.taxonomy_term (id, article_type, term_key, name_zh, name_en)
+                VALUES (?, 'VIDEO', 'feed-pmv', 'PMV', 'PMV'), (?, 'VIDEO', 'feed-mmd', 'MMD', 'MMD')
+                """, TAXO_TERM_A, TAXO_TERM_B);
         jdbc.update("""
-                INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en)
-                VALUES (?, ?, 'feed-pmv', 'PMV', 'PMV'), (?, ?, 'feed-mmd', 'MMD', 'MMD')
-                """, TAXO_TERM_A, TAXO_DIM_ID, TAXO_TERM_B, TAXO_DIM_ID);
-        jdbc.update("""
-                INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id)
-                VALUES (?, 'VIDEO', ?, ?)
-                """, VIDEO_ARTICLE_ID, TAXO_DIM_ID, TAXO_TERM_A);
+                INSERT INTO content.article_taxonomy (article_id, article_type, term_id)
+                VALUES (?, 'VIDEO', ?)
+                """, VIDEO_ARTICLE_ID, TAXO_TERM_A);
 
         ContentFeedView.Page matched = service.getFeed("video", "latest", null, 20, ContentRating.GENERAL, "feed-pmv", null);
         assertEquals(1, matched.items().size());
@@ -512,9 +508,8 @@ class JdbcContentFeedIntegrationTest {
 
     private void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM content.article_taxonomy WHERE dimension_id = ?", TAXO_DIM_ID);
-        jdbc.update("DELETE FROM content.taxonomy_term WHERE dimension_id = ?", TAXO_DIM_ID);
-        jdbc.update("DELETE FROM content.taxonomy_dimension WHERE id = ?", TAXO_DIM_ID);
+        jdbc.update("DELETE FROM content.article_taxonomy WHERE term_id IN (?, ?)", TAXO_TERM_A, TAXO_TERM_B);
+        jdbc.update("DELETE FROM content.taxonomy_term WHERE id IN (?, ?)", TAXO_TERM_A, TAXO_TERM_B);
         jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?, ?, ?, ?)",
                 VIDEO_ARTICLE_ID, MUSIC_ARTICLE_ID, UNLISTED_ARTICLE_ID,
                 LITERATURE_ARTICLE_ID, GALLERY_ARTICLE_ID, GAME_ARTICLE_ID);

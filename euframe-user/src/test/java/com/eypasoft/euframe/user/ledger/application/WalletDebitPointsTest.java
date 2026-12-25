@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.ledger.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletPersistencePort;
 import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,7 +25,7 @@ class WalletDebitPointsTest {
 
     private static final long USER = 42L;
 
-    private final WalletStoragePort storage = mock(WalletStoragePort.class);
+    private final WalletPersistencePort storage = mock(WalletPersistencePort.class);
     private final UserWalletService service = new UserWalletService(storage);
 
     @BeforeEach
@@ -60,7 +60,7 @@ class WalletDebitPointsTest {
     @Test
     void replayingTheSameDebitIsANoop() {
         when(storage.findChanges(USER, "ORDER:20260920001")).thenReturn(List.of(
-                new WalletStoragePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(-40),
+                new WalletPersistencePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(-40),
                         BigDecimal.valueOf(60), "ORDER_PAYMENT", null, "商城订单")));
 
         service.debitPoints(USER, 40L, "ORDER_PAYMENT", "ORDER:20260920001", "商城订单");
@@ -73,7 +73,7 @@ class WalletDebitPointsTest {
     @Test
     void theSameKeyUsedByADifferentRequestIsA409() {
         when(storage.findChanges(USER, "ORDER:20260920001")).thenReturn(List.of(
-                new WalletStoragePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(-40),
+                new WalletPersistencePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(-40),
                         BigDecimal.valueOf(60), "ORDER_PAYMENT", null, "商城订单")));
 
         // 同一个键换了金额：这不是重试，是键被另一笔请求占用了

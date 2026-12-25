@@ -9,7 +9,6 @@ import com.eypasoft.euframe.message.chat.application.query.ConversationView;
 import java.util.List;
 
 public interface ChatMessageUseCase {
-    List<ConversationView> listConversations(Long currentUserId);
     List<ConversationView> listConversations(Long currentUserId, int page, int size);
     long countUnreadTotal(Long currentUserId);
     PageResult<ChatMessageView> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId);

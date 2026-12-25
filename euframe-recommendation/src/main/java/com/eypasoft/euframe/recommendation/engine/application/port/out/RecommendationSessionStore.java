@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application.port.out;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 
 import java.util.Collection;
@@ -18,6 +18,13 @@ public interface RecommendationSessionStore {
     }
 
     Optional<RecommendationSession> find(long userId, ContentScope scope);
+
+    /**
+     * 按批次标识查询推荐会话快照，供用户在产生互动触发活跃会话失效后仍能完成当前已渲染批次的曝光与点击归因。
+     */
+    default Optional<RecommendationSession> findBatch(long userId, ContentScope scope, String batchId) {
+        return find(userId, scope).filter(candidate -> candidate.batchId().equals(batchId));
+    }
 
     void save(long userId, RecommendationSession session);
 

@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestOptionsUseCase;
-import com.eypasoft.euframe.recommendation.interest.application.query.InterestOptionView;
+import com.eypasoft.euframe.recommendation.api.ManageInterestOptionsUseCase;
+import com.eypasoft.euframe.recommendation.api.InterestOptionView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;

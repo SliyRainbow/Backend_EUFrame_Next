@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.user.identity.application.port.in.QqOAuthUseCase;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.out.ExternalAccountPersistencePort;

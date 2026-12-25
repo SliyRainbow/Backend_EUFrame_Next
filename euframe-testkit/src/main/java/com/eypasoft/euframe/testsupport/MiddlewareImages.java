@@ -12,6 +12,7 @@ public final class MiddlewareImages {
     public static final String POSTGRES = image("EUFRAME_POSTGRES_IMAGE");
     public static final String REDIS = image("EUFRAME_REDIS_IMAGE");
     public static final String RABBITMQ = image("EUFRAME_RABBITMQ_IMAGE");
+    public static final String MEILISEARCH = image("EUFRAME_MEILISEARCH_IMAGE");
     public static final String MINIO_RELEASE = required("EUFRAME_MINIO_RELEASE");
     public static final String MINIO_COMMIT = required("EUFRAME_MINIO_COMMIT");
     public static final String MINIO_BUILD_IMAGE = required("EUFRAME_MINIO_BUILD_IMAGE");

@@ -14,6 +14,7 @@ import com.eypasoft.euframe.commerce.settlement.domain.SealedPayoutAccount;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.user.api.AccountPasswordVerifier;
 import com.eypasoft.euframe.user.api.WalletPayment;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ class MerchantPayoutServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-20T08:00:00Z");
     private static final PayoutAccount ALIPAY =
             new PayoutAccount(PayoutMethod.ALIPAY, "张三丰", "13800006789", null);
+    private static final String VALID_PASSWORD = "ShopkeeperPassword123!";
 
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private final InMemoryOrders orders = new InMemoryOrders(clock);
@@ -53,6 +55,11 @@ class MerchantPayoutServiceTest {
     private final FakeSecretCipher cipher = new FakeSecretCipher();
     private final PayoutAccountSealer sealer = new PayoutAccountSealer(cipher);
     private final RuntimeSettingsProvider runtimeSettings = mock(RuntimeSettingsProvider.class);
+    private final AccountPasswordVerifier passwordVerifier = (userId, rawPassword) -> {
+        if (!VALID_PASSWORD.equals(rawPassword)) {
+            throw new BusinessException(403, "auth.invalid_current_password", "当前登录密码不正确");
+        }
+    };
     private final AtomicLong orderSequence = new AtomicLong(500);
     private MerchantPayoutService service;
 
@@ -60,7 +67,7 @@ class MerchantPayoutServiceTest {
     void setUp() {
         when(runtimeSettings.minWithdrawAmount()).thenReturn(new BigDecimal("100"));
         service = new MerchantPayoutService(payouts, settlements, merchants, merchants.workspace(), sealer,
-                runtimeSettings, clock);
+                runtimeSettings, passwordVerifier, TransactionOperations.withoutTransaction(), clock);
     }
 
     /** 记一笔不抽成的结算，店铺所得就是 {@code net}。 */
@@ -81,24 +88,29 @@ class MerchantPayoutServiceTest {
     void theShopkeeperSeesTheAccountOnlyMaskedAndItIsSealedToTheShop() {
         assertThat(service.account(SHOPKEEPER)).isEmpty();
 
-        PayoutAccountView saved = service.saveAccount(SHOPKEEPER, ALIPAY);
+        PayoutAccountView saved = service.saveAccount(SHOPKEEPER, ALIPAY, VALID_PASSWORD);
 
         assertThat(saved).isEqualTo(new PayoutAccountView(PayoutMethod.ALIPAY, "张**", "**** 6789", null));
         assertThat(service.account(SHOPKEEPER)).contains(saved);
         SealedPayoutAccount sealed = payouts.findAccount(MERCHANT).orElseThrow();
-        // 存的是密文：明文账号不在里面，抄到别的店那一行也解不开
         assertThat(sealed.accountCipher()).doesNotContain("13800006789");
         assertThat(sealer.open(MERCHANT, sealed)).isEqualTo(ALIPAY);
         assertThatThrownBy(() -> sealer.open(OTHER_MERCHANT, sealed)).isInstanceOf(IllegalStateException.class);
-        // 不是店主的人碰不到
+        assertThatThrownBy(() -> service.saveAccount(
+                SHOPKEEPER,
+                new PayoutAccount(PayoutMethod.ALIPAY, "盗号者", "attacker@example.test", null),
+                "WrongPassword123"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("密码不正确");
+        assertThat(sealer.open(MERCHANT, payouts.findAccount(MERCHANT).orElseThrow())).isEqualTo(ALIPAY);
         assertThatThrownBy(() -> service.account(STRANGER)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.saveAccount(STRANGER, ALIPAY)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.saveAccount(STRANGER, ALIPAY, VALID_PASSWORD)).isInstanceOf(BusinessException.class);
     }
 
     @Test
     void aWithdrawalTakesItsShareOfTheSettledMoneyAndSnapshotsTheAccount() {
         settled(MERCHANT, "300.00");
-        service.saveAccount(SHOPKEEPER, ALIPAY);
+        service.saveAccount(SHOPKEEPER, ALIPAY, VALID_PASSWORD);
 
         WithdrawalView requested = service.requestWithdrawal(SHOPKEEPER, new BigDecimal("120.5"));
 
@@ -111,7 +123,7 @@ class MerchantPayoutServiceTest {
 
         // 事后改账户不影响在途的这一笔：平台打款看的是申请那一刻的账户
         service.saveAccount(SHOPKEEPER, new PayoutAccount(PayoutMethod.BANK_CARD, "张三丰", "6222020200001234",
-                "招商银行"));
+                "招商银行"), VALID_PASSWORD);
         assertThat(service.withdrawals(SHOPKEEPER, new PageWindow(0, 20)).content()).singleElement()
                 .satisfies(view -> assertThat(view.accountMask()).isEqualTo("**** 6789"));
     }
@@ -121,7 +133,7 @@ class MerchantPayoutServiceTest {
         settled(MERCHANT, "150.00");
         assertThatThrownBy(() -> service.requestWithdrawal(SHOPKEEPER, new BigDecimal("100")))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("收款账户");
-        service.saveAccount(SHOPKEEPER, ALIPAY);
+        service.saveAccount(SHOPKEEPER, ALIPAY, VALID_PASSWORD);
 
         assertThatThrownBy(() -> service.requestWithdrawal(SHOPKEEPER, new BigDecimal("99.99")))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("不能少于 100 元");
@@ -142,7 +154,7 @@ class MerchantPayoutServiceTest {
     @Test
     void onlyOneWithdrawalWaitsAtATimeAndWhatIsWithdrawnStaysTaken() {
         settled(MERCHANT, "500.00");
-        service.saveAccount(SHOPKEEPER, ALIPAY);
+        service.saveAccount(SHOPKEEPER, ALIPAY, VALID_PASSWORD);
         WithdrawalView first = service.requestWithdrawal(SHOPKEEPER, new BigDecimal("200"));
 
         assertThatThrownBy(() -> service.requestWithdrawal(SHOPKEEPER, new BigDecimal("100")))
@@ -164,7 +176,7 @@ class MerchantPayoutServiceTest {
     @Test
     void aCancelledOrRejectedWithdrawalGivesTheMoneyBack() {
         settled(MERCHANT, "300.00");
-        service.saveAccount(SHOPKEEPER, ALIPAY);
+        service.saveAccount(SHOPKEEPER, ALIPAY, VALID_PASSWORD);
         WithdrawalView cancelled = service.cancelWithdrawal(SHOPKEEPER,
                 service.requestWithdrawal(SHOPKEEPER, new BigDecimal("300")).id());
         assertThat(cancelled.status()).isEqualTo(WithdrawalStatus.CANCELLED);
@@ -181,7 +193,7 @@ class MerchantPayoutServiceTest {
     @Test
     void aShopkeeperCannotCancelAnotherShopsWithdrawalOrOneThePlatformIsPaying() {
         settled(OTHER_MERCHANT, "300.00");
-        service.saveAccount(OTHER_SHOPKEEPER, ALIPAY);
+        service.saveAccount(OTHER_SHOPKEEPER, ALIPAY, VALID_PASSWORD);
         long othersWithdrawal = service.requestWithdrawal(OTHER_SHOPKEEPER, new BigDecimal("300")).id();
 
         assertThatThrownBy(() -> service.cancelWithdrawal(SHOPKEEPER, othersWithdrawal))

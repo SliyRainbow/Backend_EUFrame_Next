@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,16 +20,16 @@ import java.util.Optional;
 @Service
 public class SpendDiscountService {
 
-    private final SpendDiscountStoragePort discounts;
+    private final SpendDiscountPersistencePort discounts;
     private final MerchantWorkspaceService workspace;
     private final Clock clock;
 
     @Autowired
-    public SpendDiscountService(SpendDiscountStoragePort discounts, MerchantWorkspaceService workspace) {
+    public SpendDiscountService(SpendDiscountPersistencePort discounts, MerchantWorkspaceService workspace) {
         this(discounts, workspace, Clock.systemUTC());
     }
 
-    SpendDiscountService(SpendDiscountStoragePort discounts, MerchantWorkspaceService workspace, Clock clock) {
+    SpendDiscountService(SpendDiscountPersistencePort discounts, MerchantWorkspaceService workspace, Clock clock) {
         this.discounts = discounts;
         this.workspace = workspace;
         this.clock = clock;

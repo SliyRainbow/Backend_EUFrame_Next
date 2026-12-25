@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.PickItem;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.WritePick;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.PickItem;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.WritePick;
 import com.eypasoft.euframe.content.application.port.out.ChannelHeroPickPort;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -148,11 +148,9 @@ public class JdbcChannelHeroPickAdapter implements ChannelHeroPickPort {
         if (!removedIds.isEmpty()) {
             jdbc.update("""
                     UPDATE content.article
-                    SET editor_recommendation = NULL,
-                        editor_recommendation_by = :editorId,
-                        editor_recommendation_at = CURRENT_TIMESTAMP
+                    SET editor_recommendation = NULL
                     WHERE id IN (:removedIds) AND editor_recommendation IS NOT NULL
-                    """, Map.of("removedIds", removedIds, "editorId", editorId));
+                    """, Map.of("removedIds", removedIds));
         }
 
         for (int index = 0; index < picks.size(); index++) {
@@ -172,15 +170,12 @@ public class JdbcChannelHeroPickAdapter implements ChannelHeroPickPort {
 
             jdbc.update("""
                     UPDATE content.article
-                    SET editor_recommendation = NULLIF(:recommendation, ''),
-                        editor_recommendation_by = :editorId,
-                        editor_recommendation_at = CURRENT_TIMESTAMP
+                    SET editor_recommendation = NULLIF(:recommendation, '')
                     WHERE id = :articleId
                       AND editor_recommendation IS DISTINCT FROM NULLIF(:recommendation, '')
                     """, new MapSqlParameterSource()
                     .addValue("articleId", pick.articleId())
-                    .addValue("recommendation", pick.recommendation())
-                    .addValue("editorId", editorId));
+                    .addValue("recommendation", pick.recommendation()));
         }
 
         jdbc.update("""

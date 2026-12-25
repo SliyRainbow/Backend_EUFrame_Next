@@ -121,7 +121,7 @@ class ForumReplyServiceTest {
 
     @Test
     void refusesToReplyToTopicsThatAreNotPublished() {
-        for (String status : List.of("DRAFT", "PENDING", "HIDDEN", "DELETED")) {
+        for (String status : List.of("DRAFT", "PENDING", "REJECTED", "DELETED")) {
             stubTopic(status);
             assertThrows(BusinessException.class,
                     () -> service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>hi</p>", null, null)),

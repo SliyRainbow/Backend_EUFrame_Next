@@ -1,6 +1,6 @@
-# 数据库与迁移
+﻿# 数据库与迁移
 
-PostgreSQL 是业务事实来源，Hibernate 以 `ddl-auto: validate` 启动。源码的当前最高迁移为 V142，部署环境的已执行版本以自身的 `flyway_schema_history` 为准。SQL 和 Java 两类迁移共用版本序列。[SQL 迁移](../euframe-server/src/main/resources/db/migration) · [Java 迁移](../euframe-server/src/main/java/db/migration)
+PostgreSQL 是业务事实来源，Hibernate 以 `ddl-auto: validate` 启动。源码的当前最高迁移为 V168，部署环境的已执行版本以自身的 `flyway_schema_history` 为准。SQL 和 Java 两类迁移共用版本序列。[SQL 迁移](../euframe-server/src/main/resources/db/migration) · [Java 迁移](../euframe-server/src/main/java/db/migration)
 
 ## 数据归属与查询
 
@@ -13,6 +13,10 @@ PostgreSQL 是业务事实来源，Hibernate 以 `ddl-auto: validate` 启动。�
 - 数据库版本号参与缓存失效，详情读取单独判断当前账号权限。引用投影、媒体删除任务和异步回执属于持久业务数据。迁移、备份和恢复时一并处理。
 
 ## 修改结构
+
+## 已部署迁移脚本的安全修订
+
+V157 与 V165 的开发版脚本已收紧为保留已编辑文档，并仅处理 V164 映射出的单章遗留作品。它们可能已在开发或预发布环境执行。上线前先备份并核对 `flyway_schema_history`，在确认变更只收紧未来写入后使用 Flyway `repair` 更新这两个脚本的校验值，再执行一次空库和代表性旧数据演练。禁止直接删除历史记录或跳过 Flyway 校验。
 
 1. 检查两个迁移目录，取下一未使用版本。已经部署的脚本及 Java 迁移校验值保持可复验，后续修正追加迁移。
 2. 记录回填来源、可能占用的锁、上线顺序和恢复方式。在隔离库用空库及代表性旧数据演练。查询路径变更用真实 PostgreSQL 检查结果、稳定顺序、约束及 `EXPLAIN (ANALYZE, BUFFERS)`。

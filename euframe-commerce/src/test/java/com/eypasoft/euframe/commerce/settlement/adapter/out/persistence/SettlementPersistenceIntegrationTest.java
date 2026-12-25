@@ -2,9 +2,9 @@ package com.eypasoft.euframe.commerce.settlement.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.adapter.out.persistence.ShopOrderEntity;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort.PendingTotals;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort.SettledTotals;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort.PendingTotals;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort.SettledTotals;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantSettlement;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -46,7 +46,7 @@ class SettlementPersistenceIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-10T08:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private SettlementStoragePort settlements;
+    private SettlementPersistencePort settlements;
     private long merchantId;
     private int orderSequence;
 

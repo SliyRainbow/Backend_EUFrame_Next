@@ -30,12 +30,12 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-commerce-contract</artifactId>
         </dependency>
-        <!-- 用户模块 (已存在) -->
+        <!-- 用户与身份管理契约 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-user-contract</artifactId>
         </dependency>
-        <!-- [新增] 内容模块 (用于审核内容) -->
+        <!-- 内容与标签治理契约 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-content-contract</artifactId>
@@ -45,25 +45,29 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-recommendation-contract</artifactId>
         </dependency>
-        <!-- 互动模块（评论管理） -->
+        <!-- 互动与收藏模块（评论管理） -->
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-interaction-contract</artifactId>
+            <artifactId>euframe-engagement-contract</artifactId>
         </dependency>
         <!-- 论坛模块（版块管理/帖子审核处置/举报） -->
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-forum-contract</artifactId>
         </dependency>
-        <!-- [新增] 消息模块 (用于发送审核通知，可选) -->
+        <!-- 系统设置与存储管理契约 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-system</artifactId>
+            <artifactId>euframe-system-contract</artifactId>
         </dependency>
 
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

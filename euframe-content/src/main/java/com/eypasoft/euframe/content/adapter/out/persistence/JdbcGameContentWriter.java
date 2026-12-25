@@ -62,14 +62,21 @@ final class JdbcGameContentWriter {
         if (updated != 1) throw new IllegalStateException("Article " + articleId + " is missing its GAME extension row");
 
         if (game.media() != null) {
-            jdbc.update("DELETE FROM content.article_asset WHERE article_id = :articleId AND asset_role = :role",
-                    Map.of("articleId", articleId, "role", PROMOTION_ROLE));
-            insertMedia(articleId, game.media());
+            replaceMedia(articleId, game.media());
         }
+        replaceReleases(articleId, game.releases());
+    }
 
-        Set<Long> retainedPackages = game.releases().stream().flatMap(release -> release.packages().stream())
+    void replaceMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media) {
+        jdbc.update("DELETE FROM content.article_asset WHERE article_id = :articleId AND asset_role = :role",
+                Map.of("articleId", articleId, "role", PROMOTION_ROLE));
+        insertMedia(articleId, media);
+    }
+
+    void replaceReleases(long articleId, List<ContentArticleWriteModel.GameReleaseWriteModel> releases) {
+        Set<Long> retainedPackages = releases.stream().flatMap(release -> release.packages().stream())
                 .map(ContentArticleWriteModel.GamePackageWriteModel::packageId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<Long> retainedLinks = game.releases().stream().flatMap(release -> release.links().stream())
+        Set<Long> retainedLinks = releases.stream().flatMap(release -> release.links().stream())
                 .map(ContentArticleWriteModel.GameDownloadLinkWriteModel::linkId).filter(Objects::nonNull).collect(Collectors.toSet());
         JdbcChildRows.deleteRemoved(jdbc, JdbcChildRows.Table.GAME_DOWNLOAD_LINK, articleId, retainedLinks,
                 "提交了不属于当前游戏的网盘链接 ID");
@@ -88,13 +95,13 @@ final class JdbcGameContentWriter {
 
         Set<Long> releaseIds = new HashSet<>();
         List<Long> writtenReleases = new ArrayList<>();
-        for (ContentArticleWriteModel.GameReleaseWriteModel release : game.releases()) {
+        for (ContentArticleWriteModel.GameReleaseWriteModel release : releases) {
             long releaseId = release.releaseId() == null ? insertRelease(articleId, release) : updateRelease(articleId, release);
             releaseIds.add(releaseId);
             writtenReleases.add(releaseId);
         }
-        for (int index = 0; index < game.releases().size(); index++) {
-            ContentArticleWriteModel.GameReleaseWriteModel release = game.releases().get(index);
+        for (int index = 0; index < releases.size(); index++) {
+            ContentArticleWriteModel.GameReleaseWriteModel release = releases.get(index);
             long releaseId = writtenReleases.get(index);
             for (ContentArticleWriteModel.GamePackageWriteModel item : release.packages()) {
                 if (item.packageId() == null) insertPackage(articleId, releaseId, item);

@@ -119,11 +119,18 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
         }
         Set<String> documentedOperations = new TreeSet<>();
         Set<String> operationIds = new HashSet<>();
+        Set<String> declaredTags = new HashSet<>();
+        document.path("tags").forEach(tag -> declaredTags.add(tag.path("name").asText()));
+        assertThat(declaredTags).as("canonical business domain tags").hasSize(OpenApiReferenceMetadata.DOMAINS.size());
         document.path("paths").properties().forEach(route -> route.getValue().properties().forEach(operation -> {
             String key = operation.getKey().toUpperCase(Locale.ROOT) + " " + route.getKey();
             documentedOperations.add(key);
             assertThat(operationIds.add(operation.getValue().path("operationId").asText()))
                     .as("unique operationId for %s", key).isTrue();
+            String summary = operation.getValue().path("summary").asText();
+            assertThat(summary).as("curated summary for %s", key).isNotBlank().doesNotContain(" [");
+            String tagName = operation.getValue().path("tags").path(0).asText();
+            assertThat(declaredTags).as("declared tag for %s", key).contains(tagName);
             assertThat(operation.getValue().toString()).doesNotContain("cookieAuth");
         }));
         assertThat(documentedOperations).isEqualTo(expectedOpenOperations);
@@ -154,11 +161,19 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
         ObjectNode info = root.putObject("info");
         info.put("title", "EUFrame Community Open API");
         info.put("version", "1.1.0");
-        info.put("description", "马国记忆（EUFrame NEXT）开放业务接口与 OAuth 2.0 认证协议规范。"
+        info.put("description", "EUFrame NEXT 开放业务接口与 OAuth 2.0 认证协议规范。"
                 + "覆盖全站非管理后台业务能力，支持个人访问令牌（PAT）与 OAuth 2.0 授权码 + PKCE（S256）接入。所有响应均携带 X-Request-ID。");
 
         ArrayNode servers = root.putArray("servers");
         servers.addObject().put("url", "/");
+
+        ArrayNode tagsNode = root.putArray("tags");
+        for (OpenApiReferenceMetadata.DomainGroup domain : OpenApiReferenceMetadata.DOMAINS) {
+            ObjectNode tagObject = tagsNode.addObject();
+            tagObject.put("name", domain.title());
+            tagObject.put("description", domain.description());
+            tagObject.put("x-domain", domain.key());
+        }
 
         Map<String, ObjectNode> sortedPaths = new TreeMap<>();
         Map<String, JsonNode> allSchemas = new TreeMap<>();

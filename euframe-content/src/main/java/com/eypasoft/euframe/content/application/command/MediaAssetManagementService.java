@@ -3,7 +3,7 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.in.ManageMediaAssetsUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetManagementPort;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

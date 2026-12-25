@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -33,12 +33,12 @@ import java.util.Map;
 @Service
 public class MerchantOrderService {
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final MerchantWorkspaceService workspace;
     private final MerchantDirectory merchants;
     private final IdentityAccountDirectory accounts;
 
-    public MerchantOrderService(OrderStoragePort orders, MerchantWorkspaceService workspace,
+    public MerchantOrderService(OrderPersistencePort orders, MerchantWorkspaceService workspace,
                                 MerchantDirectory merchants, IdentityAccountDirectory accounts) {
         this.orders = orders;
         this.workspace = workspace;
@@ -120,5 +120,5 @@ public class MerchantOrderService {
 
     /** 订单详情：商户视图 + 审计轨迹。 */
     public record MerchantOrderDetail(MerchantOrderView order,
-                                      List<OrderStoragePort.OrderEventRecord> events) { }
+                                      List<OrderPersistencePort.OrderEventRecord> events) { }
 }

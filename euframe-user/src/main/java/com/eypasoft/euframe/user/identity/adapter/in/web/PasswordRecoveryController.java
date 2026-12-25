@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.security.ClientIpResolver;
-import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.security.ClientIpResolver;
+import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.identity.application.PasswordRecoveryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;

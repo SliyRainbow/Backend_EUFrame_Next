@@ -8,9 +8,9 @@ import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

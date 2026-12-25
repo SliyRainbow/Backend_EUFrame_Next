@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
 
 /** 商品折扣存储端口的 JPA 实现，负责实体与领域对象转换。 */
 @Component
-class JpaProductDiscountStorageAdapter implements ProductDiscountStoragePort {
+class JpaProductDiscountStorageAdapter implements ProductDiscountPersistencePort {
 
     private final ProductDiscountRepository sales;
     private final Clock clock;

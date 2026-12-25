@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.WalletPayment;
-import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletPersistencePort;
 import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
@@ -22,7 +22,7 @@ import java.util.Objects;
  * 钱包用例编排：加锁、幂等判定、调用聚合、持久化。
  *
  * <p>余额规则（非负、精度、差额推导）全部在 {@link WalletBalance} 里，这里不再重复实现；
- * 持久化细节在 {@link WalletStoragePort} 后面，本类不认识 JPA。</p>
+ * 持久化细节在 {@link WalletPersistencePort} 后面，本类不认识 JPA。</p>
  */
 @Service
 public class UserWalletService implements WalletPayment {
@@ -31,9 +31,9 @@ public class UserWalletService implements WalletPayment {
     private static final String ADMIN_ADJUST = "ADMIN_ADJUST";
     private static final int MAX_PAGE_SIZE = 100;
 
-    private final WalletStoragePort storage;
+    private final WalletPersistencePort storage;
 
-    public UserWalletService(WalletStoragePort storage) {
+    public UserWalletService(WalletPersistencePort storage) {
         this.storage = storage;
     }
 
@@ -240,7 +240,7 @@ public class UserWalletService implements WalletPayment {
                 .orElseThrow(() -> new BusinessException(404, "wallet.not_found", "用户钱包不存在"));
     }
 
-    private static boolean sameOperation(WalletStoragePort.RecordedChange entry, String businessType,
+    private static boolean sameOperation(WalletPersistencePort.RecordedChange entry, String businessType,
                                          Long operator, String description) {
         return Objects.equals(entry.businessType(), businessType) && Objects.equals(entry.operatorUserId(), operator)
                 && Objects.equals(entry.description(), description);

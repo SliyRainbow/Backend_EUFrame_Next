@@ -3,8 +3,8 @@ package com.eypasoft.euframe.config;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.moderation;
 
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver;
 import com.eypasoft.euframe.moderation.application.query.ReportTargetLinks;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;

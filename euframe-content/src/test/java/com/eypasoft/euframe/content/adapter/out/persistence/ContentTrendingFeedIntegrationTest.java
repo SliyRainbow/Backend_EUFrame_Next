@@ -4,8 +4,8 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;

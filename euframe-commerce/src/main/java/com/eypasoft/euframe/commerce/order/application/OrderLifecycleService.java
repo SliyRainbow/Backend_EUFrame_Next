@@ -4,7 +4,7 @@ import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.order.application.port.out.CashPaymentPort;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -33,7 +33,7 @@ public class OrderLifecycleService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderLifecycleService.class);
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final StockPort stock;
     private final CashPaymentPort cashPayments;
     private final MerchantDirectory merchants;
@@ -42,14 +42,14 @@ public class OrderLifecycleService {
     private final Clock clock;
 
     @Autowired
-    public OrderLifecycleService(OrderStoragePort orders, StockPort stock, CashPaymentPort cashPayments,
+    public OrderLifecycleService(OrderPersistencePort orders, StockPort stock, CashPaymentPort cashPayments,
                                  MerchantDirectory merchants, OrderNotifier notifier,
                                  PlatformTransactionManager transactionManager) {
         this(orders, stock, cashPayments, merchants, notifier, new TransactionTemplate(transactionManager),
                 Clock.systemUTC());
     }
 
-    OrderLifecycleService(OrderStoragePort orders, StockPort stock, CashPaymentPort cashPayments,
+    OrderLifecycleService(OrderPersistencePort orders, StockPort stock, CashPaymentPort cashPayments,
                           MerchantDirectory merchants, OrderNotifier notifier, TransactionOperations transactions,
                           Clock clock) {
         this.orders = orders;

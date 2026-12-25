@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
@@ -59,7 +59,7 @@ class OrderPersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private OrderStoragePort orders;
+    private OrderPersistencePort orders;
     private long merchantId;
 
     @BeforeEach
@@ -251,7 +251,7 @@ class OrderPersistenceIntegrationTest {
         orders.appendEvent(saved.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.PAID,
                 OrderActor.BUYER, BUYER_ID, null);
 
-        List<OrderStoragePort.OrderEventRecord> events = orders.findEvents(saved.id());
+        List<OrderPersistencePort.OrderEventRecord> events = orders.findEvents(saved.id());
 
         assertThat(events).hasSize(2);
         assertThat(events.get(0).from()).isNull();

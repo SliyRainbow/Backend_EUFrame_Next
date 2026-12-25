@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
  * <p>列表查询批量装配行与发货记录（各一次 {@code IN}），逐单查会在订单列表页退化成 N+1。</p>
  */
 @Component
-class JpaOrderStorageAdapter implements OrderStoragePort {
+class JpaOrderStorageAdapter implements OrderPersistencePort {
 
     private final ShopOrderRepository orders;
     private final OrderLineRepository lines;
@@ -150,16 +150,14 @@ class JpaOrderStorageAdapter implements OrderStoragePort {
 
     @Override
     public List<ShopOrder> findShippedBefore(Instant before) {
-        // 从发货记录反查：待确认的那批由 idx_order_shipment_pending_confirm 直接给出，
-        // 比扫全部 SHIPPED 订单再逐单看发货时间省得多。
-        List<Long> orderIds = shipments.findByShippedAtBeforeAndConfirmedAtIsNull(before).stream()
-                .map(OrderShipmentEntity::getOrderId)
-                .toList();
-        if (orderIds.isEmpty()) return List.of();
-        // 状态仍要过一遍：确认收货与自动确认可能在同一轮里撞上，慢的那个不该重复处理。
-        return toDomainBatch(orders.findAllById(orderIds)).stream()
-                .filter(order -> order.status() == OrderStatus.SHIPPED)
-                .toList();
+        return findShippedBefore(before, 500);
+    }
+
+    @Override
+    public List<ShopOrder> findShippedBefore(Instant before, int limit) {
+        if (limit <= 0) return List.of();
+        List<ShopOrderEntity> entities = orders.findShippedOverdueWithoutOpenAfterSale(before, limit);
+        return toDomainBatch(entities);
     }
 
     @Override

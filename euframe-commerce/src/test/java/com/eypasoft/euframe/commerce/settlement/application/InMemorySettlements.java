@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantSettlement;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -25,14 +25,14 @@ import java.util.function.Function;
  * 结算存储端口的内存替身。复刻 {@code uk_merchant_settlement_order}（一张单至多结算一次）；
  * 「可以结算的单」「还没结算的进账」按订单与售后回答，与真库的查询同一口径。
  */
-final class InMemorySettlements implements SettlementStoragePort {
+final class InMemorySettlements implements SettlementPersistencePort {
 
     private final Map<Long, MerchantSettlement> stored = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
     private final InMemoryOrders orders;
-    private final AfterSaleStoragePort afterSales;
+    private final AfterSalePersistencePort afterSales;
 
-    InMemorySettlements(InMemoryOrders orders, AfterSaleStoragePort afterSales) {
+    InMemorySettlements(InMemoryOrders orders, AfterSalePersistencePort afterSales) {
         this.orders = orders;
         this.afterSales = afterSales;
     }

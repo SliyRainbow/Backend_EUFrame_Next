@@ -3,7 +3,7 @@ package com.eypasoft.euframe.recommendation.interest.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestOptionsUseCase;
+import com.eypasoft.euframe.recommendation.api.ManageInterestOptionsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.query.InterestView;
 import jakarta.validation.Valid;

@@ -4,8 +4,8 @@ import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductTransactionGuardPort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
@@ -34,9 +34,9 @@ import java.util.Objects;
 @Service
 public class MerchantProductService {
 
-    private final ProductStoragePort products;
+    private final ProductPersistencePort products;
     private final MerchantWorkspaceService workspace;
-    private final ProductCategoryStoragePort categories;
+    private final ProductCategoryPersistencePort categories;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
     private final ProductDescriptionService descriptions;
@@ -44,9 +44,9 @@ public class MerchantProductService {
     private final ProductTransactionGuardPort transactionGuard;
 
     @Autowired
-    public MerchantProductService(ProductStoragePort products,
+    public MerchantProductService(ProductPersistencePort products,
                                   MerchantWorkspaceService workspace,
-                                  ProductCategoryStoragePort categories,
+                                  ProductCategoryPersistencePort categories,
                                   RuntimeSettingsProvider runtimeSettings,
                                   ProductDescriptionService descriptions,
                                   ProductMediaAssetService mediaAssets,
@@ -55,17 +55,17 @@ public class MerchantProductService {
                 transactionGuard, Clock.systemUTC());
     }
 
-    MerchantProductService(ProductStoragePort products,
+    MerchantProductService(ProductPersistencePort products,
                            MerchantWorkspaceService workspace,
-                           ProductCategoryStoragePort categories,
+                           ProductCategoryPersistencePort categories,
                            RuntimeSettingsProvider runtimeSettings,
                            ProductDescriptionService descriptions) {
         this(products, workspace, categories, runtimeSettings, descriptions, Clock.systemUTC());
     }
 
-    MerchantProductService(ProductStoragePort products,
+    MerchantProductService(ProductPersistencePort products,
                            MerchantWorkspaceService workspace,
-                           ProductCategoryStoragePort categories,
+                           ProductCategoryPersistencePort categories,
                            RuntimeSettingsProvider runtimeSettings,
                            ProductDescriptionService descriptions,
                            Clock clock) {
@@ -73,9 +73,9 @@ public class MerchantProductService {
                 ProductMediaAssetService.noop(), productId -> false, clock);
     }
 
-    MerchantProductService(ProductStoragePort products,
+    MerchantProductService(ProductPersistencePort products,
                            MerchantWorkspaceService workspace,
-                           ProductCategoryStoragePort categories,
+                           ProductCategoryPersistencePort categories,
                            RuntimeSettingsProvider runtimeSettings,
                            ProductDescriptionService descriptions,
                            ProductMediaAssetService mediaAssets,
@@ -185,11 +185,15 @@ public class MerchantProductService {
                 desiredSkus.stream().map(WorkspaceSkuCommand::imageUrl).toList(),
                 product);
 
+        List<SkuContentFingerprint> skuBefore = captureSkuContent(product);
         boolean contentChanged = !Objects.equals(prepared.listing(), product.listing())
                 || !Objects.equals(normalizedMedia, product.media());
         product.replaceSkus(toSpecifications(desiredSkus));
+        boolean skuContentChanged = !Objects.equals(skuBefore, captureSkuContent(product));
         if (contentChanged || product.status() != ProductStatus.LISTED) {
             product.editByMerchant(prepared.listing(), normalizedMedia, runtimeSettings.requireProductReview());
+        } else if (skuContentChanged) {
+            product.requireReReviewIfListed(runtimeSettings.requireProductReview());
         }
         if (submit && product.status().merchantMayList()) {
             product.submitForListing(runtimeSettings.requireProductReview(), clock.instant());
@@ -241,6 +245,7 @@ public class MerchantProductService {
                 product.id(), product.merchantId(), product.listing(), product.media(),
                 product.status(), product.reviewerUserId(), product.reviewNote(),
                 product.reviewedAt(), product.listedAt(), product.skus());
+        List<SkuContentFingerprint> skuBefore = captureSkuContent(product);
         SkuPricing pricing = new SkuPricing(command.priceAmount(), command.pricePoints(), command.originalAmount());
         if (command.skuId() == null) {
             product.addSku(ProductSku.create(command.skuCode(), command.displayName(), pricing,
@@ -251,6 +256,9 @@ public class MerchantProductService {
                     command.position());
             product.repriceSku(skuId, pricing);
             product.restockSku(skuId, command.stockQuantity());
+        }
+        if (!Objects.equals(skuBefore, captureSkuContent(product))) {
+            product.requireReReviewIfListed(runtimeSettings.requireProductReview());
         }
         var preparedMedia = mediaAssets.prepare(
                 actorUserId,
@@ -345,6 +353,15 @@ public class MerchantProductService {
                         cmd.imageUrl(),
                         cmd.active()))
                 .toList();
+    }
+
+    private static List<SkuContentFingerprint> captureSkuContent(Product product) {
+        return product.skus().stream()
+                .map(sku -> new SkuContentFingerprint(sku.id(), sku.skuCode(), sku.displayName(), sku.imageUrl()))
+                .toList();
+    }
+
+    private record SkuContentFingerprint(long id, String skuCode, String displayName, String imageUrl) {
     }
 
     private BusinessException productNotFound() {

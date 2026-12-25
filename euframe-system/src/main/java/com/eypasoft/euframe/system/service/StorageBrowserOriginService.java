@@ -34,7 +34,7 @@ public class StorageBrowserOriginService {
 
     public List<String> browserOrigins() {
         Set<String> origins = new TreeSet<>();
-        for (StorageLocationDefinition location : locations.allEnabled()) {
+        for (StorageLocationDefinition location : locations.allEnabledWithoutSecrets()) {
             if (location.deliveryMode() == DeliveryMode.WORKER_GATEWAY) {
                 BrowserOrigin.of(location.deliveryBaseUrl()).ifPresent(origins::add);
             }

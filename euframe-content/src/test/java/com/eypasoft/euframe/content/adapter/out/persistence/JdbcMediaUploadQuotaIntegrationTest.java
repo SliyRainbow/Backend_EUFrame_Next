@@ -3,7 +3,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StorageConstraints;

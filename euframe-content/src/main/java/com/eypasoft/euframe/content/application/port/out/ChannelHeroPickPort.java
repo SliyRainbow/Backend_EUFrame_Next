@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.PickItem;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.WritePick;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.PickItem;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.WritePick;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.util.Collection;
 import java.util.List;

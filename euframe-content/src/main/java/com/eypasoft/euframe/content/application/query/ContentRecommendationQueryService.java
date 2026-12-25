@@ -1,9 +1,19 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+
+import com.eypasoft.euframe.content.api.query.TagStatistics;
+
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+
+import com.eypasoft.euframe.content.api.query.ContentScope;
+
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+
+import com.eypasoft.euframe.content.api.ContentCandidateQuery;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

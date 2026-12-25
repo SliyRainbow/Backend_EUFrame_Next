@@ -5,6 +5,7 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -38,7 +39,11 @@ final class JdbcMusicContentWriter {
                 SET album_title = :albumTitle, album_artist = :albumArtist, release_date = :releaseDate
                 WHERE article_id = :articleId
                 """, headerParameters(articleId, music));
-        Set<Long> retained = music.tracks().stream().map(ContentArticleWriteModel.MusicTrackWriteModel::trackId)
+        replaceTracks(articleId, music.tracks());
+    }
+
+    void replaceTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks) {
+        Set<Long> retained = tracks.stream().map(ContentArticleWriteModel.MusicTrackWriteModel::trackId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         JdbcChildRows.deleteRemoved(jdbc, JdbcChildRows.Table.MUSIC_TRACK, articleId, retained,
                 "提交了不属于当前文章的音乐曲目 ID");
@@ -59,7 +64,7 @@ final class JdbcMusicContentWriter {
                     """, new MapSqlParameterSource().addValue("offset", JdbcChildRows.TEMPORARY_POSITION_OFFSET)
                     .addValue("articleId", articleId).addValue("ids", retained));
         }
-        for (ContentArticleWriteModel.MusicTrackWriteModel track : music.tracks()) {
+        for (ContentArticleWriteModel.MusicTrackWriteModel track : tracks) {
             long trackId;
             if (track.trackId() == null) {
                 trackId = insertTrack(articleId, track);

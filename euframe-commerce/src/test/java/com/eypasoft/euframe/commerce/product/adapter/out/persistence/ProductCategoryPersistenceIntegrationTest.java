@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -49,7 +49,7 @@ class ProductCategoryPersistenceIntegrationTest {
     private EntityManagerFactory entityManagerFactory;
     private ProductCategoryRepository repository;
     private PlatformTransactionManager transactions;
-    private ProductCategoryStoragePort storage;
+    private ProductCategoryPersistencePort storage;
     private long merchantId;
 
     @BeforeEach
@@ -125,7 +125,7 @@ class ProductCategoryPersistenceIntegrationTest {
         assertThat(readTimestamp(saved.id(), "updated_at")).isEqualTo(FIRST_SAVE);
 
         // 换一个小时后的时钟再存一次：updated_at 由适配器写，必须跟着走
-        ProductCategoryStoragePort laterStorage = new JpaProductCategoryStorageAdapter(
+        ProductCategoryPersistencePort laterStorage = new JpaProductCategoryStorageAdapter(
                 repository, Clock.fixed(SECOND_SAVE, ZoneOffset.UTC));
         saved.update("it-clock", "时钟（改名）", null, 0);
         laterStorage.save(saved);

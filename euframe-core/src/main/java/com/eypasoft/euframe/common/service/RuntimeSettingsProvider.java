@@ -130,11 +130,54 @@ public interface RuntimeSettingsProvider {
 
     QqOAuthSettings qqOAuth();
 
+    /** 是否启用个人资料中的「种族/身份设定」扩展字段，默认开启。 */
+    default boolean enableProfileRace() {
+        return true;
+    }
+
     /** 站点基础 URL（{@code site_basic.siteUrl}），供支付回调等需要绝对地址的场景使用。 */
     String siteUrl();
 
+    /**
+     * 解析后台配置的站点基础 Origin（如 {@code https://example.com}），供动态 CORS、媒体防盗链、
+     * WebSocket 握手与 OAuth 回调地址兜底统一消费。未配置或格式非法时返回空。
+     */
+    default java.util.Optional<String> siteOrigin() {
+        String raw = siteUrl();
+        if (raw == null || raw.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        try {
+            java.net.URI uri = new java.net.URI(raw.strip());
+            String scheme = uri.getScheme();
+            String authority = uri.getRawAuthority();
+            if (scheme == null || authority == null || authority.isBlank() || uri.getRawUserInfo() != null) {
+                return java.util.Optional.empty();
+            }
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return java.util.Optional.empty();
+            }
+            return java.util.Optional.of(scheme.toLowerCase(Locale.ROOT) + "://" + authority.toLowerCase(Locale.ROOT));
+        } catch (java.net.URISyntaxException invalid) {
+            return java.util.Optional.empty();
+        }
+    }
+
     /** 易支付（EPay）现金支付通道配置。 */
     EpaySettings epay();
+
+    /**
+     * 返回当前允许新建收款的易支付表单提交源（Origin 列表）。
+     *
+     * <p>默认基于 {@link #epay()} 计算；实现类可在支付未开启或参数未齐备时短路返回空列表，
+     * 避免高频公开设置接口每次请求查询数据库并解密支付密钥。</p>
+     */
+    default java.util.List<String> epayFormOrigins() {
+        EpaySettings payment = epay();
+        return payment != null && payment.acceptsNewPayments()
+                ? java.util.List.of(java.net.URI.create(payment.gateway().strip()).resolve("/").toString().replaceFirst("/$", ""))
+                : java.util.List.of();
+    }
 
     /**
      * 易支付 V2 配置。商户信息、RSA 密钥齐全且网关安全时 {@link #configured()} 为 {@code true}。
@@ -243,10 +286,30 @@ public interface RuntimeSettingsProvider {
             boolean games,
             boolean community,
             boolean market,
-            boolean search
+            boolean search,
+            boolean mascot,
+            boolean checkin,
+            boolean contentPass,
+            boolean decorations,
+            boolean userTheme,
+            boolean messages
     ) {
         public static final FeatureModules ALL_ENABLED =
-                new FeatureModules(true, true, true, true, true, true, true, true);
+                new FeatureModules(true, true, true, true, true, true, true, true, true, true, true, true, true, true);
+
+        public FeatureModules(
+                boolean video,
+                boolean music,
+                boolean gallery,
+                boolean literature,
+                boolean games,
+                boolean community,
+                boolean market,
+                boolean search
+        ) {
+            this(video, music, gallery, literature, games, community, market, search,
+                    true, true, true, true, true, true);
+        }
 
         public static FeatureModules of(RuntimeSettingsProvider settings) {
             if (settings == null) {
@@ -304,16 +367,42 @@ public interface RuntimeSettingsProvider {
         }
     }
 
+    /**
+     * 媒体下载与在线预览许可签发治理策略。
+     *
+     * <p>下载限额（{@code standard} / {@code pass} / {@code ipPerHour}）取正整数；
+     * 在线媒体预览许可限额（{@code previewStandard} / {@code previewPass} / {@code previewIpPerHour}）支持配置为 {@code 0} 表示不限制。</p>
+     */
     record DownloadPolicy(
             boolean requireLogin,
             Tier standard,
             Tier pass,
             int ipPerHour,
+            Tier previewStandard,
+            Tier previewPass,
+            int previewIpPerHour,
             java.util.List<String> linkHosts
     ) {
 
+        public static final Tier DEFAULT_PREVIEW_STANDARD = new Tier(120, 1200);
+        public static final Tier DEFAULT_PREVIEW_PASS = new Tier(300, 3000);
+        public static final int DEFAULT_PREVIEW_IP_PER_HOUR = 2000;
+
         public DownloadPolicy {
+            previewStandard = previewStandard == null ? DEFAULT_PREVIEW_STANDARD : previewStandard;
+            previewPass = previewPass == null ? DEFAULT_PREVIEW_PASS : previewPass;
             linkHosts = linkHosts == null ? java.util.List.of() : java.util.List.copyOf(linkHosts);
+        }
+
+        public DownloadPolicy(
+                boolean requireLogin,
+                Tier standard,
+                Tier pass,
+                int ipPerHour,
+                java.util.List<String> linkHosts
+        ) {
+            this(requireLogin, standard, pass, ipPerHour, DEFAULT_PREVIEW_STANDARD, DEFAULT_PREVIEW_PASS,
+                    DEFAULT_PREVIEW_IP_PER_HOUR, linkHosts);
         }
 
         public boolean allowsLinkHost(String host) {
@@ -334,6 +423,10 @@ public interface RuntimeSettingsProvider {
 
         public Tier tier(boolean passHolder) {
             return passHolder ? pass : standard;
+        }
+
+        public Tier previewTier(boolean passHolder) {
+            return passHolder ? previewPass : previewStandard;
         }
 
         public record Tier(int perMinute, int perHour) {

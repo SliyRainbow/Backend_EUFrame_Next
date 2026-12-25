@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.application.query;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
@@ -25,10 +25,10 @@ import java.util.stream.Collectors;
 @Service
 public class MerchantDirectory {
 
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
     private final IdentityAccountDirectory accounts;
 
-    public MerchantDirectory(MerchantStoragePort merchants, IdentityAccountDirectory accounts) {
+    public MerchantDirectory(MerchantPersistencePort merchants, IdentityAccountDirectory accounts) {
         this.merchants = merchants;
         this.accounts = accounts;
     }
@@ -57,6 +57,14 @@ public class MerchantDirectory {
                 .filter(merchant -> merchant.id() == merchantId && merchant.isActive())
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(404, "commerce.merchant.not_found", "店铺不存在"));
+    }
+
+    /** 判断店铺是否已处于永久关停（CLOSED）状态，供售后与平台仲裁跳过失效店主流程。 */
+    @Transactional(readOnly = true)
+    public boolean isClosed(long merchantId) {
+        return merchants.findAllByIds(List.of(merchantId)).stream()
+                .anyMatch(merchant -> merchant.id() == merchantId
+                        && merchant.status() == com.eypasoft.euframe.commerce.domain.MerchantStatus.CLOSED);
     }
 
     /** 已经拿到商户的调用方（商户后台）直接出名片，不再回表查一次商户。 */

@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.commerce.aftersale.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort.AfterSaleEventRecord;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort.AfterSaleEventRecord;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.aftersale.domain.ReturnDestination;
@@ -68,9 +68,9 @@ class AfterSalePersistenceIntegrationTest {
 
     private EntityManagerFactory entityManagerFactory;
     private TransactionTemplate transaction;
-    private AfterSaleStoragePort afterSales;
-    private RefundStoragePort refunds;
-    private ReturnAddressStoragePort returnAddresses;
+    private AfterSalePersistencePort afterSales;
+    private RefundPersistencePort refunds;
+    private ReturnAddressPersistencePort returnAddresses;
     private long merchantId;
     private long orderId;
     private long otherOrderId;

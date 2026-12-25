@@ -1,5 +1,10 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
@@ -8,6 +13,7 @@ import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
+import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
@@ -21,22 +27,26 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.eypasoft.euframe.content.domain.model.ArticleContent;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.domain.model.ArticleStatistics;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
 import com.eypasoft.euframe.content.domain.model.ContentArticle;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
 import com.eypasoft.euframe.content.domain.model.GameContent;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.VideoContent;
 
 /** 审核台：审的是哪一份（作品本身或修订稿）、给审核员的提示按那一份算，内容与读者看到的详情同一结构。 */
@@ -49,6 +59,7 @@ class ContentReviewQueryServiceTest {
     private final ArticleRevisionPort revisions = mock(ArticleRevisionPort.class);
     private final MediaAssetReader assets = mock(MediaAssetReader.class);
     private final LiteratureChapterReader chapters = mock(LiteratureChapterReader.class);
+    private final OwnedMediaAssetReader mediaCatalog = mock(OwnedMediaAssetReader.class);
     private ContentReviewQueryService service;
 
     @BeforeEach
@@ -59,7 +70,7 @@ class ContentReviewQueryServiceTest {
         service = new ContentReviewQueryService(content, articles, revisions,
                 new ArticleDetailViewAssembler(assets, delivery, mock(ArticleTaxonomyReader.class), Optional.empty()),
                 new ArticleRevisionViewAssembler(assets, delivery, mock(TaxonomyCatalogPort.class), mock(RichTextSanitizerPort.class)),
-                chapters);
+                chapters, mediaCatalog);
     }
 
     @Test
@@ -161,6 +172,38 @@ class ContentReviewQueryServiceTest {
         assertEquals(50L, loaded.get(0).id());
         assertEquals("<p>二</p>", loaded.get(1).bodyHtml());
         assertEquals(List.of(), service.chapters(0L, List.of(50L)));
+    }
+
+    @Test
+    void reviewMediaLibraryEnforcesRevisableStatusAndSeparatesAuthorWorkScopeFromReviewerSelfScope() {
+        when(content.findReviewTarget(5L)).thenReturn(Optional.of(new ContentAdministrationPort.ReviewTarget(
+                5L, 9L, ArticleType.VIDEO, ArticleStatus.PUBLISHED, 3L, "线上视频", null)));
+        when(content.findReviewTarget(6L)).thenReturn(Optional.of(new ContentAdministrationPort.ReviewTarget(
+                6L, 9L, ArticleType.VIDEO, ArticleStatus.DRAFT, 1L, "私人草稿", null)));
+        when(mediaCatalog.findOwned(any())).thenReturn(List.of(
+                new OwnedMediaAssetReader.SummaryRow(
+                        701L, "ep01.zh-CN.ass", MediaKind.SUBTITLE, "text/x-ssa",
+                        2048L, null, null, null, MediaAssetStatus.READY, NOW, true, true)
+        ));
+
+        BusinessException draftBlocked = assertThrows(BusinessException.class, () -> service.mediaLibrary(
+                6L, 88L, ContentAdministrationView.ReviewMediaScope.AUTHOR, List.of(MediaKind.SUBTITLE), null, null, 30));
+        assertEquals(409, draftBlocked.getStatus());
+
+        var authorPage = service.mediaLibrary(
+                5L, 88L, ContentAdministrationView.ReviewMediaScope.AUTHOR,
+                List.of(MediaKind.SUBTITLE), "ep01", null, 30).orElseThrow();
+        assertEquals(1, authorPage.items().size());
+        assertEquals(701L, authorPage.items().getFirst().id());
+        assertTrue(authorPage.items().getFirst().usedInArticle());
+        verify(mediaCatalog).findOwned(new OwnedMediaAssetReader.Query(
+                9L, List.of(MediaKind.SUBTITLE), MediaAssetStatus.READY, "ep01", 5L, true, null, 31));
+
+        service.mediaLibrary(
+                5L, 88L, ContentAdministrationView.ReviewMediaScope.SELF,
+                List.of(MediaKind.IMAGE, MediaKind.VIDEO), null, null, 20).orElseThrow();
+        verify(mediaCatalog).findOwned(new OwnedMediaAssetReader.Query(
+                88L, List.of(MediaKind.IMAGE, MediaKind.VIDEO), MediaAssetStatus.READY, "", 5L, false, null, 21));
     }
 
     private void stored(ArticleStatus status, ArticleContent typed, String summary) {

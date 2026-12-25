@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantApplication;
 import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -22,7 +22,7 @@ import java.util.Optional;
  * 任何业务判断都不该出现在这里——它们属于聚合。</p>
  */
 @Component
-class JpaMerchantApplicationStorageAdapter implements MerchantApplicationStoragePort {
+class JpaMerchantApplicationStorageAdapter implements MerchantApplicationPersistencePort {
 
     private final MerchantApplicationRepository repository;
     private final Clock clock;

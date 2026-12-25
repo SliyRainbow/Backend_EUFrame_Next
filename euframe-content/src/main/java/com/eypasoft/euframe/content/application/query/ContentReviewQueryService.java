@@ -1,15 +1,25 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.content.application.port.in.ContentReviewQuery;
+import com.eypasoft.euframe.content.api.ContentReviewQuery;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +44,7 @@ public class ContentReviewQueryService implements ContentReviewQuery {
     private final ArticleDetailViewAssembler detailViews;
     private final ArticleRevisionViewAssembler revisionViews;
     private final LiteratureChapterReader chapters;
+    private final OwnedMediaAssetReader mediaCatalog;
 
     public ContentReviewQueryService(
             ContentAdministrationPort content,
@@ -43,18 +54,47 @@ public class ContentReviewQueryService implements ContentReviewQuery {
             ArticleRevisionViewAssembler revisionViews,
             LiteratureChapterReader chapters
     ) {
+        this(content, articles, revisions, detailViews, revisionViews, chapters, null);
+    }
+
+    @Autowired
+    public ContentReviewQueryService(
+            ContentAdministrationPort content,
+            ContentArticleReader articles,
+            ArticleRevisionPort revisions,
+            ArticleDetailViewAssembler detailViews,
+            ArticleRevisionViewAssembler revisionViews,
+            LiteratureChapterReader chapters,
+            OwnedMediaAssetReader mediaCatalog
+    ) {
         this.content = content;
         this.articles = articles;
         this.revisions = revisions;
         this.detailViews = detailViews;
         this.revisionViews = revisionViews;
         this.chapters = chapters;
+        this.mediaCatalog = mediaCatalog;
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResult<ContentAdministrationView.QueueItem> queue(int page, int size) {
-        return content.findReviewQueue(new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size)));
+        return queue(null, null, page, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<ContentAdministrationView.QueueItem> queue(
+            ArticleType type,
+            ContentAdministrationView.ReviewSubject subject,
+            int page,
+            int size
+    ) {
+        return content.findReviewQueue(
+                type,
+                subject,
+                new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size))
+        );
     }
 
     @Override
@@ -104,6 +144,74 @@ public class ContentReviewQueryService implements ContentReviewQuery {
                         Long.parseLong(item.id()), item.title(), item.bodyHtml(), item.wordCount()
                 ))
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ContentAdministrationView.ReviewMediaLibraryPage> mediaLibrary(
+            long articleId,
+            long reviewerId,
+            ContentAdministrationView.ReviewMediaScope scope,
+            List<MediaKind> kinds,
+            String keyword,
+            String cursor,
+            int size
+    ) {
+        if (articleId <= 0) return Optional.empty();
+        if (reviewerId <= 0) throw new BusinessException(401, "authentication required");
+        if (size < 1 || size > 100) throw new BusinessException("size must be between 1 and 100");
+        if (mediaCatalog == null) {
+            return Optional.of(new ContentAdministrationView.ReviewMediaLibraryPage(List.of(), null));
+        }
+        return content.findReviewTarget(articleId).map(target -> {
+            if (target.status() != ArticleStatus.IN_REVIEW && target.status() != ArticleStatus.PUBLISHED) {
+                throw new BusinessException(409, "只有待审核或已发布稿件可以由审核员检索修订媒体库");
+            }
+            ContentAdministrationView.ReviewMediaScope effectiveScope =
+                    scope == null ? ContentAdministrationView.ReviewMediaScope.AUTHOR : scope;
+            long targetOwnerId = effectiveScope == ContentAdministrationView.ReviewMediaScope.SELF
+                    ? reviewerId
+                    : target.authorId();
+            boolean authorWorkOnly = effectiveScope == ContentAdministrationView.ReviewMediaScope.AUTHOR;
+            List<MediaKind> normalizedKinds = OwnedMediaAssetQueryService.normalizeKinds(kinds);
+            String normalizedKeyword = OwnedMediaAssetQueryService.normalizeKeyword(keyword);
+            String scopeKey = "review:" + articleId + ":" + effectiveScope.name() + ":" + targetOwnerId;
+            OwnedMediaAssetReader.Cursor anchor = OwnedMediaAssetQueryService.decodeCatalogCursor(
+                    cursor, scopeKey, normalizedKinds, MediaAssetStatus.READY, normalizedKeyword);
+            List<OwnedMediaAssetReader.SummaryRow> fetched = mediaCatalog.findOwned(
+                    new OwnedMediaAssetReader.Query(
+                            targetOwnerId,
+                            normalizedKinds,
+                            MediaAssetStatus.READY,
+                            normalizedKeyword,
+                            articleId,
+                            authorWorkOnly,
+                            anchor,
+                            size + 1));
+            boolean hasMore = fetched.size() > size;
+            List<OwnedMediaAssetReader.SummaryRow> rows = fetched.subList(0, Math.min(size, fetched.size()));
+            List<ContentAdministrationView.ReviewMediaLibraryItem> items = rows.stream()
+                    .map(row -> new ContentAdministrationView.ReviewMediaLibraryItem(
+                            row.id(),
+                            row.originalFilename(),
+                            row.kind(),
+                            row.mimeType(),
+                            row.byteSize(),
+                            row.width(),
+                            row.height(),
+                            row.durationMs(),
+                            row.status(),
+                            row.createdAt(),
+                            OwnedMediaAssetQueryService.isPreviewable(row),
+                            row.inUse(),
+                            row.usedInArticle()))
+                    .toList();
+            String nextCursor = hasMore && !rows.isEmpty()
+                    ? OwnedMediaAssetQueryService.encodeCatalogCursor(
+                            scopeKey, normalizedKinds, MediaAssetStatus.READY, normalizedKeyword, rows.getLast())
+                    : null;
+            return new ContentAdministrationView.ReviewMediaLibraryPage(items, nextCursor);
+        });
     }
 
     /** 审核的单位与作者提交的单位一致：送审的作品本身，或已发布作品送审的修订稿 */

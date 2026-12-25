@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -22,9 +22,9 @@ public class ShippingAddressService {
     /** 一个人能存的地址上限。不设上限的话，一个脚本就能把别人的地址簿撑到无法使用。 */
     static final int MAX_ADDRESSES_PER_USER = 20;
 
-    private final ShippingAddressStoragePort addresses;
+    private final ShippingAddressPersistencePort addresses;
 
-    public ShippingAddressService(ShippingAddressStoragePort addresses) {
+    public ShippingAddressService(ShippingAddressPersistencePort addresses) {
         this.addresses = addresses;
     }
 

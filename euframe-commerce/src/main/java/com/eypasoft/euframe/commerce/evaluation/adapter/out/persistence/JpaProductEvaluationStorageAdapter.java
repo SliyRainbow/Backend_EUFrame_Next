@@ -4,13 +4,14 @@ import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCa
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
 import com.eypasoft.euframe.commerce.evaluation.application.EvaluationFilter;
 import com.eypasoft.euframe.commerce.evaluation.application.ReplyFilter;
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSentiment;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
@@ -38,7 +39,7 @@ import java.util.stream.Collectors;
  * 列表一律批量装配晒图（一次 IN 查询），不随评价条数增长。</p>
  */
 @Component
-class JpaProductEvaluationStorageAdapter implements ProductEvaluationStoragePort {
+class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistencePort {
 
     private final ProductEvaluationRepository evaluations;
     private final ProductEvaluationImageRepository images;
@@ -189,7 +190,7 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationStoragePort
                 predicates.add(cb.equal(root.get("authorUserId"), query.authorUserId()));
             }
             if (query.keyword() != null) {
-                String pattern = "%" + escapeLike(query.keyword().toLowerCase(Locale.ROOT)) + "%";
+                String pattern = "%" + SqlLikePatterns.escape(query.keyword().toLowerCase(Locale.ROOT)) + "%";
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("content")), pattern, '\\'),
                         cb.like(cb.lower(root.get("replyContent")), pattern, '\\')
@@ -198,10 +199,6 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationStoragePort
             return cb.and(predicates.toArray(Predicate[]::new));
         };
         return toPage(evaluations.findAll(spec, request), window);
-    }
-
-    private static String escapeLike(String value) {
-        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private PageResult<ProductEvaluation> toPage(Page<ProductEvaluationEntity> page, PageWindow window) {

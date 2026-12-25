@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.message.realtime;
 
-import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -45,7 +44,7 @@ public class RealtimeEventConsumer {
     private void privateMessage(RealtimeEvent event) {
         RealtimeEventPayloads.PrivateMessageCreated payload = objectMapper.convertValue(
                 event.payload(), RealtimeEventPayloads.PrivateMessageCreated.class);
-        ChatMessageDTO message = payload.message();
+        RealtimeEventPayloads.PrivateMessagePayload message = payload.message();
         messages.convertAndSendToUser(
                 String.valueOf(message.receiverId()),
                 "/exchange/amq.direct/messages",
@@ -54,8 +53,7 @@ public class RealtimeEventConsumer {
         messages.convertAndSendToUser(
                 String.valueOf(payload.senderId()),
                 "/exchange/amq.direct/messages",
-                new ChatMessageDTO(message.id(), message.senderId(), message.receiverId(), message.content(),
-                        message.type(), message.status(), message.createdAt(), payload.clientId())
+                message.withClientId(payload.clientId())
         );
     }
 

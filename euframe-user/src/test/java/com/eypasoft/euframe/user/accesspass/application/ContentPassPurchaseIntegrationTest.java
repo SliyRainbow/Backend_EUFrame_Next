@@ -4,7 +4,7 @@ import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHis
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.accesspass.adapter.out.persistence.AccessPassPersistence;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchasePersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
@@ -62,7 +62,7 @@ class ContentPassPurchaseIntegrationTest {
     @Test
     void aFailureAfterTheDebitLeavesNoPassBehind() {
         PassPlan month = listedPlan();
-        PassPurchaseStoragePort failingRecords = new PassPurchaseStoragePort() {
+        PassPurchasePersistencePort failingRecords = new PassPurchasePersistencePort() {
             @Override
             public Optional<PassPurchase> findByIdempotencyKey(long userId, String idempotencyKey) {
                 return persistence.purchases().findByIdempotencyKey(userId, idempotencyKey);
@@ -116,7 +116,7 @@ class ContentPassPurchaseIntegrationTest {
         }
     }
 
-    private ContentPassShopService shop(PassPurchaseStoragePort purchases) {
+    private ContentPassShopService shop(PassPurchasePersistencePort purchases) {
         return persistence.transactional(new ContentPassShopService(persistence.plans(), persistence.passes(), purchases,
                 persistence.birthdays(), new WalletCheckout(wallet), new FixedBusinessClock(NOW), org.mockito.Mockito.mock(PassPurchaseHistoryPort.class)));
     }

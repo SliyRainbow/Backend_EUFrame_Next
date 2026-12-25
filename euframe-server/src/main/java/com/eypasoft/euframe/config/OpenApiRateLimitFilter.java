@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
 import com.eypasoft.euframe.common.service.RequestRateLimiter;

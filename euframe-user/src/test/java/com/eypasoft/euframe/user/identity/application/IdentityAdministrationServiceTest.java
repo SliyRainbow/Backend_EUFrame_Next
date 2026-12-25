@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
@@ -59,7 +59,33 @@ class IdentityAdministrationServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getStatus()).isEqualTo(403));
 
+        var usernameChange = new IdentityAdministration.AccountUpdateCommand(
+                "hijacked-name", null, "USER", null
+        );
+        assertThatThrownBy(() -> service.updateAccount(2L, usernameChange, operator))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
+
         verify(users, never()).save(target);
+    }
+
+    @Test
+    void rejectsMalformedAccountStatusAndBumpsTokenVersionWhenAdministratorRenamesUsername() {
+        IdentityAccountView operator = operator(1L, "ADMIN");
+        IdentityAccount target = user(2L, "USER");
+        target.setUsername("original");
+        when(users.lockById(2L)).thenReturn(Optional.of(target));
+
+        var invalidStatus = new IdentityAdministration.AccountUpdateCommand(null, null, "USER", "SUSPENDED");
+        assertThatThrownBy(() -> service.updateAccount(2L, invalidStatus, operator))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getStatus()).isEqualTo(400));
+
+        service.updateAccount(2L,
+                new IdentityAdministration.AccountUpdateCommand("renamed", null, "USER", "ACTIVE"), operator);
+        assertThat(target.getUsername()).isEqualTo("renamed");
+        assertThat(target.getTokenVersion()).isEqualTo(1L);
+        verify(users).save(target);
     }
 
     @Test
@@ -87,6 +113,43 @@ class IdentityAdministrationServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getStatus()).isEqualTo(403));
         verify(users, never()).save(target);
+    }
+
+    @Test
+    void editorCannotBanMerchantAccountInvolvingCommerceSettlements() {
+        IdentityAccountView operator = operator(1L, "EDITOR");
+        IdentityAccount merchant = user(4L, "MERCHANT");
+        when(users.lockById(4L)).thenReturn(Optional.of(merchant));
+
+        var command = new IdentityAdministration.AccountUpdateCommand(null, null, "MERCHANT", "BANNED");
+        assertThatThrownBy(() -> service.updateAccount(4L, command, operator))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
+        verify(users, never()).save(merchant);
+    }
+
+    @Test
+    void editorCannotBanOrdinaryRoleUserWhoOwnsActiveMerchantAndAdminPasswordResetEnforcesPolicy() {
+        IdentityAdministrationService guarded = new IdentityAdministrationService(
+                users, walletService, growthService, tokenBlacklist, passwordEncoder, 604800000L,
+                userId -> userId == 4L, com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
+        );
+        IdentityAccountView editor = operator(1L, "EDITOR");
+        IdentityAccount shopOwner = user(4L, "USER");
+        when(users.lockById(4L)).thenReturn(Optional.of(shopOwner));
+
+        var banShopOwner = new IdentityAdministration.AccountUpdateCommand(null, null, "USER", "BANNED");
+        assertThatThrownBy(() -> guarded.updateAccount(4L, banShopOwner, editor))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getStatus()).isEqualTo(403));
+        verify(users, never()).save(shopOwner);
+
+        IdentityAccountView admin = operator(9L, "ADMIN");
+        var weakPassword = new IdentityAdministration.AccountUpdateCommand(null, "123456", "USER", null);
+        assertThatThrownBy(() -> guarded.updateAccount(4L, weakPassword, admin))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getStatus()).isEqualTo(400));
+        verify(users, never()).save(shopOwner);
     }
 
     @Test

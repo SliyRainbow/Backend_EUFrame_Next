@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -28,31 +28,31 @@ import java.time.Clock;
 @Service
 public class MerchantEvaluationService {
 
-    private final ProductEvaluationStoragePort evaluations;
-    private final ProductStoragePort products;
+    private final ProductEvaluationPersistencePort evaluations;
+    private final ProductPersistencePort products;
     private final MerchantWorkspaceService workspace;
     private final EvaluationViewAssembler views;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+    MerchantEvaluationService(ProductEvaluationPersistencePort evaluations, ProductPersistencePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views) {
         this(evaluations, products, workspace, views, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
-    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+    MerchantEvaluationService(ProductEvaluationPersistencePort evaluations, ProductPersistencePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views, Clock clock) {
         this(evaluations, products, workspace, views, RuntimeSettingsProvider.DEFAULTS, clock);
     }
 
     @Autowired
-    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+    MerchantEvaluationService(ProductEvaluationPersistencePort evaluations, ProductPersistencePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views,
                               RuntimeSettingsProvider runtimeSettings) {
         this(evaluations, products, workspace, views, runtimeSettings, Clock.systemUTC());
     }
 
-    MerchantEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+    MerchantEvaluationService(ProductEvaluationPersistencePort evaluations, ProductPersistencePort products,
                               MerchantWorkspaceService workspace, EvaluationViewAssembler views,
                               RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.evaluations = evaluations;

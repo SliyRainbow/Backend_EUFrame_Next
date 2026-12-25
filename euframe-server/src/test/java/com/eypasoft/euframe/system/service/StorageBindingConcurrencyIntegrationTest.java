@@ -7,7 +7,8 @@ import com.eypasoft.euframe.objectstorage.StorageLocationCatalog;
 import com.eypasoft.euframe.objectstorage.local.LocalStorageProviderFactory;
 import com.eypasoft.euframe.system.entity.StorageLocationEntity;
 import com.eypasoft.euframe.system.repository.StorageLocationRepository;
-import com.eypasoft.euframe.system.service.StorageLocationAdminService.SaveLocation;
+import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase;
+import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase.SaveLocation;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -41,7 +42,7 @@ class StorageBindingConcurrencyIntegrationTest {
     private static final String CODE = "binding-concurrency-probe";
     private LocalContainerEntityManagerFactoryBean factory;
     private TransactionTemplate tx;
-    private StorageLocationAdminService admin;
+    private ManageStorageLocationsUseCase admin;
     private StorageLocationCatalog catalog;
     private JdbcTemplate jdbc;
     private List<String> previousDefaults;
@@ -71,7 +72,7 @@ class StorageBindingConcurrencyIntegrationTest {
         var adminProxy = new ProxyFactory(new StorageLocationAdminService(repository, cipher,
                 new StorageAdapterRegistry(List.of(new LocalStorageProviderFactory())), catalog, List.of(), mock(RuntimeSettingsProvider.class)));
         adminProxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
-        admin = (StorageLocationAdminService) adminProxy.getProxy();
+        admin = (ManageStorageLocationsUseCase) adminProxy.getProxy();
         admin.save(location("original-root"));
     }
 

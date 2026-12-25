@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantApplication;
 import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -51,7 +51,7 @@ class MerchantApplicationPersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-19T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private MerchantApplicationStoragePort storage;
+    private MerchantApplicationPersistencePort storage;
 
     @BeforeEach
     void setUp() {

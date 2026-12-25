@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.order.application.port.out.AfterSalePort;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -25,7 +25,7 @@ import java.time.Clock;
 @Service
 public class OrderShippingService {
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final MerchantDirectory merchants;
     private final MerchantWorkspaceService workspace;
     private final AfterSalePort afterSales;
@@ -33,13 +33,13 @@ public class OrderShippingService {
     private final Clock clock;
 
     @Autowired
-    public OrderShippingService(OrderStoragePort orders, MerchantDirectory merchants,
+    public OrderShippingService(OrderPersistencePort orders, MerchantDirectory merchants,
                                 MerchantWorkspaceService workspace, AfterSalePort afterSales,
                                 OrderNotifier notifier) {
         this(orders, merchants, workspace, afterSales, notifier, Clock.systemUTC());
     }
 
-    OrderShippingService(OrderStoragePort orders, MerchantDirectory merchants, MerchantWorkspaceService workspace,
+    OrderShippingService(OrderPersistencePort orders, MerchantDirectory merchants, MerchantWorkspaceService workspace,
                          AfterSalePort afterSales, OrderNotifier notifier, Clock clock) {
         this.orders = orders;
         this.merchants = merchants;
@@ -80,9 +80,12 @@ public class OrderShippingService {
     /** 买家确认收货。不存在与无权访问都是 404（与买家侧其它用例同一约定）。 */
     @Transactional
     public OrderView confirmReceiptByBuyer(long buyerId, long orderId) {
-        ShopOrder order = orders.findById(orderId)
+        ShopOrder order = orders.findByIdForUpdate(orderId)
                 .filter(candidate -> candidate.buyerUserId() == buyerId)
                 .orElseThrow(() -> new BusinessException(404, "commerce.order.not_found", "订单不存在"));
+        if (afterSales.blocksShipping(orderId)) {
+            throw new BusinessException(409, "commerce.order.after_sale_pending", "该订单正在处理售后退款，请先处理或撤回售后再确认收货");
+        }
         ShopOrder confirmed = confirm(order, OrderActor.BUYER, buyerId, "买家确认收货");
         notifier.receiptConfirmed(confirmed);
         return toView(confirmed);
@@ -94,9 +97,9 @@ public class OrderShippingService {
      */
     @Transactional
     public void confirmReceiptBySystem(long orderId) {
-        ShopOrder order = orders.findById(orderId).orElse(null);
-        // 买家可能刚好在本轮扫描与处理之间自己确认了，跳过而不是抛异常
-        if (order == null || order.status() != OrderStatus.SHIPPED) return;
+        ShopOrder order = orders.findByIdForUpdate(orderId).orElse(null);
+        // 买家已自行确认或存在未完结售后时跳过，不在争议期间自动放行结算
+        if (order == null || order.status() != OrderStatus.SHIPPED || afterSales.hasOpenAfterSale(orderId)) return;
         notifier.receiptAutoConfirmed(confirm(order, OrderActor.SYSTEM, null, "超过确认期限，系统自动确认收货"));
     }
 

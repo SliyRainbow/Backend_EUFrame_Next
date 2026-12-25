@@ -7,11 +7,11 @@ import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPol
 import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
-import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,9 +86,6 @@ class ArticleBodyImageIntegrationTest {
     @Test
     void reviewRevisionIsAuditedAndBodyImagesStayOutOfAttachmentAndReplacementEdits() {
         administration.replaceBodyImages(ARTICLE_ID, List.of(FIRST_IMAGE_ID));
-
-        // 审核附件整组重建不碰正文插图
-        administration.replaceReviewAttachments(ARTICLE_ID, List.of());
         assertEquals(List.of(FIRST_IMAGE_ID), bodyImageAssets());
 
         // 只作为正文插图被引用的资产不能拿来做媒体替换

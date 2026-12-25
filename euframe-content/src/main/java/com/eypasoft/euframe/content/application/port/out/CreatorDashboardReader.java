@@ -6,8 +6,8 @@ import com.eypasoft.euframe.common.model.PageResult;
 
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase.WorkSort;
 import com.eypasoft.euframe.content.application.query.CreatorDashboardView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.util.List;
 import java.util.Map;

@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.application.port.in.BuyerOrderQuery;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -24,10 +24,10 @@ import java.util.Collection;
 @Service
 public class OrderQueryService implements BuyerOrderQuery {
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final MerchantDirectory merchants;
 
-    public OrderQueryService(OrderStoragePort orders, MerchantDirectory merchants) {
+    public OrderQueryService(OrderPersistencePort orders, MerchantDirectory merchants) {
         this.orders = orders;
         this.merchants = merchants;
     }
@@ -66,5 +66,5 @@ public class OrderQueryService implements BuyerOrderQuery {
     }
 
     /** 订单详情：视图 + 审计轨迹。 */
-    public record OrderDetail(OrderView order, List<OrderStoragePort.OrderEventRecord> events) { }
+    public record OrderDetail(OrderView order, List<OrderPersistencePort.OrderEventRecord> events) { }
 }

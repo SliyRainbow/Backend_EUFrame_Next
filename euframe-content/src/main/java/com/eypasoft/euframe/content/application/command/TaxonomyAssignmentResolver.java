@@ -2,14 +2,12 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -34,24 +32,18 @@ final class TaxonomyAssignmentResolver {
         if (taxonomyCatalog == null) throw new BusinessException("所选子分类不属于该分区或已停用");
 
         ContentTaxonomyView.Catalog catalog = taxonomyCatalog.findCatalog(type, true);
-        Map<Long, ContentTaxonomyView.Dimension> dimensionByTerm = new HashMap<>();
-        for (ContentTaxonomyView.Dimension dimension : catalog.dimensions()) {
-            for (ContentTaxonomyView.Term term : dimension.terms()) {
-                dimensionByTerm.put(term.id(), dimension);
-            }
+        Set<Long> validIds = new HashSet<>();
+        for (ContentTaxonomyView.Term term : catalog.terms()) {
+            validIds.add(term.id());
         }
 
-        Set<Long> singleDimensionsUsed = new HashSet<>();
         List<ContentArticleWriteModel.TaxonomyAssignment> assignments = new ArrayList<>(distinct.size());
         int position = 0;
         for (Long termId : distinct) {
-            ContentTaxonomyView.Dimension dimension = dimensionByTerm.get(termId);
-            if (dimension == null) throw new BusinessException("所选子分类不属于该分区或已停用");
-            if (dimension.selectionMode() == ContentTaxonomyView.SelectionMode.SINGLE
-                    && !singleDimensionsUsed.add(dimension.id())) {
-                throw new BusinessException("分类维度「" + dimension.nameZh() + "」只能选择一个子分类");
+            if (!validIds.contains(termId)) {
+                throw new BusinessException("所选子分类不属于该分区或已停用");
             }
-            assignments.add(new ContentArticleWriteModel.TaxonomyAssignment(dimension.id(), termId, position++));
+            assignments.add(new ContentArticleWriteModel.TaxonomyAssignment(termId, position++));
         }
         return List.copyOf(assignments);
     }

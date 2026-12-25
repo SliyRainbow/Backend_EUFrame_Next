@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
-import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 
 import java.util.LinkedHashMap;
@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** 余额充值单存储端口的内存替身。手写理由同 InMemoryPaymentAttempts。 */
-final class InMemoryWalletRecharges implements WalletRechargeStoragePort {
+final class InMemoryWalletRecharges implements WalletRechargePersistencePort {
 
     private final Map<Long, WalletRecharge> stored = new LinkedHashMap<>();
     private final Map<Long, Set<String>> additionalReceipts = new LinkedHashMap<>();

@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassPersistencePort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.AccountBirthdayPort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanPersistencePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchasePersistencePort;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.aop.framework.ProxyFactory;
@@ -32,14 +32,14 @@ public final class AccessPassPersistence implements AutoCloseable {
     private final EntityManagerFactory entityManagerFactory;
     private final PlatformTransactionManager transactions;
     private final JdbcTemplate jdbc;
-    private final AccessPassStoragePort passes;
-    private final PassPlanStoragePort plans;
-    private final PassPurchaseStoragePort purchases;
+    private final AccessPassPersistencePort passes;
+    private final PassPlanPersistencePort plans;
+    private final PassPurchasePersistencePort purchases;
     private final AccountBirthdayPort birthdays;
 
     private AccessPassPersistence(EntityManagerFactory entityManagerFactory, PlatformTransactionManager transactions,
-                                  JdbcTemplate jdbc, AccessPassStoragePort passes, PassPlanStoragePort plans,
-                                  PassPurchaseStoragePort purchases, AccountBirthdayPort birthdays) {
+                                  JdbcTemplate jdbc, AccessPassPersistencePort passes, PassPlanPersistencePort plans,
+                                  PassPurchasePersistencePort purchases, AccountBirthdayPort birthdays) {
         this.entityManagerFactory = entityManagerFactory;
         this.transactions = transactions;
         this.jdbc = jdbc;
@@ -97,15 +97,15 @@ public final class AccessPassPersistence implements AutoCloseable {
         return jdbc;
     }
 
-    public AccessPassStoragePort passes() {
+    public AccessPassPersistencePort passes() {
         return passes;
     }
 
-    public PassPlanStoragePort plans() {
+    public PassPlanPersistencePort plans() {
         return plans;
     }
 
-    public PassPurchaseStoragePort purchases() {
+    public PassPurchasePersistencePort purchases() {
         return purchases;
     }
 

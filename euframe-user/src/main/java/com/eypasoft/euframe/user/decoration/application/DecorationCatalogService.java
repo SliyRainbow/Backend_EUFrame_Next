@@ -5,7 +5,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.DecorationLook;
 import com.eypasoft.euframe.user.ledger.domain.WalletPrice;
@@ -19,9 +19,9 @@ import java.util.Map;
 @Service
 public class DecorationCatalogService implements DecorationCatalogAdministration {
 
-    private final DecorationCatalogStoragePort catalog;
+    private final DecorationCatalogPersistencePort catalog;
 
-    public DecorationCatalogService(DecorationCatalogStoragePort catalog) {
+    public DecorationCatalogService(DecorationCatalogPersistencePort catalog) {
         this.catalog = catalog;
     }
 

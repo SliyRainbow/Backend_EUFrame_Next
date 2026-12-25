@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.product.application;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 用打桩表达要在每个用例里重复一遍保存语义，很快就会各写各的。真库行为由
  * {@code ProductPersistenceIntegrationTest} 覆盖。</p>
  */
-public final class InMemoryProducts implements ProductStoragePort {
+public final class InMemoryProducts implements ProductPersistencePort {
 
     @Override
     public Map<Long, PurchaseSku> findPurchaseSkus(java.util.Collection<Long> ids) {

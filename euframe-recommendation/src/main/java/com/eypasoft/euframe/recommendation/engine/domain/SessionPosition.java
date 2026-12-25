@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.nio.charset.StandardCharsets;

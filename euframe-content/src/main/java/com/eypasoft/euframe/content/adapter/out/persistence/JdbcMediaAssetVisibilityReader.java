@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -35,6 +35,16 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
         return jdbc.query("""
                 SELECT 0::bigint AS article_id, 0::bigint AS author_id, true AS inline_public, NULL::text AS body_html
                 FROM content.media_asset asset WHERE asset.id = :assetId AND asset.publicly_readable
+                UNION ALL
+                SELECT 0::bigint, 0::bigint, true, NULL::text
+                WHERE EXISTS (
+                    SELECT 1 FROM content.site_media_reference ref
+                    JOIN content.media_asset asset ON asset.id = ref.asset_id
+                    WHERE ref.source_kind = 'system.configuration'
+                      AND ref.asset_id = :assetId
+                      AND asset.status = 'READY'
+                      AND asset.media_kind = 'IMAGE'
+                )
                 UNION ALL
                 SELECT 0::bigint, 0::bigint, true, NULL::text
                 WHERE EXISTS (SELECT 1 FROM content.document_image i JOIN content.document d ON d.id=i.document_id
@@ -74,10 +84,14 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                         OR media.role = 'PROMOTION') AS inline_public,
                     CASE WHEN a.article_type = 'LITERATURE' THEN
                              CASE WHEN a.body_html LIKE '%%data-hide%%' OR EXISTS (
-                                 SELECT 1 FROM content.literature_chapter ch WHERE ch.article_id = a.id
+                                 SELECT 1 FROM content.literature_chapter ch
+                                 JOIN content.literature_chapter_image cbi ON cbi.chapter_id = ch.id
+                                 WHERE ch.article_id = a.id AND cbi.asset_id = :assetId
                                      AND ch.body_html LIKE '%%data-hide%%')
                              THEN concat_ws('', a.body_html, (SELECT string_agg(ch.body_html, '')
-                                 FROM content.literature_chapter ch WHERE ch.article_id = a.id)) END
+                                 FROM content.literature_chapter ch
+                                 JOIN content.literature_chapter_image cbi ON cbi.chapter_id = ch.id
+                                 WHERE ch.article_id = a.id AND cbi.asset_id = :assetId)) END
                          WHEN a.body_html LIKE '%%data-hide%%' THEN a.body_html END AS body_html
                 FROM content.article_media media
                 JOIN content.article a ON a.id = media.article_id

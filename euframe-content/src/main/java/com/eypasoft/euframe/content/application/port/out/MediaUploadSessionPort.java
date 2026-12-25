@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;

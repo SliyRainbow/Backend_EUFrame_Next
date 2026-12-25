@@ -11,6 +11,9 @@ import java.util.Optional;
 public interface IdentityAccountPersistencePort {
     Optional<IdentityAccount> findById(Long id);
     Optional<IdentityAccount> lockById(Long id);
+    default Optional<IdentityAccount> findByLogin(String account) {
+        return lockByLogin(account);
+    }
     Optional<IdentityAccount> lockByLogin(String account);
     List<IdentityAccount> findAllById(Collection<Long> ids);
     boolean existsById(Long id);

@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.Slot;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.WriteSlot;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.Slot;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.WriteSlot;
 import com.eypasoft.euframe.forum.application.port.out.ForumHighlightStore;
 import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import org.junit.jupiter.api.Test;

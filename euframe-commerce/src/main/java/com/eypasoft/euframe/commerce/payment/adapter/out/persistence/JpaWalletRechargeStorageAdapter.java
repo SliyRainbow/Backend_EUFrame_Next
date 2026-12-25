@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 import org.springframework.stereotype.Component;
@@ -9,7 +9,7 @@ import java.util.Optional;
 
 /** 余额充值单存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaWalletRechargeStorageAdapter implements WalletRechargeStoragePort {
+class JpaWalletRechargeStorageAdapter implements WalletRechargePersistencePort {
 
     private final WalletRechargeRepository recharges;
 

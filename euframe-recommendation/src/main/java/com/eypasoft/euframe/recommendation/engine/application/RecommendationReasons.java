@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.port.in.ContentTagQuery;
-import com.eypasoft.euframe.content.application.query.ContentTagView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.ContentTagQuery;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.interaction.application.port.out.CommentNotificationPort;
+import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentNotificationPort;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import org.springframework.stereotype.Component;
 

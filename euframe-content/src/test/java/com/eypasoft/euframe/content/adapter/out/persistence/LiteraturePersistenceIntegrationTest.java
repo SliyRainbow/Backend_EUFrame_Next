@@ -8,12 +8,12 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
-import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -29,6 +29,7 @@ import javax.sql.DataSource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -285,6 +286,58 @@ class LiteraturePersistenceIntegrationTest {
         assertEquals(1, administration.softDelete(work, version(work)));
         assertTrue(administration.findReviewTarget(work).isEmpty());
         assertTrue(articles.findById(work).isEmpty());
+    }
+
+    @Test
+    void moderatorRemovesViolatingChaptersUpdatesPendingRevisionsAndExposesScaleInLists() {
+        long work = create(ArticleStatus.PUBLISHED, added("第一章", "甲乙"), added("第二章", "丙丁"), added("第三章", "戊己"));
+        var initialChapters = literature(work).chapters();
+        assertEquals(3, initialChapters.size());
+
+        ContentAdministrationView.Item listedBefore = administration.find(
+                        ArticleType.LITERATURE, ArticleStatus.PUBLISHED, null, new PageWindow(0, 50))
+                .content().stream().filter(item -> item.id() == work).findFirst().orElseThrow();
+        assertEquals(3, listedBefore.chapterCount());
+        assertEquals(6, listedBefore.wordCount());
+
+        // 移除中间章节后，剩余章节自动紧凑重排为 0..1，总字数同步回算且禁止删空最后一章
+        long middleId = initialChapters.get(1).id();
+        administration.removeReviewLiteratureChapters(work, Set.of(middleId));
+        var afterRemoval = literature(work);
+        assertEquals(2, afterRemoval.chapters().size());
+        assertEquals(List.of("第一章", "第三章"),
+                afterRemoval.chapters().stream().map(LiteratureContent.Chapter::title).toList());
+        assertEquals(List.of(0, 1),
+                afterRemoval.chapters().stream().map(LiteratureContent.Chapter::position).toList());
+        assertEquals(4, afterRemoval.wordCount());
+
+        Set<Long> allRemainingIds = Set.of(afterRemoval.chapters().get(0).id(), afterRemoval.chapters().get(1).id());
+        assertThrows(
+                BusinessException.class,
+                () -> administration.removeReviewLiteratureChapters(work, allRemainingIds)
+        );
+
+        // 待审修订稿支持审核员原位更新内容且保持入队时间不变，队列同步透出修订稿最新章节数
+        long v1 = revisions.save(work, AUTHOR_ID, version(work), revision("待审初版"), ArticleRevisionStatus.IN_REVIEW).orElseThrow();
+        Instant originalSubmittedAt = revisions.find(work).orElseThrow().submittedAt();
+        CreateContentArticleCommand polished = new CreateContentArticleCommand(
+                ArticleType.LITERATURE, null, ArticleVisibility.PUBLIC, "审核员润色版", "新简介", "<p>导读</p>",
+                null, ContentRating.GENERAL, List.of("奇幻"), List.of(),
+                new CreateContentArticleCommand.LiteratureCommand(List.of(
+                        new CreateContentArticleCommand.LiteratureChapterCommand(afterRemoval.chapters().get(0).id(), "第一章", null),
+                        new CreateContentArticleCommand.LiteratureChapterCommand(afterRemoval.chapters().get(1).id(), "第三章", null),
+                        new CreateContentArticleCommand.LiteratureChapterCommand(null, "第四章", "<p>新增章节</p>")
+                ))
+        );
+        long v2 = revisions.updateInReview(work, v1, polished).orElseThrow();
+        assertEquals(v1 + 1, v2);
+        var updatedStored = revisions.find(work).orElseThrow();
+        assertEquals("审核员润色版", updatedStored.content().title());
+        assertEquals(originalSubmittedAt, updatedStored.submittedAt());
+
+        ContentAdministrationView.QueueItem queued = administration.findReviewQueue(new PageWindow(0, 100))
+                .content().stream().filter(item -> item.id() == work).findFirst().orElseThrow();
+        assertEquals(3, queued.chapterCount());
     }
 
     private long create(ArticleStatus status, ChapterSpec... specs) {

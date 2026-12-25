@@ -27,7 +27,7 @@ node tools/audit-api-callers.mjs
 mvn -B test "-Dtest=LiveBrowserSmokeIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Deuframe.frontend=/absolute/path/to/frontend"
 ```
 
-`-Deuframe.browser-spec` 可选择逗号分隔的 Playwright 规格文件。论坛先审后发通过独立的 `forum-governance.spec.ts` 运行。完整小说下载验证需在测试进程设置 `EUFRAME_EBOOK_CONVERTER` 指向 Calibre 的 `ebook-convert`。外部 QQ 人工授权、真实渠道资金清算和指定 R2 桶的验证使用各自环境。业务回归重点包括作品修订与稳定子项、账号切换、浏览历史清理、购物车竞争结算、支付回执重放、论坛编辑回读、私信回执和断线重连。
+`-Deuframe.browser-spec` 可选择逗号分隔的 Playwright 规格文件。论坛先审后发通过独立的 `forum-governance.spec.ts` 运行。小说电子书（EPUB / TXT）导出由纯 Java 原生实现，无需外部转换进程。外部 QQ 人工授权、真实渠道资金清算和指定 R2 桶的验证使用各自环境。业务回归重点包括作品修订与稳定子项、账号切换、浏览历史清理、购物车竞争结算、支付回执重放、论坛编辑回读、私信回执和断线重连。
 
 2026-11-30 的业务回归基线为后端 2,620 项通过、5 项条件跳过，容量演练另行通过。Nuxt 的 3,391 项单元、组件及页面测试、522 项常规浏览器测试和 48 项真实后端桌面及手机场景通过。后续变更以相应源码运行得到的报告为依据。
 

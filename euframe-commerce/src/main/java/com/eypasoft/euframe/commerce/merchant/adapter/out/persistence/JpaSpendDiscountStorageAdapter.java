@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
  * 删除整份满减时档位随外键 ON DELETE CASCADE 一起没。</p>
  */
 @Component
-class JpaSpendDiscountStorageAdapter implements SpendDiscountStoragePort {
+class JpaSpendDiscountStorageAdapter implements SpendDiscountPersistencePort {
 
     private final SpendDiscountRepository discounts;
     private final SpendDiscountTierRepository tiers;

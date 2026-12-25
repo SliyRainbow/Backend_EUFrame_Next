@@ -29,6 +29,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * OAuth 2.0 授权同意页参数预审、用户授权决策及已授权应用撤销控制器（仅限第一方网页 Cookie 会话）。
+ */
 @RestController
 @RequestMapping("/api/v1/me/authorizations")
 public class OAuthAuthorizationController {

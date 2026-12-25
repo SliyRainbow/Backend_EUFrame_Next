@@ -2,8 +2,8 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 
 import java.util.EnumSet;
 import java.util.Map;
@@ -18,16 +18,20 @@ import java.util.stream.Collectors;
 final class ReferencedAssets {
 
     private final Map<Long, MediaAsset> assets;
-    private final long actorId;
+    private final Set<Long> allowedOwnerIds;
     private final Set<Long> retainedAssetIds;
 
     ReferencedAssets(Map<Long, MediaAsset> assets, long actorId) {
-        this(assets, actorId, Set.of());
+        this(assets, Set.of(actorId), Set.of());
     }
 
     ReferencedAssets(Map<Long, MediaAsset> assets, long actorId, Set<Long> retainedAssetIds) {
+        this(assets, Set.of(actorId), retainedAssetIds);
+    }
+
+    ReferencedAssets(Map<Long, MediaAsset> assets, Set<Long> allowedOwnerIds, Set<Long> retainedAssetIds) {
         this.assets = Map.copyOf(assets);
-        this.actorId = actorId;
+        this.allowedOwnerIds = Set.copyOf(allowedOwnerIds);
         this.retainedAssetIds = Set.copyOf(retainedAssetIds);
     }
 
@@ -45,7 +49,7 @@ final class ReferencedAssets {
         if (id <= 0) throw new BusinessException(field + " ID 无效");
         MediaAsset asset = assets.get(id);
         if (asset == null) throw new BusinessException(field + "不存在");
-        if (asset.ownerId() != actorId && !retainedAssetIds.contains(id)) {
+        if (!allowedOwnerIds.contains(asset.ownerId()) && !retainedAssetIds.contains(id)) {
             throw new BusinessException(403, field + "不属于当前用户或当前作品");
         }
         if (asset.status() != MediaAssetStatus.READY) throw new BusinessException(field + "尚未处理完成");

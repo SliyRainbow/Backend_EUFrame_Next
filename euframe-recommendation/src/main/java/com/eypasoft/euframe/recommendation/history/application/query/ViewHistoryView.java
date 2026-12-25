@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.application.query;
 
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
 
 import java.time.Instant;
 import java.util.List;

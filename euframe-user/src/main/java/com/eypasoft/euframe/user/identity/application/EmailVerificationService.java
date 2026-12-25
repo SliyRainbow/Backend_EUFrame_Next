@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.MailDeliveryException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.SystemMailSender;
-import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.identity.application.port.out.EmailVerificationStore;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoriteStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.data.domain.Page;
@@ -12,7 +12,7 @@ import java.util.Set;
 
 /** 商品收藏存储端口的 JPA 实现。 */
 @Component
-class JpaProductFavoriteStorageAdapter implements ProductFavoriteStoragePort {
+class JpaProductFavoriteStorageAdapter implements ProductFavoritePersistencePort {
 
     private final ProductFavoriteRepository favorites;
 

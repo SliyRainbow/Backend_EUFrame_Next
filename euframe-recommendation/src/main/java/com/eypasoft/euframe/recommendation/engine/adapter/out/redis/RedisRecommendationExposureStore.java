@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationExposureStore;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import org.springframework.data.redis.core.StringRedisTemplate;

@@ -6,7 +6,7 @@ import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  * 逐件查会在商品列表页退化成 N+1。</p>
  */
 @Component
-class JpaProductStorageAdapter implements ProductStoragePort {
+class JpaProductStorageAdapter implements ProductPersistencePort {
 
     private final ProductRepository products;
     private final ProductSkuRepository skus;

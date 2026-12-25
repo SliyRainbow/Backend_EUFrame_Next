@@ -10,10 +10,10 @@ class ApiIdentifierContractTest {
     @Test
     void allIdentifierFieldsInPublicRecordProjectionsSerializeAsStrings() throws Exception {
         var roots = List.of(
-                com.eypasoft.euframe.content.application.query.ContentAdministrationView.class,
-                com.eypasoft.euframe.content.application.query.ContentTaxonomyView.class,
-                com.eypasoft.euframe.content.application.query.ContentSearchView.class,
-                com.eypasoft.euframe.content.application.query.ContentTagView.class,
+                com.eypasoft.euframe.content.api.query.ContentAdministrationView.class,
+                com.eypasoft.euframe.content.api.query.ContentTaxonomyView.class,
+                com.eypasoft.euframe.content.api.query.ContentSearchView.class,
+                com.eypasoft.euframe.content.api.query.ContentTagView.class,
                 com.eypasoft.euframe.forum.application.query.ForumAdministrationView.class,
                 com.eypasoft.euframe.forum.application.query.ForumSearchView.class,
                 com.eypasoft.euframe.moderation.application.query.ReportView.class,

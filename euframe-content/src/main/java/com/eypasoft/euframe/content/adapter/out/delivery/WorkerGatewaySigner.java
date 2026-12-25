@@ -29,11 +29,20 @@ public final class WorkerGatewaySigner {
     private static final String DOWNLOAD_SIGNATURE_DOMAIN = "EUFRAME-MEDIA-DOWNLOAD-V3";
     private static final SecureRandom DOWNLOAD_RANDOM = new SecureRandom();
     private static final String SESSION_DOMAIN = "EUFRAME-MEDIA-SESSION-V1";
+    private static final String OPEN_DOMAIN = "EUFRAME-MEDIA-OPEN-V1";
     private static final int MAX_KEY_BYTES = 1024;
     private static final int MAX_FILENAME_LENGTH = 240;
     private static final Pattern KEY_ID = Pattern.compile("[A-Za-z0-9_-]{1,32}");
     private static final Pattern STANDARD_BASE64 = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
     private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
+
+    /**
+     * 无 Cookie 跨端访问域绑定摘要常量（与边缘网关 Worker 的 {@code OPEN_BINDING} 字节级严格一致）。
+     *
+     * <p>由于该值使用独立前缀域 {@code EUFRAME-MEDIA-OPEN-V1} 经 SHA-256 派生并纳入 HMAC-SHA256 签名载荷，
+     * 无法与同站 {@code EUFRAME-MEDIA-SESSION-V1} 会话绑定碰撞，亦无法在缺少网关主密钥的情况下由客户端篡改切换。</p>
+     */
+    public static final String OPEN_BINDING = sha256Base64Url(OPEN_DOMAIN);
 
     private final String baseUrl;
     private final String audience;
@@ -83,7 +92,7 @@ public final class WorkerGatewaySigner {
         long now = clock.instant().getEpochSecond();
         long stepSeconds = Math.max(1, step.toSeconds());
         long expires = Math.floorDiv(now, stepSeconds) * stepSeconds + stepSeconds + minimum.toSeconds();
-        return link(storageKey, session, expires, null, null);
+        return link(storageKey, binding(session), expires, null, null);
     }
 
     /** A download link: saved under {@code filename}, usable for {@code lifetime}. */
@@ -91,14 +100,36 @@ public final class WorkerGatewaySigner {
             String storageKey, String filename, MediaDeliveryPort.BrowserSession session, Duration lifetime
     ) {
         long expires = clock.instant().getEpochSecond() + lifetime.toSeconds();
-        return link(storageKey, session, expires, normalizedFilename(filename), downloadNonce.get());
+        return link(storageKey, binding(session), expires, normalizedFilename(filename), downloadNonce.get());
+    }
+
+    /**
+     * 面向已认证开放 API 客户端及受控跨源开发端签发的短效免 Cookie 在线预览网关链接。
+     */
+    public MediaDeliveryPort.AccessGrant openInline(String storageKey, Duration minimum, Duration step) {
+        long now = clock.instant().getEpochSecond();
+        long stepSeconds = Math.max(1, step.toSeconds());
+        long expires = Math.floorDiv(now, stepSeconds) * stepSeconds + stepSeconds + minimum.toSeconds();
+        return link(storageKey, OPEN_BINDING, expires, null, null);
+    }
+
+    /**
+     * 面向已认证开放 API 客户端及受控跨源开发端签发的短效免 Cookie 下载网关链接（仍携带随机 Nonce 由边缘 Durable Object 核销）。
+     */
+    public MediaDeliveryPort.AccessGrant openAttachment(String storageKey, String filename, Duration lifetime) {
+        long expires = clock.instant().getEpochSecond() + lifetime.toSeconds();
+        return link(storageKey, OPEN_BINDING, expires, normalizedFilename(filename), downloadNonce.get());
     }
 
     /** The value a link carries for the browser that holds this session cookie. */
     static String binding(MediaDeliveryPort.BrowserSession session) {
+        return sha256Base64Url(SESSION_DOMAIN + "\n" + session.value());
+    }
+
+    private static String sha256Base64Url(String text) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((SESSION_DOMAIN + "\n" + session.value()).getBytes(StandardCharsets.UTF_8));
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
             return BASE64_URL.encodeToString(digest);
         } catch (GeneralSecurityException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
@@ -106,12 +137,11 @@ public final class WorkerGatewaySigner {
     }
 
     private MediaDeliveryPort.AccessGrant link(
-            String storageKey, MediaDeliveryPort.BrowserSession session, long expires, String filename, String nonce
+            String storageKey, String binding, long expires, String filename, String nonce
     ) {
         byte[] keyBytes = requireText(storageKey, "media object key").getBytes(StandardCharsets.UTF_8);
         if (keyBytes.length > MAX_KEY_BYTES) throw new IllegalArgumentException("Media object key length is invalid");
         String path = "/v2/o/" + BASE64_URL.encodeToString(keyBytes);
-        String binding = binding(session);
         String input = String.join("\n", filename == null ? SIGNATURE_DOMAIN : DOWNLOAD_SIGNATURE_DOMAIN,
                 audience, path, Long.toString(expires), binding,
                 filename == null ? "inline" : "attachment", filename == null ? "" : filename);

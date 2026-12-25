@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +48,28 @@ public class FeatureModuleAccessFilter extends RuntimePolicyFilter {
         }
         if (!modules.video() && path.startsWith("/api/v1/content/videos/episodes/")) {
             ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "该内容分区暂未开放");
+            return false;
+        }
+        if (!modules.checkin() && "/api/v1/growth/signin".equals(path) && "POST".equalsIgnoreCase(request.getMethod())) {
+            ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "每日签到功能暂未开放");
+            return false;
+        }
+        if (!modules.contentPass() && ("/api/v1/me/pass".equals(path) || path.startsWith("/api/v1/me/pass/"))) {
+            ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "内容通行证服务暂未开放");
+            return false;
+        }
+        if (!modules.decorations() && (path.startsWith("/api/v1/decorations/")
+                || "/api/v1/me/decorations".equals(path)
+                || path.startsWith("/api/v1/me/decorations/"))) {
+            ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "个性装扮功能暂未开放");
+            return false;
+        }
+        if (!modules.userTheme() && "/api/v1/me/theme".equals(path) && !"GET".equalsIgnoreCase(request.getMethod())) {
+            ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "自定义界面主题功能暂未开放");
+            return false;
+        }
+        if (!modules.messages() && (path.startsWith("/api/v1/messages/conversations") || "/api/v1/messages/history".equals(path))) {
+            ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "站内私信功能暂未开放");
             return false;
         }
 

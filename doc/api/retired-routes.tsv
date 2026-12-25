@@ -15,7 +15,8 @@ previous	current
 /api/v1/admin/content-pass-plans/{planId}	/api/v1/admin/passes/plans/{planId}
 /api/v1/admin/content/hero-picks	/api/v1/admin/content/highlights
 /api/v1/admin/content/review-queue	/api/v1/admin/content/reviews
-/api/v1/admin/content/{id}/editor-recommendation	/api/v1/admin/content/{id}/recommendation
+/api/v1/admin/content/{id}/editor-recommendation	/api/v1/admin/content/highlights
+/api/v1/admin/content/{id}/recommendation	/api/v1/admin/content/highlights
 /api/v1/admin/content/{id}/review-detail	/api/v1/admin/content/{id}/review
 /api/v1/admin/content/{id}/take-down	/api/v1/admin/content/{id}/withdraw
 /api/v1/admin/forum/board-categories	/api/v1/admin/forum/categories

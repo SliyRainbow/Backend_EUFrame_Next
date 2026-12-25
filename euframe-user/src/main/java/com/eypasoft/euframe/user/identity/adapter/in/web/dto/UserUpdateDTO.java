@@ -23,7 +23,7 @@ public class UserUpdateDTO {
     @Size(max = 500, message = "头像 URL 过长")
     private String avatar;
 
-    @Size(max = 500, message = "横幅 URL 过长")
+    @Size(max = 255, message = "横幅 URL 过长")
     private String banner;
 
     @Size(max = 500, message = "个人简介最长 500 字")

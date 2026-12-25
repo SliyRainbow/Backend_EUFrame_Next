@@ -5,7 +5,7 @@ import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
+import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -28,17 +28,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 class CreateContentArticleServiceTest {
 
@@ -427,7 +427,6 @@ class CreateContentArticleServiceTest {
         when(port.create(any(), eq(9L), anyString(), any())).thenAnswer(invocation -> {
             ContentArticleWriteModel model = invocation.getArgument(3);
             assertEquals(1, model.taxonomy().size());
-            assertEquals(700L, model.taxonomy().getFirst().dimensionId());
             assertEquals(10L, model.taxonomy().getFirst().termId());
             return new CreateContentArticlePort.CreateResult(88, 0, false);
         });
@@ -456,42 +455,38 @@ class CreateContentArticleServiceTest {
     }
 
     @Test
-    void rejectsMultipleTermsInASingleSelectionDimension() {
+    void deduplicatesRepeatedTermsInSubmissionOrder() {
         MediaAssetReader assets = mock(MediaAssetReader.class);
         CreateContentArticlePort port = mock(CreateContentArticlePort.class);
         RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(settings.requireReviewBeforePublish()).thenReturn(false);
         when(assets.findAllById(any())).thenReturn(Map.of(
                 101L, asset(101, 9, MediaKind.VIDEO, 1_000L),
                 102L, asset(102, 9, MediaKind.SUBTITLE, null)
         ));
         TaxonomyCatalogPort taxonomy = mock(TaxonomyCatalogPort.class);
-        when(taxonomy.findCatalog(ArticleType.VIDEO, true)).thenReturn(singleSelectionCatalog());
+        when(taxonomy.findCatalog(ArticleType.VIDEO, true)).thenReturn(videoFormatCatalog());
+        when(port.create(any(), eq(9L), anyString(), any())).thenAnswer(invocation -> {
+            ContentArticleWriteModel model = invocation.getArgument(3);
+            assertEquals(List.of(10L, 11L),
+                    model.taxonomy().stream().map(ContentArticleWriteModel.TaxonomyAssignment::termId).toList());
+            return new CreateContentArticlePort.CreateResult(89, 0, false);
+        });
 
-        assertThrows(BusinessException.class, () -> service(assets, port, settings, taxonomy)
-                .create(UUID.randomUUID(), 9, videoCommand("<p>Body</p>", List.of(10L, 11L))));
-        verifyNoInteractions(port);
+        service(assets, port, settings, taxonomy)
+                .create(UUID.randomUUID(), 9, videoCommand("<p>Body</p>", List.of(10L, 11L, 10L)));
+
+        verify(port).create(any(), eq(9L), anyString(), any());
     }
 
     private ContentTaxonomyView.Catalog videoFormatCatalog() {
-        return new ContentTaxonomyView.Catalog(List.of(new ContentTaxonomyView.Dimension(
-                700L, ArticleType.VIDEO, "format", "视频形式", "Format", null,
-                ContentTaxonomyView.SelectionMode.MULTI, true, 10, List.of(
-                        term(10L, 700L, "animations"), term(11L, 700L, "pmv")
-                )
-        )));
+        return new ContentTaxonomyView.Catalog(List.of(
+                term(10L, "animations"), term(11L, "pmv")
+        ));
     }
 
-    private ContentTaxonomyView.Catalog singleSelectionCatalog() {
-        return new ContentTaxonomyView.Catalog(List.of(new ContentTaxonomyView.Dimension(
-                700L, ArticleType.VIDEO, "format", "视频形式", "Format", null,
-                ContentTaxonomyView.SelectionMode.SINGLE, true, 10, List.of(
-                        term(10L, 700L, "animations"), term(11L, 700L, "pmv")
-                )
-        )));
-    }
-
-    private ContentTaxonomyView.Term term(long id, long dimensionId, String key) {
-        return new ContentTaxonomyView.Term(id, dimensionId, key, key, key, null, null, true, 0);
+    private ContentTaxonomyView.Term term(long id, String key) {
+        return new ContentTaxonomyView.Term(id, ArticleType.VIDEO, key, key, key, null, null, true, 0);
     }
 
     private CreateContentArticleService service(

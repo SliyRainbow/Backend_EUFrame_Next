@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.order.application.port.out.CashPaymentPort;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -32,7 +32,7 @@ import java.util.function.Consumer;
 @Service
 public class OrderPaymentService {
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final WalletPayment walletPayment;
     private final CashPaymentPort cashPayments;
     private final RuntimeSettingsProvider runtimeSettings;
@@ -42,14 +42,14 @@ public class OrderPaymentService {
     private final Clock clock;
 
     @Autowired
-    public OrderPaymentService(OrderStoragePort orders, WalletPayment walletPayment, CashPaymentPort cashPayments,
+    public OrderPaymentService(OrderPersistencePort orders, WalletPayment walletPayment, CashPaymentPort cashPayments,
                                RuntimeSettingsProvider runtimeSettings, MerchantDirectory merchants,
                                OrderNotifier notifier, PlatformTransactionManager transactionManager) {
         this(orders, walletPayment, cashPayments, runtimeSettings, merchants, notifier,
                 new TransactionTemplate(transactionManager), Clock.systemUTC());
     }
 
-    OrderPaymentService(OrderStoragePort orders, WalletPayment walletPayment, CashPaymentPort cashPayments,
+    OrderPaymentService(OrderPersistencePort orders, WalletPayment walletPayment, CashPaymentPort cashPayments,
                         RuntimeSettingsProvider runtimeSettings, MerchantDirectory merchants,
                         OrderNotifier notifier, TransactionOperations transactions, Clock clock) {
         this.orders = orders;

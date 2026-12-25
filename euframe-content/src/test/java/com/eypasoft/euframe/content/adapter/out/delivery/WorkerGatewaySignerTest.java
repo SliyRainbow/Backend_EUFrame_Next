@@ -40,6 +40,21 @@ class WorkerGatewaySignerTest {
     }
 
     @Test
+    void issuesDomainSeparatedOpenLinksForAuthenticatedApiAndCookielessDevOrigins() {
+        WorkerGatewaySigner signer = signer("https://file.eqmemory.cn", VECTOR_NOW, false);
+        assertEquals(43, WorkerGatewaySigner.OPEN_BINDING.length());
+        assertNotEquals(WorkerGatewaySigner.OPEN_BINDING, WorkerGatewaySigner.binding(SESSION));
+
+        MediaDeliveryPort.AccessGrant openInline = signer.openInline(KEY, Duration.ofMinutes(15), Duration.ofMinutes(5));
+        assertTrue(openInline.url().contains("&b=" + WorkerGatewaySigner.OPEN_BINDING + "&k=k1&s="));
+        assertNotEquals(VECTOR_INLINE, openInline.url());
+
+        MediaDeliveryPort.AccessGrant openDownload = signer.openAttachment(KEY, "示例 图片.jpg", Duration.ofMinutes(10));
+        assertTrue(openDownload.url().contains("&b=" + WorkerGatewaySigner.OPEN_BINDING + "&k=k1&d=1&n="));
+        assertNotEquals(VECTOR_ATTACHMENT, openDownload.url());
+    }
+
+    @Test
     void roundsInlineExpiryUpSoTheSameBrowserKeepsOneUrlPerStep() {
         Instant start = Instant.parse("2026-10-12T08:00:30Z");
         Duration minimum = Duration.ofMinutes(20);

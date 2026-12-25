@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -37,7 +37,7 @@ class MerchantDirectoryTest {
 
     @BeforeEach
     void setUp() {
-        MerchantStoragePort merchants = mock(MerchantStoragePort.class);
+        MerchantPersistencePort merchants = mock(MerchantPersistencePort.class);
         when(merchants.findAllByIds(any())).thenAnswer(invocation -> {
             Collection<Long> ids = invocation.getArgument(0);
             return ids.stream().map(stored::get).filter(java.util.Objects::nonNull).toList();

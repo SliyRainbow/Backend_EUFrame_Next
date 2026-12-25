@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;

@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.ManageRecommendationFeedbackUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.query.RecommendationFeedbackView;
 import jakarta.validation.constraints.Max;

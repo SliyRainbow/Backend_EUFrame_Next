@@ -2,8 +2,12 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 import com.eypasoft.euframe.content.application.command.ContentTagAdministrationService;
-import com.eypasoft.euframe.content.application.query.ContentTagView;
+import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +52,7 @@ class ContentTagAliasIntegrationTest {
     private JdbcContentTagAdapter tags;
     private ContentTagAdministrationService administration;
     private JdbcArticleTagWriter writer;
+    private JdbcContentSearchReader searchReader;
 
     @BeforeEach
     void setUp() {
@@ -57,6 +62,7 @@ class ContentTagAliasIntegrationTest {
         tags = new JdbcContentTagAdapter(named);
         administration = new ContentTagAdministrationService(tags);
         writer = new JdbcArticleTagWriter(named);
+        searchReader = new JdbcContentSearchReader(named, ContentPolicyTestFixture.allowingReads());
         cleanup();
         user(AUTHOR);
         user(OPERATOR);
@@ -155,6 +161,29 @@ class ContentTagAliasIntegrationTest {
                 """, Long.class, W4)).containsExactly(PONY, created, FUNNY);
         assertThat(jdbc.queryForList("SELECT position FROM content.article_tag WHERE article_id = ? ORDER BY position",
                 Integer.class, W4)).containsExactly(0, 1, 2);
+    }
+
+    @Test
+    void addsNewSynonymPhraseDirectlyExcludesRejectedPairsAndExpandsMultiWordSearchWithTitlePriority() {
+        // 1. 直接添加从未出现过的检索同义词词条「Twilight Sparkle」到规范标签「暮光闪闪」
+        ContentTagView.AliasResult created = administration.addAliasByName(PONY, PREFIX + "Twilight Sparkle", OPERATOR);
+        assertThat(created.canonical().id()).isEqualTo(PONY);
+        assertThat(created.movedArticles()).isZero();
+        assertThat(tags.aliasesOf(PONY)).extracting(ContentTagView.TagRef::name).contains(PREFIX + "Twilight Sparkle");
+
+        // 2. 排除一对标签后，排除表按 (lowId, highId) 落库且幂等
+        administration.excludeCandidatePair(FUNNY, PONY, OPERATOR);
+        assertThat(tags.loadExcludedPairs()).anyMatch(pair -> pair.lowId() == PONY && pair.highId() == FUNNY);
+
+        // 3. 验证关系型检索：多词切分 + 同义词扩展 + 标题相关性高于纯正文命中
+        jdbc.update("UPDATE content.article SET title = ?, search_text = ? WHERE id = ?",
+                "一部很长的小说", "一部很长的小说\n\n正文中顺带提到了" + PREFIX + "暮光闪闪 和同人音乐", W1);
+        jdbc.update("UPDATE content.article SET title = ?, search_text = ? WHERE id = ?",
+                PREFIX + "暮光闪闪 同人音乐精选", PREFIX + "暮光闪闪 同人音乐精选\n\n", W4);
+        // W1 更新时间更晚，但 W4 标题直接命中，相关性评分应让 W4 排在 W1 前面；且用刚绑定的英文同义词 + 空格多词也能召回
+        PageResult<ContentSearchReader.SearchRow> page = searchReader.search(
+                PREFIX + "Twilight Sparkle 同人音乐", null, new PageWindow(0, 10), false, ContentRating.GENERAL);
+        assertThat(page.content()).extracting(ContentSearchReader.SearchRow::id).containsExactly(W4, W1);
     }
 
     private List<Long> tagsOf(long articleId) {

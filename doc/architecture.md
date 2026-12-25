@@ -1,29 +1,33 @@
-# 架构与业务规则
+# 架构设计与业务不变式规范
 
-后端为一个 Spring Boot 模块化单体。Java 21 编译 27 个 Maven 子模块，由 `euframe-server` 装配为一个可执行 JAR。Nuxt SSR 和浏览器共用 HTTP 契约，STOMP 客户端通过 SockJS 直接连接后端。[模块声明](../pom.xml) · [生产依赖白名单](../euframe-server/src/test/resources/architecture/module-boundaries.json)
+EUFrame NEXT 后端采用 **Spring Boot 3.5 模块化单体（Modular Monolith）** 架构，基于 Java 21 编译 **27 个 Maven 模块（1 个聚合根 + 26 个子模块）**，最终由 `euframe-server` 装配为单一可执行 JAR；前端采用 **Nuxt 4 SSR + Vue 3.5 + TypeScript + Material Design 3** 构建。全量模块边界、零跨模块包分裂（Zero Split Packages）与依赖有向无环图由 [pom.xml](../pom.xml)、[module-boundaries.json](../euframe-server/src/test/resources/architecture/module-boundaries.json) 与 [架构门禁测试](../euframe-server/src/test/java/com/eypasoft/euframe/architecture) 共同强制守护。
 
-## 模块所有权
+## 一、核心架构理念：因材施教、粗粒度限界上下文与插件化可扩展性
 
-| 模块 | 所有的事实和协作方式 |
-| --- | --- |
-| `core`、`security`、`server` | core 提供分页、错误、身份和共享值对象。security 负责凭据、吊销、限流和可信代理。server 配置过滤链、跨域适配器、缓存、启动和 Flyway。 |
-| `user` | identity 持有账号、会话和关注关系，growth 持有成长规则与经验，ledger 持有钱包流水。用户权益包括通行证、装扮和主题。 |
-| `content`、`storage-contract`、`storage-adapter` | 内容拥有文章、分集、音轨、图片、章节、游戏发行版、修订稿和媒体登记。存储 SPI 描述位置和读写能力，适配器实现本地磁盘和 S3 兼容协议。 |
-| `forum`、`interaction`、`collection`、`moderation` | 分别拥有版块与帖子、作品评论与点赞、收藏夹与收藏关系、举报与处罚。举报目标详情由所属域解析。 |
-| `commerce` | 商户、SKU 与库存、优惠、购物车、订单、支付、售后、结算与提现各有生命周期。账号的钱包操作通过公开契约完成。 |
-| `message` | 私信、通知、弹幕、在看人数和 Outbox。数据库维护持久事实，Redis 和 RabbitMQ 支撑短期状态及在线投递。 |
-| `feed`、`recommendation`、`search` | feed 归并关注作者的作品和帖子。recommendation 拥有历史、偏好、反馈和推荐批次。search 汇总作品、帖子、用户的可见查询。 |
-| `admin`、`system` | admin 编排运营与审核用例，system 管理站点设置、存储位置和加密凭据。简单聚合查询使用薄分层。 |
-| 业务契约、`testkit` | user、content、forum、interaction、collection、moderation、commerce、recommendation 各有 contract。testkit 通过测试作用域提供隔离中间件与数据库快照。 |
+1. **因材施教（Fit-for-Purpose Architecture）**
+   - **六边形架构（Ports & Adapters）**：应用于拥有复杂状态机、资金账本、并发锁与多渠道交互的核心业务域（`euframe-user`、`euframe-content`、`euframe-engagement`、`euframe-forum`、`euframe-commerce`、`euframe-moderation`、`euframe-recommendation`、`euframe-message`），严格隔离入站控制器、纯领域模型/应用用例与出站持久化/传输适配器；数据库出站端口统一以 `*PersistencePort` / `*RepositoryPort` 命名，严禁使用 `*StoragePort`。
+   - **轻量分层与跨域编排（Layered / Composition）**：应用于配置加密读写（`euframe-system`）、全站发现与关注动态流聚合读层（`euframe-discovery`）与管理后台门面（`euframe-admin`），避免无复杂领域不变量的查询与配置编排承担过度抽象开销。
+2. **插件化驱动 SPI（Plugin & Driver Extensibility）**
+   - **对象存储 SPI（`euframe-storage-contract` + `euframe-storage-adapter`）**：`euframe-storage-contract` 保持零第三方 SDK、零框架依赖的纯净中立契约；新增对象存储厂商（本地磁盘、Cloudflare R2、S3/MinIO、OSS/COS 等）只需实现驱动适配器而无需改动任何业务模块。
+   - **检索引擎驱动（`euframe-search-meili`）**：封装外部全文检索引擎协议细节，支持在线平滑降级至 PostgreSQL Trigram 索引，保障无外部搜索中间件时系统依然高可用。
+3. **粗粒度限界上下文契约隔离与零跨包分裂（`*-contract`）**
+   - 8 个业务领域契约模块（`user-contract`、`content-contract`、`forum-contract`、`engagement-contract`、`recommendation-contract`、`moderation-contract`、`commerce-contract`、`system-contract`）通过独立公开包（如 `.api` / `.spi`）暴露接口、命令与不可变视图，使 `euframe-admin`、`euframe-discovery` 与同级业务模块在编译期物理隔离且保持全工程零跨模块同包分裂。
 
-复杂写入通常由入站适配器调用用例，应用服务界定事务，领域对象表达约束，出站适配器访问 JDBC、JPA、存储或消息系统。公开端口使用纯命令、值对象和查询投影。跨域调用通过契约连接，被查询域负责数据可见范围。模块依赖、应用层禁止反向依赖适配器、子域循环和控制器授权由架构测试检查。[架构测试](../euframe-server/src/test/java/com/eypasoft/euframe/architecture)
+## 二、模块分类与职责清单（26 个子模块）
 
-## 变更时须保留的业务语义
+| 分层类别 (`kind`) | 模块名称 | 核心职责与所有权边界 |
+| --- | --- | --- |
+| `shared` | `euframe-core` | 统一错误模型、分页与游标契约、雪花 ID、敏感词匹配器与 `RuntimeSettingsProvider` 运行时策略只读契约。 |
+| `infrastructure` | `euframe-security`、`euframe-storage-adapter`、`euframe-search-meili` | JWT 与会话吊销/限流/可信代理/动态 WebSocket 源校验；本地与 S3 兼容对象存储驱动实现；Meilisearch 索引与检索客户端。 |
+| `contract` | `euframe-storage-contract` 及 8 个业务 `*-contract` 模块 | 纯净存储 SPI 与粗粒度跨模块业务用例/只读查询契约，严禁依赖任何实现模块或持久化框架。 |
+| `business` | `euframe-user`、`euframe-content`、`euframe-engagement`、`euframe-forum`、`euframe-moderation`、`euframe-commerce`、`euframe-recommendation`、`euframe-message`、`euframe-system` | 各垂直业务域的核心状态机、事务边界与专属 Schema 持久化实现（视频弹幕与分集在看人数归属 `euframe-content`，点赞/评论/收藏归属 `euframe-engagement`，私信/通知与 STOMP 实时传输归属 `euframe-message`）。 |
+| `composition` | `euframe-admin`、`euframe-discovery`、`euframe-server` | 后台跨域治理控制器；全站多维检索与关注动态流聚合编排；Spring Security 过滤链、双轨动态 CORS、零代码初始化向导（`SiteBootstrapService`）、跨域桥接适配器与 Flyway 迁移。 |
+| `test-support` | `euframe-testkit` | Testcontainers 容器编排、隔离测试数据源与集成测试基座（生产模块严禁打包引用）。 |
 
-- **作品与署名。** 原创和整理搬运都使用创作者身份。文章所有者负责编辑，署名可代表站外个人或团队。共享文章元数据与五类作品特有数据分别保存。编辑已发布作品先产生修订稿，批准后替换线上版本。保留分集、字幕、音轨、歌词和章节的稳定标识，编辑器保存后回读服务端生成的标识。
-- **内容访问。** 发布状态、可见性、分级、分区开关和正文隐藏块分别判断。高级通行证用于 ADULT 作品。列表筛选在分页前完成，详情、素材和下载在实际请求时复核。浏览历史允许清除已经失去可见性的记录。
-- **论坛与治理。** 版块阅读、帖子阅读、回复解锁、作者和版主权限分别计算。编辑器回填帖子自身的设置，草稿投票可保留原截止时间。投票与评分在帖子锁内维护明细和计数。论坛奖励及通知允许提交后尽力执行。私信投递和资金入账有各自的持久化保证。
-- **商城。** 平台销售实物，一店一店主。购物车保存规格和数量，展示按当时库存计算，报价与结算共用服务端定价。提交按店拆单并校验确认金额，同一买家的购物车写入和结算共用事务锁，库存按 SKU 顺序扣减。同一结算键的同一载荷返回原订单批次。
-- **售后与结算。** 未发货申请整单仅退款，已发货走退货退款，支持店主处理与平台介入。确认收货后经过 7 天结算期，结算复核售后状态。现金和余额按店铺分级抽成，积分按规则全额记入店主账户。提现由平台人工打款，支付与退款以渠道结果和本地账本共同核对。[支付契约](api/payments.md)
-- **状态与事件。** 私信已读水位单调推进，断线后按持久历史和回执补齐。Outbox 认领、网络投递、确认分别处理，消费者须能处理重复事件。推荐接收其他模块的行为信号并失效缓存，点击和曝光使用服务端签发的批次。关注动态以时间、来源和稳定 ID 归并两路游标。
-- **策略配置。** 注册、邮箱验证与站点游客策略由身份与入口执行，内容、论坛、商城分别消费各自的运营配置。维护模式、后台角色、存储交付方式、访问通行证和单对象授权都要在服务端生效。新增设置时一起检查保存、读取、消费和页面回读。
+## 三、关键业务不变式与治理规则
+
+- **零代码建站与单轨配置。** 全新环境可通过 `/setup` 向导或 `EUFRAME_BOOTSTRAP_ADMIN_*` 环境变量在事务咨询锁保护下一次性创建首个超级管理员、初始化站点设置并播种基础协议文档。后台 `site_basic.siteUrl` 动态联动第一方 CORS、媒体防盗链、WebSocket 握手、QQ OAuth 默认回调、`robots.txt` 与模块感知的 `sitemap.xml`；`feature_modules.market` 与 `mall_policy.mallEnabled` 保持双向原子同步。
+- **作品、修订与媒体资产安全。** 共享文章元数据与视频（含分集弹幕与在看人数接口）、音乐（保留多碟 `discNumber` 与曲序）、图集、文学、游戏五类专有结构分离存储；已发布作品作者重编进入 `article_revision`，版主直改线上作品时同步清理陈旧草稿/驳回修订记录以消除后续提交冲突。数据库触发器 `content.guard_media_asset_deletion` 统一守护作品、修订稿、帮助文档、站点设置与商品引用的媒体资产免遭误删。
+- **弹性内容通行证与未成年保护。** 通行证套餐支持全年龄会员档（`TEEN`，提供下载/预览加速与会员专属内容且无需成年声明）与成人档（`ADULT`，须声明年满 18 周岁），支持永久或 1–3650 天自定义时长；读取与授予时对登记未满 18 周岁生日的账号实时拦截或降级成人分级。
+- **私信准入、实时通知与评论闭环。** 私信发送同时经受发言处罚、敏感词、双向黑名单（`identity.user_block`）与接收方隐私策略（`ALL` / `FOLLOWING_ONLY` / `MUTUAL_FOLLOW` / `NONE`）校验，业务拒绝通过 `/user/exchange/amq.direct/errors` 即时回推发送端；顶栏铃铛统一汇总未读私信与系统/互动通知。
+- **商城履约、关停兜底与资金安全。** 报价与结算共用服务端定价与买家级事务锁，按 SKU 顺序扣减库存；商品存在未完结订单或售后单时禁止后台硬删除；针对已关停（`CLOSED`）店铺的订单，买家新发起售后自动升级为平台介入（`ESCALATED`）且免退货寄回地址，确保平台客服可直判退款解锁在途资金。

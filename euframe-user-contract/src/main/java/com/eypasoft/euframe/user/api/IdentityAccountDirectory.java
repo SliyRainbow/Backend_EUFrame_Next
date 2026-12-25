@@ -14,6 +14,9 @@ public interface IdentityAccountDirectory {
     Optional<IdentityAccountView> findById(Long userId);
     Map<Long, IdentityAccountView> findByIds(Collection<Long> userIds);
     boolean exists(Long userId);
+    default boolean isActive(Long userId) {
+        return findById(userId).map(IdentityAccountView::active).orElseGet(() -> exists(userId));
+    }
     PageResult<IdentityAccountView> searchPublic(String keyword, int page, int size);
     long count();
 }

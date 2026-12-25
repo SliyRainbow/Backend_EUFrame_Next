@@ -135,13 +135,34 @@ public final class AfterSale {
     }
 
     /**
-     * 平台裁定支持买家：与店主同意同一条路。
+     * 平台裁定支持买家：常规状态下要求已进入 {@code ESCALATED}；
+     * 若所属店铺已永久关停（{@code merchantClosed == true}），允许对任意未结售后直接裁定支持并免退货退款。
      *
-     * @param returnTo 店铺的退货地址；店铺没有时为 null，退货退款随之直接退款
+     * @param returnTo       店铺的退货地址；店铺未设或已关停时为 {@code null}，退货退款随之直接进入退款
+     * @param merchantClosed 所属店铺是否已永久关停
      */
-    public void uphold(Instant now, ReturnDestination returnTo) {
+    public void uphold(Instant now, ReturnDestination returnTo, boolean merchantClosed) {
+        if (merchantClosed) {
+            if (!isOpen() || status == REFUNDING) {
+                throw new BusinessException(409, "commerce.after_sale.invalid_transition",
+                        "当前状态的售后不能裁定支持");
+            }
+            grant(now, null);
+            return;
+        }
         requireStatus("裁定支持", ESCALATED);
         grant(now, returnTo);
+    }
+
+    public void uphold(Instant now, ReturnDestination returnTo) {
+        uphold(now, returnTo, false);
+    }
+
+    /** 店铺已永久关停时，新发起的售后自动转交平台介入处理。 */
+    public void escalateForClosedMerchant() {
+        if (status == REQUESTED) {
+            moveTo(ESCALATED, null);
+        }
     }
 
     /** 店主拒绝。必须写明原因，买家看得到；买家可以在期限内申请平台介入。 */
@@ -170,9 +191,13 @@ public final class AfterSale {
     /** 买家寄回退货。 */
     public void shipReturn(String carrier, String trackingNo, Instant now) {
         requireStatus("寄回", AWAITING_RETURN);
+        Objects.requireNonNull(now, "now");
+        if (dueAt != null && now.isAfter(dueAt)) {
+            throw new BusinessException(409, "commerce.after_sale.window_passed", "已超过寄回退货的期限");
+        }
         this.returnCarrier = requireText(carrier, "commerce.after_sale.carrier_required", "请填写承运商", 40);
         this.returnTrackingNo = requireText(trackingNo, "commerce.after_sale.tracking_required", "请填写运单号", 60);
-        this.returnShippedAt = Objects.requireNonNull(now, "now");
+        this.returnShippedAt = now;
         moveTo(RETURN_SHIPPED, now.plus(RETURN_RECEIPT_WINDOW));
     }
 

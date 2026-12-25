@@ -39,9 +39,13 @@ class PremiumContentAccessMigrationTest {
                     SELECT duration_days,price_points FROM identity.content_access_pass_plan WHERE listed ORDER BY duration_days
                     """)).containsExactly(java.util.Map.of("duration_days", 15, "price_points", 256L),
                     java.util.Map.of("duration_days", 30, "price_points", 620L));
+            jdbc.update("""
+                    INSERT INTO identity.content_access_pass_plan(name,max_rating,duration_days,price_points,listed)
+                    VALUES('All-Ages VIP','TEEN',90,500,true)
+                    """);
             assertThatThrownBy(() -> jdbc.update("""
                     INSERT INTO identity.content_access_pass_plan(name,max_rating,duration_days,price_points,listed)
-                    VALUES('Invalid','TEEN',30,500,true)
+                    VALUES('Invalid','GENERAL',30,500,true)
                     """)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
             assertThatThrownBy(() -> jdbc.update("""
                     INSERT INTO identity.content_access_pass_plan(name,max_rating,duration_days,price_points,listed)

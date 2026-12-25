@@ -34,6 +34,7 @@ final class WebSessionOnlyPaths {
     static boolean isBrowserCookieAuthOnly(String path) {
         if (path == null) return false;
         if ("/api/v1/auth/socket/ticket".equals(path)) return false;
+        if ("/api/v1/system/bootstrap".equals(path)) return true;
         return path.startsWith("/api/v1/auth/");
     }
 }

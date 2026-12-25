@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.application;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 
 import java.util.Comparator;
@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 「保存时给新分类分配 id」，用打桩表达要在每个用例里重复一遍保存语义。
  * 真库行为由 {@code ProductCategoryPersistenceIntegrationTest} 覆盖。</p>
  */
-public final class InMemoryProductCategories implements ProductCategoryStoragePort {
+public final class InMemoryProductCategories implements ProductCategoryPersistencePort {
 
     private static final Comparator<ProductCategory> ORDER = Comparator
             .comparingInt(ProductCategory::position).thenComparingLong(ProductCategory::id);

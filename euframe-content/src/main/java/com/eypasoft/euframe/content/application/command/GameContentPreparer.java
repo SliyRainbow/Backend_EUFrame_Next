@@ -2,10 +2,10 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -89,7 +89,7 @@ final class GameContentPreparer {
         );
     }
 
-    private List<ContentArticleWriteModel.GameMediaWriteModel> prepareMedia(
+    List<ContentArticleWriteModel.GameMediaWriteModel> prepareMedia(
             List<CreateContentArticleCommand.GameMediaCommand> items, ContentPreparation preparation
     ) {
         if (items == null) return null;

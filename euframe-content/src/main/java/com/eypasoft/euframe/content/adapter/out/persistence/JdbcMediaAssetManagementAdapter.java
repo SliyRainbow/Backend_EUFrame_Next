@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.port.out.MediaAssetManagementPort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetDeletionPort;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.util.List;

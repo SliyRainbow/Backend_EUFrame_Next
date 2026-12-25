@@ -2,13 +2,13 @@ package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Advanced;
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Step;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -33,20 +33,20 @@ public class BuyerAfterSaleService {
     /** 一张订单至多申请这么多次售后（撤回的、被拒后关闭的都算）：反复申请再撤回，等于反复打扰店主。 */
     static final int MAX_REQUESTS_PER_ORDER = 3;
 
-    private final AfterSaleStoragePort afterSales;
-    private final OrderStoragePort orders;
+    private final AfterSalePersistencePort afterSales;
+    private final OrderPersistencePort orders;
     private final AfterSaleWorkflow workflow;
     private final AfterSaleViewAssembler views;
     private final OrderNotifier notifier;
     private final Clock clock;
 
     @Autowired
-    BuyerAfterSaleService(AfterSaleStoragePort afterSales, OrderStoragePort orders, AfterSaleWorkflow workflow,
+    BuyerAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders, AfterSaleWorkflow workflow,
                           AfterSaleViewAssembler views, OrderNotifier notifier) {
         this(afterSales, orders, workflow, views, notifier, Clock.systemUTC());
     }
 
-    BuyerAfterSaleService(AfterSaleStoragePort afterSales, OrderStoragePort orders, AfterSaleWorkflow workflow,
+    BuyerAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders, AfterSaleWorkflow workflow,
                           AfterSaleViewAssembler views, OrderNotifier notifier, Clock clock) {
         this.afterSales = afterSales;
         this.orders = orders;
@@ -77,10 +77,18 @@ public class BuyerAfterSaleService {
             throw new BusinessException(409, "commerce.after_sale.too_many",
                     "这张订单申请售后的次数已达上限，请联系平台客服");
         }
-        AfterSale sale = afterSales.save(AfterSale.request(orderId, order.status(),
-                order.shipment() == null ? null : order.shipment().confirmedAt(), type, reason, clock.instant()));
-        afterSales.appendEvent(sale.id(), null, sale.status(), OrderActor.BUYER, buyerId, null);
-        notifier.afterSaleRequested(order, sale.id());
+        AfterSale requested = AfterSale.request(orderId, order.status(),
+                order.shipment() == null ? null : order.shipment().confirmedAt(), type, reason, clock.instant());
+        boolean merchantClosed = workflow.isMerchantClosed(order);
+        if (merchantClosed) {
+            requested.escalateForClosedMerchant();
+        }
+        AfterSale sale = afterSales.save(requested);
+        afterSales.appendEvent(sale.id(), null, sale.status(), OrderActor.BUYER, buyerId,
+                merchantClosed ? "所属店铺已关停，自动转交平台介入处理" : null);
+        if (!merchantClosed) {
+            notifier.afterSaleRequested(order, sale.id());
+        }
         return views.view(sale, order);
     }
 

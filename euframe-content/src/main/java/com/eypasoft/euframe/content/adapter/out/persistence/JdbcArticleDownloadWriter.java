@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 

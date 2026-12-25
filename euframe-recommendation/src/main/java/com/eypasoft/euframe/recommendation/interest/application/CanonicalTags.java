@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.interest.application;
 
-import com.eypasoft.euframe.content.application.port.in.ContentTagQuery;
-import com.eypasoft.euframe.content.application.query.ContentTagView;
+import com.eypasoft.euframe.content.api.ContentTagQuery;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;

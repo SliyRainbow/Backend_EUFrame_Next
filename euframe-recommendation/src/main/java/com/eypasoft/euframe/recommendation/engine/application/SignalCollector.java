@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.collection.application.port.in.CollectedArticleQuery;
-import com.eypasoft.euframe.interaction.application.port.in.ArticleEngagementQuery;
-import com.eypasoft.euframe.interaction.application.port.in.ArticleEngagementQuery.EngagementKind;
+import com.eypasoft.euframe.engagement.api.CollectedArticleQuery;
+import com.eypasoft.euframe.engagement.api.ArticleEngagementQuery;
+import com.eypasoft.euframe.engagement.api.ArticleEngagementQuery.EngagementKind;
 import com.eypasoft.euframe.recommendation.engine.domain.Interaction;
 import com.eypasoft.euframe.recommendation.engine.domain.InteractionKind;
 import com.eypasoft.euframe.recommendation.engine.domain.UserSignals;

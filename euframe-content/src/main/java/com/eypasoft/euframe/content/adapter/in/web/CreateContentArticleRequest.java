@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import jakarta.validation.Valid;
@@ -17,15 +17,15 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 @Data
 public class CreateContentArticleRequest {

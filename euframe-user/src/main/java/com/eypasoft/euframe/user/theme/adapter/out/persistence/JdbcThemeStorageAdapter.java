@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.theme.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.theme.application.port.out.ThemeStoragePort;
+import com.eypasoft.euframe.user.theme.application.port.out.ThemePersistencePort;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,7 +29,7 @@ import java.util.Optional;
  * 绝不让资料接口因为一份主题报错——主题坏了，整站回到默认的样子就是最安全的结果。</p>
  */
 @Component
-class JdbcThemeStorageAdapter implements ThemeStoragePort {
+class JdbcThemeStorageAdapter implements ThemePersistencePort {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcThemeStorageAdapter.class);
 

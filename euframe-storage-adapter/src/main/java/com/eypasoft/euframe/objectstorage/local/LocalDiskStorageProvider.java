@@ -202,7 +202,7 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
             try {
                 if (channel.size() != range.expected().byteSize()) throw new IOException("Object size changed before read");
                 channel.position(range.offset());
-                return java.nio.channels.Channels.newInputStream(channel);
+                return new BoundedRangeInputStream(java.nio.channels.Channels.newInputStream(channel), range.length());
             } catch (IOException | RuntimeException failure) {
                 channel.close();
                 throw failure;
@@ -210,6 +210,67 @@ public class LocalDiskStorageProvider implements ObjectStorageProvider {
         } catch (IOException failure) {
             throw new ObjectStorageException(ObjectStorageException.ErrorKind.TRANSIENT,
                     "local object range could not be opened", failure);
+        }
+    }
+
+    private static final class BoundedRangeInputStream extends InputStream {
+        private final InputStream delegate;
+        private long remaining;
+
+        private BoundedRangeInputStream(InputStream delegate, long length) {
+            this.delegate = delegate;
+            this.remaining = Math.max(0L, length);
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0L) {
+                return -1;
+            }
+            int next = delegate.read();
+            if (next >= 0) {
+                remaining--;
+            }
+            return next;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            java.util.Objects.checkFromIndexSize(offset, length, buffer.length);
+            if (length == 0) {
+                return 0;
+            }
+            if (remaining <= 0L) {
+                return -1;
+            }
+            int capped = (int) Math.min(length, remaining);
+            int read = delegate.read(buffer, offset, capped);
+            if (read > 0) {
+                remaining -= read;
+            }
+            return read;
+        }
+
+        @Override
+        public long skip(long count) throws IOException {
+            if (count <= 0L || remaining <= 0L) {
+                return 0L;
+            }
+            long skipped = delegate.skip(Math.min(count, remaining));
+            if (skipped > 0L) {
+                remaining -= skipped;
+            }
+            return skipped;
+        }
+
+        @Override
+        public int available() throws IOException {
+            return (int) Math.min(delegate.available(), Math.min(remaining, Integer.MAX_VALUE));
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
         }
     }
 

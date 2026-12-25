@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

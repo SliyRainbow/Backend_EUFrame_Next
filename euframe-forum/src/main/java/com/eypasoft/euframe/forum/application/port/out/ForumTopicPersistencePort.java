@@ -18,6 +18,8 @@ public interface ForumTopicPersistencePort {
                                  StreamCursor cursor, int limit, Long subjectId);
     /** 不过滤状态；可见性判断在应用层（PENDING/REJECTED/DRAFT 仅作者可见）。 */
     Optional<TopicRecord> findById(long topicId);
+    /** 仅查询状态，避免每次检索素材都读取帖子正文。 */
+    Optional<String> findStatus(long topicId);
     /** Serialize editing, moving, publishing and moderation against the same topic row. */
     Optional<TopicRecord> findByIdForUpdate(long topicId);
     /** 同版块最新活跃的已发布帖（排除 excludeId），供详情页推荐。 */
@@ -98,8 +100,14 @@ public interface ForumTopicPersistencePort {
             String title,
             String contentHtml,
             String coverImage,
-            String viewAccess
-    ) { }
+            String viewAccess,
+            Long expectedVersion
+    ) {
+        public TopicContentPatch(Long boardId, String type, String title, String contentHtml,
+                                 String coverImage, String viewAccess) {
+            this(boardId, type, title, contentHtml, coverImage, viewAccess, null);
+        }
+    }
 
     record FavoriteRecord(TopicRecord topic, Instant favoritedAt) { }
 
@@ -133,10 +141,42 @@ public interface ForumTopicPersistencePort {
             /** 隐藏块之外的前几张配图（可重建投影）；是否可以给人看由调用方按阅读权限决定 */
             List<String> previewImages,
             /** 作者没被封禁（AccountStandingSql 判定）；封禁作者的帖子只有版主和管理员看得到原文 */
-            boolean authorInGoodStanding
+            boolean authorInGoodStanding,
+            /** 所属版块当前是否处于启用状态（ACTIVE） */
+            boolean boardActive,
+            /** 乐观编辑版本 */
+            long version
     ) {
         public TopicRecord {
             previewImages = previewImages == null ? List.of() : List.copyOf(previewImages);
+        }
+
+        public TopicRecord(
+                long id, long boardId, String boardSlug, String boardName, long authorId, String type,
+                Long acceptedReplyId, String title, String contentHtml, String coverImage, String status,
+                String viewAccess, boolean locked, String pinnedScope, boolean featured, long viewCount,
+                long replyCount, long favoriteCount, int scoreTotal, int hotScore, String boardViewAccess,
+                Instant lastReplyAt, Instant createdAt, Instant publishedAt, List<String> previewImages,
+                boolean authorInGoodStanding
+        ) {
+            this(id, boardId, boardSlug, boardName, authorId, type, acceptedReplyId, title, contentHtml,
+                    coverImage, status, viewAccess, locked, pinnedScope, featured, viewCount, replyCount,
+                    favoriteCount, scoreTotal, hotScore, boardViewAccess, lastReplyAt, createdAt, publishedAt,
+                    previewImages, authorInGoodStanding, true, 0);
+        }
+
+        public TopicRecord(
+                long id, long boardId, String boardSlug, String boardName, long authorId, String type,
+                Long acceptedReplyId, String title, String contentHtml, String coverImage, String status,
+                String viewAccess, boolean locked, String pinnedScope, boolean featured, long viewCount,
+                long replyCount, long favoriteCount, int scoreTotal, int hotScore, String boardViewAccess,
+                Instant lastReplyAt, Instant createdAt, Instant publishedAt, List<String> previewImages,
+                boolean authorInGoodStanding, boolean boardActive
+        ) {
+            this(id, boardId, boardSlug, boardName, authorId, type, acceptedReplyId, title, contentHtml,
+                    coverImage, status, viewAccess, locked, pinnedScope, featured, viewCount, replyCount,
+                    favoriteCount, scoreTotal, hotScore, boardViewAccess, lastReplyAt, createdAt, publishedAt,
+                    previewImages, authorInGoodStanding, boardActive, 0);
         }
     }
 

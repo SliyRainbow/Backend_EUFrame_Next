@@ -1,10 +1,10 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -79,8 +79,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (Boolean.TRUE.equals(request.getAttribute(NATIVE_CLIENT_ATTRIBUTE))) {
             String path = MaintenanceModeFilter.extractPath(request);
             if (path.startsWith("/api/v1/admin/")
-                    || path.equals("/api/v1/auth/logout")
-                    || path.equals("/api/v1/auth/refresh")
+                    || WebSessionOnlyPaths.isBrowserCookieAuthOnly(path)
                     || WebSessionOnlyPaths.matches(path)) {
                 ApiErrorResponses.write(request, response, HttpStatus.FORBIDDEN, "外部访问令牌无权操作后台或账号主权入口");
                 return;

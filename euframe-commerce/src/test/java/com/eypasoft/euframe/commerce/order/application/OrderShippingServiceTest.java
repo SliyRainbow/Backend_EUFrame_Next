@@ -234,6 +234,25 @@ class OrderShippingServiceTest {
     }
 
     @Test
+    void systemConfirmationSkipsOrdersWithOpenAfterSaleAndBuyerConfirmationLocksOrder() {
+        ShopOrder order = paidPhysicalOrder();
+        service.ship(SHOPKEEPER, order.id(), "顺丰速运", "SF1", null);
+        afterSaleHoldsShipment = true;
+
+        service.confirmReceiptBySystem(order.id());
+        assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.SHIPPED);
+
+        assertThatThrownBy(() -> service.confirmReceiptByBuyer(BUYER, order.id()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("售后");
+
+        afterSaleHoldsShipment = false;
+        service.confirmReceiptByBuyer(BUYER, order.id());
+        assertThat(orders.lockedOrderIds()).contains(order.id());
+        assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.FULFILLED);
+    }
+
+    @Test
     void theSweepOnlyPicksUpOrdersShippedBeforeTheCutoff() {
         ShopOrder order = paidPhysicalOrder();
         service.ship(SHOPKEEPER, order.id(), "顺丰速运", "SF1", null);

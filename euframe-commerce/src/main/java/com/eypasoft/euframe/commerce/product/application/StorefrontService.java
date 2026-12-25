@@ -2,8 +2,8 @@ package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
@@ -26,14 +26,14 @@ import java.util.stream.Collectors;
 @Service
 public class StorefrontService {
 
-    private final ProductStoragePort products;
-    private final ProductCategoryStoragePort categories;
+    private final ProductPersistencePort products;
+    private final ProductCategoryPersistencePort categories;
     private final MerchantDirectory merchants;
     private final RuntimeSettingsProvider runtimeSettings;
     private final ProductDiscountService discounts;
 
-    public StorefrontService(ProductStoragePort products,
-                             ProductCategoryStoragePort categories,
+    public StorefrontService(ProductPersistencePort products,
+                             ProductCategoryPersistencePort categories,
                              MerchantDirectory merchants,
                              RuntimeSettingsProvider runtimeSettings,
                              ProductDiscountService discounts) {

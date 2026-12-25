@@ -49,6 +49,13 @@ public interface ForumReplyPersistencePort {
     /** 设置/取消精彩标记，返回是否真的改动过。 */
     boolean setHighlighted(long replyId, boolean highlighted);
 
+    /** 管理端跨帖回帖分页巡检（按创建时间倒序）。 */
+    List<AdminReplyRecord> pageForAdmin(String status, Long topicId, Long authorId, String keyword,
+                                        int offset, int limit);
+
+    /** 管理端回帖筛选总条数。 */
+    long countForAdmin(String status, Long topicId, Long authorId, String keyword);
+
     record ReplyRecord(
             long id,
             long topicId,
@@ -63,5 +70,31 @@ public interface ForumReplyPersistencePort {
             Instant createdAt,
             /** 作者没被封禁（AccountStandingSql 判定）；封禁作者的楼层照留，内容只有版主和管理员看得到 */
             boolean authorInGoodStanding
+    ) { }
+
+    record AdminReplyRecord(
+            long id,
+            long topicId,
+            String topicTitle,
+            String boardSlug,
+            String boardName,
+            long authorId,
+            Long parentReplyId,
+            Integer floorNo,
+            Integer parentFloorNo,
+            Long parentAuthorId,
+            String parentContentHtml,
+            String parentStatus,
+            Long replyToUserId,
+            String contentHtml,
+            String status,
+            long reactionCount,
+            long childCount,
+            boolean highlighted,
+            boolean accepted,
+            Instant createdAt,
+            Long deletedBy,
+            Instant deletedAt,
+            String deleteReason
     ) { }
 }

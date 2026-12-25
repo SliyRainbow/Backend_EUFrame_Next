@@ -32,7 +32,7 @@ class ContentAccessPassServiceTest {
 
     private final InMemoryAccessPasses store = new InMemoryAccessPasses();
     private final IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
-    private final ContentAccessPassService service = new ContentAccessPassService(store, accounts, new FixedBusinessClock(NOW));
+    private final ContentAccessPassService service = new ContentAccessPassService(store, accounts, new FixedBusinessClock(NOW), store);
 
     ContentAccessPassServiceTest() {
         when(accounts.findById(anyLong())).thenReturn(Optional.empty());
@@ -40,15 +40,21 @@ class ContentAccessPassServiceTest {
     }
 
     @Test
-    void theHotPathReportsOnlyAPassThatIsStillActive() {
+    void theHotPathReportsActivePassAndDowngradesAdultForKnownMinors() {
         assertThat(service.activeMaxRating(USER)).isEmpty();
         store.save(new AccessPass(AccessPass.UNSAVED_ID, USER, PassRating.ADULT, PassMethod.PURCHASE, null,
                 NOW.minus(Duration.ofDays(31)), NOW.minus(Duration.ofDays(1)), null));
         assertThat(service.activeMaxRating(USER)).isEmpty();
         assertThat(service.findCurrent(USER)).hasValueSatisfying(view -> assertThat(view.active()).isFalse());
 
+        service.grant(USER, new GrantCommand("TEEN", null, null), admin());
+        assertThat(service.activeMaxRating(USER)).contains("TEEN");
+
         service.grant(USER, new GrantCommand("ADULT", null, null), admin());
         assertThat(service.activeMaxRating(USER)).contains("ADULT");
+
+        store.bornOn(USER, java.time.LocalDate.of(2012, 5, 1));
+        assertThat(service.activeMaxRating(USER)).contains("TEEN");
         assertThat(service.activeMaxRating(0)).isEmpty();
     }
 

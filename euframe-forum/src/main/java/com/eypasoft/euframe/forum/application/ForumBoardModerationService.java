@@ -3,7 +3,7 @@ package com.eypasoft.euframe.forum.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.ForumModeratorAuthority.Action;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ModerateBoardUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.model.AuthorSummary;
@@ -159,9 +159,9 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
     }
 
     @Override
-    public void hideTopic(long topicId, String reason, long actorId, boolean siteWide) {
-        guardTopic(topicId, actorId, siteWide, Action.HIDE);
-        admin.hideTopic(topicId, reason, actorId);
+    public void takeDownTopic(long topicId, String reason, long actorId, boolean siteWide) {
+        guardTopic(topicId, actorId, siteWide, Action.TAKE_DOWN);
+        admin.takeDownTopic(topicId, reason, actorId);
     }
 
     @Override
@@ -194,16 +194,7 @@ public class ForumBoardModerationService implements ModerateBoardUseCase {
         var topic = topics.findById(reply.topicId())
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         authority.requireBoardAuthority(topic.boardId(), actorId, siteWide, Action.HIGHLIGHT_REPLY);
-        if (!replies.setHighlighted(replyId, highlighted)) return;
-
-        audit.append("REPLY", replyId, actorId, highlighted ? "HIGHLIGHT" : "UNHIGHLIGHT", "topic=" + topic.id());
-        // 只在"标为精彩"时提醒，取消不打扰；同一条回复反复标记也只提醒一次
-        if (highlighted && reply.authorId() != actorId) {
-            notifications.publish(new ForumNotification(
-                    reply.authorId(), ForumNotificationPort.TYPE_REPLY_HIGHLIGHTED, actorId, topic.id(),
-                    Map.of("topicTitle", topic.title()),
-                    ForumNotificationPort.TYPE_REPLY_HIGHLIGHTED + ":" + replyId));
-        }
+        admin.highlightReply(replyId, highlighted, actorId);
     }
 
     @Override

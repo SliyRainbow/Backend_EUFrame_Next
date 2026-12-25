@@ -3,9 +3,9 @@ package com.eypasoft.euframe.content.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DownloadPolicy;
-import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
@@ -45,6 +45,7 @@ class DownloadRateGuardTest {
     @Test
     void allowsAnonymousWithinIpLimitWhenLoginNotRequired() {
         withPolicy(false, 20, 200, 60, 600, 400);
+        when(rateLimiter.tryAcquire(eq("download:anon:min:1.1.1.1"), eq(20), eq(60L))).thenReturn(true);
         when(rateLimiter.tryAcquire(eq("download:ip:hour:1.1.1.1"), eq(400), eq(3600L))).thenReturn(true);
         assertThatCode(() -> guard.enforce(null, "1.1.1.1")).doesNotThrowAnyException();
     }
@@ -87,5 +88,39 @@ class DownloadRateGuardTest {
         when(accessPasses.activePassRating(7L)).thenReturn(Optional.empty());
         when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
         assertThatCode(() -> guard.enforce(7L, "")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void previewEnforcesConfigurableStandardPassAndAnonymousTiersWhileZeroMeansUnlimited() {
+        when(settings.downloadPolicy()).thenReturn(new DownloadPolicy(
+                true,
+                new DownloadPolicy.Tier(20, 200),
+                new DownloadPolicy.Tier(60, 600),
+                400,
+                new DownloadPolicy.Tier(120, 1200),
+                new DownloadPolicy.Tier(300, 3000),
+                2000,
+                java.util.List.of()));
+        when(accessPasses.activePassRating(7L)).thenReturn(Optional.of(ContentRating.ADULT));
+        when(rateLimiter.tryAcquire(eq("media-preview:user:min:7"), eq(300), eq(60L))).thenReturn(true);
+        when(rateLimiter.tryAcquire(eq("media-preview:user:hour:7"), eq(3000), eq(3600L))).thenReturn(true);
+        when(rateLimiter.tryAcquire(eq("media-preview:ip:hour:2.2.2.2"), eq(2000), eq(3600L))).thenReturn(true);
+        assertThatCode(() -> guard.enforcePreview(7L, "2.2.2.2")).doesNotThrowAnyException();
+
+        when(rateLimiter.tryAcquire(eq("media-preview:anon:min:3.3.3.3"), eq(120), eq(60L))).thenReturn(false);
+        assertThatThrownBy(() -> guard.enforcePreview(null, "3.3.3.3"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(429));
+
+        when(settings.downloadPolicy()).thenReturn(new DownloadPolicy(
+                true,
+                new DownloadPolicy.Tier(20, 200),
+                new DownloadPolicy.Tier(60, 600),
+                400,
+                new DownloadPolicy.Tier(0, 0),
+                new DownloadPolicy.Tier(0, 0),
+                0,
+                java.util.List.of()));
+        assertThatCode(() -> guard.enforcePreview(null, "3.3.3.3")).doesNotThrowAnyException();
+        assertThatCode(() -> guard.enforcePreview(8L, "3.3.3.3")).doesNotThrowAnyException();
     }
 }

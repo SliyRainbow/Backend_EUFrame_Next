@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.OverseeCashPaymentsUseCase;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -19,10 +19,10 @@ import java.util.stream.Collectors;
 @Service
 public class CashPaymentOversightService implements OverseeCashPaymentsUseCase {
 
-    private final PaymentAttemptStoragePort attempts;
-    private final OrderStoragePort orders;
+    private final PaymentAttemptPersistencePort attempts;
+    private final OrderPersistencePort orders;
 
-    public CashPaymentOversightService(PaymentAttemptStoragePort attempts, OrderStoragePort orders) {
+    public CashPaymentOversightService(PaymentAttemptPersistencePort attempts, OrderPersistencePort orders) {
         this.attempts = attempts;
         this.orders = orders;
     }

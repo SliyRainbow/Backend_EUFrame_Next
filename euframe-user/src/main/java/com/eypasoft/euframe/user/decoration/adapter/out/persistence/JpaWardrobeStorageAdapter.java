@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.decoration.adapter.out.persistence;
 
 import com.eypasoft.euframe.user.api.AccountStandingSql;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.WardrobeStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
 import com.eypasoft.euframe.user.decoration.domain.WardrobeEntry;
@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
  * 拥有与穿戴的存储端口。写走 JPA；「谁穿着什么」要拼进账号状态判定，用 JDBC。
  */
 @Component
-class JpaWardrobeStorageAdapter implements WardrobeStoragePort {
+class JpaWardrobeStorageAdapter implements WardrobePersistencePort {
 
     /** 事务级咨询锁，按人分；前缀与别的模块的咨询锁区分开。 */
     private static final String LOCK_SQL = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:key, 0))";

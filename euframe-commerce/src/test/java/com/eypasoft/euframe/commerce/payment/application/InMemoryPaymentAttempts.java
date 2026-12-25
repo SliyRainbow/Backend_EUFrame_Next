@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.payment.application;
 
 import java.util.HashSet;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>真库的两条唯一约束照样复刻：单号唯一（uk_payment_attempt_pay_no）、一张订单至多一笔 PAID
  * （uk_payment_attempt_order_paid）。替身比真库宽松，缺陷就会躲过单测。</p>
  */
-public final class InMemoryPaymentAttempts implements PaymentAttemptStoragePort {
+public final class InMemoryPaymentAttempts implements PaymentAttemptPersistencePort {
 
     private static final Set<PaymentAttemptStatus> UNPAID =
             Set.of(PaymentAttemptStatus.CREATED, PaymentAttemptStatus.CLOSED);

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
 
 import java.util.Comparator;
@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #clearDefaultExcept} 模拟出同样的可观察行为——服务层的用例
  * 才能在不起容器的情况下验证「设了新默认，旧的就不再是默认」。</p>
  */
-final class InMemoryShippingAddresses implements ShippingAddressStoragePort {
+final class InMemoryShippingAddresses implements ShippingAddressPersistencePort {
 
     private final Map<Long, ShippingAddress> stored = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();

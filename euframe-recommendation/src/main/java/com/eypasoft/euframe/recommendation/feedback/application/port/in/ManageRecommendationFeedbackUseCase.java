@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.feedback.application.port.in;
 
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.feedback.application.query.RecommendationFeedbackView;
 
 import java.util.Collection;

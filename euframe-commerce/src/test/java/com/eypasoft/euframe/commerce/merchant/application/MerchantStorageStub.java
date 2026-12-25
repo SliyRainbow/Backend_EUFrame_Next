@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantTier;
@@ -30,7 +30,7 @@ import static org.mockito.Mockito.mock;
  *
  * <p>入驻相关的方法在这些用例里用不到，调用即视为编排出错，直接失败而不是静默返回默认值。</p>
  */
-public final class MerchantStorageStub implements MerchantStoragePort {
+public final class MerchantStorageStub implements MerchantPersistencePort {
 
     public static final String DISPLAY_NAME = "周边小铺";
 

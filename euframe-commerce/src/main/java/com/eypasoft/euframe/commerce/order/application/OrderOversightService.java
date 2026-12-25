@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.application.port.in.OverseeOrdersUseCase;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -23,11 +23,11 @@ import java.util.Optional;
 @Service
 public class OrderOversightService implements OverseeOrdersUseCase {
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final MerchantDirectory merchants;
     private final IdentityAccountDirectory accounts;
 
-    public OrderOversightService(OrderStoragePort orders, MerchantDirectory merchants,
+    public OrderOversightService(OrderPersistencePort orders, MerchantDirectory merchants,
                                  IdentityAccountDirectory accounts) {
         this.orders = orders;
         this.merchants = merchants;

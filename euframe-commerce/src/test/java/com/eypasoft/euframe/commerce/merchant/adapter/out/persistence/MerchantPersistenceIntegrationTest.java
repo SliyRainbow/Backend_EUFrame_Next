@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
 import com.eypasoft.euframe.commerce.merchant.domain.NewMerchant;
@@ -47,7 +47,7 @@ class MerchantPersistenceIntegrationTest {
 
     private EntityManagerFactory entityManagerFactory;
     private PlatformTransactionManager transactions;
-    private MerchantStoragePort storage;
+    private MerchantPersistencePort storage;
     private long merchantId;
 
     @BeforeEach

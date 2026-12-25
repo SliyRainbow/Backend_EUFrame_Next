@@ -47,7 +47,10 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
     private static final Duration GATEWAY_LONG_STEP = Duration.ofHours(1);
     private static final Duration GATEWAY_SHORT_MINIMUM = Duration.ofMinutes(20);
     private static final Duration GATEWAY_SHORT_STEP = Duration.ofMinutes(10);
+    private static final Duration GATEWAY_OPEN_INLINE_MINIMUM = Duration.ofMinutes(15);
+    private static final Duration GATEWAY_OPEN_INLINE_STEP = Duration.ofMinutes(5);
     private static final Duration GATEWAY_DOWNLOAD_LIFETIME = Duration.ofMinutes(30);
+    private static final Duration GATEWAY_OPEN_DOWNLOAD_LIFETIME = Duration.ofMinutes(20);
     /**
      * Every browser without a session asks for the cookie domain (each cookieless render does), and working
      * it out reads the storage locations: reuse the answer for a minute. Admin changes apply within it.
@@ -110,6 +113,25 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
 
     @Override
     public AccessGrant gatewayLink(MediaAsset asset, Disposition disposition, BrowserSession session, Exposure exposure) {
+        WorkerGatewaySigner signer = gatewaySigner(asset);
+        if (disposition == Disposition.ATTACHMENT) {
+            return signer.attachment(asset.storageKey(), asset.originalFilename(), session, GATEWAY_DOWNLOAD_LIFETIME);
+        }
+        return exposure == Exposure.PUBLIC
+                ? signer.inline(asset.storageKey(), session, GATEWAY_LONG_MINIMUM, GATEWAY_LONG_STEP)
+                : signer.inline(asset.storageKey(), session, GATEWAY_SHORT_MINIMUM, GATEWAY_SHORT_STEP);
+    }
+
+    @Override
+    public AccessGrant openGatewayLink(MediaAsset asset, Disposition disposition) {
+        WorkerGatewaySigner signer = gatewaySigner(asset);
+        if (disposition == Disposition.ATTACHMENT) {
+            return signer.openAttachment(asset.storageKey(), asset.originalFilename(), GATEWAY_OPEN_DOWNLOAD_LIFETIME);
+        }
+        return signer.openInline(asset.storageKey(), GATEWAY_OPEN_INLINE_MINIMUM, GATEWAY_OPEN_INLINE_STEP);
+    }
+
+    private WorkerGatewaySigner gatewaySigner(MediaAsset asset) {
         StorageLocationDefinition location = location(asset);
         if (asset.isExternalLink() || location.deliveryMode() != DeliveryMode.WORKER_GATEWAY) {
             throw new IllegalStateException("Asset is not delivered through the media gateway: " + asset.id());
@@ -118,17 +140,11 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
         if (asset.providerObjectId() != null) {
             throw new IllegalStateException("Worker gateway delivery requires key-addressed objects");
         }
-        WorkerGatewaySigner signer = new WorkerGatewaySigner(
+        return new WorkerGatewaySigner(
                 location.deliveryBaseUrl(), required(location.settings(), WorkerGatewaySettings.AUDIENCE),
                 value(location.settings(), WorkerGatewaySettings.KEY_ID, WorkerGatewaySettings.DEFAULT_KEY_ID),
                 required(location.secrets(), WorkerGatewaySettings.TOKEN_SECRET),
                 production, clock);
-        if (disposition == Disposition.ATTACHMENT) {
-            return signer.attachment(asset.storageKey(), asset.originalFilename(), session, GATEWAY_DOWNLOAD_LIFETIME);
-        }
-        return exposure == Exposure.PUBLIC
-                ? signer.inline(asset.storageKey(), session, GATEWAY_LONG_MINIMUM, GATEWAY_LONG_STEP)
-                : signer.inline(asset.storageKey(), session, GATEWAY_SHORT_MINIMUM, GATEWAY_SHORT_STEP);
     }
 
     @Override

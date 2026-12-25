@@ -2,15 +2,15 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.application.query.TagStatistics;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -268,9 +268,10 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             parameters.addValue("scopeCategory", scope.category());
             filter += " AND EXISTS (SELECT 1 FROM content.article_taxonomy tx"
                     + " JOIN content.taxonomy_term tt ON tt.id = tx.term_id"
-                    + " JOIN content.taxonomy_dimension td ON td.id = tt.dimension_id"
-                    + " WHERE tx.article_id = a.id AND td.article_type = :scopeType"
-                    + " AND tt.term_key = :scopeCategory AND tt.active AND td.active)";
+                    + " LEFT JOIN content.taxonomy_term pt ON pt.id = tt.parent_id"
+                    + " WHERE tx.article_id = a.id AND tt.article_type = :scopeType AND tt.active"
+                    + " AND ((tt.term_key = :scopeCategory AND (pt.id IS NULL OR pt.active))"
+                    + "   OR (pt.term_key = :scopeCategory AND pt.active)))";
         }
         return visible + filter;
     }

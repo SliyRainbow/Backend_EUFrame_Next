@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>幂等键的唯一约束照真库的 uk_shop_order_idempotency 复刻：(买家, 键, 商户) 重复就抛。
  * 替身比真库宽松，正是跨商户结算撞键这个缺陷一度只在线上暴露的原因（V62）。</p>
  */
-public final class InMemoryOrders implements OrderStoragePort {
+public final class InMemoryOrders implements OrderPersistencePort {
 
     private final Map<String, String> checkoutKeys = new LinkedHashMap<>();
 

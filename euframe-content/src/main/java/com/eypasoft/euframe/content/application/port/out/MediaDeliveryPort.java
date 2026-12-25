@@ -30,6 +30,13 @@ public interface MediaDeliveryPort {
     AccessGrant gatewayLink(MediaAsset asset, Disposition disposition, BrowserSession session, Exposure exposure);
 
     /**
+     * 面向已认证开放 API 客户端（OAuth 2.0 / PAT）或无法共享站点父域 Cookie 的受控站点源签发短效网关直连许可。
+     */
+    default AccessGrant openGatewayLink(MediaAsset asset, Disposition disposition) {
+        throw new UnsupportedOperationException("Open gateway delivery is not supported by this adapter");
+    }
+
+    /**
      * The parent domain the browser's media session cookie is set for, so that gateways on another host
      * of the site receive it (site eqmemory.cn, gateway file.eqmemory.cn: eqmemory.cn). Derived from the
      * site address and the gateway locations configured in the admin console; empty while every gateway

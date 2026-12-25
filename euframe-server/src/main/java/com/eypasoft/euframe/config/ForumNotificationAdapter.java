@@ -28,7 +28,7 @@ public class ForumNotificationAdapter implements ForumNotificationPort {
                     notification.recipientId(),
                     notification.type(),
                     notification.actorId(),
-                    "TOPIC",
+                    notification.targetType(),
                     String.valueOf(notification.topicId()),
                     notification.payload(),
                     notification.dedupeKey());

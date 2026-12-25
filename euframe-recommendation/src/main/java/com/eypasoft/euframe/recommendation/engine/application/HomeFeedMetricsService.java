@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.recommendation.engine.application.port.in.HomeFeedMetricsQuery;
+import com.eypasoft.euframe.recommendation.api.HomeFeedMetricsQuery;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
-import com.eypasoft.euframe.recommendation.engine.application.query.HomeFeedMetricsView;
+import com.eypasoft.euframe.recommendation.api.HomeFeedMetricsView;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

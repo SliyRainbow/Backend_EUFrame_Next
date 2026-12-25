@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.application.query.TagStatistics;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import java.time.Instant;
 import java.util.Collection;

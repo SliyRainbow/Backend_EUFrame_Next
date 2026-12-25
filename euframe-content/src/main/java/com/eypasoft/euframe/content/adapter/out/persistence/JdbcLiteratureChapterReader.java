@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;

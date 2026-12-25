@@ -44,6 +44,7 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
 
     @Override
     public PageResult<ChatMessageView> history(long userId, long otherUserId, Long beforeId, PageWindow page) {
+        // 触发 OffsetPaginationPolicy 深度分页偏移边界校验，防止恶意超大页码拖垮数据库
         page.offset();
         var result = messages.findHistoryPage(userId, otherUserId, beforeId, PageRequest.of(page.number(), page.size()));
         return PageResult.of(result.getContent().stream().map(this::view).toList(), page, result.getTotalElements());

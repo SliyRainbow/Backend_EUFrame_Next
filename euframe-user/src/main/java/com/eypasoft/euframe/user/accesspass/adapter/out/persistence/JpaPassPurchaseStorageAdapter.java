@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchasePersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
 import org.springframework.stereotype.Component;
 
@@ -8,7 +8,7 @@ import java.util.Optional;
 
 /** 通行证购买记录存储端口的 JPA 实现。只插入、不更新。 */
 @Component
-class JpaPassPurchaseStorageAdapter implements PassPurchaseStoragePort {
+class JpaPassPurchaseStorageAdapter implements PassPurchasePersistencePort {
 
     private final PassPurchaseRepository purchases;
 

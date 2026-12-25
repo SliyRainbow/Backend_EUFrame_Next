@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.collection.application.port.out.CollectionChangePort;
-import com.eypasoft.euframe.interaction.application.port.out.EngagementChangePort;
+import com.eypasoft.euframe.engagement.collection.application.port.out.CollectionChangePort;
+import com.eypasoft.euframe.engagement.interaction.application.port.out.EngagementChangePort;
 import com.eypasoft.euframe.recommendation.shared.application.port.out.RecommendationCachePort;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowChangePort;
 import org.springframework.stereotype.Component;

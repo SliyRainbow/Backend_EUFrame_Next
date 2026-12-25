@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
 
 import java.util.ArrayList;
 import java.util.Comparator;

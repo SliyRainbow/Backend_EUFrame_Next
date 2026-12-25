@@ -1,14 +1,14 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;

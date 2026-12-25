@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore;
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore.Account;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.interest.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestOptionsUseCase;
+import com.eypasoft.euframe.recommendation.api.ManageInterestOptionsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.port.out.InterestPort;
-import com.eypasoft.euframe.recommendation.interest.application.query.InterestOptionView;
+import com.eypasoft.euframe.recommendation.api.InterestOptionView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

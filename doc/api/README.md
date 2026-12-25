@@ -1,6 +1,6 @@
 # API 接入
 
-官网浏览器通过同域 `HttpOnly Cookie` 访问第一方完整会话。官方客户端、第三方自定义网页前端与开发者脚本统一通过用户级 `Authorization: Bearer <token>` 调用全站非管理后台开放业务接口（`/api/v1/**`），不再重复维护独立的阉割目录接口。
+官网浏览器通过同域 `HttpOnly Cookie` 访问第一方完整会话。官方客户端、第三方自定义网页前端与开发者脚本统一通过用户级 `Authorization: Bearer <token>` 调用全站非管理后台开放业务接口（`/api/v1/**`），不再重复维护独立的受限子集目录接口。
 
 | 使用方 | 身份与入口 | 接口范围 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 用户仅可在官网网页会话（`WEB_USER`）下通过 `/api/v1/me/applications`、`/api/v1/me/authorizations` 与 `/api/v1/me/tokens` 管理 OAuth 应用、授权同意及个人访问令牌；外部 `Bearer` 令牌无法访问上述入口，也无法调用 `/api/v1/me/password` 与 `/api/v1/me/email/**`。
 
 - **OAuth 2.0 授权码 + PKCE（`S256`）：**公开客户端（纯前端网页或原生应用）通过表单 `client_id` + `code_verifier` 调用 `POST /api/oauth/token`；机密客户端通过 HTTP Basic `client_id:client_secret` + `code_verifier` 调用。`grant_type=refresh_token` 执行单次刷新令牌轮换与重放盗用整族吊销，退出调用 `POST /api/oauth/revoke`。
-- **个人访问令牌（PAT）：**以 `efp_` 开头，服务端仅保留 SHA-256 摘要并关联底层 `NATIVE` 会话，可直接调用业务接口、`POST /api/v1/media/{assetId}/grants` 与 `POST /api/v1/auth/socket/ticket`。
+- **个人访问令牌（PAT）：**以 `efp_` 开头，服务端仅保留 SHA-256 摘要并关联底层 `NATIVE` 会话，可直接调用业务接口、`POST /api/v1/media/{assetId}/grants` 与 `POST /api/v1/auth/socket/ticket`。涉及商户资金流向变更的 `PUT /api/v1/commerce/merchant/payout` 统一强制校验 `currentPassword` 完成步进重认证与频次风控。
 - **双轨 CORS：**开放 API 与 `/api/oauth/*` 对外部 Origin 开放无凭据跨域（`Access-Control-Allow-Origin: *`，无 `Allow-Credentials`），官网白名单 Origin 保持凭据跨域；严禁单次请求同时携带官网 Cookie 与 `Authorization: Bearer`。
 
 ## 维护契约

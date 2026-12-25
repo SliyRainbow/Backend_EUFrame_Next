@@ -65,6 +65,13 @@ public class IdentityAccountDirectoryService implements IdentityAccountDirectory
     }
 
     @Override
+    public boolean isActive(Long userId) {
+        return userId != null && users.findById(userId)
+                .map(user -> Integer.valueOf(1).equals(user.getStatus()))
+                .orElse(false);
+    }
+
+    @Override
     public PageResult<IdentityAccountView> searchPublic(String keyword, int page, int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);

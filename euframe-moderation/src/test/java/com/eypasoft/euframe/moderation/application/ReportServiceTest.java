@@ -5,8 +5,8 @@ import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase.
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort.ReportRecord;
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver.ReportTarget;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver.ReportTarget;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;

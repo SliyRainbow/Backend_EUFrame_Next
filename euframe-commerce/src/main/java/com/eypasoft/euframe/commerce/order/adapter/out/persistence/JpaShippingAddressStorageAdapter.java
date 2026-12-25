@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,7 +12,7 @@ import java.util.Optional;
 
 /** 收货地址簿存储端口的 JPA 实现。 */
 @Component
-class JpaShippingAddressStorageAdapter implements ShippingAddressStoragePort {
+class JpaShippingAddressStorageAdapter implements ShippingAddressPersistencePort {
 
     private final ShippingAddressRepository addresses;
     private final Clock clock;

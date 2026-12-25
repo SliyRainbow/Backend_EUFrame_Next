@@ -123,6 +123,10 @@ public abstract class ObjectStorageProviderContract {
             try (InputStream stored = provider.openObjectRange(completed.object(), new ObjectReadRange(offset, 17, stat))) {
                 assertThat(stored.readNBytes(17)).isEqualTo(Arrays.copyOfRange(content, offset, content.length));
             }
+            int midLength = Math.min(11, content.length - 2);
+            try (InputStream midRange = provider.openObjectRange(completed.object(), new ObjectReadRange(1, midLength, stat))) {
+                assertThat(midRange.readAllBytes()).isEqualTo(Arrays.copyOfRange(content, 1, 1 + midLength));
+            }
         }
         if (descriptor.supports(StorageCapability.TEMPORARY_READ_URL)) {
             ReadGrant grant = provider.createReadGrant(new ReadGrantCommand(completed.object(),

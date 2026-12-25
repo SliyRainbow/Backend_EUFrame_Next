@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * OAuth 2.0 用户授权同意记录与单次消费授权码（Authorization Code + PKCE）持久化出站端口。
+ */
 public interface OAuthGrantStore {
 
     record StoredAuthorizationCode(

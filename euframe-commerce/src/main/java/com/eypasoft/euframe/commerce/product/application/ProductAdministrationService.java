@@ -3,7 +3,8 @@ package com.eypasoft.euframe.commerce.product.application;
 import com.eypasoft.euframe.commerce.application.port.in.AdministerProductUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductTransactionGuardPort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -28,34 +29,45 @@ import java.time.Clock;
 @Service
 public class ProductAdministrationService implements AdministerProductUseCase {
 
-    private final ProductStoragePort products;
+    private final ProductPersistencePort products;
     private final Clock clock;
     private final ProductDescriptionService descriptions;
     private final ProductMediaAssetService mediaAssets;
+    private final ProductTransactionGuardPort transactionGuard;
 
     @Autowired
-    public ProductAdministrationService(ProductStoragePort products,
+    public ProductAdministrationService(ProductPersistencePort products,
                                         ProductDescriptionService descriptions,
-                                        ProductMediaAssetService mediaAssets) {
-        this(products, descriptions, mediaAssets, Clock.systemUTC());
+                                        ProductMediaAssetService mediaAssets,
+                                        ProductTransactionGuardPort transactionGuard) {
+        this(products, descriptions, mediaAssets, transactionGuard, Clock.systemUTC());
     }
 
-    ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions) {
+    ProductAdministrationService(ProductPersistencePort products, ProductDescriptionService descriptions) {
         this(products, descriptions, Clock.systemUTC());
     }
 
-    ProductAdministrationService(ProductStoragePort products, ProductDescriptionService descriptions, Clock clock) {
-        this(products, descriptions, ProductMediaAssetService.noop(), clock);
+    ProductAdministrationService(ProductPersistencePort products, ProductDescriptionService descriptions, Clock clock) {
+        this(products, descriptions, ProductMediaAssetService.noop(), productId -> false, clock);
     }
 
-    ProductAdministrationService(ProductStoragePort products,
+    ProductAdministrationService(ProductPersistencePort products,
                                  ProductDescriptionService descriptions,
                                  ProductMediaAssetService mediaAssets,
+                                 Clock clock) {
+        this(products, descriptions, mediaAssets, productId -> false, clock);
+    }
+
+    ProductAdministrationService(ProductPersistencePort products,
+                                 ProductDescriptionService descriptions,
+                                 ProductMediaAssetService mediaAssets,
+                                 ProductTransactionGuardPort transactionGuard,
                                  Clock clock) {
         this.products = products;
         this.clock = clock;
         this.descriptions = descriptions;
         this.mediaAssets = mediaAssets;
+        this.transactionGuard = transactionGuard == null ? productId -> false : transactionGuard;
     }
 
     @Override
@@ -124,9 +136,11 @@ public class ProductAdministrationService implements AdministerProductUseCase {
     @Override
     @Transactional
     public void delete(long productId) {
-        // 先确认存在再删：直接 delete 找不到行时 Spring Data 会抛
-        // EmptyResultDataAccessException（500），而这本该是一个 404。
         load(productId);
+        if (transactionGuard.hasUnclosedTransactions(productId)) {
+            throw new BusinessException(409, "commerce.product.has_open_transactions",
+                    "该商品仍有未完结的订单或售后，请先下架处理完在途交易后再删除");
+        }
         products.deleteById(productId);
     }
 

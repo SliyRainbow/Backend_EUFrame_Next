@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -20,11 +20,11 @@ public class ShopOffersService {
 
     private final MerchantShippingService shipping;
     private final SpendDiscountService spendDiscounts;
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
     private final RuntimeSettingsProvider runtimeSettings;
 
     public ShopOffersService(MerchantShippingService shipping, SpendDiscountService spendDiscounts,
-                             MerchantStoragePort merchants, RuntimeSettingsProvider runtimeSettings) {
+                             MerchantPersistencePort merchants, RuntimeSettingsProvider runtimeSettings) {
         this.shipping = shipping;
         this.spendDiscounts = spendDiscounts;
         this.merchants = merchants;

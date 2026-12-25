@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiProblem;
+import com.eypasoft.euframe.server.exception.ApiProblem;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.headers.Header;
@@ -58,9 +58,12 @@ public class ApiDocumentationGroups {
     GlobalOpenApiCustomizer operationAccess() {
         return api -> {
             if (api.getPaths() == null) return;
+            api.setTags(OpenApiReferenceMetadata.openApiTags());
             ModelConverters.getInstance().read(ApiProblem.class).forEach(api.getComponents()::addSchemas);
             api.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
-                describe(path, HttpMethod.valueOf(method.name()), operation);
+                HttpMethod httpMethod = HttpMethod.valueOf(method.name());
+                describe(path, httpMethod, operation);
+                OpenApiReferenceMetadata.enrichPublicOperation(path, httpMethod, operation);
                 describeResourceResponses(path, method.name(), operation);
                 if (path.startsWith("/api/v1/") && operation.getResponses() != null && !path.equals("/api/v1/openapi.json")) {
                     operation.getResponses().putIfAbsent("default", new ApiResponse().description("Unsuccessful request")
@@ -99,7 +102,7 @@ public class ApiDocumentationGroups {
 
     static String audience(String path) {
         if (path.equals("/api/commerce/payments/epay/notify") || path.equals("/oauth/qq/callback")) return "provider-callback";
-        if (path.startsWith("/api/v1/admin/")) return "operations";
+        if (path.startsWith("/api/v1/admin/") || "/api/v1/system/bootstrap".equals(path)) return "operations";
         if (path.startsWith("/api/v1/commerce/merchant/") || path.startsWith("/api/v1/commerce/merchants/applications")) return "merchant";
         if (WebSessionOnlyPaths.matches(path)) {
             return path.equals("/api/v1/me/password") || path.startsWith("/api/v1/me/email")

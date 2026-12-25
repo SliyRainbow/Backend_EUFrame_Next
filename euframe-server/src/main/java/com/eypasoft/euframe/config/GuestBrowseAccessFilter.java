@@ -64,7 +64,9 @@ public class GuestBrowseAccessFilter extends RuntimePolicyFilter {
             return true;
         }
         if ("/api/v1/openapi.json".equals(path) || path.startsWith("/api/oauth/")) return true;
-        if ("/oauth/qq/callback".equals(path) || path.startsWith("/api/v1/auth/") || "/api/commerce/payments/epay/notify".equals(path)) {
+        if ("/oauth/qq/callback".equals(path) || path.startsWith("/api/v1/auth/")
+                || "/api/v1/system/bootstrap".equals(path)
+                || "/api/commerce/payments/epay/notify".equals(path)) {
             return true;
         }
         if (path.startsWith("/api/ws/")) {

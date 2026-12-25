@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.content.application.support.MediaContentInspector;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;

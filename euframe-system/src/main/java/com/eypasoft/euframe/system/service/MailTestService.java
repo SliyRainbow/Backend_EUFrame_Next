@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.MailDeliveryException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.SystemMailSender;
+import com.eypasoft.euframe.system.application.port.in.SendMailTestUseCase;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +18,7 @@ import java.time.format.DateTimeFormatter;
  * <p>发送失败是测试的正常结果，不是接口错误：返回 {@link Result} 让后台就地展示原因与服务器原话。</p>
  */
 @Service
-public class MailTestService {
+public class MailTestService implements SendMailTestUseCase {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -32,6 +33,7 @@ public class MailTestService {
         this.zone = ZoneId.of(zone);
     }
 
+    @Override
     public Result sendTest(String recipient) {
         String to = recipient == null ? "" : recipient.trim();
         if (!MailSettings.isAddress(to)) throw new BusinessException("收件地址格式不正确");
@@ -45,10 +47,4 @@ public class MailTestService {
             return new Result(false, failure.failure(), failure.getMessage());
         }
     }
-
-    /**
-     * @param failure 卡在哪一步；发出去了为 null
-     * @param detail  邮件服务器或客户端的原话，便于对照排查
-     */
-    public record Result(boolean delivered, MailDeliveryException.Failure failure, String detail) { }
 }

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.recommendation.history.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.history.application.port.in.ManageViewHistoryUseCase;
 import com.eypasoft.euframe.recommendation.history.application.query.ViewHistoryView;
 import jakarta.validation.constraints.Max;

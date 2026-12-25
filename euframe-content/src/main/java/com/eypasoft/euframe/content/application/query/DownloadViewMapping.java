@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 
 import java.util.Collection;

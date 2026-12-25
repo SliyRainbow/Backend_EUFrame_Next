@@ -9,6 +9,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /** 论坛管理端请求 DTO。 */
 public final class AdminForumDTO {
     private AdminForumDTO() { }
@@ -90,6 +92,49 @@ public final class AdminForumDTO {
     public static class ReasonRequest {
         @Size(max = 500, message = "说明最长 500 字")
         private String reason;
+    }
+
+    @Data
+    @NoArgsConstructor
+    public static class HighlightReplyRequest {
+        @NotNull(message = "精彩状态不能为空")
+        private Boolean highlighted;
+    }
+
+    @Data
+    @NoArgsConstructor
+    public static class TakeDownRequest {
+        @NotBlank(message = "请填写下架退回原因")
+        @Size(max = 500, message = "下架退回原因最长 500 字")
+        private String reason;
+    }
+
+    @Data
+    @NoArgsConstructor
+    public static class TopicRevisionRequest {
+        @NotBlank(message = "标题不能为空")
+        @Size(min = 2, max = 120, message = "标题长度需在 2-120 字之间")
+        private String title;
+
+        @NotBlank(message = "正文不能为空")
+        @Size(max = 200_000, message = "正文内容过长")
+        private String content;
+
+        @Size(max = 512, message = "封面地址最长 512 字符")
+        private String coverImage;
+
+        @Pattern(regexp = "(?i)PUBLIC|SIGNIN|REPLY|VIP", message = "阅读门槛仅支持 PUBLIC/SIGNIN/REPLY/VIP")
+        private String viewAccess;
+
+        @Size(max = 24, message = "话题最长 24 字")
+        private String topic;
+
+        @Size(max = 5, message = "标签最多 5 个")
+        private List<@Size(max = 24, message = "单个标签最长 24 字") String> tags;
+
+        @NotBlank(message = "请填写修订说明")
+        @Size(max = 500, message = "修订说明最长 500 字")
+        private String note;
     }
 
 }

@@ -22,11 +22,15 @@ public interface ForumNotificationPort {
     String TYPE_TOPIC_MOVED = "FORUM_TOPIC_MOVED";
     /** 回复被标为精彩 */
     String TYPE_REPLY_HIGHLIGHTED = "FORUM_REPLY_HIGHLIGHTED";
+    /** 版主申请已通过 */
+    String TYPE_MODERATOR_APPROVED = "FORUM_MODERATOR_APPROVED";
+    /** 版主申请未通过 */
+    String TYPE_MODERATOR_REJECTED = "FORUM_MODERATOR_REJECTED";
 
     void publish(ForumNotification notification);
 
     /**
-     * payload 是展示快照（topicTitle/excerpt 等），读侧不回查论坛。
+     * payload 是展示快照（topicTitle/boardName/excerpt 等），读侧不回查论坛。
      * dedupeKey 非空时同键只落一条——点赞取消再点、编辑帖子重复 @ 同一人都不应刷屏；
      * 回帖/采纳/审核结果传 null（每次都是新事件）。
      */
@@ -34,16 +38,25 @@ public interface ForumNotificationPort {
             long recipientId,
             String type,
             Long actorId,
+            String targetType,
             long topicId,
             Map<String, String> payload,
             String dedupeKey
     ) {
-        public ForumNotification { payload = Map.copyOf(payload); }
+        public ForumNotification {
+            targetType = targetType == null || targetType.isBlank() ? "TOPIC" : targetType;
+            payload = Map.copyOf(payload);
+        }
+
+        public ForumNotification(long recipientId, String type, Long actorId, long topicId,
+                                 Map<String, String> payload, String dedupeKey) {
+            this(recipientId, type, actorId, "TOPIC", topicId, payload, dedupeKey);
+        }
 
         /** 不去重的通知（回帖/采纳/审核结果）。 */
         public ForumNotification(long recipientId, String type, Long actorId, long topicId,
                                  Map<String, String> payload) {
-            this(recipientId, type, actorId, topicId, payload, null);
+            this(recipientId, type, actorId, "TOPIC", topicId, payload, null);
         }
     }
 }

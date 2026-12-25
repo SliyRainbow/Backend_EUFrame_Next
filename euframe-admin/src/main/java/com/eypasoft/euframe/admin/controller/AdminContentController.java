@@ -6,9 +6,10 @@ import com.eypasoft.euframe.admin.service.AdminContentService;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -60,13 +61,15 @@ public class AdminContentController {
         );
     }
 
-    /** 待审队列：新投稿与已发布作品的修订稿排在一起，先提交的在前 */
+    /** 待审队列：新投稿与已发布作品的修订稿排在一起，先提交的在前，支持按品类与送审性质细筛 */
     @GetMapping(value = "/reviews", produces = "application/json")
     public ApiData<PageResult<ContentAdministrationView.QueueItem>> getReviewQueue(
+            @RequestParam(required = false) ArticleType type,
+            @RequestParam(required = false) ContentAdministrationView.ReviewSubject subject,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size
     ) {
-        return new ApiData<>(adminContentService.getReviewQueue(page, size));
+        return new ApiData<>(adminContentService.getReviewQueue(type, subject, page, size));
     }
 
     @GetMapping(value = "/{id}/review", produces = "application/json")
@@ -91,6 +94,28 @@ public class AdminContentController {
             @RequestParam @NotEmpty @Size(max = 20, message = "单次最多加载 20 个章节") List<@NotNull @Positive Long> ids
     ) {
         return new ApiData<>(adminContentService.getReviewChapters(id, ids));
+    }
+
+    /**
+     * 审核员修订稿件时的受控媒体库游标分页检索。
+     *
+     * <p>仅可读取该稿件原作者的作品级素材（{@code AUTHOR}）或当前审核员本人的工作媒体库（{@code SELF}），
+     * 不接受任意用户标识，杜绝遍历无关用户私有资产。</p>
+     */
+    @GetMapping(value = "/{id}/media", produces = "application/json")
+    public ApiData<ContentAdministrationView.ReviewMediaLibraryPage> getReviewMedia(
+            @PathVariable @Positive long id,
+            @RequestParam(defaultValue = "AUTHOR") ContentAdministrationView.ReviewMediaScope scope,
+            @RequestParam(required = false) @Size(max = 8) List<@NotNull MediaKind> kind,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
+            @RequestParam(required = false) @Size(max = 256) String cursor,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser reviewer
+    ) {
+        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
+        return adminContentService.getReviewMediaLibrary(id, reviewer.getId(), scope, kind, keyword, cursor, size)
+                .map(ApiData::new)
+                .orElseThrow(() -> new BusinessException(404, "稿件不存在或已删除"));
     }
 
     @PostMapping(value = "/{id}/review", produces = "application/json")

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -43,7 +43,7 @@ class ProductDiscountPersistenceIntegrationTest {
     private static final BigDecimal RATE = new BigDecimal("0.80");
 
     private EntityManagerFactory entityManagerFactory;
-    private ProductDiscountStoragePort sales;
+    private ProductDiscountPersistencePort sales;
     private long merchantId;
 
     @BeforeEach

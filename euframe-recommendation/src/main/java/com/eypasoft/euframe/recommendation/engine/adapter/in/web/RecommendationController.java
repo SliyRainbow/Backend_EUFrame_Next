@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRecommendationsUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordRecommendationExposureUseCase;

@@ -2,18 +2,18 @@ package com.eypasoft.euframe.recommendation.engine.application;
 
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.port.in.ContentTagQuery;
-import com.eypasoft.euframe.content.application.port.in.GetContentFeedUseCase;
-import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.application.query.ContentTagView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.ContentTagQuery;
+import com.eypasoft.euframe.content.api.GetContentFeedUseCase;
+import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationSessionStore;

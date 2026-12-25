@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Advanced;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
@@ -10,7 +10,7 @@ import com.eypasoft.euframe.commerce.application.port.in.ArbitrateAfterSaleUseCa
 import com.eypasoft.euframe.commerce.application.port.in.RefundView;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -30,14 +30,14 @@ import java.util.Objects;
 @Service
 public class AfterSaleArbitrationService implements ArbitrateAfterSaleUseCase {
 
-    private final AfterSaleStoragePort afterSales;
-    private final RefundStoragePort refunds;
-    private final OrderStoragePort orders;
+    private final AfterSalePersistencePort afterSales;
+    private final RefundPersistencePort refunds;
+    private final OrderPersistencePort orders;
     private final AfterSaleWorkflow workflow;
     private final RefundExecutor executor;
     private final AfterSaleViewAssembler views;
 
-    AfterSaleArbitrationService(AfterSaleStoragePort afterSales, RefundStoragePort refunds, OrderStoragePort orders,
+    AfterSaleArbitrationService(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
                                 AfterSaleWorkflow workflow, RefundExecutor executor, AfterSaleViewAssembler views) {
         this.afterSales = afterSales;
         this.refunds = refunds;
@@ -77,7 +77,8 @@ public class AfterSaleArbitrationService implements ArbitrateAfterSaleUseCase {
         String remark = note == null || note.isBlank() ? null : note.strip();
         return view(workflow.advance(afterSaleId, order -> true, OrderActor.ADMIN, adminUserId,
                 (sale, order, now) -> {
-                    sale.uphold(now, workflow.returnDestinationOf(order));
+                    boolean closed = workflow.isMerchantClosed(order);
+                    sale.uphold(now, closed ? null : workflow.returnDestinationOf(order), closed);
                     return AfterSaleWorkflow.grantNote(sale, remark);
                 }));
     }

@@ -16,7 +16,7 @@ import java.util.List;
 public class ForumModeratorAuthority {
 
     /** 版主够用的动作。全站置顶、建/改版块、任命版主不在其中，只有管理员能做。 */
-    public enum Action { REVIEW, HIDE, RESTORE, DELETE, PIN_BOARD, FEATURE, LOCK, DELETE_REPLY,
+    public enum Action { REVIEW, TAKE_DOWN, RESTORE, DELETE, PIN_BOARD, FEATURE, LOCK, DELETE_REPLY,
                          HIGHLIGHT_REPLY, MOVE_BOARD, EDIT_TOPIC, ACCEPT_ANSWER }
 
     private final ForumModeratorPersistencePort moderators;
@@ -54,7 +54,7 @@ public class ForumModeratorAuthority {
     private static String describe(Action action) {
         return switch (action) {
             case REVIEW -> "审核该帖";
-            case HIDE -> "隐藏该帖";
+            case TAKE_DOWN -> "下架退回该帖";
             case RESTORE -> "恢复该帖";
             case DELETE -> "删除该帖";
             case PIN_BOARD -> "置顶该帖";

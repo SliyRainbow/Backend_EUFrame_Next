@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.user.developer.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.security.OpaqueCredentials;
+import com.eypasoft.euframe.security.OpaqueCredentials;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.developer.application.port.in.ManagePersonalAccessTokens;
 import com.eypasoft.euframe.user.developer.application.port.out.PersonalAccessTokenStore;
@@ -9,6 +10,7 @@ import com.eypasoft.euframe.user.developer.application.port.out.PersonalAccessTo
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.IssuedSession;
 import com.eypasoft.euframe.user.identity.domain.SessionChannel;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,10 +34,21 @@ public class PersonalAccessTokenService implements ManagePersonalAccessTokens {
 
     private final PersonalAccessTokenStore store;
     private final RefreshSessionUseCase refreshSessions;
+    private final ScheduledTaskRunner taskRunner;
 
     public PersonalAccessTokenService(PersonalAccessTokenStore store, RefreshSessionUseCase refreshSessions) {
+        this(store, refreshSessions, java.util.Optional.empty());
+    }
+
+    @Autowired
+    public PersonalAccessTokenService(
+            PersonalAccessTokenStore store,
+            RefreshSessionUseCase refreshSessions,
+            java.util.Optional<ScheduledTaskRunner> taskRunner
+    ) {
         this.store = store;
         this.refreshSessions = refreshSessions;
+        this.taskRunner = taskRunner.orElse(null);
     }
 
     @Override
@@ -94,10 +107,13 @@ public class PersonalAccessTokenService implements ManagePersonalAccessTokens {
         refreshSessions.revokeByAccessSession(userId, sessionId);
     }
 
-    @Scheduled(fixedDelayString = "${app.oauth.token-cleanup-delay:PT5M}")
-    @Transactional
+    @Scheduled(fixedDelayString = "${app.oauth.pat-cleanup-delay:PT5M}")
     public void purgeExpiredTokens() {
-        store.purgeExpired(2000);
+        if (taskRunner == null) {
+            store.purgeExpired(2000);
+            return;
+        }
+        taskRunner.tryRun("oauth:purge-expired-personal-tokens", Duration.ofMinutes(2), () -> store.purgeExpired(2000));
     }
 
     private static String normalizeName(String rawName) {

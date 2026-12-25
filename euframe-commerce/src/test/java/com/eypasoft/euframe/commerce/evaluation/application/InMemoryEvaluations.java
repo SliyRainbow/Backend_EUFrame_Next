@@ -2,10 +2,10 @@ package com.eypasoft.euframe.commerce.evaluation.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
@@ -26,13 +26,13 @@ import java.util.stream.Collectors;
  * 店面与商户的列表买家写的在前、默认好评在后；「待回复」不含默认好评。
  * 分页与 SQL 细节由 {@code ProductEvaluationPersistenceIntegrationTest} 在真库上覆盖。</p>
  */
-final class InMemoryEvaluations implements ProductEvaluationStoragePort {
+final class InMemoryEvaluations implements ProductEvaluationPersistencePort {
 
     private final Map<Long, ProductEvaluation> stored = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
-    private final ProductStoragePort products;
+    private final ProductPersistencePort products;
 
-    InMemoryEvaluations(ProductStoragePort products) {
+    InMemoryEvaluations(ProductPersistencePort products) {
         this.products = products;
     }
 

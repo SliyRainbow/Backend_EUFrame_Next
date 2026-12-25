@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.system.entity;
 
-import com.eypasoft.euframe.common.utils.JsonMapConverter;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;

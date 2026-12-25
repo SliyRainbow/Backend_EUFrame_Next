@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.NegativeFeedbackQuery;
 import com.eypasoft.euframe.recommendation.feedback.domain.NegativeFeedback;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;

@@ -4,9 +4,9 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.PurchaseStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.WardrobeStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.PurchasePersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
 import com.eypasoft.euframe.user.decoration.domain.Purchase;
@@ -38,20 +38,20 @@ public class DecorationShopService {
     /** 装扮购买单号的前缀，与充值单（R）、内容通行证（P）一眼可辨。 */
     private static final char PURCHASE_NO_PREFIX = 'D';
 
-    private final DecorationCatalogStoragePort catalog;
-    private final WardrobeStoragePort wardrobe;
-    private final PurchaseStoragePort purchases;
+    private final DecorationCatalogPersistencePort catalog;
+    private final WardrobePersistencePort wardrobe;
+    private final PurchasePersistencePort purchases;
     private final WalletCheckout checkout;
     private final Clock clock;
 
     @Autowired
-    DecorationShopService(DecorationCatalogStoragePort catalog, WardrobeStoragePort wardrobe,
-                          PurchaseStoragePort purchases, WalletCheckout checkout) {
+    DecorationShopService(DecorationCatalogPersistencePort catalog, WardrobePersistencePort wardrobe,
+                          PurchasePersistencePort purchases, WalletCheckout checkout) {
         this(catalog, wardrobe, purchases, checkout, Clock.systemUTC());
     }
 
-    DecorationShopService(DecorationCatalogStoragePort catalog, WardrobeStoragePort wardrobe,
-                          PurchaseStoragePort purchases, WalletCheckout checkout, Clock clock) {
+    DecorationShopService(DecorationCatalogPersistencePort catalog, WardrobePersistencePort wardrobe,
+                          PurchasePersistencePort purchases, WalletCheckout checkout, Clock clock) {
         this.catalog = catalog;
         this.wardrobe = wardrobe;
         this.purchases = purchases;

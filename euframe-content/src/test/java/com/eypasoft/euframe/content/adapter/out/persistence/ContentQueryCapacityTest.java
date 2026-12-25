@@ -4,8 +4,8 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;

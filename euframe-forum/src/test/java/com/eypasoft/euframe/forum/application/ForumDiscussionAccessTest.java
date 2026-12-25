@@ -19,8 +19,8 @@ class ForumDiscussionAccessTest {
     private final ForumDiscussionAccess access = new ForumDiscussionAccess(accounts, authority);
 
     @Test
-    void anonymousCannotReadHiddenPendingOrPrivateBoardDiscussions() {
-        for (String status : new String[]{"HIDDEN", "PENDING", "REJECTED", "DRAFT", "DELETED"}) {
+    void anonymousCannotReadUnpublishedOrPrivateBoardDiscussions() {
+        for (String status : new String[]{"PENDING", "REJECTED", "DRAFT", "DELETED"}) {
             assertThrows(BusinessException.class, () -> access.requireReadable(topic(status, "PUBLIC"), null));
         }
         assertThrows(BusinessException.class, () -> access.requireReadable(topic("PUBLISHED", "SIGNIN"), null));
@@ -38,7 +38,7 @@ class ForumDiscussionAccessTest {
         assertDoesNotThrow(() -> access.requireReadable(topic("PENDING", "VIP"), 7L));
         when(accounts.findById(8L)).thenReturn(Optional.of(account(8L)));
         when(authority.canModerateBoard(3L, 8L, false)).thenReturn(true);
-        assertDoesNotThrow(() -> access.requireReadable(topic("HIDDEN", "VIP"), 8L));
+        assertDoesNotThrow(() -> access.requireReadable(topic("REJECTED", "VIP"), 8L));
         assertThrows(BusinessException.class, () -> access.requireReadable(topic("DRAFT", "VIP"), 8L));
     }
 

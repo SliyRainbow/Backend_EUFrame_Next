@@ -4,12 +4,12 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.ChannelHeroPickService;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.WritePick;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.WritePick;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader.FeedRequest;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader.FeedSort;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

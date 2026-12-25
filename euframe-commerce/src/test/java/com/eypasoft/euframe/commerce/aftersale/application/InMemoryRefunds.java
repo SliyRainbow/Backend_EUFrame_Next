@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
 import com.eypasoft.euframe.commerce.payment.application.InMemoryPaymentAttempts;
@@ -27,7 +27,7 @@ import java.util.function.Predicate;
  * （{@code uk_refund_attempt_live}）、积分/余额付的单至多一笔没失败的退款（{@code uk_refund_order_wallet_live}）
  * ——「钱不会退两遍」在真库上靠的就是它们。「从没退过的未入账现金」要看收款，所以拿着收款存储。</p>
  */
-final class InMemoryRefunds implements RefundStoragePort {
+final class InMemoryRefunds implements RefundPersistencePort {
 
     private final Map<Long, Refund> stored = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();

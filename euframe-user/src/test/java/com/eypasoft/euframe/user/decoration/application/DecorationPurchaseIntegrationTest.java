@@ -4,7 +4,7 @@ import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.DecorationKind;
 import com.eypasoft.euframe.user.decoration.adapter.out.persistence.DecorationPersistence;
 import com.eypasoft.euframe.user.decoration.application.DecorationShopService.PurchaseCommand;
-import com.eypasoft.euframe.user.decoration.application.port.out.PurchaseStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.PurchasePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.DecorationLook;
 import com.eypasoft.euframe.user.decoration.domain.Purchase;
@@ -72,7 +72,7 @@ class DecorationPurchaseIntegrationTest {
     @Test
     void aFailureAfterTheDebitLeavesNothingBehind() {
         CatalogItem sakura = listedFrame();
-        PurchaseStoragePort failingRecords = new PurchaseStoragePort() {
+        PurchasePersistencePort failingRecords = new PurchasePersistencePort() {
             @Override
             public Optional<Purchase> findByIdempotencyKey(long userId, String idempotencyKey) {
                 return persistence.purchases().findByIdempotencyKey(userId, idempotencyKey);
@@ -118,7 +118,7 @@ class DecorationPurchaseIntegrationTest {
         }
     }
 
-    private DecorationShopService shop(PurchaseStoragePort purchases) {
+    private DecorationShopService shop(PurchasePersistencePort purchases) {
         return persistence.transactional(new DecorationShopService(persistence.catalog(), persistence.wardrobe(),
                 purchases, new WalletCheckout(wallet), Clock.fixed(NOW, ZoneOffset.UTC)));
     }

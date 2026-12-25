@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;

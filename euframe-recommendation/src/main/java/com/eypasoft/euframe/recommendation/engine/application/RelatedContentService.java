@@ -1,14 +1,13 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRelatedContentUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.NegativeFeedbackQuery;
 import com.eypasoft.euframe.recommendation.feedback.domain.NegativeFeedback;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -34,7 +33,6 @@ public class RelatedContentService implements GetRelatedContentUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<ContentFeedView.Item> related(Long viewerId, long articleId, int size, ContentRating viewerRating) {
         int limit = Math.max(1, Math.min(size, MAX_SIZE));
         List<Long> ranked = candidates.rankedFor(articleId, viewerRating);

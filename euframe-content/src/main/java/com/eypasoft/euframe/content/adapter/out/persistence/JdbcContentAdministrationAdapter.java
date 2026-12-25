@@ -3,15 +3,16 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
-import com.eypasoft.euframe.content.application.query.ContentAdministrationView;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -23,16 +24,21 @@ import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class JdbcContentAdministrationAdapter implements ContentAdministrationPort {
     private final NamedParameterJdbcTemplate jdbc;
     private final JdbcArticleTagWriter tagWriter;
     private final JdbcArticleBodyImageWriter bodyImageWriter;
+    private final JdbcVideoContentWriter videoWriter;
+    private final JdbcMusicContentWriter musicWriter;
+    private final JdbcGalleryContentWriter galleryWriter;
+    private final JdbcGameContentWriter gameWriter;
     private final JdbcLiteratureContentWriter literatureWriter;
     private final JdbcArticleDownloadWriter downloadWriter;
 
@@ -40,6 +46,11 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         this.jdbc = jdbc;
         this.tagWriter = new JdbcArticleTagWriter(jdbc);
         this.bodyImageWriter = new JdbcArticleBodyImageWriter(jdbc);
+        JdbcContentTextAttachmentWriter textAttachments = new JdbcContentTextAttachmentWriter(jdbc);
+        this.videoWriter = new JdbcVideoContentWriter(jdbc, textAttachments);
+        this.musicWriter = new JdbcMusicContentWriter(jdbc, textAttachments);
+        this.galleryWriter = new JdbcGalleryContentWriter(jdbc);
+        this.gameWriter = new JdbcGameContentWriter(jdbc);
         this.literatureWriter = new JdbcLiteratureContentWriter(jdbc);
         this.downloadWriter = new JdbcArticleDownloadWriter(jdbc);
     }
@@ -60,6 +71,8 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         if (type != null) {
             predicate += " AND a.article_type = :type ";
             parameters.addValue("type", type.name());
+        } else if (status == null) {
+            predicate += " AND a.article_type IN ('VIDEO', 'MUSIC', 'LITERATURE', 'GAME', 'GALLERY') ";
         }
         if (status != null) {
             predicate += " AND a.status = :status ";
@@ -67,20 +80,25 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         }
         String keyword = titleKeyword == null ? "" : titleKeyword.trim();
         if (!keyword.isEmpty()) {
-            // 只搜标题：COUNT 查询不 join 作者表，扩到作者名会让两条 SQL 的谓词对不上
+            // 仅匹配文章标题，确保分页列表与独立 COUNT 查询共享一致的单表谓词
             predicate += " AND a.title ILIKE :keyword ESCAPE '\\' ";
-            parameters.addValue("keyword", "%" + escapeLike(keyword) + "%");
+            parameters.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
         }
         List<ContentAdministrationView.Item> items = jdbc.query("""
                 SELECT a.id, a.author_id, u.username, u.nickname, a.title, a.summary,
                        a.cover_asset_id, a.article_type, a.status,
                        COALESCE(s.view_count, 0) AS view_count,
                        COALESCE(s.like_count, 0) AS like_count,
-                       a.created_at, a.updated_at, a.rejection_reason, revision.status AS revision_status
+                       a.created_at, a.updated_at, a.rejection_reason, revision.status AS revision_status,
+                       CASE WHEN a.article_type = 'LITERATURE'
+                            THEN (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                       END AS chapter_count,
+                       la.word_count AS word_count
                 FROM content.article a
                 JOIN identity.user_account u ON u.id = a.author_id
                 LEFT JOIN content.article_stat s ON s.article_id = a.id
                 LEFT JOIN content.article_revision revision ON revision.article_id = a.id
+                LEFT JOIN content.literature_article la ON la.article_id = a.id
                 """ + predicate + " ORDER BY a.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
                 parameters, this::mapItem);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a" + predicate,
@@ -88,44 +106,104 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         return PageResult.of(items, pageable, total == null ? 0L : total);
     }
 
-    /** 关键词里的 % 和 _ 是用户输入的普通字符，不该当通配符用。 */
-    private static String escapeLike(String keyword) {
-        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
     /**
-     * 两路各走各的部分索引：待审作品按最后一次提交（提交即保存，updated_at 就是送审时间），
-     * 修订稿按 submitted_at。修订稿显示改后的标题——审核员审的是改后的样子；
-     * 标题取自修订稿 JSON 的 title 字段，与 {@link JdbcArticleRevisionAdapter} 存的命令同一结构。
+     * 合并待审首发作品与待审修订稿并分别命中对应部分索引：首发作品按 {@code updated_at} 排序，
+     * 修订稿按 {@code submitted_at} 排序并优先展示修订快照 JSON 中的最新标题。
      */
     @Override
     public PageResult<ContentAdministrationView.QueueItem> findReviewQueue(PageWindow pageable) {
+        return findReviewQueue(null, null, pageable);
+    }
+
+    @Override
+    public PageResult<ContentAdministrationView.QueueItem> findReviewQueue(
+            ArticleType type,
+            ContentAdministrationView.ReviewSubject subject,
+            PageWindow pageable
+    ) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("limit", pageable.size())
+                .addValue("offset", pageable.offset());
+        String typeClause = "";
+        if (type != null) {
+            typeClause = " AND a.article_type = :type ";
+            params.addValue("type", type.name());
+        }
+
+        String submissionSql = """
+                SELECT a.id, 'SUBMISSION' AS subject, a.article_type, a.title, a.author_id, a.cover_asset_id,
+                       a.updated_at AS submitted_at, a.version,
+                       CASE WHEN a.article_type = 'LITERATURE'
+                            THEN (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                       END AS chapter_count,
+                       la.word_count AS word_count
+                FROM content.article a
+                LEFT JOIN content.literature_article la ON la.article_id = a.id
+                WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause;
+
+        String revisionSql = """
+                SELECT a.id, 'REVISION' AS subject, a.article_type, COALESCE(revision.content->>'title', a.title) AS title,
+                       a.author_id, a.cover_asset_id, revision.submitted_at, a.version,
+                       CASE WHEN a.article_type = 'LITERATURE' THEN
+                           CASE WHEN jsonb_typeof(revision.content#>'{content,chapters}') = 'array'
+                                THEN jsonb_array_length(revision.content#>'{content,chapters}')
+                                ELSE (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                           END
+                       END AS chapter_count,
+                       la.word_count AS word_count
+                FROM content.article_revision revision
+                JOIN content.article a ON a.id = revision.article_id
+                LEFT JOIN content.literature_article la ON la.article_id = a.id
+                WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause;
+
+        String unionBody = switch (subject == null ? "" : subject.name()) {
+            case "SUBMISSION" -> submissionSql;
+            case "REVISION" -> revisionSql;
+            default -> submissionSql + "\nUNION ALL\n" + revisionSql;
+        };
+
         List<ContentAdministrationView.QueueItem> items = jdbc.query("""
                 SELECT queue.id, queue.subject, queue.article_type, queue.title, queue.author_id, u.username, u.nickname,
-                       queue.cover_asset_id, queue.submitted_at, queue.version
+                       queue.cover_asset_id, queue.submitted_at, queue.version,
+                       queue.chapter_count, queue.word_count
                 FROM (
-                    SELECT a.id, 'SUBMISSION' AS subject, a.article_type, a.title, a.author_id, a.cover_asset_id,
-                           a.updated_at AS submitted_at, a.version
-                    FROM content.article a
-                    WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL
-                    UNION ALL
-                    SELECT a.id, 'REVISION', a.article_type, COALESCE(revision.content->>'title', a.title), a.author_id,
-                           a.cover_asset_id, revision.submitted_at, a.version
-                    FROM content.article_revision revision
-                    JOIN content.article a ON a.id = revision.article_id
-                    WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL
+                """ + unionBody + """
                 ) queue
                 JOIN identity.user_account u ON u.id = queue.author_id
                 ORDER BY queue.submitted_at, queue.id
                 LIMIT :limit OFFSET :offset
-                """, Map.of("limit", pageable.size(), "offset", pageable.offset()), (rs, rowNumber) ->
+                """, params, (rs, rowNumber) ->
                 new ContentAdministrationView.QueueItem(
                         rs.getLong("id"), ContentAdministrationView.ReviewSubject.valueOf(rs.getString("subject")),
                         ArticleType.valueOf(rs.getString("article_type")), rs.getString("title"), rs.getLong("author_id"),
                         rs.getString("username"), rs.getString("nickname"), mediaUrl(nullableLong(rs, "cover_asset_id")),
-                        instant(rs, "submitted_at"), rs.getLong("version")
+                        instant(rs, "submitted_at"), rs.getLong("version"),
+                        nullableInt(rs, "chapter_count"), nullableInt(rs, "word_count")
                 ));
-        return PageResult.of(items, pageable, countReviewQueue());
+
+        long total;
+        if (type == null && subject == null) {
+            total = countReviewQueue();
+        } else {
+            long submissionTotal = 0L;
+            long revisionTotal = 0L;
+            if (subject == null || subject == ContentAdministrationView.ReviewSubject.SUBMISSION) {
+                Long c = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM content.article a WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL" + typeClause,
+                        params, Long.class);
+                submissionTotal = c == null ? 0L : c;
+            }
+            if (subject == null || subject == ContentAdministrationView.ReviewSubject.REVISION) {
+                Long c = jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM content.article_revision revision
+                        JOIN content.article a ON a.id = revision.article_id
+                        WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause,
+                        params, Long.class);
+                revisionTotal = c == null ? 0L : c;
+            }
+            total = submissionTotal + revisionTotal;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     @Override
@@ -216,13 +294,13 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     @Override
-    public boolean isUsableReviewAsset(long articleId, long assetId, long reviewerId) {
-        Boolean usable = jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM content.article a JOIN content.media_asset m
-                    ON m.id=:assetId AND m.owner_id IN (a.author_id,:reviewerId) AND m.status='READY'
-                    WHERE a.id=:articleId AND a.deleted_at IS NULL)
-                """, Map.of("articleId", articleId, "assetId", assetId, "reviewerId", reviewerId), Boolean.class);
-        return Boolean.TRUE.equals(usable);
+    public Set<Long> findReferencedAssetIds(long articleId) {
+        List<Long> ids = jdbc.query("""
+                SELECT asset_id FROM content.article_media WHERE article_id = :articleId
+                UNION
+                SELECT asset_id FROM content.article_download WHERE article_id = :articleId
+                """, Map.of("articleId", articleId), (rs, rowNum) -> rs.getLong("asset_id"));
+        return Set.copyOf(new LinkedHashSet<>(ids));
     }
 
     @Override
@@ -276,6 +354,23 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     @Override
+    public boolean isCompatibleRevisionAssetReplacement(long articleId, long oldAssetId, long newAssetId, long reviewerId) {
+        Boolean compatible = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM content.article a
+                    JOIN content.media_asset old_asset ON old_asset.id = :oldAssetId
+                    JOIN content.media_asset new_asset ON new_asset.id = :newAssetId
+                      AND new_asset.owner_id IN (a.author_id, :reviewerId)
+                      AND new_asset.status = 'READY'
+                      AND new_asset.media_kind = old_asset.media_kind
+                    WHERE a.id = :articleId AND a.deleted_at IS NULL
+                )
+                """, Map.of("articleId", articleId, "oldAssetId", oldAssetId,
+                "newAssetId", newAssetId, "reviewerId", reviewerId), Boolean.class);
+        return Boolean.TRUE.equals(compatible);
+    }
+
+    @Override
     public int updateReviewRevision(long articleId, String title, String summary, String sanitizedBodyHtml,
                                     Long coverAssetId, ContentRating rating, long expectedVersion) {
         return jdbc.update("""
@@ -313,34 +408,18 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
             long articleId, ArticleType type, List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy
     ) {
         jdbc.update("DELETE FROM content.article_taxonomy WHERE article_id = :articleId", Map.of("articleId", articleId));
-        for (ContentArticleWriteModel.TaxonomyAssignment assignment : taxonomy) {
-            jdbc.update("""
-                    INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id, position)
-                    VALUES (:articleId, :articleType, :dimensionId, :termId, :position)
-                    """, new MapSqlParameterSource()
-                    .addValue("articleId", articleId)
-                    .addValue("articleType", type.name())
-                    .addValue("dimensionId", assignment.dimensionId())
-                    .addValue("termId", assignment.termId())
-                    .addValue("position", assignment.position()));
-        }
-    }
-
-    @Override
-    public void replaceReviewAttachments(long articleId, List<ReviewAttachment> attachments) {
-        jdbc.update("DELETE FROM content.article_asset WHERE article_id=:articleId AND asset_role IN ('ATTACHMENT','SOURCE','DOWNLOAD','PROMOTION')",
-                Map.of("articleId", articleId));
-        Map<String, Integer> positions = new HashMap<>();
-        for (ReviewAttachment attachment : attachments) {
-            int position = positions.getOrDefault(attachment.role(), 0);
-            jdbc.update("""
-                    INSERT INTO content.article_asset(article_id,asset_id,asset_role,position,caption)
-                    VALUES(:articleId,:assetId,:role,:position,:caption)
-                    """, new MapSqlParameterSource().addValue("articleId", articleId)
-                    .addValue("assetId", attachment.assetId()).addValue("role", attachment.role())
-                    .addValue("position", position).addValue("caption", attachment.caption()));
-            positions.put(attachment.role(), position + 1);
-        }
+        if (taxonomy.isEmpty()) return;
+        MapSqlParameterSource[] batch = taxonomy.stream()
+                .map(assignment -> new MapSqlParameterSource()
+                        .addValue("articleId", articleId)
+                        .addValue("articleType", type.name())
+                        .addValue("termId", assignment.termId())
+                        .addValue("position", assignment.position()))
+                .toArray(MapSqlParameterSource[]::new);
+        jdbc.batchUpdate("""
+                INSERT INTO content.article_taxonomy (article_id, article_type, term_id, position)
+                VALUES (:articleId, :articleType, :termId, :position)
+                """, batch);
     }
 
     @Override
@@ -379,8 +458,38 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     private record AssetReference(MediaSourceKind kind, long sourceId, String role) { }
 
     @Override
+    public void replaceReviewVideoContent(long articleId, ContentArticleWriteModel.VideoWriteModel video) {
+        videoWriter.replace(articleId, video);
+    }
+
+    @Override
+    public void replaceReviewMusicTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks) {
+        musicWriter.replaceTracks(articleId, tracks);
+    }
+
+    @Override
+    public void replaceReviewGalleryImages(long articleId, List<ContentArticleWriteModel.GalleryImageWriteModel> images) {
+        galleryWriter.replaceImages(articleId, images);
+    }
+
+    @Override
+    public void replaceReviewGameReleases(long articleId, List<ContentArticleWriteModel.GameReleaseWriteModel> releases) {
+        gameWriter.replaceReleases(articleId, releases);
+    }
+
+    @Override
+    public void replaceReviewGameMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media) {
+        gameWriter.replaceMedia(articleId, media);
+    }
+
+    @Override
     public void updateReviewLiteratureChapters(long articleId, List<RevisedChapter> chapters) {
         literatureWriter.updateReviewChapters(articleId, chapters);
+    }
+
+    @Override
+    public void removeReviewLiteratureChapters(long articleId, Set<Long> chapterIds) {
+        literatureWriter.removeReviewChapters(articleId, chapterIds);
     }
 
     @Override
@@ -558,6 +667,31 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     @Override
+    public ContentAdministrationView.DashboardCounts dashboardCounts() {
+        return jdbc.queryForObject("""
+                SELECT
+                    COUNT(*) AS total_contents,
+                    COUNT(*) FILTER (WHERE a.status = 'IN_REVIEW')
+                        + (SELECT COUNT(*) FROM content.article_revision rev
+                           JOIN content.article ra ON ra.id = rev.article_id
+                           WHERE rev.status = 'IN_REVIEW' AND ra.deleted_at IS NULL) AS pending_reviews,
+                    COUNT(*) FILTER (WHERE a.status = 'PUBLISHED') AS published_contents,
+                    COUNT(*) FILTER (WHERE a.status = 'REJECTED') AS rejected_contents,
+                    COUNT(*) FILTER (WHERE a.status = 'DRAFT') AS draft_contents,
+                    COUNT(*) FILTER (WHERE a.status = 'ARCHIVED') AS archived_contents
+                FROM content.article a
+                WHERE a.deleted_at IS NULL
+                """, Map.of(), (rs, rowNum) -> new ContentAdministrationView.DashboardCounts(
+                rs.getLong("total_contents"),
+                rs.getLong("pending_reviews"),
+                rs.getLong("published_contents"),
+                rs.getLong("rejected_contents"),
+                rs.getLong("draft_contents"),
+                rs.getLong("archived_contents")
+        ));
+    }
+
+    @Override
     public long countAll() {
         Long count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM content.article WHERE deleted_at IS NULL", Map.of(), Long.class);
@@ -580,7 +714,8 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 mediaUrl(nullableLong(rs, "cover_asset_id")),
                 ArticleType.valueOf(rs.getString("article_type")), ArticleStatus.valueOf(rs.getString("status")),
                 rs.getLong("view_count"), rs.getLong("like_count"), instant(rs, "created_at"), instant(rs, "updated_at"),
-                rs.getString("rejection_reason"), revisionStatus(rs)
+                rs.getString("rejection_reason"), revisionStatus(rs),
+                nullableInt(rs, "chapter_count"), nullableInt(rs, "word_count")
         );
     }
 
@@ -600,6 +735,11 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
 
     private static Long nullableLong(ResultSet rs, String column) throws SQLException {
         return (Long) rs.getObject(column);
+    }
+
+    private static Integer nullableInt(ResultSet rs, String column) throws SQLException {
+        Number value = (Number) rs.getObject(column);
+        return value == null ? null : value.intValue();
     }
 
     private static String mediaUrl(Long assetId) {

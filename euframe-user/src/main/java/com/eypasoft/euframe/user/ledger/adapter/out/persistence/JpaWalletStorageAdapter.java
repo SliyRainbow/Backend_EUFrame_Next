@@ -3,7 +3,7 @@ package com.eypasoft.euframe.user.ledger.adapter.out.persistence;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletPersistencePort;
 import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
  * {@code setBalance()} 绕过全部业务规则。</p>
  */
 @Component
-public class JpaWalletStorageAdapter implements WalletStoragePort {
+public class JpaWalletStorageAdapter implements WalletPersistencePort {
 
     private final UserWalletRepository wallets;
     private final WalletEntryRepository entries;

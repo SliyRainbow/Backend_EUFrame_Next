@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort.Event;
@@ -25,9 +25,9 @@ import java.util.Map;
 public class OrderNotifier {
 
     private final OrderNotificationPort notifications;
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
 
-    public OrderNotifier(OrderNotificationPort notifications, MerchantStoragePort merchants) {
+    public OrderNotifier(OrderNotificationPort notifications, MerchantPersistencePort merchants) {
         this.notifications = notifications;
         this.merchants = merchants;
     }

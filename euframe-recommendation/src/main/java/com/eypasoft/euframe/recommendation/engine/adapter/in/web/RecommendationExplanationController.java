@@ -3,7 +3,7 @@ package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.ExplainRecommendationsUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationExplanationView;
 import jakarta.validation.constraints.Positive;

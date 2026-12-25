@@ -23,6 +23,10 @@
         "euframe-storage-contract"
       ]
     },
+    "euframe-search-meili": {
+      "kind": "infrastructure",
+      "allowedProductionDependencies": []
+    },
     "euframe-testkit": {
       "kind": "test-support",
       "allowedProductionDependencies": []
@@ -45,13 +49,7 @@
         "euframe-core"
       ]
     },
-    "euframe-interaction-contract": {
-      "kind": "contract",
-      "allowedProductionDependencies": [
-        "euframe-core"
-      ]
-    },
-    "euframe-collection-contract": {
+    "euframe-engagement-contract": {
       "kind": "contract",
       "allowedProductionDependencies": [
         "euframe-core"
@@ -75,6 +73,13 @@
         "euframe-core"
       ]
     },
+    "euframe-system-contract": {
+      "kind": "contract",
+      "allowedProductionDependencies": [
+        "euframe-core",
+        "euframe-storage-contract"
+      ]
+    },
     "euframe-admin": {
       "kind": "composition",
       "allowedProductionDependencies": [
@@ -85,8 +90,8 @@
         "euframe-forum-contract",
         "euframe-commerce-contract",
         "euframe-recommendation-contract",
-        "euframe-interaction-contract",
-        "euframe-system"
+        "euframe-engagement-contract",
+        "euframe-system-contract"
       ]
     },
     "euframe-user": {
@@ -106,23 +111,17 @@
         "euframe-moderation-contract",
         "euframe-content-contract",
         "euframe-user-contract",
-        "euframe-storage-contract"
+        "euframe-storage-contract",
+        "euframe-search-meili"
       ]
     },
-    "euframe-interaction": {
+    "euframe-engagement": {
       "kind": "business",
       "allowedProductionDependencies": [
         "euframe-core",
         "euframe-moderation-contract",
-        "euframe-interaction-contract",
+        "euframe-engagement-contract",
         "euframe-user-contract"
-      ]
-    },
-    "euframe-collection": {
-      "kind": "business",
-      "allowedProductionDependencies": [
-        "euframe-core",
-        "euframe-collection-contract"
       ]
     },
     "euframe-forum": {
@@ -132,7 +131,8 @@
         "euframe-security",
         "euframe-moderation-contract",
         "euframe-forum-contract",
-        "euframe-user-contract"
+        "euframe-user-contract",
+        "euframe-search-meili"
       ]
     },
     "euframe-moderation": {
@@ -152,22 +152,13 @@
         "euframe-user-contract"
       ]
     },
-    "euframe-search": {
+    "euframe-discovery": {
       "kind": "composition",
       "allowedProductionDependencies": [
         "euframe-core",
         "euframe-content-contract",
         "euframe-forum-contract",
-        "euframe-user-contract"
-      ]
-    },
-    "euframe-feed": {
-      "kind": "composition",
-      "allowedProductionDependencies": [
-        "euframe-core",
-        "euframe-content-contract",
-        "euframe-forum-contract",
-        "euframe-interaction-contract",
+        "euframe-engagement-contract",
         "euframe-user-contract"
       ]
     },
@@ -176,8 +167,7 @@
       "allowedProductionDependencies": [
         "euframe-core",
         "euframe-content-contract",
-        "euframe-interaction-contract",
-        "euframe-collection-contract",
+        "euframe-engagement-contract",
         "euframe-recommendation-contract",
         "euframe-user-contract"
       ]
@@ -187,15 +177,14 @@
       "allowedProductionDependencies": [
         "euframe-security",
         "euframe-storage-adapter",
+        "euframe-search-meili",
         "euframe-user",
         "euframe-content",
-        "euframe-interaction",
-        "euframe-collection",
+        "euframe-engagement",
         "euframe-forum",
         "euframe-moderation",
         "euframe-commerce",
-        "euframe-search",
-        "euframe-feed",
+        "euframe-discovery",
         "euframe-recommendation",
         "euframe-admin",
         "euframe-message",
@@ -207,14 +196,17 @@
       "allowedProductionDependencies": [
         "euframe-core",
         "euframe-security",
-        "euframe-user-contract"
+        "euframe-user-contract",
+        "euframe-content-contract",
+        "euframe-moderation-contract"
       ]
     },
     "euframe-system": {
       "kind": "business",
       "allowedProductionDependencies": [
         "euframe-core",
-        "euframe-storage-contract"
+        "euframe-storage-contract",
+        "euframe-system-contract"
       ]
     }
   }

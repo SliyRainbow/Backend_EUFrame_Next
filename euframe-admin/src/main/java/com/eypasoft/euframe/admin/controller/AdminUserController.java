@@ -44,8 +44,9 @@ public class AdminUserController {
     public ApiData<PageResult<AdminDTO.AdminUserView>> getUserList(
             @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
-        return new ApiData<>(adminUserService.getUserList(keyword, page, size));
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedAccount operator) {
+        return new ApiData<>(adminUserService.getUserList(keyword, page, size, operator));
     }
 
     @PatchMapping(value = "/{id}", produces = "application/json")
@@ -68,8 +69,10 @@ public class AdminUserController {
     }
 
     @GetMapping(value = "/{id}", produces = "application/json")
-    public ApiData<AdminDTO.AdminUserView> getUserDetail(@PathVariable @Positive Long id) {
-        return new ApiData<>(adminUserService.getUserDetail(id));
+    public ApiData<AdminDTO.AdminUserView> getUserDetail(
+            @PathVariable @Positive Long id,
+            @AuthenticationPrincipal AuthenticatedAccount operator) {
+        return new ApiData<>(adminUserService.getUserDetail(id, operator));
     }
 
     // ---- 内容分级通行证。授予/撤销与改角色同级敏感（影响他人可见内容范围），

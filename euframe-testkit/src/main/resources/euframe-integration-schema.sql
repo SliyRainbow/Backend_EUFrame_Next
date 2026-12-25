@@ -177,90 +177,50 @@ $$;
 
 
 --
--- Name: enforce_taxonomy_dimension_mode_change(); Type: FUNCTION; Schema: content; Owner: -
---
-
-CREATE FUNCTION content.enforce_taxonomy_dimension_mode_change() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF NEW.selection_mode = 'SINGLE' AND OLD.selection_mode <> 'SINGLE' AND EXISTS (
-        SELECT 1 FROM content.article_taxonomy
-        WHERE dimension_id = NEW.id
-        GROUP BY article_id HAVING count(*) > 1
-    ) THEN
-        RAISE EXCEPTION 'taxonomy dimension % has articles with multiple terms', NEW.id
-            USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
---
--- Name: enforce_taxonomy_selection_mode(); Type: FUNCTION; Schema: content; Owner: -
---
-
-CREATE FUNCTION content.enforce_taxonomy_selection_mode() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    mode varchar(16);
-BEGIN
-    -- A mode change takes an exclusive row lock on the dimension. Assignments
-    -- share-lock that row, so a change cannot race with a new assignment.
-    SELECT selection_mode INTO mode
-    FROM content.taxonomy_dimension
-    WHERE id = NEW.dimension_id
-    FOR SHARE;
-
-    -- Serialize assignments for the same article. Two concurrent inserts into
-    -- a SINGLE dimension must not both observe an empty assignment list.
-    PERFORM 1 FROM content.article WHERE id = NEW.article_id FOR UPDATE;
-
-    IF mode = 'SINGLE' AND EXISTS (
-        SELECT 1
-        FROM content.article_taxonomy existing
-        WHERE existing.article_id = NEW.article_id
-          AND existing.dimension_id = NEW.dimension_id
-          AND existing.term_id <> NEW.term_id
-    ) THEN
-        RAISE EXCEPTION 'taxonomy dimension % accepts only one term per article', NEW.dimension_id
-            USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
---
 -- Name: enforce_taxonomy_term_hierarchy(); Type: FUNCTION; Schema: content; Owner: -
 --
 
 CREATE FUNCTION content.enforce_taxonomy_term_hierarchy() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    target_parent_of_parent bigint;
 BEGIN
-    -- Catalog edits in one dimension are infrequent. Serializing them prevents
-    -- concurrent moves from creating a cycle which neither writer can see.
-    PERFORM 1 FROM content.taxonomy_dimension WHERE id = NEW.dimension_id FOR UPDATE;
-    IF NEW.parent_id IS NOT NULL AND EXISTS (
-        WITH RECURSIVE ancestors AS (
-            SELECT id, parent_id FROM content.taxonomy_term WHERE id = NEW.parent_id
-            UNION
-            SELECT parent.id, parent.parent_id
-            FROM content.taxonomy_term parent
-            JOIN ancestors child ON parent.id = child.parent_id
-        )
-        SELECT 1 FROM ancestors WHERE id = NEW.id
-    ) THEN
-        RAISE EXCEPTION 'taxonomy term hierarchy must not contain a cycle'
-            USING ERRCODE = 'check_violation';
+    IF NEW.parent_id IS NULL THEN
+        RETURN NEW;
     END IF;
-    IF NEW.parent_id = NEW.id THEN
+
+    IF NEW.id IS NOT NULL AND NEW.parent_id = NEW.id THEN
         RAISE EXCEPTION 'taxonomy term cannot be its own parent'
-            USING ERRCODE = 'check_violation';
+            USING ERRCODE = '23514';
     END IF;
+
+    IF TG_OP = 'UPDATE' AND NEW.id IS NOT NULL THEN
+        PERFORM 1
+        FROM content.taxonomy_term
+        WHERE id = NEW.id
+        FOR UPDATE;
+    END IF;
+
+    SELECT parent_id
+    INTO target_parent_of_parent
+    FROM content.taxonomy_term
+    WHERE id = NEW.parent_id
+      AND article_type = NEW.article_type
+    FOR UPDATE;
+
+    IF target_parent_of_parent IS NOT NULL THEN
+        RAISE EXCEPTION 'taxonomy term hierarchy supports at most two levels under an article type'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF TG_OP = 'UPDATE' AND NEW.id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM content.taxonomy_term child WHERE child.parent_id = NEW.id
+    ) THEN
+        RAISE EXCEPTION 'taxonomy term with child subcategories cannot be nested under another parent'
+            USING ERRCODE = '23514';
+    END IF;
+
     RETURN NEW;
 END;
 $$;
@@ -316,6 +276,7 @@ BEGIN
     IF NEW.status = 'DELETED' AND OLD.status <> 'DELETED' AND (
         EXISTS (SELECT 1 FROM content.article_media WHERE asset_id = OLD.id)
         OR EXISTS (SELECT 1 FROM content.article_revision_media WHERE asset_id = OLD.id)
+        OR EXISTS (SELECT 1 FROM content.document_image WHERE asset_id = OLD.id)
         OR EXISTS (SELECT 1 FROM content.site_media_reference WHERE asset_id = OLD.id)
         OR EXISTS (SELECT 1 FROM commerce.product_description_image WHERE asset_id = OLD.id)
         OR EXISTS (SELECT 1 FROM commerce.product_media_asset WHERE asset_id = OLD.id)
@@ -805,6 +766,227 @@ END;
 $$;
 
 
+--
+-- Name: mark_search_dirty(character varying, bigint); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.mark_search_dirty(p_scope character varying, p_target_id bigint) RETURNS void
+    LANGUAGE sql
+    AS $$
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    VALUES (p_scope, p_target_id, nextval('system.search_index_dirty_seq'))
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+$$;
+
+
+--
+-- Name: trg_mark_aliased_tag_synonyms_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_aliased_tag_synonyms_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_tag_id bigint := COALESCE(NEW.id, OLD.id);
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM content.tag_alias ta
+        WHERE ta.tag_id = v_tag_id
+           OR ta.canonical_tag_id = v_tag_id
+    ) THEN
+        PERFORM system.mark_search_dirty('SYNONYMS', 0);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_article_child_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_article_child_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM system.mark_search_dirty('ARTICLE', OLD.article_id);
+    ELSIF TG_OP = 'UPDATE' AND OLD.article_id IS DISTINCT FROM NEW.article_id THEN
+        PERFORM system.mark_search_dirty('ARTICLE', OLD.article_id);
+        PERFORM system.mark_search_dirty('ARTICLE', NEW.article_id);
+    ELSE
+        PERFORM system.mark_search_dirty('ARTICLE', NEW.article_id);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_article_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_article_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM system.mark_search_dirty('ARTICLE', COALESCE(NEW.id, OLD.id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_author_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_author_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_author_id bigint := COALESCE(NEW.id, OLD.id);
+BEGIN
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT 'ARTICLE', a.id, nextval('system.search_index_dirty_seq')
+    FROM content.article a
+    WHERE a.author_id = v_author_id
+      AND a.status = 'PUBLISHED'
+      AND a.deleted_at IS NULL
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT 'FORUM_TOPIC', t.id, nextval('system.search_index_dirty_seq')
+    FROM forum.topic t
+    WHERE t.author_id = v_author_id
+      AND t.status = 'PUBLISHED'
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_content_tag_renamed_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_content_tag_renamed_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT 'ARTICLE', at.article_id, nextval('system.search_index_dirty_seq')
+    FROM content.article_tag at
+    WHERE at.tag_id = NEW.id
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_forum_board_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_forum_board_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT 'FORUM_TOPIC', t.id, nextval('system.search_index_dirty_seq')
+    FROM forum.topic t
+    WHERE t.board_id = NEW.id
+      AND t.status = 'PUBLISHED'
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_forum_tag_renamed_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_forum_tag_renamed_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT 'FORUM_TOPIC', tt.topic_id, nextval('system.search_index_dirty_seq')
+    FROM forum.topic_tag tt
+    WHERE tt.tag_id = NEW.id
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_forum_topic_child_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_forum_topic_child_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM system.mark_search_dirty('FORUM_TOPIC', OLD.topic_id);
+    ELSIF TG_OP = 'UPDATE' AND OLD.topic_id IS DISTINCT FROM NEW.topic_id THEN
+        PERFORM system.mark_search_dirty('FORUM_TOPIC', OLD.topic_id);
+        PERFORM system.mark_search_dirty('FORUM_TOPIC', NEW.topic_id);
+    ELSE
+        PERFORM system.mark_search_dirty('FORUM_TOPIC', NEW.topic_id);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_forum_topic_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_forum_topic_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM system.mark_search_dirty('FORUM_TOPIC', COALESCE(NEW.id, OLD.id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_mark_tag_alias_search_dirty(); Type: FUNCTION; Schema: system; Owner: -
+--
+
+CREATE FUNCTION system.trg_mark_tag_alias_search_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_canonical_old bigint := CASE WHEN TG_OP IN ('UPDATE', 'DELETE') THEN OLD.canonical_tag_id END;
+    v_canonical_new bigint := CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.canonical_tag_id END;
+    v_alias_old     bigint := CASE WHEN TG_OP IN ('UPDATE', 'DELETE') THEN OLD.tag_id END;
+    v_alias_new     bigint := CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.tag_id END;
+BEGIN
+    PERFORM system.mark_search_dirty('SYNONYMS', 0);
+    INSERT INTO system.search_index_dirty (scope, target_id, revision_seq)
+    SELECT DISTINCT 'ARTICLE', at.article_id, nextval('system.search_index_dirty_seq')
+    FROM content.article_tag at
+    WHERE at.tag_id IN (v_canonical_old, v_canonical_new, v_alias_old, v_alias_new)
+    ON CONFLICT (scope, target_id) DO UPDATE
+        SET revision_seq = EXCLUDED.revision_seq;
+    RETURN NULL;
+END;
+$$;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -864,7 +1046,8 @@ ALTER TABLE collection.user_collection ALTER COLUMN id ADD GENERATED BY DEFAULT 
 CREATE TABLE commerce.additional_payment_receipt (
     payment_attempt_id bigint NOT NULL,
     channel_trade_no character varying(64) NOT NULL,
-    received_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    received_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_additional_payment_receipt_trade_no CHECK ((length(btrim((channel_trade_no)::text)) > 0))
 );
 
 
@@ -875,7 +1058,8 @@ CREATE TABLE commerce.additional_payment_receipt (
 CREATE TABLE commerce.additional_recharge_receipt (
     wallet_recharge_id bigint NOT NULL,
     channel_trade_no character varying(64) NOT NULL,
-    received_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    received_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_additional_recharge_receipt_trade_no CHECK ((length(btrim((channel_trade_no)::text)) > 0))
 );
 
 
@@ -1041,7 +1225,6 @@ CREATE TABLE commerce.merchant (
     logo_url character varying(500),
     status character varying(24) DEFAULT 'ACTIVE'::character varying NOT NULL,
     tier_code character varying(32) DEFAULT 'STANDARD'::character varying CONSTRAINT merchant_tier_code_not_null1 NOT NULL,
-    approved_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
@@ -1565,7 +1748,6 @@ CREATE TABLE commerce.payment_attempt (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     paid_at timestamp with time zone,
     version bigint DEFAULT 0 NOT NULL,
-    gateway_payment_no character varying(100),
     import_batch_id character varying(80),
     CONSTRAINT ck_payment_attempt_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_payment_attempt_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
@@ -1594,13 +1776,6 @@ COMMENT ON COLUMN commerce.payment_attempt.status IS 'CREATED -> PAID (settled t
 --
 
 COMMENT ON COLUMN commerce.payment_attempt.paid_at IS 'When the channel received the money, for both PAID and UNAPPLIED.';
-
-
---
--- Name: COLUMN payment_attempt.gateway_payment_no; Type: COMMENT; Schema: commerce; Owner: -
---
-
-COMMENT ON COLUMN commerce.payment_attempt.gateway_payment_no IS 'Gateway merchant payment number; can be shared by allocations of a combined payment. pay_no identifies this order allocation.';
 
 
 --
@@ -2380,8 +2555,6 @@ CREATE TABLE content.article (
     search_text text DEFAULT ''::text NOT NULL,
     search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, search_text)) STORED,
     editor_recommendation character varying(300),
-    editor_recommendation_by bigint,
-    editor_recommendation_at timestamp with time zone,
     CONSTRAINT ck_article_publish_time CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
     CONSTRAINT ck_article_rating CHECK (((content_rating)::text = ANY ((ARRAY['GENERAL'::character varying, 'TEEN'::character varying, 'ADULT'::character varying])::text[]))),
     CONSTRAINT ck_article_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('IN_REVIEW'::character varying)::text, ('PUBLISHED'::character varying)::text, ('REJECTED'::character varying)::text, ('ARCHIVED'::character varying)::text]))),
@@ -2699,7 +2872,6 @@ CREATE TABLE content.article_tag (
 CREATE TABLE content.article_taxonomy (
     article_id bigint NOT NULL,
     article_type character varying(16) NOT NULL,
-    dimension_id bigint NOT NULL,
     term_id bigint NOT NULL,
     "position" integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
@@ -2712,7 +2884,7 @@ CREATE TABLE content.article_taxonomy (
 -- Name: TABLE article_taxonomy; Type: COMMENT; Schema: content; Owner: -
 --
 
-COMMENT ON TABLE content.article_taxonomy IS 'Article-to-term assignments. Composite foreign keys enforce that a term belongs to the article type.';
+COMMENT ON TABLE content.article_taxonomy IS 'Article-to-category assignments. Composite foreign keys enforce that every assigned category belongs to the same article_type.';
 
 
 --
@@ -3622,6 +3794,33 @@ COMMENT ON COLUMN content.tag_alias.created_by IS '做合并的管理员；账�
 
 
 --
+-- Name: tag_alias_exclusion; Type: TABLE; Schema: content; Owner: -
+--
+
+CREATE TABLE content.tag_alias_exclusion (
+    tag_low_id bigint NOT NULL,
+    tag_high_id bigint NOT NULL,
+    created_by bigint,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_tag_alias_exclusion_order CHECK ((tag_low_id < tag_high_id))
+);
+
+
+--
+-- Name: TABLE tag_alias_exclusion; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON TABLE content.tag_alias_exclusion IS '标签同义词候选排除表：人工标记非同义关系后，同义词推荐算法不再重复提示该标签对';
+
+
+--
+-- Name: COLUMN tag_alias_exclusion.created_by; Type: COMMENT; Schema: content; Owner: -
+--
+
+COMMENT ON COLUMN content.tag_alias_exclusion.created_by IS '标记排除的编辑或管理员；账号删除后置空，排除规则照常生效';
+
+
+--
 -- Name: tag_id_seq; Type: SEQUENCE; Schema: content; Owner: -
 --
 
@@ -3636,56 +3835,11 @@ ALTER TABLE content.tag ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
 
 
 --
--- Name: taxonomy_dimension; Type: TABLE; Schema: content; Owner: -
---
-
-CREATE TABLE content.taxonomy_dimension (
-    id bigint NOT NULL,
-    article_type character varying(16) NOT NULL,
-    dimension_key character varying(64) NOT NULL,
-    name_zh character varying(100) NOT NULL,
-    name_en character varying(100) NOT NULL,
-    description character varying(1000),
-    selection_mode character varying(16) DEFAULT 'MULTI'::character varying NOT NULL,
-    active boolean DEFAULT true NOT NULL,
-    "position" integer DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_taxonomy_dimension_key CHECK (((dimension_key)::text ~ '^[a-z0-9]+([_-][a-z0-9]+)*$'::text)),
-    CONSTRAINT ck_taxonomy_dimension_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_taxonomy_dimension_selection CHECK (((selection_mode)::text = ANY ((ARRAY['SINGLE'::character varying, 'MULTI'::character varying])::text[]))),
-    CONSTRAINT ck_taxonomy_dimension_type CHECK (((article_type)::text = ANY ((ARRAY['VIDEO'::character varying, 'MUSIC'::character varying, 'LITERATURE'::character varying, 'GAME'::character varying, 'GALLERY'::character varying])::text[])))
-);
-
-
---
--- Name: TABLE taxonomy_dimension; Type: COMMENT; Schema: content; Owner: -
---
-
-COMMENT ON TABLE content.taxonomy_dimension IS 'Dynamic taxonomy dimensions scoped to one fixed article_type. Examples include genre, format and length.';
-
-
---
--- Name: taxonomy_dimension_id_seq; Type: SEQUENCE; Schema: content; Owner: -
---
-
-ALTER TABLE content.taxonomy_dimension ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY (
-    SEQUENCE NAME content.taxonomy_dimension_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
 -- Name: taxonomy_term; Type: TABLE; Schema: content; Owner: -
 --
 
 CREATE TABLE content.taxonomy_term (
     id bigint NOT NULL,
-    dimension_id bigint NOT NULL,
     term_key character varying(64) NOT NULL,
     name_zh character varying(100) NOT NULL,
     name_en character varying(100) NOT NULL,
@@ -3695,8 +3849,12 @@ CREATE TABLE content.taxonomy_term (
     "position" integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    article_type character varying(16) NOT NULL,
+    icon character varying(128),
+    CONSTRAINT ck_content_taxonomy_term_icon CHECK (((icon IS NULL) OR ((icon)::text ~ '^i-[a-z0-9-]+$'::text))),
     CONSTRAINT ck_taxonomy_term_key CHECK (((term_key)::text ~ '^[a-z0-9]+([_-][a-z0-9]+)*$'::text)),
-    CONSTRAINT ck_taxonomy_term_position CHECK (("position" >= 0))
+    CONSTRAINT ck_taxonomy_term_position CHECK (("position" >= 0)),
+    CONSTRAINT ck_taxonomy_term_type CHECK (((article_type)::text = ANY ((ARRAY['VIDEO'::character varying, 'MUSIC'::character varying, 'LITERATURE'::character varying, 'GAME'::character varying, 'GALLERY'::character varying])::text[])))
 );
 
 
@@ -3704,7 +3862,7 @@ CREATE TABLE content.taxonomy_term (
 -- Name: TABLE taxonomy_term; Type: COMMENT; Schema: content; Owner: -
 --
 
-COMMENT ON TABLE content.taxonomy_term IS 'Dynamic taxonomy terms. Deactivate terms instead of deleting terms already used by articles.';
+COMMENT ON TABLE content.taxonomy_term IS 'Two-level hierarchical work categories directly scoped to one fixed article_type (VIDEO, MUSIC, LITERATURE, GAME, GALLERY).';
 
 
 --
@@ -4176,7 +4334,7 @@ CREATE TABLE forum.moderation_event (
     action character varying(24) NOT NULL,
     detail character varying(500) DEFAULT ''::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY ((ARRAY['TOPIC'::character varying, 'REPLY'::character varying, 'BOARD'::character varying, 'CATEGORY'::character varying])::text[])))
+    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY ((ARRAY['TOPIC'::character varying, 'REPLY'::character varying, 'BOARD'::character varying, 'CATEGORY'::character varying, 'TAG'::character varying])::text[])))
 );
 
 
@@ -4191,7 +4349,7 @@ COMMENT ON TABLE forum.moderation_event IS '论坛管理端处置审计。与状
 -- Name: COLUMN moderation_event.target_type; Type: COMMENT; Schema: forum; Owner: -
 --
 
-COMMENT ON COLUMN forum.moderation_event.target_type IS '处置目标类型：TOPIC 帖子 / REPLY 回复 / BOARD 版块 / CATEGORY 版块分类';
+COMMENT ON COLUMN forum.moderation_event.target_type IS '处置目标类型：TOPIC 帖子 / REPLY 回复 / BOARD 版块 / CATEGORY 版块分类 / TAG 话题与标签';
 
 
 --
@@ -4405,8 +4563,10 @@ CREATE TABLE forum.tag (
     usage_count bigint DEFAULT 0 NOT NULL,
     created_by bigint,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    pinned boolean DEFAULT false NOT NULL,
     CONSTRAINT ck_forum_tag_kind CHECK (((kind)::text = ANY ((ARRAY['TOPIC'::character varying, 'TAG'::character varying])::text[]))),
     CONSTRAINT ck_forum_tag_name CHECK (((length(btrim((name)::text)) >= 1) AND (length(btrim((name)::text)) <= 24))),
+    CONSTRAINT ck_forum_tag_pinned_kind CHECK (((NOT pinned) OR ((kind)::text = 'TOPIC'::text))),
     CONSTRAINT ck_forum_tag_usage CHECK ((usage_count >= 0))
 );
 
@@ -4416,6 +4576,13 @@ CREATE TABLE forum.tag (
 --
 
 COMMENT ON TABLE forum.tag IS '论坛话题（TOPIC，一帖至多一个）与标签（TAG，一帖至多五个）；usage_count 由写路径维护。';
+
+
+--
+-- Name: COLUMN tag.pinned; Type: COMMENT; Schema: forum; Owner: -
+--
+
+COMMENT ON COLUMN forum.tag.pinned IS '官方置顶推荐标记（仅 kind = TOPIC 允许为 true；开启后即使 0 帖也可在话题榜与发帖选择器顶部冷启动露出）';
 
 
 --
@@ -4469,7 +4636,7 @@ CREATE TABLE forum.topic (
     CONSTRAINT ck_forum_topic_pinned CHECK (((pinned_scope)::text = ANY ((ARRAY['NONE'::character varying, 'BOARD'::character varying, 'GLOBAL'::character varying])::text[]))),
     CONSTRAINT ck_forum_topic_preview_images CHECK ((cardinality(preview_images) <= 9)),
     CONSTRAINT ck_forum_topic_published_at CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
-    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying, 'HIDDEN'::character varying, 'DELETED'::character varying])::text[]))),
+    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying, 'DELETED'::character varying])::text[]))),
     CONSTRAINT ck_forum_topic_title CHECK (((length(btrim((title)::text)) >= 2) AND (length(btrim((title)::text)) <= 120))),
     CONSTRAINT ck_forum_topic_type CHECK (((type)::text = ANY ((ARRAY['DISCUSSION'::character varying, 'QUESTION'::character varying])::text[]))),
     CONSTRAINT ck_forum_topic_view_access CHECK (((view_access)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'VIP'::character varying])::text[])))
@@ -4990,7 +5157,7 @@ CREATE TABLE identity.content_access_pass_plan (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_content_access_pass_plan_catalogue CHECK (((NOT listed) OR (((max_rating)::text = 'ADULT'::text) AND (duration_days IS NOT NULL) AND (duration_days = ANY (ARRAY[15, 30]))))),
+    CONSTRAINT ck_content_access_pass_plan_catalogue CHECK (((NOT listed) OR (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'ADULT'::character varying])::text[])) AND ((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))))),
     CONSTRAINT ck_content_access_pass_plan_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
     CONSTRAINT ck_content_access_pass_plan_name CHECK ((length(btrim((name)::text)) > 0)),
     CONSTRAINT ck_content_access_pass_plan_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
@@ -5003,7 +5170,7 @@ CREATE TABLE identity.content_access_pass_plan (
 -- Name: TABLE content_access_pass_plan; Type: COMMENT; Schema: identity; Owner: -
 --
 
-COMMENT ON TABLE identity.content_access_pass_plan IS 'Premium access plans: identical ADULT access, sold for 30 or 15 days. Retired plans remain for purchase references.';
+COMMENT ON TABLE identity.content_access_pass_plan IS '内容与会员通行证套餐目录：支持 TEEN（全年龄会员权益）与 ADULT（成人分级及会员权益），时长支持永久或 1–3650 天。';
 
 
 --
@@ -5326,6 +5493,25 @@ ALTER TABLE identity.user_account ALTER COLUMN id ADD GENERATED BY DEFAULT AS ID
 
 
 --
+-- Name: user_block; Type: TABLE; Schema: identity; Owner: -
+--
+
+CREATE TABLE identity.user_block (
+    blocker_id bigint NOT NULL,
+    blocked_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_user_block_not_self CHECK ((blocker_id <> blocked_id))
+);
+
+
+--
+-- Name: TABLE user_block; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON TABLE identity.user_block IS '用户拉黑关系表：任意一方拉黑后阻断双向私信骚扰。';
+
+
+--
 -- Name: user_follow; Type: TABLE; Schema: identity; Owner: -
 --
 
@@ -5362,7 +5548,9 @@ CREATE TABLE identity.user_privacy_settings (
     follower_list_public boolean DEFAULT true NOT NULL,
     birthday_public boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    direct_message_policy character varying(16) DEFAULT 'ALL'::character varying NOT NULL,
+    CONSTRAINT ck_user_privacy_dm_policy CHECK (((direct_message_policy)::text = ANY ((ARRAY['ALL'::character varying, 'FOLLOWING_ONLY'::character varying, 'MUTUAL_FOLLOW'::character varying, 'NONE'::character varying])::text[])))
 );
 
 
@@ -5378,6 +5566,13 @@ COMMENT ON TABLE identity.user_privacy_settings IS 'Public profile and social-li
 --
 
 COMMENT ON COLUMN identity.user_privacy_settings.birthday_public IS 'Expose birthday month and day only; never the birth year';
+
+
+--
+-- Name: COLUMN user_privacy_settings.direct_message_policy; Type: COMMENT; Schema: identity; Owner: -
+--
+
+COMMENT ON COLUMN identity.user_privacy_settings.direct_message_policy IS '私信接收范围策略：ALL（所有人）、FOLLOWING_ONLY（我关注的人或已有会话）、MUTUAL_FOLLOW（互相关注好友）、NONE（仅站务通知）。';
 
 
 --
@@ -5989,6 +6184,57 @@ CREATE TABLE system.data_import_batch (
 --
 
 COMMENT ON TABLE system.data_import_batch IS 'Offline maintenance receipts: file/plan hashes, counts and commit time only. No duplicate business records or source payloads.';
+
+
+--
+-- Name: installation_state; Type: TABLE; Schema: system; Owner: -
+--
+
+CREATE TABLE system.installation_state (
+    id boolean DEFAULT true NOT NULL,
+    initialized_at timestamp with time zone,
+    initialized_by bigint,
+    CONSTRAINT ck_installation_state_consistent CHECK ((((initialized_at IS NULL) AND (initialized_by IS NULL)) OR (initialized_at IS NOT NULL))),
+    CONSTRAINT installation_state_id_check CHECK (id)
+);
+
+
+--
+-- Name: TABLE installation_state; Type: COMMENT; Schema: system; Owner: -
+--
+
+COMMENT ON TABLE system.installation_state IS 'Persistent site installation marker. It remains complete when administrators are later disabled.';
+
+
+--
+-- Name: search_index_dirty_seq; Type: SEQUENCE; Schema: system; Owner: -
+--
+
+CREATE SEQUENCE system.search_index_dirty_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 64;
+
+
+--
+-- Name: search_index_dirty; Type: TABLE; Schema: system; Owner: -
+--
+
+CREATE TABLE system.search_index_dirty (
+    scope character varying(16) NOT NULL,
+    target_id bigint NOT NULL,
+    revision_seq bigint DEFAULT nextval('system.search_index_dirty_seq'::regclass) NOT NULL,
+    CONSTRAINT ck_search_index_dirty_scope CHECK (((scope)::text = ANY ((ARRAY['ARTICLE'::character varying, 'FORUM_TOPIC'::character varying, 'SYNONYMS'::character varying])::text[])))
+);
+
+
+--
+-- Name: TABLE search_index_dirty; Type: COMMENT; Schema: system; Owner: -
+--
+
+COMMENT ON TABLE system.search_index_dirty IS '外部全文检索引擎增量同步脏队列：按 (scope, target_id) 自动去重并以单调递增 revision_seq 防并发覆盖';
 
 
 --
@@ -6827,6 +7073,14 @@ ALTER TABLE ONLY content.tag_alias
 
 
 --
+-- Name: tag_alias_exclusion pk_tag_alias_exclusion; Type: CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias_exclusion
+    ADD CONSTRAINT pk_tag_alias_exclusion PRIMARY KEY (tag_low_id, tag_high_id);
+
+
+--
 -- Name: site_media_reference site_media_reference_pkey; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -6848,14 +7102,6 @@ ALTER TABLE ONLY content.subtitle_credit
 
 ALTER TABLE ONLY content.tag
     ADD CONSTRAINT tag_pkey PRIMARY KEY (id);
-
-
---
--- Name: taxonomy_dimension taxonomy_dimension_pkey; Type: CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.taxonomy_dimension
-    ADD CONSTRAINT taxonomy_dimension_pkey PRIMARY KEY (id);
 
 
 --
@@ -7011,35 +7257,19 @@ ALTER TABLE ONLY content.tag
 
 
 --
--- Name: taxonomy_dimension uk_taxonomy_dimension_key; Type: CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.taxonomy_dimension
-    ADD CONSTRAINT uk_taxonomy_dimension_key UNIQUE (article_type, dimension_key);
-
-
---
--- Name: taxonomy_dimension uk_taxonomy_dimension_type_ref; Type: CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.taxonomy_dimension
-    ADD CONSTRAINT uk_taxonomy_dimension_type_ref UNIQUE (id, article_type);
-
-
---
--- Name: taxonomy_term uk_taxonomy_term_dimension_ref; Type: CONSTRAINT; Schema: content; Owner: -
+-- Name: taxonomy_term uk_taxonomy_term_type_key; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.taxonomy_term
-    ADD CONSTRAINT uk_taxonomy_term_dimension_ref UNIQUE (id, dimension_id);
+    ADD CONSTRAINT uk_taxonomy_term_type_key UNIQUE (article_type, term_key);
 
 
 --
--- Name: taxonomy_term uk_taxonomy_term_key; Type: CONSTRAINT; Schema: content; Owner: -
+-- Name: taxonomy_term uk_taxonomy_term_type_ref; Type: CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.taxonomy_term
-    ADD CONSTRAINT uk_taxonomy_term_key UNIQUE (dimension_id, term_key);
+    ADD CONSTRAINT uk_taxonomy_term_type_ref UNIQUE (id, article_type);
 
 
 --
@@ -7339,6 +7569,14 @@ ALTER TABLE ONLY forum.home_highlight
 
 
 --
+-- Name: poll_option uq_forum_poll_option_id_poll; Type: CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.poll_option
+    ADD CONSTRAINT uq_forum_poll_option_id_poll UNIQUE (id, poll_id);
+
+
+--
 -- Name: experience_entry pk_experience_entry; Type: CONSTRAINT; Schema: growth; Owner: -
 --
 
@@ -7635,6 +7873,22 @@ ALTER TABLE ONLY identity.user_follow
 
 
 --
+-- Name: auth_session uq_auth_session_id_user; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.auth_session
+    ADD CONSTRAINT uq_auth_session_id_user UNIQUE (id, user_id);
+
+
+--
+-- Name: user_block user_block_pkey; Type: CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.user_block
+    ADD CONSTRAINT user_block_pkey PRIMARY KEY (blocker_id, blocked_id);
+
+
+--
 -- Name: user_privacy_settings user_privacy_settings_pkey; Type: CONSTRAINT; Schema: identity; Owner: -
 --
 
@@ -7851,11 +8105,27 @@ ALTER TABLE ONLY system.data_import_batch
 
 
 --
+-- Name: installation_state installation_state_pkey; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.installation_state
+    ADD CONSTRAINT installation_state_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: configuration pk_configuration; Type: CONSTRAINT; Schema: system; Owner: -
 --
 
 ALTER TABLE ONLY system.configuration
     ADD CONSTRAINT pk_configuration PRIMARY KEY (config_key);
+
+
+--
+-- Name: search_index_dirty pk_search_index_dirty; Type: CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.search_index_dirty
+    ADD CONSTRAINT pk_search_index_dirty PRIMARY KEY (scope, target_id);
 
 
 --
@@ -8079,6 +8349,13 @@ CREATE INDEX idx_product_category_active ON commerce.product_category USING btre
 
 
 --
+-- Name: idx_product_category_listed_latest; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_category_listed_latest ON commerce.product USING btree (category_id, listed_at DESC, id DESC) WHERE ((status)::text = 'LISTED'::text);
+
+
+--
 -- Name: idx_product_category_parent; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -8100,6 +8377,13 @@ CREATE INDEX idx_product_description_image_asset ON commerce.product_description
 
 
 --
+-- Name: idx_product_evaluation_admin_latest; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_admin_latest ON commerce.product_evaluation USING btree (created_at DESC, id DESC);
+
+
+--
 -- Name: idx_product_evaluation_author; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -8107,10 +8391,24 @@ CREATE INDEX idx_product_evaluation_author ON commerce.product_evaluation USING 
 
 
 --
+-- Name: idx_product_evaluation_content_trgm; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_content_trgm ON commerce.product_evaluation USING gin (lower((content)::text) public.gin_trgm_ops) WHERE (content IS NOT NULL);
+
+
+--
 -- Name: idx_product_evaluation_hidden_by; Type: INDEX; Schema: commerce; Owner: -
 --
 
 CREATE INDEX idx_product_evaluation_hidden_by ON commerce.product_evaluation USING btree (hidden_by, id);
+
+
+--
+-- Name: idx_product_evaluation_hidden_latest; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_evaluation_hidden_latest ON commerce.product_evaluation USING btree (created_at DESC, id DESC) WHERE (hidden_at IS NOT NULL);
 
 
 --
@@ -8132,6 +8430,13 @@ CREATE INDEX idx_product_favorite_product ON commerce.product_favorite USING btr
 --
 
 CREATE INDEX idx_product_favorite_user ON commerce.product_favorite USING btree (user_id, created_at DESC);
+
+
+--
+-- Name: idx_product_listed_latest; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_listed_latest ON commerce.product USING btree (listed_at DESC, id DESC) WHERE ((status)::text = 'LISTED'::text);
 
 
 --
@@ -8177,6 +8482,13 @@ CREATE INDEX idx_product_storefront ON commerce.product USING btree (status, cat
 
 
 --
+-- Name: idx_product_title_lower_trgm; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_title_lower_trgm ON commerce.product USING gin (lower((title)::text) public.gin_trgm_ops);
+
+
+--
 -- Name: idx_refund_after_sale; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -8219,13 +8531,6 @@ CREATE INDEX idx_shop_order_buyer ON commerce.shop_order USING btree (buyer_user
 
 
 --
--- Name: idx_shop_order_buyer_created; Type: INDEX; Schema: commerce; Owner: -
---
-
-CREATE INDEX idx_shop_order_buyer_created ON commerce.shop_order USING btree (buyer_user_id, created_at DESC, id DESC);
-
-
---
 -- Name: idx_shop_order_import_batch; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -8240,10 +8545,24 @@ CREATE INDEX idx_shop_order_merchant ON commerce.shop_order USING btree (merchan
 
 
 --
+-- Name: idx_shop_order_merchant_latest; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_merchant_latest ON commerce.shop_order USING btree (merchant_id, id DESC);
+
+
+--
 -- Name: idx_shop_order_pending_timeout; Type: INDEX; Schema: commerce; Owner: -
 --
 
 CREATE INDEX idx_shop_order_pending_timeout ON commerce.shop_order USING btree (status, created_at, id);
+
+
+--
+-- Name: idx_shop_order_shipped; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_shop_order_shipped ON commerce.shop_order USING btree (id) WHERE ((status)::text = 'SHIPPED'::text);
 
 
 --
@@ -8345,6 +8664,13 @@ CREATE UNIQUE INDEX uk_shop_order_idempotency ON commerce.shop_order USING btree
 
 
 --
+-- Name: idx_article_admin_type_latest; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_article_admin_type_latest ON content.article USING btree (article_type, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
 -- Name: idx_article_asset_asset; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -8412,13 +8738,6 @@ CREATE INDEX idx_article_credit_contributor ON content.article_credit USING btre
 --
 
 CREATE INDEX idx_article_download_asset ON content.article_download USING btree (asset_id, article_id);
-
-
---
--- Name: idx_article_editor_recommendation_by; Type: INDEX; Schema: content; Owner: -
---
-
-CREATE INDEX idx_article_editor_recommendation_by ON content.article USING btree (editor_recommendation_by) WHERE (editor_recommendation_by IS NOT NULL);
 
 
 --
@@ -8506,10 +8825,10 @@ CREATE INDEX idx_article_tag_tag_article ON content.article_tag USING btree (tag
 
 
 --
--- Name: idx_article_taxonomy_article_dimension; Type: INDEX; Schema: content; Owner: -
+-- Name: idx_article_taxonomy_article_order; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_article_taxonomy_article_dimension ON content.article_taxonomy USING btree (article_id, dimension_id, "position", term_id);
+CREATE INDEX idx_article_taxonomy_article_order ON content.article_taxonomy USING btree (article_id, "position", term_id);
 
 
 --
@@ -8520,13 +8839,6 @@ CREATE INDEX idx_article_taxonomy_article_type ON content.article_taxonomy USING
 
 
 --
--- Name: idx_article_taxonomy_dimension_type; Type: INDEX; Schema: content; Owner: -
---
-
-CREATE INDEX idx_article_taxonomy_dimension_type ON content.article_taxonomy USING btree (dimension_id, article_type);
-
-
---
 -- Name: idx_article_taxonomy_term_article; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -8534,10 +8846,10 @@ CREATE INDEX idx_article_taxonomy_term_article ON content.article_taxonomy USING
 
 
 --
--- Name: idx_article_taxonomy_term_dimension; Type: INDEX; Schema: content; Owner: -
+-- Name: idx_article_taxonomy_term_type; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_article_taxonomy_term_dimension ON content.article_taxonomy USING btree (term_id, dimension_id);
+CREATE INDEX idx_article_taxonomy_term_type ON content.article_taxonomy USING btree (term_id, article_type);
 
 
 --
@@ -8737,6 +9049,13 @@ CREATE INDEX idx_media_asset_sha256 ON content.media_asset USING btree (sha256) 
 
 
 --
+-- Name: idx_media_asset_storage_location; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_asset_storage_location ON content.media_asset USING btree (storage_location_code);
+
+
+--
 -- Name: idx_media_part_lease_expiry; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -8769,6 +9088,13 @@ CREATE INDEX idx_media_upload_owner_active ON content.media_upload_session USING
 --
 
 CREATE INDEX idx_media_upload_owner_created ON content.media_upload_session USING btree (owner_id, created_at DESC, session_id);
+
+
+--
+-- Name: idx_media_upload_session_storage_location; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_upload_session_storage_location ON content.media_upload_session USING btree (storage_location_code);
 
 
 --
@@ -8845,21 +9171,35 @@ CREATE INDEX idx_tag_alias_canonical ON content.tag_alias USING btree (canonical
 -- Name: idx_tag_alias_created_by; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_tag_alias_created_by ON content.tag_alias USING btree (created_by);
+CREATE INDEX idx_tag_alias_created_by ON content.tag_alias USING btree (created_by) WHERE (created_by IS NOT NULL);
 
 
 --
--- Name: idx_taxonomy_term_dimension_order; Type: INDEX; Schema: content; Owner: -
+-- Name: idx_tag_alias_exclusion_created_by; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_taxonomy_term_dimension_order ON content.taxonomy_term USING btree (dimension_id, active, "position", id);
+CREATE INDEX idx_tag_alias_exclusion_created_by ON content.tag_alias_exclusion USING btree (created_by) WHERE (created_by IS NOT NULL);
 
 
 --
--- Name: idx_taxonomy_term_parent_dimension; Type: INDEX; Schema: content; Owner: -
+-- Name: idx_tag_alias_exclusion_high; Type: INDEX; Schema: content; Owner: -
 --
 
-CREATE INDEX idx_taxonomy_term_parent_dimension ON content.taxonomy_term USING btree (parent_id, dimension_id) WHERE (parent_id IS NOT NULL);
+CREATE INDEX idx_tag_alias_exclusion_high ON content.tag_alias_exclusion USING btree (tag_high_id);
+
+
+--
+-- Name: idx_taxonomy_term_parent_type; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_taxonomy_term_parent_type ON content.taxonomy_term USING btree (parent_id, article_type) WHERE (parent_id IS NOT NULL);
+
+
+--
+-- Name: idx_taxonomy_term_type_order; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_taxonomy_term_type_order ON content.taxonomy_term USING btree (article_type, active, "position", id);
 
 
 --
@@ -9017,6 +9357,13 @@ CREATE INDEX idx_forum_board_follow_user ON forum.board_follow USING btree (user
 
 
 --
+-- Name: idx_forum_board_last_topic; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_board_last_topic ON forum.board USING btree (last_topic_id) WHERE (last_topic_id IS NOT NULL);
+
+
+--
 -- Name: idx_forum_home_highlight_editor; Type: INDEX; Schema: forum; Owner: -
 --
 
@@ -9062,7 +9409,7 @@ CREATE INDEX idx_forum_poll_option_poll ON forum.poll_option USING btree (poll_i
 -- Name: idx_forum_poll_vote_option; Type: INDEX; Schema: forum; Owner: -
 --
 
-CREATE INDEX idx_forum_poll_vote_option ON forum.poll_vote USING btree (option_id);
+CREATE INDEX idx_forum_poll_vote_option ON forum.poll_vote USING btree (option_id, poll_id);
 
 
 --
@@ -9070,6 +9417,13 @@ CREATE INDEX idx_forum_poll_vote_option ON forum.poll_vote USING btree (option_i
 --
 
 CREATE INDEX idx_forum_poll_vote_user ON forum.poll_vote USING btree (user_id);
+
+
+--
+-- Name: idx_forum_reply_admin_status_latest; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_admin_status_latest ON forum.reply USING btree (status, created_at DESC, id DESC);
 
 
 --
@@ -9122,10 +9476,17 @@ CREATE INDEX idx_forum_reply_topic ON forum.reply USING btree (topic_id, id);
 
 
 --
--- Name: idx_forum_subject_name_search; Type: INDEX; Schema: forum; Owner: -
+-- Name: idx_forum_tag_admin_list; Type: INDEX; Schema: forum; Owner: -
 --
 
-CREATE INDEX idx_forum_subject_name_search ON forum.tag USING gin (name public.gin_trgm_ops) WHERE ((kind)::text = 'TOPIC'::text);
+CREATE INDEX idx_forum_tag_admin_list ON forum.tag USING btree (kind, pinned DESC, usage_count DESC, id DESC);
+
+
+--
+-- Name: idx_forum_tag_name_trgm; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_tag_name_trgm ON forum.tag USING gin (name public.gin_trgm_ops);
 
 
 --
@@ -9133,6 +9494,20 @@ CREATE INDEX idx_forum_subject_name_search ON forum.tag USING gin (name public.g
 --
 
 CREATE INDEX idx_forum_topic_accepted_reply ON forum.topic USING btree (accepted_reply_id) WHERE (accepted_reply_id IS NOT NULL);
+
+
+--
+-- Name: idx_forum_topic_admin_latest; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_topic_admin_latest ON forum.topic USING btree (created_at DESC, id DESC) WHERE ((status)::text <> 'DRAFT'::text);
+
+
+--
+-- Name: idx_forum_topic_admin_status_latest; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_topic_admin_status_latest ON forum.topic USING btree (status, created_at DESC, id DESC);
 
 
 --
@@ -9437,6 +9812,13 @@ CREATE INDEX idx_oauth_user_grant_application ON identity.oauth_user_grant USING
 
 
 --
+-- Name: idx_personal_access_token_expiry; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_personal_access_token_expiry ON identity.personal_access_token USING btree (expires_at, id);
+
+
+--
 -- Name: idx_personal_access_token_user; Type: INDEX; Schema: identity; Owner: -
 --
 
@@ -9465,13 +9847,6 @@ CREATE INDEX idx_user_account_nickname_lower_trgm ON identity.user_account USING
 
 
 --
--- Name: idx_user_account_nickname_trgm; Type: INDEX; Schema: identity; Owner: -
---
-
-CREATE INDEX idx_user_account_nickname_trgm ON identity.user_account USING gin (nickname public.gin_trgm_ops);
-
-
---
 -- Name: idx_user_account_system; Type: INDEX; Schema: identity; Owner: -
 --
 
@@ -9483,6 +9858,13 @@ CREATE INDEX idx_user_account_system ON identity.user_account USING btree (id) W
 --
 
 CREATE INDEX idx_user_account_username_trgm ON identity.user_account USING gin (username_normalized public.gin_trgm_ops);
+
+
+--
+-- Name: idx_user_block_blocked; Type: INDEX; Schema: identity; Owner: -
+--
+
+CREATE INDEX idx_user_block_blocked ON identity.user_block USING btree (blocked_id);
 
 
 --
@@ -9507,10 +9889,10 @@ CREATE UNIQUE INDEX uk_content_access_pass_active ON identity.content_access_pas
 
 
 --
--- Name: uk_content_access_pass_plan_listed_duration; Type: INDEX; Schema: identity; Owner: -
+-- Name: uk_content_access_pass_plan_listed_tier_duration; Type: INDEX; Schema: identity; Owner: -
 --
 
-CREATE UNIQUE INDEX uk_content_access_pass_plan_listed_duration ON identity.content_access_pass_plan USING btree (duration_days) WHERE listed;
+CREATE UNIQUE INDEX uk_content_access_pass_plan_listed_tier_duration ON identity.content_access_pass_plan USING btree (max_rating, COALESCE(duration_days, 0)) WHERE listed;
 
 
 --
@@ -9525,6 +9907,13 @@ CREATE UNIQUE INDEX uq_auth_session_selector ON identity.auth_session USING btre
 --
 
 CREATE INDEX idx_article_reaction_user_created ON interaction.article_reaction USING btree (user_id, created_at DESC, id DESC);
+
+
+--
+-- Name: idx_comment_admin_status_latest; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_admin_status_latest ON interaction.comment USING btree (status, created_at DESC, id DESC);
 
 
 --
@@ -9581,6 +9970,20 @@ CREATE INDEX idx_comment_reaction_user_created ON interaction.comment_reaction U
 --
 
 CREATE INDEX idx_comment_reply_user ON interaction.comment USING btree (reply_to_user_id) WHERE (reply_to_user_id IS NOT NULL);
+
+
+--
+-- Name: idx_comment_root_hot; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_root_hot ON interaction.comment USING btree (article_id, like_count DESC, id DESC) WHERE ((parent_id IS NULL) AND ((status)::text = 'VISIBLE'::text));
+
+
+--
+-- Name: idx_comment_root_latest; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_root_latest ON interaction.comment USING btree (article_id, id DESC) WHERE ((parent_id IS NULL) AND ((status)::text = 'VISIBLE'::text));
 
 
 --
@@ -9703,6 +10106,13 @@ CREATE UNIQUE INDEX uk_message_notification_dedupe ON message.notification USING
 
 
 --
+-- Name: idx_moderation_report_handled_by; Type: INDEX; Schema: moderation; Owner: -
+--
+
+CREATE INDEX idx_moderation_report_handled_by ON moderation.report USING btree (handled_by) WHERE (handled_by IS NOT NULL);
+
+
+--
 -- Name: idx_moderation_report_status; Type: INDEX; Schema: moderation; Owner: -
 --
 
@@ -9742,6 +10152,20 @@ CREATE INDEX idx_user_sanction_active ON moderation.user_sanction USING btree (u
 --
 
 CREATE INDEX idx_user_sanction_history ON moderation.user_sanction USING btree (user_id, created_at DESC);
+
+
+--
+-- Name: idx_user_sanction_issued_by; Type: INDEX; Schema: moderation; Owner: -
+--
+
+CREATE INDEX idx_user_sanction_issued_by ON moderation.user_sanction USING btree (issued_by);
+
+
+--
+-- Name: idx_user_sanction_revoked_by; Type: INDEX; Schema: moderation; Owner: -
+--
+
+CREATE INDEX idx_user_sanction_revoked_by ON moderation.user_sanction USING btree (revoked_by) WHERE (revoked_by IS NOT NULL);
 
 
 --
@@ -9794,10 +10218,31 @@ CREATE INDEX idx_view_history_article_recent ON recommendation.view_history USIN
 
 
 --
+-- Name: idx_view_history_last_viewed; Type: INDEX; Schema: recommendation; Owner: -
+--
+
+CREATE INDEX idx_view_history_last_viewed ON recommendation.view_history USING btree (last_viewed_at);
+
+
+--
 -- Name: idx_view_history_user_recent; Type: INDEX; Schema: recommendation; Owner: -
 --
 
 CREATE INDEX idx_view_history_user_recent ON recommendation.view_history USING btree (user_id, last_viewed_at DESC, article_id DESC);
+
+
+--
+-- Name: idx_installation_state_initialized_by; Type: INDEX; Schema: system; Owner: -
+--
+
+CREATE INDEX idx_installation_state_initialized_by ON system.installation_state USING btree (initialized_by);
+
+
+--
+-- Name: idx_search_index_dirty_poll; Type: INDEX; Schema: system; Owner: -
+--
+
+CREATE INDEX idx_search_index_dirty_poll ON system.search_index_dirty USING btree (scope, revision_seq, target_id);
 
 
 --
@@ -10011,13 +10456,6 @@ CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON conten
 
 
 --
--- Name: taxonomy_dimension content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
---
-
-CREATE TRIGGER content_cache_revision AFTER INSERT OR DELETE OR UPDATE ON content.taxonomy_dimension FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
-
-
---
 -- Name: taxonomy_term content_cache_revision; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -10074,6 +10512,13 @@ CREATE TRIGGER music_track_credit_source AFTER INSERT OR UPDATE OF artist ON con
 
 
 --
+-- Name: article_credit trg_article_credit_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_credit_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, credited_name ON content.article_credit FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
+
+
+--
 -- Name: article_download trg_article_download_live_asset; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -10088,10 +10533,45 @@ CREATE TRIGGER trg_article_media_live_asset BEFORE INSERT OR UPDATE OF asset_id 
 
 
 --
--- Name: article_taxonomy trg_article_taxonomy_selection_mode; Type: TRIGGER; Schema: content; Owner: -
+-- Name: article trg_article_search_dirty; Type: TRIGGER; Schema: content; Owner: -
 --
 
-CREATE TRIGGER trg_article_taxonomy_selection_mode BEFORE INSERT OR UPDATE OF article_id, dimension_id, term_id ON content.article_taxonomy FOR EACH ROW EXECUTE FUNCTION content.enforce_taxonomy_selection_mode();
+CREATE TRIGGER trg_article_search_dirty AFTER INSERT OR DELETE OR UPDATE OF author_id, title, summary, search_text, article_type, status, visibility, content_rating, published_at, deleted_at ON content.article FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_search_dirty();
+
+
+--
+-- Name: article_stat trg_article_stat_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_stat_search_dirty AFTER INSERT OR DELETE OR UPDATE OF like_count ON content.article_stat FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
+
+
+--
+-- Name: article_tag trg_article_tag_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_tag_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, tag_id ON content.article_tag FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
+
+
+--
+-- Name: tag_alias trg_content_tag_alias_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_content_tag_alias_search_dirty AFTER INSERT OR DELETE OR UPDATE ON content.tag_alias FOR EACH ROW EXECUTE FUNCTION system.trg_mark_tag_alias_search_dirty();
+
+
+--
+-- Name: tag trg_content_tag_renamed_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_content_tag_renamed_dirty AFTER UPDATE OF name ON content.tag FOR EACH ROW WHEN (((old.name)::text IS DISTINCT FROM (new.name)::text)) EXECUTE FUNCTION system.trg_mark_content_tag_renamed_dirty();
+
+
+--
+-- Name: tag trg_content_tag_synonyms_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_content_tag_synonyms_dirty AFTER DELETE OR UPDATE OF name, normalized_name ON content.tag FOR EACH ROW EXECUTE FUNCTION system.trg_mark_aliased_tag_synonyms_dirty();
 
 
 --
@@ -10099,6 +10579,13 @@ CREATE TRIGGER trg_article_taxonomy_selection_mode BEFORE INSERT OR UPDATE OF ar
 --
 
 CREATE TRIGGER trg_gallery_article_type BEFORE INSERT OR UPDATE OF article_id ON content.gallery_article FOR EACH ROW EXECUTE FUNCTION content.enforce_article_extension_type('GALLERY');
+
+
+--
+-- Name: game_article trg_game_article_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_game_article_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, developer, engine ON content.game_article FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
 
 
 --
@@ -10116,6 +10603,13 @@ CREATE TRIGGER trg_literature_article_type BEFORE INSERT OR UPDATE OF article_id
 
 
 --
+-- Name: literature_chapter trg_literature_chapter_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_literature_chapter_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, title, search_text, "position" ON content.literature_chapter FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
+
+
+--
 -- Name: media_asset trg_media_asset_safe_deletion; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -10123,10 +10617,24 @@ CREATE TRIGGER trg_media_asset_safe_deletion BEFORE UPDATE OF status ON content.
 
 
 --
+-- Name: music_article trg_music_article_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_music_article_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, album_title, album_artist ON content.music_article FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
+
+
+--
 -- Name: music_article trg_music_article_type; Type: TRIGGER; Schema: content; Owner: -
 --
 
 CREATE TRIGGER trg_music_article_type BEFORE INSERT OR UPDATE OF article_id ON content.music_article FOR EACH ROW EXECUTE FUNCTION content.enforce_article_extension_type('MUSIC');
+
+
+--
+-- Name: music_track trg_music_track_search_dirty; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_music_track_search_dirty AFTER INSERT OR DELETE OR UPDATE OF article_id, title, artist ON content.music_track FOR EACH ROW EXECUTE FUNCTION system.trg_mark_article_child_search_dirty();
 
 
 --
@@ -10221,24 +10729,10 @@ CREATE TRIGGER trg_sync_revision_media AFTER INSERT OR UPDATE OF content ON cont
 
 
 --
--- Name: taxonomy_dimension trg_taxonomy_dimension_mode_change; Type: TRIGGER; Schema: content; Owner: -
---
-
-CREATE TRIGGER trg_taxonomy_dimension_mode_change BEFORE UPDATE OF selection_mode ON content.taxonomy_dimension FOR EACH ROW EXECUTE FUNCTION content.enforce_taxonomy_dimension_mode_change();
-
-
---
--- Name: taxonomy_dimension trg_taxonomy_dimension_updated_at; Type: TRIGGER; Schema: content; Owner: -
---
-
-CREATE TRIGGER trg_taxonomy_dimension_updated_at BEFORE UPDATE ON content.taxonomy_dimension FOR EACH ROW EXECUTE FUNCTION content.touch_taxonomy_updated_at();
-
-
---
 -- Name: taxonomy_term trg_taxonomy_term_hierarchy; Type: TRIGGER; Schema: content; Owner: -
 --
 
-CREATE TRIGGER trg_taxonomy_term_hierarchy BEFORE INSERT OR UPDATE OF parent_id, dimension_id ON content.taxonomy_term FOR EACH ROW EXECUTE FUNCTION content.enforce_taxonomy_term_hierarchy();
+CREATE TRIGGER trg_taxonomy_term_hierarchy BEFORE INSERT OR UPDATE OF parent_id, article_type ON content.taxonomy_term FOR EACH ROW EXECUTE FUNCTION content.enforce_taxonomy_term_hierarchy();
 
 
 --
@@ -10260,6 +10754,34 @@ CREATE TRIGGER trg_video_article_type BEFORE INSERT OR UPDATE OF article_id ON c
 --
 
 CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF image_url ON decoration.catalog_item FOR EACH ROW EXECUTE FUNCTION content.sync_site_media_reference('id', 'image_url');
+
+
+--
+-- Name: board trg_forum_board_search_dirty; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_forum_board_search_dirty AFTER UPDATE OF name, status, view_access ON forum.board FOR EACH ROW WHEN ((((old.name)::text IS DISTINCT FROM (new.name)::text) OR ((old.status)::text IS DISTINCT FROM (new.status)::text) OR ((old.view_access)::text IS DISTINCT FROM (new.view_access)::text))) EXECUTE FUNCTION system.trg_mark_forum_board_search_dirty();
+
+
+--
+-- Name: tag trg_forum_tag_renamed_dirty; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_forum_tag_renamed_dirty AFTER UPDATE OF name ON forum.tag FOR EACH ROW WHEN (((old.name)::text IS DISTINCT FROM (new.name)::text)) EXECUTE FUNCTION system.trg_mark_forum_tag_renamed_dirty();
+
+
+--
+-- Name: topic trg_forum_topic_search_dirty; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_forum_topic_search_dirty AFTER INSERT OR DELETE OR UPDATE OF board_id, author_id, title, search_text, status, view_access, last_reply_at ON forum.topic FOR EACH ROW EXECUTE FUNCTION system.trg_mark_forum_topic_search_dirty();
+
+
+--
+-- Name: topic_tag trg_forum_topic_tag_search_dirty; Type: TRIGGER; Schema: forum; Owner: -
+--
+
+CREATE TRIGGER trg_forum_topic_tag_search_dirty AFTER INSERT OR DELETE OR UPDATE OF topic_id, tag_id ON forum.topic_tag FOR EACH ROW EXECUTE FUNCTION system.trg_mark_forum_topic_child_search_dirty();
 
 
 --
@@ -10288,6 +10810,20 @@ CREATE TRIGGER trg_site_media_reference AFTER INSERT OR DELETE OR UPDATE OF cont
 --
 
 CREATE TRIGGER author_cache_revision AFTER DELETE OR UPDATE OF username, nickname, avatar, status ON identity.user_account FOR EACH STATEMENT EXECUTE FUNCTION system.advance_cache_revision('content-article', 'content-feed');
+
+
+--
+-- Name: user_account trg_author_search_dirty_delete; Type: TRIGGER; Schema: identity; Owner: -
+--
+
+CREATE TRIGGER trg_author_search_dirty_delete AFTER DELETE ON identity.user_account FOR EACH ROW EXECUTE FUNCTION system.trg_mark_author_search_dirty();
+
+
+--
+-- Name: user_account trg_author_search_dirty_update; Type: TRIGGER; Schema: identity; Owner: -
+--
+
+CREATE TRIGGER trg_author_search_dirty_update AFTER UPDATE OF status, nickname, username ON identity.user_account FOR EACH ROW WHEN (((old.status IS DISTINCT FROM new.status) OR ((old.nickname)::text IS DISTINCT FROM (new.nickname)::text) OR ((old.username)::text IS DISTINCT FROM (new.username)::text))) EXECUTE FUNCTION system.trg_mark_author_search_dirty();
 
 
 --
@@ -10364,27 +10900,27 @@ ALTER TABLE ONLY collection.user_collection
 
 
 --
--- Name: additional_payment_receipt additional_payment_receipt_payment_attempt_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
---
-
-ALTER TABLE ONLY commerce.additional_payment_receipt
-    ADD CONSTRAINT additional_payment_receipt_payment_attempt_id_fkey FOREIGN KEY (payment_attempt_id) REFERENCES commerce.payment_attempt(id);
-
-
---
--- Name: additional_recharge_receipt additional_recharge_receipt_wallet_recharge_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
---
-
-ALTER TABLE ONLY commerce.additional_recharge_receipt
-    ADD CONSTRAINT additional_recharge_receipt_wallet_recharge_id_fkey FOREIGN KEY (wallet_recharge_id) REFERENCES commerce.wallet_recharge(id);
-
-
---
 -- Name: checkout_receipt checkout_receipt_buyer_id_fkey; Type: FK CONSTRAINT; Schema: commerce; Owner: -
 --
 
 ALTER TABLE ONLY commerce.checkout_receipt
     ADD CONSTRAINT checkout_receipt_buyer_id_fkey FOREIGN KEY (buyer_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: additional_payment_receipt fk_additional_payment_receipt_attempt; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.additional_payment_receipt
+    ADD CONSTRAINT fk_additional_payment_receipt_attempt FOREIGN KEY (payment_attempt_id) REFERENCES commerce.payment_attempt(id) ON DELETE CASCADE;
+
+
+--
+-- Name: additional_recharge_receipt fk_additional_recharge_receipt_recharge; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.additional_recharge_receipt
+    ADD CONSTRAINT fk_additional_recharge_receipt_recharge FOREIGN KEY (wallet_recharge_id) REFERENCES commerce.wallet_recharge(id) ON DELETE CASCADE;
 
 
 --
@@ -10852,14 +11388,6 @@ ALTER TABLE ONLY content.article_download
 
 
 --
--- Name: article article_editor_recommendation_by_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.article
-    ADD CONSTRAINT article_editor_recommendation_by_fkey FOREIGN KEY (editor_recommendation_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
-
-
---
 -- Name: article_revision article_revision_article_id_fkey; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -11036,19 +11564,11 @@ ALTER TABLE ONLY content.article_taxonomy
 
 
 --
--- Name: article_taxonomy fk_article_taxonomy_dimension; Type: FK CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.article_taxonomy
-    ADD CONSTRAINT fk_article_taxonomy_dimension FOREIGN KEY (dimension_id, article_type) REFERENCES content.taxonomy_dimension(id, article_type) ON DELETE RESTRICT;
-
-
---
 -- Name: article_taxonomy fk_article_taxonomy_term; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.article_taxonomy
-    ADD CONSTRAINT fk_article_taxonomy_term FOREIGN KEY (term_id, dimension_id) REFERENCES content.taxonomy_term(id, dimension_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_article_taxonomy_term FOREIGN KEY (term_id, article_type) REFERENCES content.taxonomy_term(id, article_type) ON DELETE RESTRICT;
 
 
 --
@@ -11252,6 +11772,30 @@ ALTER TABLE ONLY content.tag_alias
 
 
 --
+-- Name: tag_alias_exclusion fk_tag_alias_exclusion_created_by; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias_exclusion
+    ADD CONSTRAINT fk_tag_alias_exclusion_created_by FOREIGN KEY (created_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tag_alias_exclusion fk_tag_alias_exclusion_high; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias_exclusion
+    ADD CONSTRAINT fk_tag_alias_exclusion_high FOREIGN KEY (tag_high_id) REFERENCES content.tag(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tag_alias_exclusion fk_tag_alias_exclusion_low; Type: FK CONSTRAINT; Schema: content; Owner: -
+--
+
+ALTER TABLE ONLY content.tag_alias_exclusion
+    ADD CONSTRAINT fk_tag_alias_exclusion_low FOREIGN KEY (tag_low_id) REFERENCES content.tag(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tag_alias fk_tag_alias_tag; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
@@ -11260,19 +11804,11 @@ ALTER TABLE ONLY content.tag_alias
 
 
 --
--- Name: taxonomy_term fk_taxonomy_term_dimension; Type: FK CONSTRAINT; Schema: content; Owner: -
---
-
-ALTER TABLE ONLY content.taxonomy_term
-    ADD CONSTRAINT fk_taxonomy_term_dimension FOREIGN KEY (dimension_id) REFERENCES content.taxonomy_dimension(id) ON DELETE RESTRICT;
-
-
---
 -- Name: taxonomy_term fk_taxonomy_term_parent; Type: FK CONSTRAINT; Schema: content; Owner: -
 --
 
 ALTER TABLE ONLY content.taxonomy_term
-    ADD CONSTRAINT fk_taxonomy_term_parent FOREIGN KEY (parent_id, dimension_id) REFERENCES content.taxonomy_term(id, dimension_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_taxonomy_term_parent FOREIGN KEY (parent_id, article_type) REFERENCES content.taxonomy_term(id, article_type) ON DELETE RESTRICT;
 
 
 --
@@ -11540,6 +12076,14 @@ ALTER TABLE ONLY forum.board_follow
 
 
 --
+-- Name: board fk_forum_board_last_topic; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.board
+    ADD CONSTRAINT fk_forum_board_last_topic FOREIGN KEY (last_topic_id) REFERENCES forum.topic(id) ON DELETE SET NULL;
+
+
+--
 -- Name: board_moderator fk_forum_board_moderator_user; Type: FK CONSTRAINT; Schema: forum; Owner: -
 --
 
@@ -11553,6 +12097,22 @@ ALTER TABLE ONLY forum.board_moderator
 
 ALTER TABLE ONLY forum.moderator_application
     ADD CONSTRAINT fk_forum_moderator_application_user FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: poll_option fk_forum_poll_option_poll; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.poll_option
+    ADD CONSTRAINT fk_forum_poll_option_poll FOREIGN KEY (poll_id) REFERENCES forum.poll(id) ON DELETE CASCADE;
+
+
+--
+-- Name: poll_vote fk_forum_poll_vote_option_poll; Type: FK CONSTRAINT; Schema: forum; Owner: -
+--
+
+ALTER TABLE ONLY forum.poll_vote
+    ADD CONSTRAINT fk_forum_poll_vote_option_poll FOREIGN KEY (option_id, poll_id) REFERENCES forum.poll_option(id, poll_id) ON DELETE CASCADE;
 
 
 --
@@ -11644,35 +12204,11 @@ ALTER TABLE ONLY forum.moderator_application
 
 
 --
--- Name: poll_option poll_option_poll_id_fkey; Type: FK CONSTRAINT; Schema: forum; Owner: -
---
-
-ALTER TABLE ONLY forum.poll_option
-    ADD CONSTRAINT poll_option_poll_id_fkey FOREIGN KEY (poll_id) REFERENCES forum.poll(id);
-
-
---
 -- Name: poll poll_topic_id_fkey; Type: FK CONSTRAINT; Schema: forum; Owner: -
 --
 
 ALTER TABLE ONLY forum.poll
     ADD CONSTRAINT poll_topic_id_fkey FOREIGN KEY (topic_id) REFERENCES forum.topic(id);
-
-
---
--- Name: poll_vote poll_vote_option_id_fkey; Type: FK CONSTRAINT; Schema: forum; Owner: -
---
-
-ALTER TABLE ONLY forum.poll_vote
-    ADD CONSTRAINT poll_vote_option_id_fkey FOREIGN KEY (option_id) REFERENCES forum.poll_option(id);
-
-
---
--- Name: poll_vote poll_vote_poll_id_fkey; Type: FK CONSTRAINT; Schema: forum; Owner: -
---
-
-ALTER TABLE ONLY forum.poll_vote
-    ADD CONSTRAINT poll_vote_poll_id_fkey FOREIGN KEY (poll_id) REFERENCES forum.poll(id);
 
 
 --
@@ -11840,7 +12376,7 @@ ALTER TABLE ONLY identity.content_access_pass_purchase
 --
 
 ALTER TABLE ONLY identity.auth_session
-    ADD CONSTRAINT fk_auth_session_replaced_by FOREIGN KEY (replaced_by_id) REFERENCES identity.auth_session(id) ON DELETE SET NULL;
+    ADD CONSTRAINT fk_auth_session_replaced_by FOREIGN KEY (replaced_by_id) REFERENCES identity.auth_session(id) ON DELETE CASCADE;
 
 
 --
@@ -11908,6 +12444,14 @@ ALTER TABLE ONLY identity.external_account
 
 
 --
+-- Name: personal_access_token fk_personal_access_token_session_user; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.personal_access_token
+    ADD CONSTRAINT fk_personal_access_token_session_user FOREIGN KEY (session_id, user_id) REFERENCES identity.auth_session(id, user_id) ON DELETE CASCADE;
+
+
+--
 -- Name: user_follow fk_user_follow_follower; Type: FK CONSTRAINT; Schema: identity; Owner: -
 --
 
@@ -11956,19 +12500,27 @@ ALTER TABLE ONLY identity.oauth_user_grant
 
 
 --
--- Name: personal_access_token personal_access_token_session_id_fkey; Type: FK CONSTRAINT; Schema: identity; Owner: -
---
-
-ALTER TABLE ONLY identity.personal_access_token
-    ADD CONSTRAINT personal_access_token_session_id_fkey FOREIGN KEY (session_id) REFERENCES identity.auth_session(id) ON DELETE CASCADE;
-
-
---
 -- Name: personal_access_token personal_access_token_user_id_fkey; Type: FK CONSTRAINT; Schema: identity; Owner: -
 --
 
 ALTER TABLE ONLY identity.personal_access_token
     ADD CONSTRAINT personal_access_token_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: user_block user_block_blocked_id_fkey; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.user_block
+    ADD CONSTRAINT user_block_blocked_id_fkey FOREIGN KEY (blocked_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
+
+
+--
+-- Name: user_block user_block_blocker_id_fkey; Type: FK CONSTRAINT; Schema: identity; Owner: -
+--
+
+ALTER TABLE ONLY identity.user_block
+    ADD CONSTRAINT user_block_blocker_id_fkey FOREIGN KEY (blocker_id) REFERENCES identity.user_account(id) ON DELETE CASCADE;
 
 
 --
@@ -12124,11 +12676,35 @@ ALTER TABLE ONLY message.notification
 
 
 --
+-- Name: report fk_report_handled_by; Type: FK CONSTRAINT; Schema: moderation; Owner: -
+--
+
+ALTER TABLE ONLY moderation.report
+    ADD CONSTRAINT fk_report_handled_by FOREIGN KEY (handled_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
 -- Name: report fk_report_reporter; Type: FK CONSTRAINT; Schema: moderation; Owner: -
 --
 
 ALTER TABLE ONLY moderation.report
     ADD CONSTRAINT fk_report_reporter FOREIGN KEY (reporter_id) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: user_sanction fk_user_sanction_issued_by; Type: FK CONSTRAINT; Schema: moderation; Owner: -
+--
+
+ALTER TABLE ONLY moderation.user_sanction
+    ADD CONSTRAINT fk_user_sanction_issued_by FOREIGN KEY (issued_by) REFERENCES identity.user_account(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: user_sanction fk_user_sanction_revoked_by; Type: FK CONSTRAINT; Schema: moderation; Owner: -
+--
+
+ALTER TABLE ONLY moderation.user_sanction
+    ADD CONSTRAINT fk_user_sanction_revoked_by FOREIGN KEY (revoked_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
 
 
 --
@@ -12244,6 +12820,14 @@ ALTER TABLE ONLY recommendation.view_history
 
 
 --
+-- Name: installation_state installation_state_initialized_by_fkey; Type: FK CONSTRAINT; Schema: system; Owner: -
+--
+
+ALTER TABLE ONLY system.installation_state
+    ADD CONSTRAINT installation_state_initialized_by_fkey FOREIGN KEY (initialized_by) REFERENCES identity.user_account(id) ON DELETE SET NULL;
+
+
+--
 -- Name: user_theme fk_user_theme_user; Type: FK CONSTRAINT; Schema: theme; Owner: -
 --
 
@@ -12284,117 +12868,107 @@ SET row_security = off;
 -- Data for Name: merchant_tier; Type: TABLE DATA; Schema: commerce; Owner: -
 --
 
-INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-12-12 12:39:14.165024+00', '2026-12-12 12:39:14.165024+00', 0);
+INSERT INTO commerce.merchant_tier (code, display_name, commission_rate, description, "position", created_at, updated_at, version) VALUES ('STANDARD', '标准商户', 0.0500, '默认费率，新入驻商户的初始分级。', 0, '2026-12-19 19:58:31.47617+00', '2026-12-19 19:58:31.47617+00', 0);
 
 
 --
 -- Data for Name: document_category; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (1, 'getting-started', '开始使用', '了解账号、首页与搜索。', 0, 0, '2026-12-12 12:39:15.478333+00', '2026-12-12 12:39:15.478333+00');
-INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (2, 'creation', '创作与资源', '投稿、资源管理与下载。', 1, 0, '2026-12-12 12:39:15.478333+00', '2026-12-12 12:39:15.478333+00');
-INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (3, 'community', '社区交流', '论坛使用与交流规范。', 2, 0, '2026-12-12 12:39:15.478333+00', '2026-12-12 12:39:15.478333+00');
-INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (4, 'about', '关于我们', '站点与项目介绍。', 3, 0, '2026-12-12 12:39:15.478333+00', '2026-12-12 12:39:15.478333+00');
-INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (5, 'developers', '开发者与开放接口', '开放 API 契约规范、OAuth 2.0 授权、个人访问令牌与第三方前端接入指南。', 4, 0, '2026-12-12 12:39:16.129049+00', '2026-12-12 12:39:16.129049+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (1, 'start', '开始使用', '账号注册登录、五大分区导览、搜索查找、个人中心与主题装扮。', 0, 0, '2026-12-19 19:58:32.753737+00', '2026-12-19 19:58:33.463038+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (2, 'creation', '创作与资源', '五大分区投稿要求、电子书自动分章导入、正文排版工具与素材库管理。', 1, 0, '2026-12-19 19:58:32.753737+00', '2026-12-19 19:58:33.463038+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (3, 'community', '社区交流', '论坛版块导航、问答与投票帖、发帖排版、版主自治与交流准则。', 2, 0, '2026-12-19 19:58:32.753737+00', '2026-12-19 19:58:33.463038+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (6, 'commerce', '商城与商户', '周边商城选购、订单与售后保障、商户入驻开店及店铺日常履约。', 3, 0, '2026-12-19 19:58:33.463038+00', '2026-12-19 19:58:33.463038+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (5, 'developers', '开发者与开放接口', '开放 API 标准契约、个人令牌与 OAuth 2.0 授权接入、业务调用指引与在线接口目录。', 4, 0, '2026-12-19 19:58:33.35228+00', '2026-12-19 19:58:33.463038+00');
+INSERT INTO content.document_category (id, slug, title, description, "position", version, created_at, updated_at) VALUES (4, 'about', '关于我们', '认识马国记忆项目愿景、隐私保护规则与用户服务协议。', 5, 0, '2026-12-19 19:58:32.753737+00', '2026-12-19 19:58:33.463038+00');
 
 
 --
 -- Data for Name: hero_pick_channel; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('VIDEO', 0, NULL, '2026-12-12 12:39:15.725989+00');
-INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('MUSIC', 0, NULL, '2026-12-12 12:39:15.725989+00');
-INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('LITERATURE', 0, NULL, '2026-12-12 12:39:15.725989+00');
-INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('GALLERY', 0, NULL, '2026-12-12 12:39:15.725989+00');
-INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('GAME', 0, NULL, '2026-12-12 12:39:15.725989+00');
-
-
---
--- Data for Name: taxonomy_dimension; Type: TABLE DATA; Schema: content; Owner: -
---
-
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (1, 'VIDEO', 'format', '视频形式', 'Video Format', NULL, 'MULTI', true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (2, 'MUSIC', 'genre', '音乐风格', 'Music Genre', NULL, 'MULTI', true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (3, 'LITERATURE', 'genre', '文学题材', 'Literary Genre', NULL, 'MULTI', true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (4, 'GAME', 'genre', '游戏类型', 'Game Genre', NULL, 'MULTI', true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en, description, selection_mode, active, "position", created_at, updated_at) VALUES (5, 'GALLERY', 'format', '图集形式', 'Gallery Format', NULL, 'MULTI', true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
+INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('VIDEO', 0, NULL, '2026-12-19 19:58:32.984683+00');
+INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('MUSIC', 0, NULL, '2026-12-19 19:58:32.984683+00');
+INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('LITERATURE', 0, NULL, '2026-12-19 19:58:32.984683+00');
+INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('GALLERY', 0, NULL, '2026-12-19 19:58:32.984683+00');
+INSERT INTO content.hero_pick_channel (article_type, version, updated_by, updated_at) VALUES ('GAME', 0, NULL, '2026-12-19 19:58:32.984683+00');
 
 
 --
 -- Data for Name: taxonomy_term; Type: TABLE DATA; Schema: content; Owner: -
 --
 
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (1, 1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (2, 1, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (3, 1, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (4, 1, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (5, 1, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (6, 1, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (7, 2, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (8, 2, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (9, 2, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (10, 2, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (11, 2, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (12, 2, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (13, 3, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (14, 3, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (15, 3, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (16, 3, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (17, 3, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (18, 3, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (19, 4, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (20, 4, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (21, 4, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (22, 4, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (23, 4, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (24, 5, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (25, 5, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (26, 5, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (27, 5, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
-INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at) VALUES (28, 5, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-12-12 12:39:13.887893+00', '2026-12-12 12:39:13.887893+00');
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (1, 'parody', '鬼畜与搞笑短剧', 'Parodies, Memes & YTP', NULL, NULL, true, 60, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (2, 'documentary', '文化纪实与节目', 'Documentaries & Fandom', NULL, NULL, true, 50, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (3, 'dramas', '有声剧与漫画配音', 'Audio Dramas & Comic Dubs', NULL, NULL, true, 40, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (4, 'pmv', '音乐剪辑（PMV / AMV）', 'Pony Music Videos', NULL, NULL, true, 30, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (5, '3d-animations', '3D 与 SFM 动画', '3D, SFM & MMD', NULL, NULL, true, 20, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (6, 'animations', '2D 动画与手书', '2D Animations & Animatics', NULL, NULL, true, 10, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'VIDEO', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (7, 'albums', '同人专辑与合辑', 'Community Compilations', NULL, NULL, true, 60, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (8, 'remixes', '官方曲改编与混音', 'Official Song Remixes & Covers', NULL, NULL, true, 50, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (9, 'vocal-pop', '流行与独立民谣', 'Acoustic, Pop & Vocal', NULL, NULL, true, 40, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (10, 'orchestral', '交响与影视原声', 'Orchestral & Cinematic', NULL, NULL, true, 30, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (11, 'rock-metal', '摇滚与金属', 'Rock, Punk & Metal', NULL, NULL, true, 20, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (12, 'electronic', '电子乐与 Bronystep', 'EDM, Dubstep & Bronystep', NULL, NULL, true, 10, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'MUSIC', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (13, 'short-stories', '短篇与微小说', 'Short Stories & One-shots', NULL, NULL, true, 60, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (14, 'crossover', '跨界与人类穿越', 'Crossover & Human (HiE)', NULL, NULL, true, 50, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (15, 'alternate-universe', '平行宇宙与废土（AU）', 'AU & Fallout: Equestria', NULL, NULL, true, 40, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (16, 'romance', '情感与羁绊（Shipping）', 'Romance & Relationships', NULL, NULL, true, 30, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (17, 'adventure', '冒险与史诗', 'Adventure & Epic', NULL, NULL, true, 20, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (18, 'slice-of-life', '日常与温情', 'Slice of Life & Comedy', NULL, NULL, true, 10, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'LITERATURE', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (19, 'casual-arcade', '休闲与益智街机', 'Casual, Puzzle & Arcade', NULL, NULL, true, 50, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GAME', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (20, 'strategy-mod', '策略与大型游戏模组', 'Strategy & Total Conversions', NULL, NULL, true, 40, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GAME', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (21, 'visual-novels', '视觉小说与文字冒险', 'Visual Novels & Interactive', NULL, NULL, true, 30, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GAME', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (22, 'rpg-adventure', '角色扮演与探索（RPG）', 'RPG & Adventure', NULL, NULL, true, 20, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GAME', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (23, 'action-fighting', '动作与格斗对决', 'Action, Fighting & Platformer', NULL, NULL, true, 10, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GAME', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (24, 'emotes', '表情与周边工艺', 'Emotes & Crafts', NULL, NULL, true, 50, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GALLERY', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (25, 'vectors', '矢量与设计素材', 'Vectors & Pixel Art', NULL, NULL, true, 40, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GALLERY', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (26, 'concepts', 'OC 与角色设定', 'Characters & OCs', NULL, NULL, true, 30, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GALLERY', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (27, 'comics', '连环漫画', 'Comics & Strips', NULL, NULL, true, 20, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GALLERY', NULL);
+INSERT INTO content.taxonomy_term (id, term_key, name_zh, name_en, description, parent_id, active, "position", created_at, updated_at, article_type, icon) VALUES (28, 'illustrations', '单幅插画', 'Standalone Illustrations', NULL, NULL, true, 10, '2026-12-19 19:58:31.224071+00', '2026-12-19 19:58:33.507513+00', 'GALLERY', NULL);
 
 
 --
 -- Data for Name: board_category; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-12-12 12:39:13.716861+00', '2026-12-12 12:39:13.716861+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-12-12 12:39:13.716861+00', '2026-12-12 12:39:13.716861+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-12-12 12:39:13.716861+00', '2026-12-12 12:39:13.716861+00');
-INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-12-12 12:39:13.716861+00', '2026-12-12 12:39:13.716861+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (1, 'general', '综合交流', 10, '2026-12-19 19:58:31.063993+00', '2026-12-19 19:58:31.063993+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (2, 'pony', '小马交流', 20, '2026-12-19 19:58:31.063993+00', '2026-12-19 19:58:31.063993+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (3, 'feedback', '网站反馈', 30, '2026-12-19 19:58:31.063993+00', '2026-12-19 19:58:31.063993+00');
+INSERT INTO forum.board_category (id, slug, name, sort, created_at, updated_at) VALUES (4, 'notice', '站点公告', 40, '2026-12-19 19:58:31.063993+00', '2026-12-19 19:58:31.063993+00');
 
 
 --
 -- Data for Name: board; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 1, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 2, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 3, 'PUBLIC', 'SIGNIN');
-INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-12 12:39:13.439538+00', '2026-12-12 12:39:13.439538+00', 0, 4, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (1, 'newcomer', '新人报道', '初来乍到，先来打个招呼吧', 'i-lucide-hand-metal', 10, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (2, 'general-chat', '摸鱼交流', '日常闲聊，放松摸鱼', 'i-lucide-coffee', 20, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (3, 'water', '聊天灌水', '天南海北，畅所欲言', 'i-lucide-waves', 30, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 1, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (4, 'canon-talk', '正剧交流', '关于正剧剧情的讨论与考据', 'i-lucide-clapperboard', 40, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (5, 'pony-tips', '小马经验杂谈', '圈内经验、创作技巧与资源杂谈', 'i-lucide-lightbulb', 50, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 2, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (6, 'experience', '体验分享', '使用体验与心得分享', 'i-lucide-messages-square', 60, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (7, 'bug-report', 'BUG提交', '站点问题反馈，请附带复现步骤', 'i-lucide-bug', 70, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (8, 'feature-request', '需求提交', '想要的新功能都可以在这里提', 'i-lucide-inbox', 80, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 3, 'PUBLIC', 'SIGNIN');
+INSERT INTO forum.board (id, slug, name, description, icon, sort, status, topic_count, reply_count, last_topic_id, last_active_at, created_at, updated_at, follow_count, category_id, view_access, post_access) VALUES (9, 'site-affairs', '站务相关', '公告、规则与站务处理', 'i-lucide-landmark', 90, 'ACTIVE', 0, 0, NULL, NULL, '2026-12-19 19:58:30.803147+00', '2026-12-19 19:58:30.803147+00', 0, 4, 'PUBLIC', 'SIGNIN');
 
 
 --
 -- Data for Name: home_highlight; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (1, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-12 12:39:15.675243+00');
-INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (2, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-12 12:39:15.675243+00');
-INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (3, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-12 12:39:15.675243+00');
-INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (4, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-12 12:39:15.675243+00');
-INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (5, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-12 12:39:15.675243+00');
+INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (1, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-19 19:58:32.93783+00');
+INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (2, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-19 19:58:32.93783+00');
+INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (3, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-19 19:58:32.93783+00');
+INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (4, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-19 19:58:32.93783+00');
+INSERT INTO forum.home_highlight ("position", topic_id, recommendation, enabled, starts_at, ends_at, version, updated_by, updated_at) VALUES (5, NULL, '', false, NULL, NULL, 0, NULL, '2026-12-19 19:58:32.93783+00');
 
 
 --
 -- Data for Name: hot_score_refresh; Type: TABLE DATA; Schema: forum; Owner: -
 --
 
-INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-12-12 12:39:14.063417+00', '2026-12-12 12:39:14.063417+00');
+INSERT INTO forum.hot_score_refresh (singleton, cursor_id, peak, score_at, next_run_at) VALUES (1, 0, 10, '2026-12-19 19:58:31.385032+00', '2026-12-19 19:58:31.385032+00');
 
 
 --
@@ -12435,38 +13009,38 @@ INSERT INTO growth.task_rule (id, daily_limit, description, exp_reward, is_activ
 -- Data for Name: content_access_pass_plan; Type: TABLE DATA; Schema: identity; Owner: -
 --
 
-INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (1, '高级通行证', '开放 ADULT 作品访问权限，有效期30天。', 'ADULT', 30, 620, NULL, true, 0, '2026-12-12 12:39:15.519966+00', '2026-12-12 12:39:15.519966+00', 0);
-INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (2, '临时高级通行证', '开放 ADULT 作品访问权限，有效期15天。', 'ADULT', 15, 256, NULL, true, 1, '2026-12-12 12:39:15.519966+00', '2026-12-12 12:39:15.519966+00', 0);
+INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (1, '高级通行证', '开放 ADULT 作品访问权限，有效期30天。', 'ADULT', 30, 620, NULL, true, 0, '2026-12-19 19:58:32.796956+00', '2026-12-19 19:58:32.796956+00', 0);
+INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating, duration_days, price_points, price_amount, listed, sort_order, created_at, updated_at, version) VALUES (2, '临时高级通行证', '开放 ADULT 作品访问权限，有效期15天。', 'ADULT', 15, 256, NULL, true, 1, '2026-12-19 19:58:32.796956+00', '2026-12-19 19:58:32.796956+00', 0);
 
 
 --
 -- Data for Name: cache_revision; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 84);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 84);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 91);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 91);
 INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 5);
+
+
+--
+-- Data for Name: installation_state; Type: TABLE DATA; Schema: system; Owner: -
+--
+
+INSERT INTO system.installation_state (id, initialized_at, initialized_by) VALUES (true, NULL, NULL);
 
 
 --
 -- Data for Name: storage_location; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at, binding_locked_at) VALUES (1, 'local', 'local', '2026-12-12 12:39:13.389528+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-12-12 12:39:13.389528+00', NULL);
+INSERT INTO system.storage_location (id, location_code, provider_kind, created_at, display_name, enabled, default_upload, delivery_mode, delivery_base_url, settings_json, encrypted_secrets, updated_at, binding_locked_at) VALUES (1, 'local', 'local', '2026-12-19 19:58:30.758596+00', '本地私有存储', true, true, 'application-stream', '', '{"root":"./uploads/content-private"}', '', '2026-12-19 19:58:30.758596+00', NULL);
 
 
 --
 -- Name: document_category_id_seq; Type: SEQUENCE SET; Schema: content; Owner: -
 --
 
-SELECT pg_catalog.setval('content.document_category_id_seq', 5, true);
-
-
---
--- Name: taxonomy_dimension_id_seq; Type: SEQUENCE SET; Schema: content; Owner: -
---
-
-SELECT pg_catalog.setval('content.taxonomy_dimension_id_seq', 5, true);
+SELECT pg_catalog.setval('content.document_category_id_seq', 6, true);
 
 
 --

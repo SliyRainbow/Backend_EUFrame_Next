@@ -3,8 +3,8 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

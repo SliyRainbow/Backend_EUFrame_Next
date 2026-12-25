@@ -2,14 +2,13 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore;
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore.Account;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 密码找回用例编排服务。
@@ -58,13 +57,18 @@ public class PasswordRecoveryService {
                 EmailVerificationPurpose.RESET_PASSWORD, email, account.id(), account.username()));
     }
 
-    @Transactional
+    /**
+     * 校验找回密码验证码并重置登录密码。
+     *
+     * <p>验证码核销、BCrypt 哈希计算及提交后的 Redis 吊销均置于数据库事务之外，仅在实际密码落库时开启短写事务。</p>
+     */
     public void reset(String email, String code, String newPassword) {
         Account account = accounts.findActiveByEmail(email)
                 .orElseThrow(() -> new BusinessException("验证码已失效，请重新获取"));
         PasswordPolicy.requireAcceptable(newPassword, account.username(), runtimeSettings.passwordMinLength());
         verification.consume(EmailVerificationPurpose.RESET_PASSWORD, email, account.id(), code);
-        accounts.replacePassword(account.id(), passwords.encode(newPassword));
+        String encoded = passwords.encode(newPassword);
+        accounts.replacePassword(account.id(), encoded);
         tokenBlacklist.revokeUserBefore(account.id(), jwtMaxLifeMs);
     }
 }

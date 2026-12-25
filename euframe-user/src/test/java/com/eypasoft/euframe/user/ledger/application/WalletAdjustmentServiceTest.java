@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.ledger.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletPersistencePort;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ import static org.mockito.Mockito.when;
 
 /** Exercise the use-case protocol as well as the independent money value object. */
 class WalletAdjustmentServiceTest {
-    private final WalletStoragePort storage = mock(WalletStoragePort.class);
+    private final WalletPersistencePort storage = mock(WalletPersistencePort.class);
     private final UserWalletService service = new UserWalletService(storage);
 
     @BeforeEach

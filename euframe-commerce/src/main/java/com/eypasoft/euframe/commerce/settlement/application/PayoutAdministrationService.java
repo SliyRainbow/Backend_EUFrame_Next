@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.settlement.application.MerchantSettlementService.SettlementSummary;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.WithdrawalNotificationPort.Event;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.WithdrawalNotificationPort.WithdrawalNotice;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.WithdrawalNotificationPort;
@@ -36,7 +36,7 @@ public class PayoutAdministrationService implements ManageMerchantPayoutsUseCase
 
     private static final Logger log = LoggerFactory.getLogger(PayoutAdministrationService.class);
 
-    private final PayoutStoragePort payouts;
+    private final PayoutPersistencePort payouts;
     private final MerchantSettlementService settlements;
     private final MerchantDirectory merchants;
     private final PayoutAccountSealer sealer;
@@ -44,13 +44,13 @@ public class PayoutAdministrationService implements ManageMerchantPayoutsUseCase
     private final Clock clock;
 
     @Autowired
-    PayoutAdministrationService(PayoutStoragePort payouts, MerchantSettlementService settlements,
+    PayoutAdministrationService(PayoutPersistencePort payouts, MerchantSettlementService settlements,
                                 MerchantDirectory merchants, PayoutAccountSealer sealer,
                                 WithdrawalNotificationPort notifications) {
         this(payouts, settlements, merchants, sealer, notifications, Clock.systemUTC());
     }
 
-    PayoutAdministrationService(PayoutStoragePort payouts, MerchantSettlementService settlements,
+    PayoutAdministrationService(PayoutPersistencePort payouts, MerchantSettlementService settlements,
                                 MerchantDirectory merchants, PayoutAccountSealer sealer,
                                 WithdrawalNotificationPort notifications, Clock clock) {
         this.payouts = payouts;

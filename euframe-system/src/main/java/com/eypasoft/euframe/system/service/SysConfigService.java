@@ -1,11 +1,15 @@
 package com.eypasoft.euframe.system.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DownloadPolicy;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
+import com.eypasoft.euframe.system.application.port.in.ManageSystemConfigUseCase;
+import com.eypasoft.euframe.system.application.port.out.SystemImageAccessPort;
 import com.eypasoft.euframe.system.entity.SysConfig;
-import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
@@ -22,14 +26,30 @@ import org.springframework.cache.annotation.CacheConfig;
 @Slf4j
 @Service
 @CacheConfig(cacheResolver = "revisionCacheResolver")
-public class SysConfigService {
+public class SysConfigService implements ManageSystemConfigUseCase {
+
+    private static final Set<String> SITE_IMAGE_FIELDS = Set.of(
+            "logoUrl", "faviconUrl", "homeHeroUrl", "authBannerUrl", "ogImageUrl", "defaultAvatarUrl"
+    );
+    private static final java.util.regex.Pattern SITE_MEDIA_ASSET_PATH = java.util.regex.Pattern.compile(
+            "^/api/v1/media/([1-9][0-9]{0,17})/content$"
+    );
 
     private final SysConfigRepository sysConfigRepository;
     private final SystemConfigurationSecrets secrets;
+    private final SystemImageAccessPort imageAccess;
 
     public SysConfigService(SysConfigRepository sysConfigRepository, SystemConfigurationSecrets secrets) {
+        this(sysConfigRepository, secrets, SystemImageAccessPort.noop());
+    }
+
+    @Autowired
+    public SysConfigService(SysConfigRepository sysConfigRepository,
+                            SystemConfigurationSecrets secrets,
+                            SystemImageAccessPort imageAccess) {
         this.sysConfigRepository = sysConfigRepository;
         this.secrets = secrets;
+        this.imageAccess = imageAccess == null ? SystemImageAccessPort.noop() : imageAccess;
     }
 
     /**
@@ -39,12 +59,14 @@ public class SysConfigService {
     public static final Map<String, Set<String>> SENSITIVE_FIELDS = SystemConfigurationSecrets.FIELDS;
 
     private static final Map<String, Set<String>> ALLOWED_FIELDS = Map.ofEntries(
-            Map.entry("site_basic", Set.of("siteName", "siteUrl", "logoUrl", "faviconUrl", "slogan", "description",
-                    "keywords", "icpBeian", "policeBeian", "copyright", "contactEmail")),
+            Map.entry("site_basic", Set.of("siteName", "siteUrl", "logoUrl", "faviconUrl", "homeHeroUrl",
+                    "authBannerUrl", "ogImageUrl", "mascotName",
+                    "slogan", "description", "keywords", "icpBeian", "policeBeian", "copyright", "contactEmail")),
             Map.entry(SiteQuotesSettings.CONFIG_KEY, Set.of("enabled", "entries")),
-            Map.entry("feature_modules", Set.of("video", "music", "gallery", "literature", "games", "community", "market", "search")),
+            Map.entry("feature_modules", Set.of("video", "music", "gallery", "literature", "games", "community", "market", "search",
+                    "mascot", "checkin", "contentPass", "decorations", "userTheme", "messages")),
             Map.entry("user_policy", Set.of("allowRegistration", "requireEmailVerification", "allowGuestBrowse",
-                    "allowChangeUsername", "defaultRole", "usernameMinLength", "passwordMinLength", "defaultAvatarUrl")),
+                    "allowChangeUsername", "enableProfileRace", "defaultRole", "usernameMinLength", "passwordMinLength", "defaultAvatarUrl")),
             Map.entry("content_policy", Set.of("requireReviewBeforePublish", "allowComments", "commentRequireReview",
                     "allowDanmaku", "sensitiveWords")),
             Map.entry("community_policy", Set.of("allowNewThreads", "threadRequireReview", "allowGuestView", "dailyPostLimit", "minLevelToPost")),
@@ -56,7 +78,9 @@ public class SysConfigService {
                     "smtpUsername", "smtpPassword", "fromAddress", "fromName", "subjectPrefix", "footerText")),
             Map.entry("announcement", Set.of("maintenanceMode", "maintenanceNotice", "announcementEnabled", "announcementText", "announcementLevel")),
             Map.entry("oauth_config", Set.of("qqEnabled", "qqAppId", "qqAppKey", "qqRedirectUri")),
-            Map.entry("download_policy", Set.of("requireLogin", "userPerMinute", "userPerHour", "passPerMinute", "passPerHour", "ipPerHour", "linkHosts")),
+            Map.entry("download_policy", Set.of("requireLogin", "userPerMinute", "userPerHour", "passPerMinute",
+                    "passPerHour", "ipPerHour", "previewUserPerMinute", "previewUserPerHour",
+                    "previewPassPerMinute", "previewPassPerHour", "previewIpPerHour", "linkHosts")),
             Map.entry(UploadPolicySettings.CONFIG_KEY, UploadPolicySettings.fields())
     );
 
@@ -66,7 +90,8 @@ public class SysConfigService {
 
     private static final Set<String> BOOLEAN_FIELDS = Set.of(
             "video", "music", "gallery", "literature", "games", "community", "market", "search",
-            "allowRegistration", "requireEmailVerification", "allowGuestBrowse", "allowChangeUsername",
+            "mascot", "checkin", "contentPass", "decorations", "userTheme", "messages",
+            "allowRegistration", "requireEmailVerification", "allowGuestBrowse", "allowChangeUsername", "enableProfileRace",
             "requireReviewBeforePublish", "allowComments", "commentRequireReview", "allowDanmaku",
             "allowNewThreads", "threadRequireReview", "allowGuestView",
             "mallEnabled", "allowPointsPayment", "requireProductReview", "epayEnabled", "epayAlipayEnabled", "epayWechatEnabled", "mailEnabled", "smtpAuth",
@@ -119,25 +144,64 @@ public class SysConfigService {
         return copy;
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public List<SysConfigDTO.View> listMaskedConfigs() {
+    public List<ManageSystemConfigUseCase.View> listMaskedConfigs() {
         return sysConfigRepository.findAll().stream()
                 .map(this::configurationView)
                 .toList();
     }
 
+    @Override
     @Transactional(readOnly = true)
-    public SysConfigDTO.View getMaskedConfig(String key) {
+    public ManageSystemConfigUseCase.View getMaskedConfig(String key) {
         return sysConfigRepository.findById(key)
                 .map(this::configurationView)
                 .orElse(null);
     }
 
-    private SysConfigDTO.View configurationView(SysConfig config) {
-        SysConfigDTO.View view = SysConfigDTO.View.from(maskSensitive(config));
-        if (!UploadPolicySettings.CONFIG_KEY.equals(view.configKey())) return view;
-        return new SysConfigDTO.View(view.configKey(), view.configName(),
-                UploadPolicySettings.forEditing(view.configValue() == null ? Map.of() : view.configValue()), view.description());
+    private ManageSystemConfigUseCase.View configurationView(SysConfig config) {
+        Set<String> configuredSecrets = secrets == null
+                ? Set.of()
+                : java.util.Objects.requireNonNullElse(secrets.configuredSecretFields(config), Set.of());
+        SysConfig masked = maskSensitive(config);
+        ManageSystemConfigUseCase.View view = new ManageSystemConfigUseCase.View(
+                masked.getConfigKey(), masked.getConfigName(), masked.getConfigValue(),
+                masked.getDescription(), configuredSecrets
+        );
+        if (UploadPolicySettings.CONFIG_KEY.equals(view.configKey())) {
+            return new ManageSystemConfigUseCase.View(view.configKey(), view.configName(),
+                    UploadPolicySettings.forEditing(view.configValue() == null ? Map.of() : view.configValue()),
+                    view.description(), configuredSecrets);
+        }
+        if ("download_policy".equals(view.configKey()) && view.configValue() != null) {
+            return new ManageSystemConfigUseCase.View(view.configKey(), view.configName(),
+                    normalizeLegacyDownloadPolicyForEditing(view.configValue()),
+                    view.description(), configuredSecrets);
+        }
+        return view;
+    }
+
+    /**
+     * 将历史遗留库中 {@code <= 0} 的附件下载限流字段归一为运行时实际生效的安全默认阈值，
+     * 避免管理后台展示与 {@link RuntimeSettingsProviderImpl#downloadPolicy()} 实际执行口径不一致，并在管理员仅调整部分项时通过写校验。
+     */
+    private static Map<String, Object> normalizeLegacyDownloadPolicyForEditing(Map<String, Object> raw) {
+        DownloadPolicy defaults = RuntimeSettingsProvider.DEFAULTS.downloadPolicy();
+        Map<String, Object> normalized = new LinkedHashMap<>(raw);
+        clampLegacyPositiveLimit(normalized, "userPerMinute", defaults.standard().perMinute());
+        clampLegacyPositiveLimit(normalized, "userPerHour", defaults.standard().perHour());
+        clampLegacyPositiveLimit(normalized, "passPerMinute", defaults.pass().perMinute());
+        clampLegacyPositiveLimit(normalized, "passPerHour", defaults.pass().perHour());
+        clampLegacyPositiveLimit(normalized, "ipPerHour", defaults.ipPerHour());
+        return normalized;
+    }
+
+    private static void clampLegacyPositiveLimit(Map<String, Object> target, String key, int fallback) {
+        Object value = target.get(key);
+        if (value instanceof Number n && n.longValue() <= 0) {
+            target.put(key, fallback);
+        }
     }
 
     /**
@@ -160,9 +224,21 @@ public class SysConfigService {
     /**
      * 更新或保存配置
      */
+    @Override
     @Transactional
-    @CacheEvict(cacheNames = "system-config", key = "#key")
+    @CacheEvict(cacheNames = "system-config", allEntries = true)
     public void saveConfig(String key, String name, Map<String, Object> value, String desc) {
+        doSaveConfig(key, name, value, desc, null);
+    }
+
+    @Override
+    @Transactional
+    @CacheEvict(cacheNames = "system-config", allEntries = true)
+    public void saveConfig(String key, String name, Map<String, Object> value, String desc, Long operatorUserId) {
+        doSaveConfig(key, name, value, desc, operatorUserId);
+    }
+
+    private void doSaveConfig(String key, String name, Map<String, Object> value, String desc, Long operatorUserId) {
         validate(key, value);
         value = UploadPolicySettings.CONFIG_KEY.equals(key) ? uploadRules(value) : new LinkedHashMap<>(value);
         if ("mall_payment".equals(key)) {
@@ -174,6 +250,7 @@ public class SysConfigService {
             value.put("entries", SiteQuotesSettings.read(value).entries().stream()
                     .map(entry -> Map.of("text", entry.text(), "source", entry.source())).toList());
         }
+        lockLinkedMallRows(key);
         SysConfig config = sysConfigRepository.findByIdForUpdate(key).orElse(new SysConfig());
         // All callers submit patches. Merge under the row lock, including the two
         // announcement views and fields omitted by older clients.
@@ -196,6 +273,14 @@ public class SysConfigService {
             }
         }
 
+        // 校验新引用的站内媒体资产就绪且归属当前操作管理员（库中既有引用可继续沿用）
+        if (operatorUserId != null && operatorUserId > 0) {
+            Set<Long> referencedIds = extractSiteImageAssetIds(value);
+            if (!referencedIds.isEmpty()) {
+                imageAccess.requireUsableImages(operatorUserId, referencedIds, extractSiteImageAssetIds(current));
+            }
+        }
+
         // 先校验再写：校验不过时库里读出来的这一行保持原样
         requireMailWhileVerificationRequired(key, config, value);
         config.setConfigKey(key);
@@ -204,7 +289,46 @@ public class SysConfigService {
         if (desc != null) config.setDescription(desc);
 
         sysConfigRepository.save(config);
+        syncLinkedMallModuleToggle(key, value);
         log.info("系统配置已更新: {}", key);
+    }
+
+    /**
+     * 保持「模块开关 → 周边商城（feature_modules.market）」与「商城策略 → 开启商城（mall_policy.mallEnabled）」双向单轨同步，
+     * 避免管理员在一处开启商城后另一处残留关闭状态造成前台与后台显示分裂。
+     */
+    private void syncLinkedMallModuleToggle(String savedKey, Map<String, Object> savedValue) {
+        if ("feature_modules".equals(savedKey) && savedValue.get("market") instanceof Boolean marketEnabled) {
+            sysConfigRepository.findByIdForUpdate("mall_policy").ifPresent(mallConfig -> {
+                Map<String, Object> mallMap = mallConfig.getConfigValue() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(mallConfig.getConfigValue());
+                if (!Boolean.valueOf(marketEnabled).equals(mallMap.get("mallEnabled"))) {
+                    mallMap.put("mallEnabled", marketEnabled);
+                    mallConfig.setConfigValue(mallMap);
+                    sysConfigRepository.save(mallConfig);
+                }
+            });
+        } else if ("mall_policy".equals(savedKey) && savedValue.get("mallEnabled") instanceof Boolean mallEnabled) {
+            sysConfigRepository.findByIdForUpdate("feature_modules").ifPresent(moduleConfig -> {
+                Map<String, Object> moduleMap = moduleConfig.getConfigValue() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(moduleConfig.getConfigValue());
+                if (!Boolean.valueOf(mallEnabled).equals(moduleMap.get("market"))) {
+                    moduleMap.put("market", mallEnabled);
+                    moduleConfig.setConfigValue(moduleMap);
+                    sysConfigRepository.save(moduleConfig);
+                }
+            });
+        }
+    }
+
+    /**
+     * Acquire the two linked configuration rows in one stable order before either row is changed.
+     * The two admin screens can otherwise lock the rows in opposite order and deadlock.
+     */
+    private void lockLinkedMallRows(String key) {
+        if (!"feature_modules".equals(key) && !"mall_policy".equals(key)) return;
+        sysConfigRepository.findByIdForUpdate("feature_modules");
+        sysConfigRepository.findByIdForUpdate("mall_policy");
     }
 
     /**
@@ -285,6 +409,43 @@ public class SysConfigService {
         return field.equals("epayMerchantPrivateKey") || field.equals("epayPlatformPublicKey");
     }
 
+    private static Set<Long> extractSiteImageAssetIds(Map<String, Object> values) {
+        if (values == null || values.isEmpty()) return Set.of();
+        Set<Long> ids = new java.util.LinkedHashSet<>();
+        for (String field : SITE_IMAGE_FIELDS) {
+            Object raw = values.get(field);
+            if (!(raw instanceof String text) || text.isBlank()) continue;
+            var matcher = SITE_MEDIA_ASSET_PATH.matcher(text.strip());
+            if (matcher.matches()) {
+                ids.add(Long.parseLong(matcher.group(1)));
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    private static final java.util.regex.Pattern STATIC_PUBLIC_IMAGE_PATH = java.util.regex.Pattern.compile(
+            "^/(?!api/)(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9._-]+\\.(?:svg|ico|png|jpg|jpeg|gif|webp)$"
+    );
+
+    private static boolean isSafeStaticPublicImagePath(String rawUrl) {
+        return rawUrl != null
+                && !rawUrl.contains("..")
+                && STATIC_PUBLIC_IMAGE_PATH.matcher(rawUrl).matches();
+    }
+
+    private static boolean isValidExternalWebUrl(String rawUrl) {
+        try {
+            java.net.URI uri = new java.net.URI(rawUrl);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null && !host.isBlank()
+                    && uri.getRawUserInfo() == null;
+        } catch (java.net.URISyntaxException invalid) {
+            return false;
+        }
+    }
+
     private void validate(String key, Map<String, Object> value) {
         Set<String> allowed = ALLOWED_FIELDS.get(key);
         if (allowed == null || value == null) throw new BusinessException("不支持的配置项");
@@ -296,15 +457,16 @@ public class SysConfigService {
             String f = e.getKey();
             if (BOOLEAN_FIELDS.contains(f) && !(v instanceof Boolean))
                 throw new BusinessException("开关字段必须为布尔值");
-            if ((f.endsWith("Url") || f.endsWith("Uri") || f.equals("siteUrl") || f.equals("cdnDomain")) && v != null && !String.valueOf(v).isBlank()) {
-                boolean web;
-                try {
-                    String scheme = java.net.URI.create(String.valueOf(v)).getScheme();
-                    web = "http".equals(scheme) || "https".equals(scheme);
-                } catch (IllegalArgumentException invalid) {
-                    web = false;
+            if ((f.endsWith("Url") || f.endsWith("Uri") || f.equals("siteUrl")) && v != null && !String.valueOf(v).isBlank()) {
+                String rawUrl = String.valueOf(v).strip();
+                boolean siteImageField = SITE_IMAGE_FIELDS.contains(f);
+                boolean validSiteImage = siteImageField
+                        && (com.eypasoft.euframe.common.utils.UploadedImageUrls.isAcceptable(rawUrl)
+                        || isSafeStaticPublicImagePath(rawUrl));
+                if (!validSiteImage && !isValidExternalWebUrl(rawUrl)) {
+                    throw new BusinessException("URL 必须使用合法的 http/https 地址"
+                            + (siteImageField ? "或站内图片路径" : ""));
                 }
-                if (!web) throw new BusinessException("URL 必须使用 http 或 https");
             }
         }
         // 支付网关要求 HTTPS（回环测试地址除外），传输安全与 RSA 报文验证同时生效。
@@ -361,6 +523,10 @@ public class SysConfigService {
                     || n.longValue() < 1 || n.longValue() > 1_000_000)) {
                 throw new BusinessException("下载频率必须为 1 至 1000000 的整数");
             }
+        }
+        for (String field : List.of("previewUserPerMinute", "previewUserPerHour",
+                "previewPassPerMinute", "previewPassPerHour", "previewIpPerHour")) {
+            validateBoundedInt(value, field, 0, 1_000_000, "在线媒体许可频率必须为 0 至 1000000 的整数（0 表示不限制）");
         }
         Object minWithdraw = value.get("minWithdrawAmount");
         if (minWithdraw != null && !isMoney(minWithdraw, MAX_MIN_WITHDRAW_AMOUNT)) {

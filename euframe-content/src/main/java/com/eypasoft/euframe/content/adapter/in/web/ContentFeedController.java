@@ -2,9 +2,9 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetContentFeedUseCase;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.GetContentFeedUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;

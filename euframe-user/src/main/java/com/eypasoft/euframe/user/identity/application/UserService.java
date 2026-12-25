@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider;
 import com.eypasoft.euframe.user.api.UserContentStatisticsProvider;
@@ -34,6 +34,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 @Service
 public class UserService implements UserProfileUseCase {
@@ -58,6 +59,7 @@ public class UserService implements UserProfileUseCase {
     private final Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider;
     private final ManageUserPrivacyUseCase privacySettings;
     private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
+    private final TransactionOperations transactions;
 
     public UserService(
             IdentityAccountPersistencePort accounts,
@@ -78,7 +80,31 @@ public class UserService implements UserProfileUseCase {
         this(accounts, follows, walletService, growthService, wardrobeService, themeService, externalAccounts,
                 passwordEncoder, tokenBlacklist, jwtMaxLifeMs, contentStatisticsProvider, forumStatisticsProvider,
                 commerceStatisticsProvider, privacySettings,
-                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS,
+                TransactionOperations.withoutTransaction());
+    }
+
+    public UserService(
+            IdentityAccountPersistencePort accounts,
+            FollowQueryPort follows,
+            UserWalletService walletService,
+            UserGrowthUseCase growthService,
+            WardrobeService wardrobeService,
+            ThemeService themeService,
+            ExternalAccountPersistencePort externalAccounts,
+            PasswordEncoder passwordEncoder,
+            TokenBlacklistService tokenBlacklist,
+            long jwtMaxLifeMs,
+            Optional<UserContentStatisticsProvider> contentStatisticsProvider,
+            Optional<UserForumStatisticsProvider> forumStatisticsProvider,
+            Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider,
+            ManageUserPrivacyUseCase privacySettings,
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings
+    ) {
+        this(accounts, follows, walletService, growthService, wardrobeService, themeService, externalAccounts,
+                passwordEncoder, tokenBlacklist, jwtMaxLifeMs, contentStatisticsProvider, forumStatisticsProvider,
+                commerceStatisticsProvider, privacySettings, runtimeSettings,
+                TransactionOperations.withoutTransaction());
     }
 
     @Autowired
@@ -97,7 +123,8 @@ public class UserService implements UserProfileUseCase {
             Optional<UserForumStatisticsProvider> forumStatisticsProvider,
             Optional<UserCommerceStatisticsProvider> commerceStatisticsProvider,
             ManageUserPrivacyUseCase privacySettings,
-            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings
+            com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings,
+            TransactionOperations transactions
     ) {
         this.accounts = accounts;
         this.follows = follows;
@@ -116,6 +143,7 @@ public class UserService implements UserProfileUseCase {
         this.runtimeSettings = runtimeSettings == null
                 ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
                 : runtimeSettings;
+        this.transactions = transactions == null ? TransactionOperations.withoutTransaction() : transactions;
     }
 
 
@@ -282,7 +310,7 @@ public class UserService implements UserProfileUseCase {
         AccountStatus status = AccountStatus.of(user.getStatus());
         resp.setStanding(status.name());
         if (status == AccountStatus.ACTIVE) {
-            resp.setBanner(user.getBanner());
+            resp.setBanner(AvatarUrlNormalizer.normalizeForResponse(user.getBanner()));
             resp.setBio(user.getBio());
         }
         resp.setRole(user.getRole());
@@ -292,63 +320,82 @@ public class UserService implements UserProfileUseCase {
         return resp;
     }
 
-    @Transactional
     @Override
     public UserProfileView updateProfile(Long userId, UpdateProfileCommand dto) {
-        IdentityAccount user = accounts.lockById(userId).orElse(null);
-        if (user == null) throw new BusinessException("用户不存在");
-        var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
-        if (dto.username() != null && !dto.username().isBlank()) {
-            String nextUsername = dto.username().strip();
-            if (!nextUsername.equals(user.getUsername())) {
-                if (!runtimeSettings.allowChangeUsername()) {
-                    throw new BusinessException(403, "user.username_change_disabled", "当前不允许修改用户名");
-                }
-                int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
-                if (nextUsername.length() < minLength || nextUsername.length() > 30
-                        || !USERNAME_CHARS.matcher(nextUsername).matches()) {
-                    throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
-                }
-                matcher.requireClean(nextUsername, "用户名");
-                if (!nextUsername.equalsIgnoreCase(user.getUsername()) && accounts.existsByUsername(nextUsername)) {
-                    throw new BusinessException(409, "用户名已被占用");
-                }
-                user.setUsername(nextUsername);
-            }
-        }
-        if (dto.nickname() != null) {
-            matcher.requireClean(dto.nickname(), "昵称");
-            user.setNickname(dto.nickname());
-        }
-        if (dto.avatar() != null) user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(dto.avatar()));
-        if (dto.banner() != null) user.setBanner(dto.banner());
-        if (dto.bio() != null) {
-            matcher.requireClean(dto.bio(), "个人简介");
-            user.setBio(dto.bio());
-        }
-        if (dto.qqId() != null) user.setQqId(dto.qqId());
-        // 邮箱修改须通过 AccountEmailService 完成验证码与密码核验
-        if (dto.birthday() != null) user.setBirthday(dto.birthday());
-        if (dto.gender() != null) user.setGender(dto.gender());
-        if (dto.race() != null) user.setRace(dto.race());
-        if (dto.privacy() != null) user.setPrivacy(dto.privacy());
-        if (dto.location() != null) user.setLocation(dto.location());
-        if (dto.newPassword() != null && !dto.newPassword().isEmpty()) {
-            if (dto.oldPassword() == null || !passwordEncoder.matches(dto.oldPassword(), user.getPassword())) {
+        boolean changingPassword = dto.newPassword() != null && !dto.newPassword().isEmpty();
+        String encodedNewPassword = null;
+        String verifiedOldPasswordHash = null;
+        if (changingPassword) {
+            IdentityAccount snapshot = accounts.findById(userId).orElseGet(() -> accounts.lockById(userId).orElse(null));
+            if (snapshot == null) throw new BusinessException(404, "用户不存在");
+            if (dto.oldPassword() == null || !passwordEncoder.matches(dto.oldPassword(), snapshot.getPassword())) {
                 throw new BusinessException("原密码错误");
             }
-            PasswordPolicy.requireAcceptable(dto.newPassword(), user.getUsername(), runtimeSettings.passwordMinLength());
-            user.setPassword(passwordEncoder.encode(dto.newPassword()));
-            user.bumpTokenVersion();
+            PasswordPolicy.requireAcceptable(dto.newPassword(), snapshot.getUsername(), runtimeSettings.passwordMinLength());
+            verifiedOldPasswordHash = snapshot.getPassword();
+            encodedNewPassword = passwordEncoder.encode(dto.newPassword());
+        }
+
+        final String expectedHash = verifiedOldPasswordHash;
+        final String nextPasswordHash = encodedNewPassword;
+        Boolean shouldRevokeTokens = transactions.execute(tx -> {
+            IdentityAccount user = accounts.lockById(userId).orElse(null);
+            if (user == null) throw new BusinessException(404, "用户不存在");
+            boolean revoke = false;
+            var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
+            if (dto.username() != null && !dto.username().isBlank()) {
+                String nextUsername = dto.username().strip();
+                if (!nextUsername.equals(user.getUsername())) {
+                    if (!runtimeSettings.allowChangeUsername()) {
+                        throw new BusinessException(403, "user.username_change_disabled", "当前不允许修改用户名");
+                    }
+                    int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+                    if (nextUsername.length() < minLength || nextUsername.length() > 30
+                            || !USERNAME_CHARS.matcher(nextUsername).matches()) {
+                        throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
+                    }
+                    matcher.requireClean(nextUsername, "用户名");
+                    if (!nextUsername.equalsIgnoreCase(user.getUsername()) && accounts.existsByUsername(nextUsername)) {
+                        throw new BusinessException(409, "用户名已被占用");
+                    }
+                    user.setUsername(nextUsername);
+                }
+            }
+            if (dto.nickname() != null) {
+                matcher.requireClean(dto.nickname(), "昵称");
+                user.setNickname(dto.nickname());
+            }
+            if (dto.avatar() != null) user.setAvatar(AvatarUrlNormalizer.normalizeForWrite(dto.avatar()));
+            if (dto.banner() != null) user.setBanner(AvatarUrlNormalizer.normalizeForWrite(dto.banner()));
+            if (dto.bio() != null) {
+                matcher.requireClean(dto.bio(), "个人简介");
+                user.setBio(dto.bio());
+            }
+            if (dto.qqId() != null) user.setQqId(dto.qqId());
+            if (dto.birthday() != null) user.setBirthday(dto.birthday());
+            if (dto.gender() != null) user.setGender(dto.gender());
+            if (dto.race() != null) user.setRace(dto.race());
+            if (dto.privacy() != null) user.setPrivacy(dto.privacy());
+            if (dto.location() != null) user.setLocation(dto.location());
+            if (changingPassword) {
+                if (!java.util.Objects.equals(expectedHash, user.getPassword())) {
+                    throw new BusinessException(409, "密码状态已变更，请重新输入当前密码");
+                }
+                user.setPassword(nextPasswordHash);
+                user.bumpTokenVersion();
+                revoke = true;
+            }
+            try {
+                accounts.save(user);
+            } catch (DataIntegrityViolationException exception) {
+                throw new BusinessException(409, "用户名或邮箱已被占用");
+            }
+            return revoke;
+        });
+
+        if (Boolean.TRUE.equals(shouldRevokeTokens)) {
             tokenBlacklist.revokeUserBefore(userId, jwtMaxLifeMs);
         }
-        try {
-            accounts.save(user);
-        } catch (DataIntegrityViolationException exception) {
-            throw new BusinessException(409, "用户名或邮箱已被占用");
-        }
-        // 用 getMyProfile 复用脱敏逻辑，避免直接 return user 把 password hash 等敏感字段
-        // 暴露给前端（这正是原 #6 / #13 的来源）。
         return getMyProfile(userId);
     }
 

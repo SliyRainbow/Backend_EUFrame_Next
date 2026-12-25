@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationSessionStore;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
@@ -46,6 +46,7 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     static final Duration EXPOSURE_WINDOW = Duration.ofDays(3);
     static final int MAX_EXPOSED = 1000;
     static final String SESSION_KEY = "euframe:cache:v1:recommendation:scoped-session:";
+    static final String BATCH_KEY = "euframe:cache:v1:recommendation:batch:";
     static final String EXPOSURE_KEY = "euframe:cache:v1:recommendation:exposure:";
     static final int MAX_SCOPES = 64;
     private static final DefaultRedisScript<Long> SAVE_SESSION = new DefaultRedisScript<>("""
@@ -54,6 +55,8 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
             end
             redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
             redis.call('EXPIRE', KEYS[1], ARGV[3])
+            redis.call('SET', KEYS[2], ARGV[2])
+            redis.call('EXPIRE', KEYS[2], ARGV[3])
             return 1
             """, Long.class);
 
@@ -78,6 +81,21 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
     }
 
     @Override
+    public Optional<RecommendationSession> findBatch(long userId, ContentScope scope, String batchId) {
+        if (batchId == null || batchId.isBlank() || batchId.length() > 64) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(redis.opsForValue().get(batchKey(userId, batchId)))
+                    .flatMap(this::parse)
+                    .filter(session -> session.batchId().equals(batchId) && session.scope().equals(scope));
+        } catch (DataAccessException exception) {
+            warn("read batch", exception);
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public void save(long userId, RecommendationSession session) {
         String value;
         try {
@@ -86,8 +104,9 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
             throw new IllegalStateException("Recommendation session is not serializable", exception);
         }
         try {
-            // 原子限制每个账号的缓存范围数，达到上限时保留已有会话。
-            redis.execute(SAVE_SESSION, List.of(SESSION_KEY + userId), session.scope().key(), value,
+            // 原子限制每个账号的缓存范围数，达到上限时保留已有会话并同步记录批次归因快照。
+            redis.execute(SAVE_SESSION, List.of(SESSION_KEY + userId, batchKey(userId, session.batchId())),
+                    session.scope().key(), value,
                     Long.toString(SESSION_TTL.toSeconds()), Integer.toString(MAX_SCOPES));
         } catch (DataAccessException exception) {
             warn("write session", exception);
@@ -175,6 +194,10 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
 
     private static byte[] key(String prefix, long userId) {
         return (prefix + userId).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String batchKey(long userId, String batchId) {
+        return BATCH_KEY + userId + ":" + batchId;
     }
 
     private static byte[] member(long articleId) {

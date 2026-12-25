@@ -1,10 +1,10 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -29,29 +29,29 @@ import java.util.List;
 @Service
 public class BuyerEvaluationService {
 
-    private final ProductEvaluationStoragePort evaluations;
-    private final OrderStoragePort orders;
+    private final ProductEvaluationPersistencePort evaluations;
+    private final OrderPersistencePort orders;
     private final UserSanctionQuery sanctions;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    public BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+    public BuyerEvaluationService(ProductEvaluationPersistencePort evaluations, OrderPersistencePort orders,
                                   UserSanctionQuery sanctions) {
         this(evaluations, orders, sanctions, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
-    BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+    BuyerEvaluationService(ProductEvaluationPersistencePort evaluations, OrderPersistencePort orders,
                            UserSanctionQuery sanctions, Clock clock) {
         this(evaluations, orders, sanctions, RuntimeSettingsProvider.DEFAULTS, clock);
     }
 
     @Autowired
-    public BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+    public BuyerEvaluationService(ProductEvaluationPersistencePort evaluations, OrderPersistencePort orders,
                                   UserSanctionQuery sanctions, RuntimeSettingsProvider runtimeSettings) {
         this(evaluations, orders, sanctions, runtimeSettings, Clock.systemUTC());
     }
 
-    BuyerEvaluationService(ProductEvaluationStoragePort evaluations, OrderStoragePort orders,
+    BuyerEvaluationService(ProductEvaluationPersistencePort evaluations, OrderPersistencePort orders,
                            UserSanctionQuery sanctions, RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.evaluations = evaluations;
         this.orders = orders;

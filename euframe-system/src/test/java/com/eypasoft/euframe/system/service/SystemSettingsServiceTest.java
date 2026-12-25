@@ -27,6 +27,7 @@ class SystemSettingsServiceTest {
     void setUp() {
         configs = mock(SysConfigService.class);
         runtimeSettings = mock(RuntimeSettingsProvider.class);
+        when(runtimeSettings.epayFormOrigins()).thenCallRealMethod();
         when(runtimeSettings.downloadPolicy()).thenReturn(new RuntimeSettingsProvider.DownloadPolicy(
                 true, new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1), new RuntimeSettingsProvider.DownloadPolicy.Tier(1, 1),
                 1, List.of("pan.baidu.com")));

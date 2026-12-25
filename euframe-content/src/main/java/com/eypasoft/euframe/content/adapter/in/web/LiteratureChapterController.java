@@ -5,7 +5,7 @@ import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.ReadLiteratureChapterUseCase;
 import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
 import org.springframework.http.ResponseEntity;

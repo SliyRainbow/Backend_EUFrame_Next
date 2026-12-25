@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
 import com.eypasoft.euframe.content.application.port.out.ArticleParticipationPort;
 import com.eypasoft.euframe.content.application.port.out.ContentBodyPolicyPort;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;

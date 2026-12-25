@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase;
 import com.eypasoft.euframe.content.application.port.out.ChannelHeroPickPort;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;

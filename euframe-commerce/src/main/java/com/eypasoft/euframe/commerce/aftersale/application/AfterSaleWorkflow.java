@@ -1,14 +1,15 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.RefundExecutor.ChannelRefund;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.ReturnDestination;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -46,25 +47,39 @@ class AfterSaleWorkflow {
 
     private record Applied(ShopOrder order, ChannelRefund pendingRefund) { }
 
-    private final AfterSaleStoragePort afterSales;
-    private final OrderStoragePort orders;
-    private final ReturnAddressStoragePort returnAddresses;
+    private final AfterSalePersistencePort afterSales;
+    private final OrderPersistencePort orders;
+    private final ReturnAddressPersistencePort returnAddresses;
     private final RefundExecutor refunds;
     private final OrderNotifier notifier;
     private final TransactionOperations transactions;
     private final Clock clock;
+    private final MerchantDirectory merchants;
 
     @Autowired
-    AfterSaleWorkflow(AfterSaleStoragePort afterSales, OrderStoragePort orders,
-                      ReturnAddressStoragePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
-                      PlatformTransactionManager transactionManager) {
+    AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
+                      ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
+                      PlatformTransactionManager transactionManager, MerchantDirectory merchants) {
         this(afterSales, orders, returnAddresses, refunds, notifier, new TransactionTemplate(transactionManager),
-                Clock.systemUTC());
+                Clock.systemUTC(), merchants);
     }
 
-    AfterSaleWorkflow(AfterSaleStoragePort afterSales, OrderStoragePort orders,
-                      ReturnAddressStoragePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
+    AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
+                      ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
+                      PlatformTransactionManager transactionManager) {
+        this(afterSales, orders, returnAddresses, refunds, notifier, new TransactionTemplate(transactionManager),
+                Clock.systemUTC(), null);
+    }
+
+    AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
+                      ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
                       TransactionOperations transactions, Clock clock) {
+        this(afterSales, orders, returnAddresses, refunds, notifier, transactions, clock, null);
+    }
+
+    AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
+                      ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
+                      TransactionOperations transactions, Clock clock, MerchantDirectory merchants) {
         this.afterSales = afterSales;
         this.orders = orders;
         this.returnAddresses = returnAddresses;
@@ -72,6 +87,7 @@ class AfterSaleWorkflow {
         this.notifier = notifier;
         this.transactions = transactions;
         this.clock = clock;
+        this.merchants = merchants;
     }
 
     /**
@@ -110,8 +126,15 @@ class AfterSaleWorkflow {
         if (applied.pendingRefund() != null) refunds.callChannel(applied.pendingRefund());
     }
 
-    /** 这张单的店铺现在的退货地址；店铺没设时为 null。 */
+    boolean isMerchantClosed(ShopOrder order) {
+        return merchants != null && merchants.isClosed(order.merchantId());
+    }
+
+    /** 这张单的店铺现在的退货地址；店铺已关停或未设置时为 null（直接进入退款）。 */
     ReturnDestination returnDestinationOf(ShopOrder order) {
+        if (isMerchantClosed(order)) {
+            return null;
+        }
         return returnAddresses.findByMerchant(order.merchantId()).map(ReturnDestination::of).orElse(null);
     }
 
@@ -122,10 +145,23 @@ class AfterSaleWorkflow {
      */
     static String grantNote(AfterSale granted, String base) {
         if (granted.type() != AfterSaleType.RETURN_AND_REFUND || granted.status() != AfterSaleStatus.REFUNDING) {
-            return base;
+            return clipEventNote(base);
         }
         String direct = "店铺没有设置退货地址，不必寄回，直接退款";
-        return base == null ? direct : base + "；" + direct;
+        if (base == null || base.isBlank()) {
+            return direct;
+        }
+        String suffix = "；" + direct;
+        int maxBaseChars = Math.max(0, 500 - suffix.length());
+        String clippedBase = base.length() <= maxBaseChars ? base : base.substring(0, maxBaseChars);
+        return clippedBase + suffix;
+    }
+
+    private static String clipEventNote(String note) {
+        if (note == null || note.length() <= 500) {
+            return note;
+        }
+        return note.substring(0, 500);
     }
 
     /** 在已锁住订单与售后单的事务里走一步。状态没变（到期推进时已被人处理掉）就什么也不写。 */

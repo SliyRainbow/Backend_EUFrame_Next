@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.user.decoration.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.PurchaseStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.WardrobeStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.PurchasePersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.aop.framework.ProxyFactory;
@@ -30,13 +30,13 @@ public final class DecorationPersistence implements AutoCloseable {
     private final EntityManagerFactory entityManagerFactory;
     private final PlatformTransactionManager transactions;
     private final JdbcTemplate jdbc;
-    private final DecorationCatalogStoragePort catalog;
-    private final WardrobeStoragePort wardrobe;
-    private final PurchaseStoragePort purchases;
+    private final DecorationCatalogPersistencePort catalog;
+    private final WardrobePersistencePort wardrobe;
+    private final PurchasePersistencePort purchases;
 
     private DecorationPersistence(EntityManagerFactory entityManagerFactory, PlatformTransactionManager transactions,
-                                  JdbcTemplate jdbc, DecorationCatalogStoragePort catalog,
-                                  WardrobeStoragePort wardrobe, PurchaseStoragePort purchases) {
+                                  JdbcTemplate jdbc, DecorationCatalogPersistencePort catalog,
+                                  WardrobePersistencePort wardrobe, PurchasePersistencePort purchases) {
         this.entityManagerFactory = entityManagerFactory;
         this.transactions = transactions;
         this.jdbc = jdbc;
@@ -94,15 +94,15 @@ public final class DecorationPersistence implements AutoCloseable {
         return jdbc;
     }
 
-    public DecorationCatalogStoragePort catalog() {
+    public DecorationCatalogPersistencePort catalog() {
         return catalog;
     }
 
-    public WardrobeStoragePort wardrobe() {
+    public WardrobePersistencePort wardrobe() {
         return wardrobe;
     }
 
-    public PurchaseStoragePort purchases() {
+    public PurchasePersistencePort purchases() {
         return purchases;
     }
 

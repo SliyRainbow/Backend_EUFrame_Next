@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 
 /** 装扮目录存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaDecorationCatalogStorageAdapter implements DecorationCatalogStoragePort {
+class JpaDecorationCatalogStorageAdapter implements DecorationCatalogPersistencePort {
 
     /** 种类、排序值、id：按种类筛选时种类是常量，顺序就落在部分索引 idx_catalog_item_listed 上。 */
     private static final Sort CATALOG_ORDER = Sort.by("kind", "sortOrder", "id");

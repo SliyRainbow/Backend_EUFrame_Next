@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 
 import java.util.List;
 

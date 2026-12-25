@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.user.accesspass.application;
 
-import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassPersistencePort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.AccountBirthdayPort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanPersistencePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchasePersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
@@ -24,7 +24,7 @@ import java.util.Optional;
  * 不模拟事务与锁：并发与回滚由真实库上的集成测试覆盖；这里只记下谁拿过锁。
  */
 final class InMemoryAccessPasses
-        implements AccessPassStoragePort, PassPlanStoragePort, PassPurchaseStoragePort, AccountBirthdayPort {
+        implements AccessPassPersistencePort, PassPlanPersistencePort, PassPurchasePersistencePort, AccountBirthdayPort {
 
     private final Map<Long, AccessPass> current = new HashMap<>();
     private final List<AccessPass> revoked = new ArrayList<>();

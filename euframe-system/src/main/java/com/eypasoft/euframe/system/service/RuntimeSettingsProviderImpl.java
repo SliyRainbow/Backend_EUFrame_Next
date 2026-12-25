@@ -3,6 +3,8 @@ package com.eypasoft.euframe.system.service;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -24,12 +26,23 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
 
     private final SysConfigService configs;
     private final SystemConfigurationSecrets secrets;
+    private final boolean defaultForumReviewBeforePublish;
     private final AtomicReference<CachedMatcher> matcherCache =
             new AtomicReference<>(new CachedMatcher("", SensitiveWordMatcher.EMPTY));
 
     public RuntimeSettingsProviderImpl(SysConfigService configs, SystemConfigurationSecrets secrets) {
+        this(configs, secrets, false);
+    }
+
+    @Autowired
+    public RuntimeSettingsProviderImpl(
+            SysConfigService configs,
+            SystemConfigurationSecrets secrets,
+            @Value("${app.forum.review-before-publish:false}") boolean defaultForumReviewBeforePublish
+    ) {
         this.configs = configs;
         this.secrets = secrets;
+        this.defaultForumReviewBeforePublish = defaultForumReviewBeforePublish;
     }
 
     @Override
@@ -89,6 +102,11 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         return str("user_policy", "defaultAvatarUrl", "");
     }
 
+    @Override
+    public boolean enableProfileRace() {
+        return bool("user_policy", "enableProfileRace", true);
+    }
+
     /**
      * 评论属于写操作策略，配置缺失、类型非法或读取失败时默认拒绝。
      */
@@ -134,11 +152,11 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         try {
             Map<String, Object> c = configs.getConfig("community_policy");
             if (c == null || c.isEmpty()) {
-                return CommunityPolicy.DEFAULTS;
+                return new CommunityPolicy(true, defaultForumReviewBeforePublish, true, 0, 0);
             }
             return new CommunityPolicy(
                     bool(c, "allowNewThreads", true),
-                    bool(c, "threadRequireReview", false),
+                    bool(c, "threadRequireReview", defaultForumReviewBeforePublish),
                     bool(c, "allowGuestView", true),
                     boundedInt(c, "dailyPostLimit", 0, 10_000, 0),
                     boundedInt(c, "minLevelToPost", 0, 100, 0)
@@ -155,7 +173,8 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             boolean marketModule = c == null || bool(c, "market", true);
             boolean mallPolicyEnabled = bool("mall_policy", "mallEnabled", true);
             if (c == null || c.isEmpty()) {
-                return new FeatureModules(true, true, true, true, true, true, mallPolicyEnabled, true);
+                return new FeatureModules(true, true, true, true, true, true, mallPolicyEnabled, true,
+                        true, true, true, true, true, true);
             }
             return new FeatureModules(
                     bool(c, "video", true),
@@ -165,7 +184,13 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                     bool(c, "games", true),
                     bool(c, "community", true),
                     marketModule && mallPolicyEnabled,
-                    bool(c, "search", true)
+                    bool(c, "search", true),
+                    bool(c, "mascot", true),
+                    bool(c, "checkin", true),
+                    bool(c, "contentPass", true),
+                    bool(c, "decorations", true),
+                    bool(c, "userTheme", true),
+                    bool(c, "messages", true)
             );
         } catch (RuntimeException e) {
             throw policyUnavailable("feature_modules", e);
@@ -219,11 +244,15 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     @Override
     public QqOAuthSettings qqOAuth() {
         Map<String, Object> c = configs.getConfig("oauth_config");
+        String redirectUri = str(c, "qqRedirectUri", "").strip();
+        if (redirectUri.isEmpty()) {
+            redirectUri = siteOrigin().map(origin -> origin + "/oauth/qq/callback").orElse("");
+        }
         return new QqOAuthSettings(
                 bool(c, "qqEnabled", false),
                 str(c, "qqAppId", ""),
                 secrets.read("oauth_config", "qqAppKey"),
-                str(c, "qqRedirectUri", "")
+                redirectUri
         );
     }
 
@@ -235,15 +264,34 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     @Override
     public EpaySettings epay() {
         Map<String, Object> c = configs.getConfig("mall_payment");
+        Map<String, String> epaySecrets = secrets.readGroup("mall_payment");
         return new EpaySettings(
                 bool(c, "epayEnabled", false),
-                str(c, "epayGateway", "https://order.eqmemory.cn"),
+                str(c, "epayGateway", ""),
                 str(c, "epayPid", ""),
-                secrets.read("mall_payment", "epayMerchantPrivateKey"),
-                secrets.read("mall_payment", "epayPlatformPublicKey"),
+                epaySecrets.getOrDefault("epayMerchantPrivateKey", ""),
+                epaySecrets.getOrDefault("epayPlatformPublicKey", ""),
                 bool(c, "epayAlipayEnabled", false),
                 bool(c, "epayWechatEnabled", false)
         );
+    }
+
+    @Override
+    public java.util.List<String> epayFormOrigins() {
+        Map<String, Object> c = configs.getConfig("mall_payment");
+        if (!bool(c, "epayEnabled", false)) {
+            return java.util.List.of();
+        }
+        String gateway = str(c, "epayGateway", "");
+        String pid = str(c, "epayPid", "");
+        if (!EpaySettings.isSecureGateway(gateway) || pid.isBlank()) {
+            return java.util.List.of();
+        }
+        if (!secrets.hasConfiguredSecrets("mall_payment",
+                java.util.Set.of("epayMerchantPrivateKey", "epayPlatformPublicKey"))) {
+            return java.util.List.of();
+        }
+        return java.util.List.of(java.net.URI.create(gateway.strip()).resolve("/").toString().replaceFirst("/$", ""));
     }
 
     @Override
@@ -257,11 +305,20 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
             DownloadPolicy.Tier pass = new DownloadPolicy.Tier(
                     positiveInt(c, "passPerMinute", DEFAULT_DOWNLOAD_POLICY.pass().perMinute()),
                     positiveInt(c, "passPerHour", DEFAULT_DOWNLOAD_POLICY.pass().perHour()));
+            DownloadPolicy.Tier previewStandard = new DownloadPolicy.Tier(
+                    boundedInt(c, "previewUserPerMinute", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewStandard().perMinute()),
+                    boundedInt(c, "previewUserPerHour", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewStandard().perHour()));
+            DownloadPolicy.Tier previewPass = new DownloadPolicy.Tier(
+                    boundedInt(c, "previewPassPerMinute", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewPass().perMinute()),
+                    boundedInt(c, "previewPassPerHour", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewPass().perHour()));
             return new DownloadPolicy(
                     bool(c, "requireLogin", DEFAULT_DOWNLOAD_POLICY.requireLogin()),
                     standard,
                     pass,
                     positiveInt(c, "ipPerHour", DEFAULT_DOWNLOAD_POLICY.ipPerHour()),
+                    previewStandard,
+                    previewPass,
+                    boundedInt(c, "previewIpPerHour", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewIpPerHour()),
                     linkHosts(c));
         } catch (RuntimeException e) {
             return DEFAULT_DOWNLOAD_POLICY;

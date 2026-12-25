@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.JpaIdentityAccountAdapter;
@@ -19,7 +19,6 @@ import com.eypasoft.euframe.user.ledger.application.UserWalletService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.JpaTransactionManager;
@@ -27,8 +26,6 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
-import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
@@ -123,11 +120,8 @@ class IdentityAccountPersistenceIntegrationTest {
                 repositories.getRepository(WalletEntryRepository.class)));
         var password = mock(PasswordEncoder.class);
         when(password.encode("TestPass123")).thenReturn("encoded");
-        var service = new AuthService(accounts, password, mock(JwtUtil.class), settings,
-                growth, wallets, mock(RefreshSessionUseCase.class), mock(EmailVerificationService.class));
-        var proxy = new ProxyFactory(service);
-        proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
-        var auth = (AuthenticationUseCase) proxy.getProxy();
+        AuthenticationUseCase auth = new AuthService(accounts, password, mock(JwtUtil.class), settings,
+                growth, wallets, mock(RefreshSessionUseCase.class), mock(EmailVerificationService.class), tx);
         long walletsBefore = jdbc.queryForObject("SELECT count(*) FROM ledger.user_wallet", Long.class);
         long entriesBefore = jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry", Long.class);
         assertThatThrownBy(() -> auth.register(new RegisterAccountCommand(USERNAME, null,

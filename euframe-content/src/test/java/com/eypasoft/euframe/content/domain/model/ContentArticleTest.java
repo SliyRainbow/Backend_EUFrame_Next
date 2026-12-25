@@ -1,5 +1,17 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.MediaKind;
+
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+
+import com.eypasoft.euframe.content.api.model.ContentRating;
+
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+
+import com.eypasoft.euframe.content.api.model.ArticleType;
+
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

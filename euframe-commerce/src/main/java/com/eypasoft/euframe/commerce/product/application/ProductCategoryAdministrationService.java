@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.AdministerProductCategoryUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.ProductCategoryView;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
@@ -18,16 +18,16 @@ import java.util.Objects;
  * 这里只负责事务边界与<strong>跨行规则</strong>——slug 查重、父分类是否可用、
  * 停用/删除前子分类怎么办。这些都要看别的行，聚合自己回答不了。</p>
  *
- * <p>跨行判断一律用 {@link ProductCategoryStoragePort#findAll()} 在内存里算，
+ * <p>跨行判断一律用 {@link ProductCategoryPersistencePort#findAll()} 在内存里算，
  * 不为「有没有启用中的子分类」单加 COUNT 查询：分类是运营级小数据（全量几十行量级），
  * 端口上多一个只有一个调用方的方法，换来的只是少扫几十行——不划算。</p>
  */
 @Service
 public class ProductCategoryAdministrationService implements AdministerProductCategoryUseCase {
 
-    private final ProductCategoryStoragePort categories;
+    private final ProductCategoryPersistencePort categories;
 
-    public ProductCategoryAdministrationService(ProductCategoryStoragePort categories) {
+    public ProductCategoryAdministrationService(ProductCategoryPersistencePort categories) {
         this.categories = categories;
     }
 

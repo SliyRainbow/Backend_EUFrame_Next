@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.message.chat.adapter.out.realtime;
 
-import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageEventPort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
@@ -17,7 +16,8 @@ public class ChatMessageOutboxAdapter implements ChatMessageEventPort {
     @Override
     public void created(ChatMessageView message, long senderId, String clientId) {
         outbox.enqueue("CHAT_MESSAGE", String.valueOf(message.id()), RealtimeEventConsumer.PRIVATE_MESSAGE_CREATED,
-                new RealtimeEventPayloads.PrivateMessageCreated(ChatMessageDTO.from(message), senderId, clientId));
+                new RealtimeEventPayloads.PrivateMessageCreated(
+                        RealtimeEventPayloads.PrivateMessagePayload.from(message), senderId, clientId));
     }
 
     @Override

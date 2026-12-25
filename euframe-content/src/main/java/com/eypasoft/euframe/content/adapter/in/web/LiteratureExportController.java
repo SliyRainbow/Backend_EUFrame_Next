@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.common.security.ClientIpResolver;
+import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.content.application.port.in.ExportLiteratureUseCase;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.domain.model.LiteratureExportFormat;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

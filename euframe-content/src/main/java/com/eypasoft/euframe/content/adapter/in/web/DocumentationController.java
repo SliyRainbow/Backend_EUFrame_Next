@@ -2,8 +2,8 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.content.application.port.in.ReadDocumentationUseCase;
-import com.eypasoft.euframe.content.application.query.DocumentationView;
+import com.eypasoft.euframe.content.api.ReadDocumentationUseCase;
+import com.eypasoft.euframe.content.api.query.DocumentationView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;

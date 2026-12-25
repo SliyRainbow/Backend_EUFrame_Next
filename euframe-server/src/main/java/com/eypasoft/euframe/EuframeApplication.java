@@ -33,7 +33,7 @@ public class EuframeApplication {
      * Redis 缓存异常只影响命中率，不能让公开内容读取和后台配置读取整体不可用。
      */
     @Configuration
-    @EnableCaching(order = org.springframework.core.Ordered.LOWEST_PRECEDENCE - 1)
+    @EnableCaching(proxyTargetClass = true, order = org.springframework.core.Ordered.LOWEST_PRECEDENCE - 1)
     @ConditionalOnProperty(name = "app.cache.enabled", havingValue = "true", matchIfMissing = true)
     static class CachingConfig implements CachingConfigurer {
         private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CachingConfig.class);

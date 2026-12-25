@@ -59,6 +59,58 @@ class JdbcForumReplyDeletionIntegrationTest {
     }
 
     @Test
+    void adminReplyPatrolResolvesContextAcceptedFlagAndCascadedDeletionAudit() {
+        var source = PostgresIntegrationDatabase.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var replies = new JdbcForumReplyAdapter(new NamedParameterJdbcTemplate(source));
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("""
+                    INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at)
+                    VALUES(99211,'patrol-author','x','USER',1,now(),now()),
+                          (99212,'patrol-replier','x','USER',1,now(),now()),
+                          (99213,'patrol-editor','x','EDITOR',1,now(),now())
+                    """);
+            long board = jdbc.queryForObject("INSERT INTO forum.board(slug,name,reply_count)"
+                    + " VALUES('patrol-board','巡检版块',2) RETURNING id", Long.class);
+            long topic = jdbc.queryForObject("""
+                    INSERT INTO forum.topic(board_id,author_id,title,content_html,status,published_at,reply_count)
+                    VALUES(?,99211,'冬季巡检测试帖','Body','PUBLISHED','2026-02-01T00:00:00Z',2) RETURNING id
+                    """, Long.class, board);
+            long floor = insert(jdbc, topic, null, 99211, "2026-02-02T00:00:00Z");
+            long child = insert(jdbc, topic, floor, 99212, "2026-02-03T00:00:00Z");
+            jdbc.update("UPDATE forum.topic SET accepted_reply_id=? WHERE id=?", floor, topic);
+
+            assertThat(replies.countForAdmin("PUBLISHED", topic, null, "巡检测试")).isEqualTo(2);
+            var published = replies.pageForAdmin("PUBLISHED", topic, null, null, 0, 20);
+            assertThat(published).hasSize(2);
+            assertThat(published.get(0).id()).isEqualTo(child);
+            assertThat(published.get(0).parentFloorNo()).isEqualTo(1);
+            assertThat(published.get(1).id()).isEqualTo(floor);
+            assertThat(published.get(1).accepted()).isTrue();
+            assertThat(published.get(1).childCount()).isEqualTo(1);
+            assertThat(replies.pageForAdmin("PUBLISHED", topic, 99212L, null, 0, 20)).containsExactly(published.getFirst());
+            assertThat(replies.pageForAdmin("PUBLISHED", topic + 1, 99212L, null, 0, 20)).isEmpty();
+
+            jdbc.update("UPDATE forum.topic SET accepted_reply_id=NULL WHERE id=?", topic);
+            assertThat(replies.softDeleteWithChildren(floor)).contains(2);
+            assertThat(replies.pageForAdmin("PUBLISHED", topic, null, null, 0, 20)).isEmpty();
+            jdbc.update("""
+                    INSERT INTO forum.moderation_event(target_type,target_id,operator_id,action,detail)
+                    VALUES('REPLY',?,99213,'DELETE','违规灌水')
+                    """, floor);
+
+            var deleted = replies.pageForAdmin("DELETED", topic, null, null, 0, 20);
+            assertThat(deleted).hasSize(2);
+            assertThat(deleted).allSatisfy(row -> {
+                assertThat(row.deletedBy()).isEqualTo(99213L);
+                assertThat(row.deleteReason()).isEqualTo("违规灌水");
+            });
+        });
+    }
+
+    @Test
     void deletionSeesAConcurrentReplyAfterWaitingForItsTopicLock() throws Exception {
         var source = PostgresIntegrationDatabase.dataSource();
         var jdbc = new JdbcTemplate(source);

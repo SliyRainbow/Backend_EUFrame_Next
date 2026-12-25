@@ -29,12 +29,12 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel.VideoEpisodeWriteModel;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel.VideoSubtitleWriteModel;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel.VideoWriteModel;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 /** Release regressions: actual PostgreSQL, seeded V48 upgrades, real aggregate writes. */
 class ContentCreditMigrationTest {

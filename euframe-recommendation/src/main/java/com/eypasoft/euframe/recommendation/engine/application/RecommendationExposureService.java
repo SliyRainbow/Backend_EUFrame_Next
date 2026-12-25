@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecordRecommendationExposureUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
@@ -48,8 +48,12 @@ public class RecommendationExposureService implements RecordRecommendationExposu
     public void record(RecommendationViewer viewer, String batchId, ContentScope scope,
                        Collection<Long> articleIds, boolean clicked) {
         if (viewer.isGuest() || !privacy.settingOf(viewer.userId()).personalizedEnabled()) return;
-        var session = sessions.find(viewer.userId(), scope).filter(candidate -> candidate.batchId().equals(batchId)
-                && candidate.rating() == viewer.contentRating()).orElse(null);
+        var session = sessions.findBatch(viewer.userId(), scope, batchId)
+                .or(() -> sessions.find(viewer.userId(), scope))
+                .filter(candidate -> candidate.batchId().equals(batchId)
+                        && candidate.rating() == viewer.contentRating()
+                        && candidate.scope().equals(scope))
+                .orElse(null);
         if (session == null) return;
         Set<Long> requested = new HashSet<>(articleIds);
         var ranked = session.articles().stream().filter(article -> requested.contains(article.articleId())).toList();

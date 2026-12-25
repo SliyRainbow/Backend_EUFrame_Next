@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;

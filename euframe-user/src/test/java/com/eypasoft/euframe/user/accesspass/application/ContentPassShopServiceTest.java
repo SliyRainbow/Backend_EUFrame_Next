@@ -39,27 +39,29 @@ class ContentPassShopServiceTest {
             new WalletCheckout(wallet), new FixedBusinessClock(NOW), org.mockito.Mockito.mock(PassPurchaseHistoryPort.class));
 
     @Test
-    void theOverviewShowsOnlyTheTwoSupportedPremiumPlans() {
+    void theOverviewShowsAllListedPlansAndMarksHigherTierHeldAsUnavailable() {
         PassPlan month = plan("Premium", PassRating.ADULT, 30, true, 0);
         PassPlan temporary = plan("Temporary", PassRating.ADULT, 15, true, 1);
-        plan("Old tier", PassRating.TEEN, 30, true, 2);
+        PassPlan teenVip = plan("VIP", PassRating.TEEN, 30, true, 2);
         own(PassRating.ADULT, NOW.plus(Duration.ofDays(10)));
         PassOverview overview = shop.overviewOf(BUYER);
-        assertThat(overview.plans()).extracting(PassOverview.PlanOffer::id).containsExactly(month.id(), temporary.id());
-        assertThat(overview.plans()).allSatisfy(offer -> {
-            assertThat(offer.change()).isEqualTo(PassChange.EXTEND);
-            assertThat(offer.shortensCurrent()).isFalse();
-            assertThat(offer.ageAttestationRequired()).isTrue();
-        });
+        assertThat(overview.plans()).extracting(PassOverview.PlanOffer::id)
+                .containsExactly(month.id(), temporary.id(), teenVip.id());
+        assertThat(overview.plans().get(0).change()).isEqualTo(PassChange.EXTEND);
+        assertThat(overview.plans().get(0).ageAttestationRequired()).isTrue();
+        assertThat(overview.plans().get(2).unavailableReason()).isEqualTo(UnavailableReason.HIGHER_RATING_HELD);
+        assertThat(overview.plans().get(2).ageAttestationRequired()).isFalse();
     }
 
     @Test
-    void someoneKnownToBeUnderEighteenCannotBuyEitherPlan() {
+    void someoneKnownToBeUnderEighteenCanBuyAllAgesVipButNotAdultPlans() {
         plan("Premium", PassRating.ADULT, 30, true, 0);
-        plan("Temporary", PassRating.ADULT, 15, true, 1);
+        PassPlan vip = plan("VIP", PassRating.TEEN, 30, true, 1);
         store.bornOn(BUYER, LocalDate.of(2010, 1, 1));
         assertThat(shop.overviewOf(BUYER).plans()).extracting(PassOverview.PlanOffer::unavailableReason)
-                .containsExactly(UnavailableReason.UNDER_AGE, UnavailableReason.UNDER_AGE);
+                .containsExactly(UnavailableReason.UNDER_AGE, null);
+        PassPurchaseReceipt receipt = shop.purchase(BUYER, buy(vip, WalletAsset.POINTS, "500", "minor-vip", false, false));
+        assertThat(receipt.change()).isEqualTo(PassChange.GRANT);
     }
 
     @Test
@@ -127,7 +129,7 @@ class ContentPassShopServiceTest {
         assertRefused(() -> shop.purchase(BUYER, buy(adult, WalletAsset.POINTS, "500", "key-1", false, true)),
                 409, "content_pass.already_permanent");
         assertRefused(() -> shop.purchase(BUYER, buy(teen, WalletAsset.POINTS, "500", "key-2", false, false)),
-                404, "content_pass.plan_not_found");
+                409, "content_pass.higher_rating_held");
         assertThat(wallet.debits()).isEmpty();
         assertThat(store.purchases()).isEmpty();
     }

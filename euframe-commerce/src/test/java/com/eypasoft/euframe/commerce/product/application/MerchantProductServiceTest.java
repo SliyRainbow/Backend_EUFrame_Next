@@ -471,5 +471,68 @@ class MerchantProductServiceTest {
         assertThat(videoChanged.status()).isEqualTo(ProductStatus.IN_REVIEW);
         assertThat(videoChanged.videoUrl()).isEqualTo("/api/v1/media/203/content");
         assertThat(syncedAssets).containsExactlyInAnyOrder(101L, 203L);
+
+        assertThatThrownBy(() -> mediaAware.createWorkspace(
+                OWNER,
+                new ProductListing("协议相对注入探测", null, null, "//attacker.example/cover.png", null),
+                ProductMedia.empty(),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        null, "BG-02", "首发版", new BigDecimal("99.00"), null, null, 10, null, true)),
+                false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
+
+        assertThatThrownBy(() -> mediaAware.createWorkspace(
+                OWNER,
+                new ProductListing("参数绕过探测", null, null, "/api/v1/media/101/content", null),
+                new ProductMedia("/api/v1/media/999/content?bypass=1", java.util.List.of(), java.util.List.of()),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        null, "BG-03", "首发版", new BigDecimal("99.00"), null, null, 10, null, true)),
+                false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(400));
+
+        // 回归校验：saveSku 更新既有规格图时不得因可变 ProductSku 浅拷贝把攻击者的新资产混入 retainedAssetIds
+        java.util.Set<Long> retainedSeenOnSkuEdit = new java.util.LinkedHashSet<>();
+        MerchantProductService skuIsolationService = new MerchantProductService(
+                products,
+                new MerchantStorageStub(MERCHANT, OWNER).workspace(),
+                categories,
+                settings,
+                new ProductDescriptionService(
+                        new com.eypasoft.euframe.commerce.product.adapter.out.sanitization.JsoupProductDescriptionSanitizer(),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort.class),
+                        mock(com.eypasoft.euframe.commerce.product.application.port.out.ProductDescriptionImages.class)),
+                new ProductMediaAssetService(
+                        new com.eypasoft.euframe.commerce.product.application.port.out.ProductImageAccessPort() {
+                            @Override
+                            public void requireUsable(long actorId, java.util.Set<Long> assetIds, java.util.Set<Long> retained) {
+                                retainedSeenOnSkuEdit.clear();
+                                retainedSeenOnSkuEdit.addAll(retained);
+                                for (Long id : assetIds) {
+                                    if (id == 888L && !retained.contains(id)) {
+                                        throw new BusinessException(403, "commerce.product.description_image_forbidden", "商品详情图片不属于当前账号");
+                                    }
+                                }
+                            }
+                        },
+                        (pid, ids) -> { }),
+                productId -> false,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        ProductView draftForSkuIsolation = skuIsolationService.createWorkspace(
+                OWNER,
+                new ProductListing("规格图隔离测试盒", null, null, null, null),
+                ProductMedia.empty(),
+                java.util.List.of(new MerchantProductService.WorkspaceSkuCommand(
+                        null, "BG-ISO", "首发版", new BigDecimal("189.00"), null, null, 25, null, true)),
+                false);
+        long draftSkuId = draftForSkuIsolation.skus().getFirst().id();
+        assertThatThrownBy(() -> skuIsolationService.saveSku(
+                draftForSkuIsolation.id(),
+                OWNER,
+                new MerchantProductService.SkuCommand(
+                        draftSkuId, "BG-ISO", "首发版", new BigDecimal("189.00"), null, null, 25, 0,
+                        "/api/v1/media/888/content")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(403));
+        assertThat(retainedSeenOnSkuEdit).doesNotContain(888L);
     }
 }

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.interest.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.application.query.ContentTagView;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.ManageRecommendationFeedbackUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.query.RecommendationFeedbackView;
 import com.eypasoft.euframe.recommendation.interest.application.port.in.DeclaredInterestQuery;

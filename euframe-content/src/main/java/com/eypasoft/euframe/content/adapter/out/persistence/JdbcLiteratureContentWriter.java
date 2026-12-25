@@ -7,6 +7,7 @@ import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPo
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -119,6 +120,63 @@ final class JdbcLiteratureContentWriter {
             jdbc.update("DELETE FROM content.literature_chapter_image WHERE chapter_id = :chapterId",
                     Map.of("chapterId", chapter.chapterId()));
             insertImages(chapter.chapterId(), chapter.imageAssetIds());
+        }
+        finish(articleId, false);
+    }
+
+    /**
+     * 审核员移除小说中的指定违规章节：必须至少保留一章，删除后压缩剩余章节位置序号并重算全书字数与阅读时长。
+     */
+    void removeReviewChapters(long articleId, Set<Long> removedChapterIds) {
+        if (removedChapterIds == null || removedChapterIds.isEmpty()) return;
+        List<ExistingChapter> existing = jdbc.query(
+                "SELECT id, position, title FROM content.literature_chapter WHERE article_id = :articleId ORDER BY position ASC, id ASC",
+                Map.of("articleId", articleId),
+                (rs, row) -> new ExistingChapter(rs.getLong("id"), rs.getInt("position"), rs.getString("title"))
+        );
+        Set<Long> existingIds = existing.stream().map(ExistingChapter::id).collect(Collectors.toSet());
+        if (!existingIds.containsAll(removedChapterIds)) {
+            throw new BusinessException("提交了不属于当前作品的章节 ID");
+        }
+        if (existing.size() - removedChapterIds.size() < 1) {
+            throw new BusinessException("小说至少需要保留一个章节，如需整本下线请使用下架或删除");
+        }
+        jdbc.update("""
+                DELETE FROM content.literature_chapter
+                WHERE article_id = :articleId AND id IN (:removedIds)
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("removedIds", removedChapterIds));
+
+        List<ExistingChapter> remaining = existing.stream()
+                .filter(ch -> !removedChapterIds.contains(ch.id()))
+                .toList();
+        List<MapSqlParameterSource> reindexed = new ArrayList<>();
+        Set<Long> movingIds = new HashSet<>();
+        for (int targetPosition = 0; targetPosition < remaining.size(); targetPosition++) {
+            ExistingChapter chapter = remaining.get(targetPosition);
+            if (chapter.position() != targetPosition) {
+                movingIds.add(chapter.id());
+                reindexed.add(new MapSqlParameterSource()
+                        .addValue("articleId", articleId)
+                        .addValue("chapterId", chapter.id())
+                        .addValue("position", targetPosition));
+            }
+        }
+        if (!movingIds.isEmpty()) {
+            jdbc.update("""
+                    UPDATE content.literature_chapter
+                    SET position = position + :offset
+                    WHERE article_id = :articleId AND id IN (:ids)
+                    """, new MapSqlParameterSource()
+                    .addValue("offset", JdbcChildRows.TEMPORARY_POSITION_OFFSET)
+                    .addValue("articleId", articleId)
+                    .addValue("ids", movingIds));
+            jdbc.batchUpdate("""
+                    UPDATE content.literature_chapter
+                    SET position = :position
+                    WHERE id = :chapterId AND article_id = :articleId
+                    """, reindexed.toArray(MapSqlParameterSource[]::new));
         }
         finish(articleId, false);
     }

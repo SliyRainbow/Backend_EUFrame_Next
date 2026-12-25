@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -88,6 +88,32 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
                 """, new MapSqlParameterSource().addValue("articleId", articleId).addValue("authorId", authorId)
                 .addValue("expectedVersion", expectedVersion));
         if (version.isPresent()) delete(articleId);
+        return version;
+    }
+
+    @Override
+    public OptionalLong updateInReview(long articleId, long expectedVersion, CreateContentArticleCommand content) {
+        OptionalLong version = bumpVersion("""
+                UPDATE content.article article SET version = version + 1
+                WHERE article.id = :articleId AND article.version = :expectedVersion
+                  AND article.status = 'PUBLISHED' AND article.deleted_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM content.article_revision revision
+                      WHERE revision.article_id = article.id AND revision.status = 'IN_REVIEW'
+                  )
+                RETURNING article.version
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("expectedVersion", expectedVersion));
+        if (version.isPresent()) {
+            jdbc.update("""
+                    UPDATE content.article_revision
+                    SET content = CAST(:content AS jsonb), updated_at = CURRENT_TIMESTAMP
+                    WHERE article_id = :articleId AND status = 'IN_REVIEW'
+                    """, new MapSqlParameterSource()
+                    .addValue("articleId", articleId)
+                    .addValue("content", write(content)));
+        }
         return version;
     }
 

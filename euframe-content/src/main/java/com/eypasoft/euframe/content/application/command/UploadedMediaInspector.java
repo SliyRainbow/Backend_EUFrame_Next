@@ -5,7 +5,7 @@ import com.eypasoft.euframe.common.utils.ImageMetadataInspector;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.support.MediaContentInspector;
 import com.eypasoft.euframe.content.application.support.MediaDurationProbe;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.objectstorage.ObjectReadRange;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.StorageCapability;

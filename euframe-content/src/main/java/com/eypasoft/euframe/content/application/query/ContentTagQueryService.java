@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.content.application.port.in.ContentTagQuery;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
+
+import com.eypasoft.euframe.content.api.ContentTagQuery;
 import com.eypasoft.euframe.content.application.port.out.ContentTagPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

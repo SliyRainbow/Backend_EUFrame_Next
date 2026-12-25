@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.application.port.out;
 
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.time.Instant;
 import java.util.Optional;

@@ -1,14 +1,16 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAccessReader;
 import com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.Subject;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import org.springframework.stereotype.Service;
 

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.interest.application.query;
 
-import com.eypasoft.euframe.content.application.query.ContentTagView;
+import com.eypasoft.euframe.content.api.query.ContentTagView;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 

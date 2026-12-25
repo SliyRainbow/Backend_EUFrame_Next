@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.merchant.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.AdministerMerchantUseCase;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent.Action;
@@ -30,11 +30,11 @@ import java.util.stream.Collectors;
 @Service
 public class MerchantAdministrationService implements AdministerMerchantUseCase {
 
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
     private final MerchantDirectory directory;
     private final IdentityAccountDirectory accounts;
 
-    public MerchantAdministrationService(MerchantStoragePort merchants, MerchantDirectory directory,
+    public MerchantAdministrationService(MerchantPersistencePort merchants, MerchantDirectory directory,
                                          IdentityAccountDirectory accounts) {
         this.merchants = merchants;
         this.directory = directory;

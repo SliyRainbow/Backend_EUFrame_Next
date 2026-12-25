@@ -1,6 +1,6 @@
 package com.eypasoft.euframe;
 
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.eypasoft.euframe.user.identity.application.AuthService;

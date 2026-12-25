@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
@@ -34,21 +34,22 @@ public class RefundSweepJob {
     private static final Logger log = LoggerFactory.getLogger(RefundSweepJob.class);
 
     static final int BATCH_SIZE = 50;
+    static final Duration SWEEP_BUDGET = Duration.ofMinutes(3);
 
-    private final RefundStoragePort refunds;
-    private final PaymentAttemptStoragePort attempts;
+    private final RefundPersistencePort refunds;
+    private final PaymentAttemptPersistencePort attempts;
     private final RefundExecutor executor;
     private final RuntimeSettingsProvider runtimeSettings;
     private final ScheduledTaskRunner taskRunner;
     private final Clock clock;
 
     @Autowired
-    RefundSweepJob(RefundStoragePort refunds, PaymentAttemptStoragePort attempts, RefundExecutor executor,
+    RefundSweepJob(RefundPersistencePort refunds, PaymentAttemptPersistencePort attempts, RefundExecutor executor,
                    RuntimeSettingsProvider runtimeSettings, ScheduledTaskRunner taskRunner) {
         this(refunds, attempts, executor, runtimeSettings, taskRunner, Clock.systemUTC());
     }
 
-    RefundSweepJob(RefundStoragePort refunds, PaymentAttemptStoragePort attempts, RefundExecutor executor,
+    RefundSweepJob(RefundPersistencePort refunds, PaymentAttemptPersistencePort attempts, RefundExecutor executor,
                    RuntimeSettingsProvider runtimeSettings, ScheduledTaskRunner taskRunner, Clock clock) {
         this.refunds = refunds;
         this.attempts = attempts;
@@ -64,8 +65,12 @@ public class RefundSweepJob {
     }
 
     void sweepBatch() {
+        java.time.Instant deadline = clock.instant().plus(SWEEP_BUDGET);
         for (Refund stalled : refunds.findProcessingBefore(clock.instant().minus(RefundExecutor.STALE_AFTER),
                 BATCH_SIZE)) {
+            if (!clock.instant().isBefore(deadline)) {
+                return;
+            }
             try {
                 executor.markStale(stalled);
             } catch (RuntimeException failure) {
@@ -76,6 +81,9 @@ public class RefundSweepJob {
         if (!runtimeSettings.epay().configured()) return;
         List<Long> unreturned = refunds.findUnappliedPaymentsNeverRefunded(BATCH_SIZE);
         for (PaymentAttempt receipt : attempts.findAllByIds(unreturned)) {
+            if (!clock.instant().isBefore(deadline)) {
+                return;
+            }
             try {
                 executor.returnUnapplied(receipt.payNo(), OrderActor.SYSTEM, null);
             } catch (RuntimeException failure) {

@@ -2,8 +2,8 @@ package com.eypasoft.euframe.user.decoration.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.WardrobeStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,16 +24,16 @@ public class WardrobeService {
     /** 一次最多查几个人的装扮：评论区一页、关注列表一页都在这个数以内。 */
     public static final int MAX_APPEARANCE_BATCH = 100;
 
-    private final DecorationCatalogStoragePort catalog;
-    private final WardrobeStoragePort wardrobe;
+    private final DecorationCatalogPersistencePort catalog;
+    private final WardrobePersistencePort wardrobe;
     private final Clock clock;
 
     @Autowired
-    WardrobeService(DecorationCatalogStoragePort catalog, WardrobeStoragePort wardrobe) {
+    WardrobeService(DecorationCatalogPersistencePort catalog, WardrobePersistencePort wardrobe) {
         this(catalog, wardrobe, Clock.systemUTC());
     }
 
-    WardrobeService(DecorationCatalogStoragePort catalog, WardrobeStoragePort wardrobe, Clock clock) {
+    WardrobeService(DecorationCatalogPersistencePort catalog, WardrobePersistencePort wardrobe, Clock clock) {
         this.catalog = catalog;
         this.wardrobe = wardrobe;
         this.clock = clock;

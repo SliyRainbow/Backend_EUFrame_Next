@@ -36,7 +36,8 @@ interface ShippingAddressRepository extends JpaRepository<ShippingAddressEntity,
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
-    @Query("update ShippingAddressEntity a set a.defaultAddress = false, a.updatedAt = CURRENT_TIMESTAMP "
+    @Query("update ShippingAddressEntity a set a.defaultAddress = false, a.version = a.version + 1, "
+            + "a.updatedAt = CURRENT_TIMESTAMP "
             + "where a.userId = :userId and a.id <> :keepId and a.defaultAddress = true")
     int clearDefaultExcept(@Param("userId") Long userId, @Param("keepId") Long keepId);
 }

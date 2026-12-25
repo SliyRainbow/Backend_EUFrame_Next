@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.theme.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.theme.application.port.out.ThemeStoragePort;
+import com.eypasoft.euframe.user.theme.application.port.out.ThemePersistencePort;
 import com.eypasoft.euframe.user.theme.domain.ThemePalette;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
@@ -72,7 +72,7 @@ class ThemeServiceTest {
     }
 
     /** 一人一行的内存版存取。 */
-    private static final class InMemoryThemes implements ThemeStoragePort {
+    private static final class InMemoryThemes implements ThemePersistencePort {
 
         private final Map<Long, UserTheme> rows = new HashMap<>();
 

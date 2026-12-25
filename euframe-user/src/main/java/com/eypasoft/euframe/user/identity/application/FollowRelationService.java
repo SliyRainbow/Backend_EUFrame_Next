@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowChangePort;
-import com.eypasoft.euframe.user.identity.application.port.out.FollowStoragePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,10 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class FollowRelationService {
-    private final FollowStoragePort follows;
+    private final FollowPersistencePort follows;
     private final FollowChangePort followChanges;
 
-    public FollowRelationService(FollowStoragePort follows, FollowChangePort followChanges) {
+    public FollowRelationService(FollowPersistencePort follows, FollowChangePort followChanges) {
         this.follows = follows;
         this.followChanges = followChanges;
     }

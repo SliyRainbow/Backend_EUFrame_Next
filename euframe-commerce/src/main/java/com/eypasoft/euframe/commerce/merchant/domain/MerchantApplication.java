@@ -65,13 +65,20 @@ public final class MerchantApplication {
     }
 
     /**
+     * 在创建商户主体之前预先校验申请单是否处于可审批待审态且非申请人自审，避免无效审批先落库插入商户行。
+     */
+    public void requireApprovable(long reviewerUserId) {
+        requirePending();
+        requireReviewer(reviewerUserId);
+    }
+
+    /**
      * 审核通过，并绑定刚开出的商户。
      *
      * @param merchantId 审核通过时创建的商户主体 id，必须已落库
      */
     public void approve(long reviewerUserId, long merchantId, String note, Instant reviewedAt) {
-        requirePending();
-        requireReviewer(reviewerUserId);
+        requireApprovable(reviewerUserId);
         if (merchantId <= 0) {
             throw new IllegalStateException("approving an application requires the created merchant id");
         }

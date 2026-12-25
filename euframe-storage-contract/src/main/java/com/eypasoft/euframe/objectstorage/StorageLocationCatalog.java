@@ -12,6 +12,13 @@ public interface StorageLocationCatalog {
     /** Select the current upload location and persist first-use binding protection in the selection transaction. */
     Optional<StorageLocationDefinition> defaultUploadLocation();
     List<StorageLocationDefinition> allEnabled();
+    /**
+     * Enabled locations with empty secret maps for public metadata projection (such as browser CSP origins)
+     * without decrypting adapter credentials on hot read paths.
+     */
+    default List<StorageLocationDefinition> allEnabledWithoutSecrets() {
+        return allEnabled();
+    }
     /** Codes only: includes disabled locations and does not decrypt/initialize other locations. */
     List<String> allLocationCodes();
 }

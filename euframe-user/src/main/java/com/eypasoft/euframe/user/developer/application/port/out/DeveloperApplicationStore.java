@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * OAuth 2.0 开发者应用注册档案与密钥哈希持久化出站端口。
+ */
 public interface DeveloperApplicationStore {
 
     enum RotateOutcome {

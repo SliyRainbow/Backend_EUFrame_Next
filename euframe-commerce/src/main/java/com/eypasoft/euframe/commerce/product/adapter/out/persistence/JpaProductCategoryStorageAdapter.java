@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -16,7 +16,7 @@ import java.util.Optional;
  * 都属于应用层与聚合，不在这里。</p>
  */
 @Component
-class JpaProductCategoryStorageAdapter implements ProductCategoryStoragePort {
+class JpaProductCategoryStorageAdapter implements ProductCategoryPersistencePort {
 
     private final ProductCategoryRepository categories;
     private final Clock clock;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -41,7 +41,7 @@ class WalletRechargePersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private WalletRechargeStoragePort recharges;
+    private WalletRechargePersistencePort recharges;
 
     @BeforeEach
     void setUp() {

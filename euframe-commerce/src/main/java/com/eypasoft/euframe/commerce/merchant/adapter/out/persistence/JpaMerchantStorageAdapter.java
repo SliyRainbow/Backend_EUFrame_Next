@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantTier;
@@ -23,7 +23,7 @@ import java.util.Optional;
  * 商户主体存储端口的 JPA 实现。
  */
 @Component
-class JpaMerchantStorageAdapter implements MerchantStoragePort {
+class JpaMerchantStorageAdapter implements MerchantPersistencePort {
 
     private final MerchantRepository merchants;
     private final MerchantEventRepository events;
@@ -50,7 +50,7 @@ class JpaMerchantStorageAdapter implements MerchantStoragePort {
         // 商户刚开出即为 ACTIVE：它是审核通过的产物，不需要再走一次启用。
         return merchants.save(new MerchantEntity(
                 merchant.ownerUserId(), merchant.displayName(),
-                MerchantStatus.ACTIVE.name(), merchant.tierCode(), now, now)).getId();
+                MerchantStatus.ACTIVE.name(), merchant.tierCode(), now)).getId();
     }
 
     @Override

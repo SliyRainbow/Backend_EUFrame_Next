@@ -3,7 +3,6 @@ package com.eypasoft.euframe.content.adapter.out.export;
 import com.eypasoft.euframe.content.application.query.LiteratureExportBook;
 import com.eypasoft.euframe.content.domain.model.LiteratureExportFormat;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,9 +16,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EbookFileWriterTest {
     private final LiteratureExportBook book = new LiteratureExportBook(42, 9, "中文书名 & <测试>", "简介", List.of(
-            new LiteratureExportBook.Chapter(301, "第一章 & 开始", "<p>你好，世界🌈</p><p>第二段<br>换行</p><script>恶意脚本</script><img src='https://external.test/a.png' alt='月光'>"),
+            new LiteratureExportBook.Chapter(301, "第一章 & 开始",
+                    "<p>你好，世界🌈</p><p>第二段<br>换行</p><script>恶意脚本</script><img src='https://external.test/a.png' alt='月光'>"),
             new LiteratureExportBook.Chapter(299, "第二章", "<p>最后一章\u0007\uFFFF</p>")));
-    private final EbookFileWriter writer = new EbookFileWriter(new CalibreMobiConverter("unused-for-native-formats"));
+    private final EbookFileWriter writer = new EbookFileWriter();
+
+    @Test
+    void supportedFormatsContainOnlyPureJavaTxtAndEpub() {
+        assertEquals(List.of(LiteratureExportFormat.TXT, LiteratureExportFormat.EPUB),
+                List.of(LiteratureExportFormat.values()));
+    }
 
     @Test
     void txtPreservesUnicodeParagraphsAndOrderAndCleansItsTemporaryFile() throws Exception {
@@ -60,17 +66,6 @@ class EbookFileWriterTest {
             assertTrue(chapter.contains("你好，世界🌈"));
             assertFalse(chapter.contains("<script"));
             assertFalse(chapter.contains("external.test"));
-        }
-    }
-
-    @Test
-    @EnabledIfEnvironmentVariable(named = "EUFRAME_EBOOK_CONVERTER", matches = ".+")
-    void calibreProducesAnActualMobiContainer() throws Exception {
-        var converter = new EbookFileWriter(new CalibreMobiConverter(System.getenv("EUFRAME_EBOOK_CONVERTER")));
-        try (var file = converter.write(book, "作者", LiteratureExportFormat.MOBI)) {
-            byte[] bytes = Files.readAllBytes(file.path());
-            assertTrue(bytes.length > 1024);
-            assertEquals("BOOKMOBI", new String(bytes, 60, 8, StandardCharsets.US_ASCII));
         }
     }
 }

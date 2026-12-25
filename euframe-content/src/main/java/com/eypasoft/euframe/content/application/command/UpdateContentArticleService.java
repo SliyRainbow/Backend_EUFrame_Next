@@ -4,9 +4,12 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.UpdateContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
+import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
+import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
@@ -15,7 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import org.springframework.cache.annotation.CacheConfig;
 
 /**
@@ -38,6 +47,8 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
     private final ArticleRevisionPort revisions;
     private final ContentArticleWriteModelPreparer writeModelPreparer;
     private final RuntimeSettingsProvider runtimeSettings;
+    private final LiteratureChapterReader chapterReader;
+    private final RichTextSanitizerPort sanitizer;
     private final Clock clock;
 
     @Autowired
@@ -45,9 +56,11 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
             UpdateContentArticlePort updatePort,
             ArticleRevisionPort revisions,
             ContentArticleWriteModelPreparer writeModelPreparer,
-            RuntimeSettingsProvider runtimeSettings
+            RuntimeSettingsProvider runtimeSettings,
+            LiteratureChapterReader chapterReader,
+            RichTextSanitizerPort sanitizer
     ) {
-        this(updatePort, revisions, writeModelPreparer, runtimeSettings, Clock.systemUTC());
+        this(updatePort, revisions, writeModelPreparer, runtimeSettings, chapterReader, sanitizer, Clock.systemUTC());
     }
 
     UpdateContentArticleService(
@@ -57,10 +70,24 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
             RuntimeSettingsProvider runtimeSettings,
             Clock clock
     ) {
+        this(updatePort, revisions, writeModelPreparer, runtimeSettings, null, null, clock);
+    }
+
+    UpdateContentArticleService(
+            UpdateContentArticlePort updatePort,
+            ArticleRevisionPort revisions,
+            ContentArticleWriteModelPreparer writeModelPreparer,
+            RuntimeSettingsProvider runtimeSettings,
+            LiteratureChapterReader chapterReader,
+            RichTextSanitizerPort sanitizer,
+            Clock clock
+    ) {
         this.updatePort = updatePort;
         this.revisions = revisions;
         this.writeModelPreparer = writeModelPreparer;
         this.runtimeSettings = runtimeSettings;
+        this.chapterReader = chapterReader;
+        this.sanitizer = sanitizer;
         this.clock = clock;
     }
 
@@ -80,20 +107,25 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
         boolean submit = isSubmission(command.status());
         boolean reviewRequired = runtimeSettings.requireReviewBeforePublish();
 
-        CreateContentArticleCommand content = current.hasRevision()
+        Optional<ArticleRevisionPort.StoredRevision> storedRevision = current.hasRevision()
                 ? revisions.find(articleId)
-                        .map(revision -> ArticleRevisionContent.carryOverChapterBodies(command, revision.content()))
-                        .orElse(command)
-                : command;
+                : Optional.empty();
+        CreateContentArticleCommand content = storedRevision
+                .map(revision -> ArticleRevisionContent.carryOverChapterBodies(command, revision.content()))
+                .orElse(command);
+        Set<Long> retainedAssets = new LinkedHashSet<>(current.downloadAssetIds());
+        storedRevision.ifPresent(revision ->
+                retainedAssets.addAll(ArticleRevisionContent.referencedAssetIds(revision.content(), sanitizer)));
         ContentArticleWriteModelPreparer.ExistingContent existing =
-                ContentArticleWriteModelPreparer.ExistingContent.of(current.blankChapterIds(), current.downloadAssetIds());
+                ContentArticleWriteModelPreparer.ExistingContent.of(current.blankChapterIds(), retainedAssets);
 
         if (current.status() == ArticleStatus.PUBLISHED && (!submit || reviewRequired)) {
             ContentArticleWriteModel model = writeModelPreparer.prepareForWrite(
                     content, actorId, submit ? ArticleStatus.IN_REVIEW : ArticleStatus.DRAFT, current.publishedAt(), existing
             );
+            Map<Long, String> liveChapterBodies = loadLiveChapterBodies(articleId, model);
             long version = revisions.save(articleId, actorId, expectedVersion,
-                            ArticleRevisionContent.normalized(content, model),
+                            ArticleRevisionContent.normalized(content, model, liveChapterBodies),
                             submit ? ArticleRevisionStatus.IN_REVIEW : ArticleRevisionStatus.DRAFT)
                     .orElseThrow(UpdateContentArticleService::editedElsewhere);
             return new UpdatedArticle(Long.toString(articleId), version);
@@ -133,6 +165,23 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
         if (requested == null || requested == ArticleStatus.DRAFT) return false;
         if (requested == ArticleStatus.PUBLISHED) return true;
         throw new BusinessException("编辑作品时只能保存草稿或提交");
+    }
+
+    private Map<Long, String> loadLiveChapterBodies(long articleId, ContentArticleWriteModel model) {
+        if (chapterReader == null || !(model.content() instanceof ContentArticleWriteModel.LiteratureWriteModel prepared)) {
+            return Map.of();
+        }
+        List<Long> candidateIds = prepared.chapters().stream()
+                .filter(ch -> ch.chapterId() != null && ch.text() != null)
+                .map(ContentArticleWriteModel.LiteratureChapterWriteModel::chapterId)
+                .distinct()
+                .toList();
+        if (candidateIds.isEmpty()) return Map.of();
+        Map<Long, String> bodies = new HashMap<>();
+        for (LiteratureChapterView.ChapterBody item : chapterReader.findBodies(articleId, candidateIds)) {
+            bodies.put(Long.parseLong(item.id()), item.bodyHtml());
+        }
+        return bodies;
     }
 
     private static BusinessException editedElsewhere() {

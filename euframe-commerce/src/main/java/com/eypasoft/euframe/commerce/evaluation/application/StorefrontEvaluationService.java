@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -23,12 +23,12 @@ import java.util.List;
 @Service
 public class StorefrontEvaluationService {
 
-    private final ProductEvaluationStoragePort evaluations;
-    private final ProductStoragePort products;
+    private final ProductEvaluationPersistencePort evaluations;
+    private final ProductPersistencePort products;
     private final RuntimeSettingsProvider runtimeSettings;
     private final EvaluationViewAssembler views;
 
-    StorefrontEvaluationService(ProductEvaluationStoragePort evaluations, ProductStoragePort products,
+    StorefrontEvaluationService(ProductEvaluationPersistencePort evaluations, ProductPersistencePort products,
                                 RuntimeSettingsProvider runtimeSettings, EvaluationViewAssembler views) {
         this.evaluations = evaluations;
         this.products = products;

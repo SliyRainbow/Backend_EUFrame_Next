@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.application.query;
 
 import com.eypasoft.euframe.content.application.port.in.RevealGameDownloadLinkUseCase;
 import com.eypasoft.euframe.content.application.port.out.GameDownloadLinkReader;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

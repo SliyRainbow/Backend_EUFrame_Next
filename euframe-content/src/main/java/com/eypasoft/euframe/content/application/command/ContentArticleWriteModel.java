@@ -1,22 +1,22 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 /**
  * 一次作者写入（创建或编辑）校验完成后的完整作品，交给持久化端口原样落库。
@@ -51,8 +51,8 @@ public record ContentArticleWriteModel(
         taxonomy = taxonomy == null ? List.of() : List.copyOf(taxonomy);
     }
 
-    /** 一条文章↔子分类关联；dimensionId 由服务层从 termId 解析确定，供 article_taxonomy 的复合外键使用。 */
-    public record TaxonomyAssignment(long dimensionId, long termId, int position) { }
+    /** 一条文章↔子分类关联；复合外键在数据库层保证 termId 与作品所属主分区一致。 */
+    public record TaxonomyAssignment(long termId, int position) { }
 
     public sealed interface TypedContentWriteModel permits VideoWriteModel, MusicWriteModel, GalleryWriteModel, GameWriteModel, LiteratureWriteModel { }
 

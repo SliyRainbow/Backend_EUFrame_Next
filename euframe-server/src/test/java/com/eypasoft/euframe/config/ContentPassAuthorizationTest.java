@@ -1,14 +1,14 @@
 package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.account.adapter.in.web.AccountRecordsController;
 import com.eypasoft.euframe.account.application.AccountRecordsService;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.RateLimiter;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.RateLimiter;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.accesspass.adapter.in.web.MyContentPassController;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService.PurchaseCommand;

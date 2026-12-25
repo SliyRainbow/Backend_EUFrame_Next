@@ -6,9 +6,9 @@ import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.order.application.OrderViews;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -52,8 +52,8 @@ public class PaymentService {
     /** 「我已支付」最多核对这张单最近几笔还没收到钱的尝试。 */
     static final int SYNC_SCAN_LIMIT = 5;
 
-    private final OrderStoragePort orders;
-    private final PaymentAttemptStoragePort attempts;
+    private final OrderPersistencePort orders;
+    private final PaymentAttemptPersistencePort attempts;
     private final CashPaymentSettlement settlement;
     private final RuntimeSettingsProvider runtimeSettings;
     private final MerchantDirectory merchants;
@@ -61,7 +61,7 @@ public class PaymentService {
     private final TransactionOperations transactions;
 
     @Autowired
-    PaymentService(OrderStoragePort orders, PaymentAttemptStoragePort attempts,
+    PaymentService(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
                    CashPaymentSettlement settlement, RuntimeSettingsProvider runtimeSettings,
                    MerchantDirectory merchants, WalletRechargeService rechargeService,
                    PlatformTransactionManager transactionManager) {
@@ -69,7 +69,7 @@ public class PaymentService {
                 new TransactionTemplate(transactionManager));
     }
 
-    PaymentService(OrderStoragePort orders, PaymentAttemptStoragePort attempts,
+    PaymentService(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
                    CashPaymentSettlement settlement, RuntimeSettingsProvider runtimeSettings,
                    MerchantDirectory merchants, WalletRechargeService rechargeService,
                    TransactionOperations transactions) {

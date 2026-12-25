@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.servlet.http.HttpServletRequest;
@@ -73,6 +73,7 @@ public class MaintenanceModeFilter extends RuntimePolicyFilter {
         if ("/api/commerce/payments/epay/notify".equals(path) || "/api/oauth/revoke".equals(path)) return true;
         if ("/oauth/qq/callback".equals(path) || "/api/v1/auth/login".equals(path) || "/api/v1/auth/refresh".equals(path)
                 || "/api/v1/auth/logout".equals(path)
+                || "/api/v1/system/bootstrap".equals(path)
                 || path.startsWith("/api/v1/auth/qq/")) {
             return true;
         }

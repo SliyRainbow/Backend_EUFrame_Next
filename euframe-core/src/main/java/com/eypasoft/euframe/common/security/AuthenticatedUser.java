@@ -13,4 +13,8 @@ public interface AuthenticatedUser {
     String getUsername();
 
     String getNickname();
+
+    default boolean isNativeClient() {
+        return false;
+    }
 }

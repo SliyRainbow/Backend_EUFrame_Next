@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -40,7 +40,7 @@ class ShippingPolicyPersistenceIntegrationTest {
     private static final long OTHER_OWNER_ID = 9982L;
 
     private EntityManagerFactory entityManagerFactory;
-    private ShippingPolicyStoragePort policies;
+    private ShippingPolicyPersistencePort policies;
     private long merchantId;
     private long otherMerchantId;
 

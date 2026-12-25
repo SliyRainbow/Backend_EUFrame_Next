@@ -2,8 +2,8 @@ package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoriteStoragePort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -33,13 +33,13 @@ import java.util.stream.Collectors;
 @Service
 public class ProductFavoriteService {
 
-    private final ProductFavoriteStoragePort favorites;
-    private final ProductStoragePort products;
+    private final ProductFavoritePersistencePort favorites;
+    private final ProductPersistencePort products;
     private final MerchantDirectory merchants;
     private final RuntimeSettingsProvider runtimeSettings;
     private final ProductDiscountService discounts;
 
-    public ProductFavoriteService(ProductFavoriteStoragePort favorites, ProductStoragePort products,
+    public ProductFavoriteService(ProductFavoritePersistencePort favorites, ProductPersistencePort products,
                                   MerchantDirectory merchants, RuntimeSettingsProvider runtimeSettings,
                                   ProductDiscountService discounts) {
         this.favorites = favorites;

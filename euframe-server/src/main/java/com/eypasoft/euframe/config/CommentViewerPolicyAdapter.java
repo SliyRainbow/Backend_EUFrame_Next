@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
-import com.eypasoft.euframe.interaction.application.port.out.CommentViewerPolicy;
+import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentViewerPolicy;
 import org.springframework.stereotype.Component;
 
 @Component

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import org.springframework.stereotype.Service;
@@ -16,10 +16,10 @@ import java.util.Optional;
 @Service
 public class MerchantReturnAddressService {
 
-    private final ReturnAddressStoragePort returnAddresses;
+    private final ReturnAddressPersistencePort returnAddresses;
     private final MerchantWorkspaceService workspace;
 
-    MerchantReturnAddressService(ReturnAddressStoragePort returnAddresses, MerchantWorkspaceService workspace) {
+    MerchantReturnAddressService(ReturnAddressPersistencePort returnAddresses, MerchantWorkspaceService workspace) {
         this.returnAddresses = returnAddresses;
         this.workspace = workspace;
     }

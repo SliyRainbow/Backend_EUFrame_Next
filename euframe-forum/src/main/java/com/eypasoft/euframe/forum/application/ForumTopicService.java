@@ -9,11 +9,13 @@ import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
+import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort.PollRecord;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumRevisionImagePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.FavoriteRecord;
@@ -27,6 +29,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicScorePersistenc
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,8 +54,8 @@ public class ForumTopicService implements ForumTopicUseCase {
     private static final Set<String> VIEW_ACCESS_VALUES = Set.of("PUBLIC", "SIGNIN", "REPLY", "VIP");
     /** 作者可自行编辑/删除的状态（DELETED 之外全部）。 */
     private static final Set<String> AUTHOR_MUTABLE_STATUSES =
-            Set.of("DRAFT", "PUBLISHED", "PENDING", "REJECTED", "HIDDEN");
-    private static final Set<String> MINE_STATUSES = Set.of("DRAFT", "PUBLISHED", "PENDING", "REJECTED", "HIDDEN");
+            Set.of("DRAFT", "PUBLISHED", "PENDING", "REJECTED");
+    private static final Set<String> MINE_STATUSES = Set.of("DRAFT", "PUBLISHED", "PENDING", "REJECTED");
 
     private final ForumBoardPersistencePort boards;
     private final ForumTopicPersistencePort topics;
@@ -73,7 +76,10 @@ public class ForumTopicService implements ForumTopicUseCase {
     private final boolean reviewBeforePublish;
     private final RuntimeSettingsProvider runtimeSettings;
     private final IdentityAccountDirectory accounts;
+    private final ForumModerationAuditPort audit;
+    private final ForumRevisionImagePort revisionImages;
 
+    @Autowired
     public ForumTopicService(ForumBoardPersistencePort boards,
                              ForumTopicPersistencePort topics,
                              ForumTagPersistencePort tags,
@@ -91,7 +97,9 @@ public class ForumTopicService implements ForumTopicUseCase {
                              BusinessClock clock,
                              @Value("${app.forum.review-before-publish:false}") boolean reviewBeforePublish,
                              RuntimeSettingsProvider runtimeSettings,
-                             IdentityAccountDirectory accounts) {
+                             IdentityAccountDirectory accounts,
+                             ForumModerationAuditPort audit,
+                             ForumRevisionImagePort revisionImages) {
         this.boards = boards;
         this.topics = topics;
         this.tags = tags;
@@ -112,6 +120,30 @@ public class ForumTopicService implements ForumTopicUseCase {
                 ? RuntimeSettingsProvider.DEFAULTS
                 : runtimeSettings;
         this.accounts = accounts;
+        this.audit = audit;
+        this.revisionImages = revisionImages;
+    }
+
+    public ForumTopicService(ForumBoardPersistencePort boards,
+                             ForumTopicPersistencePort topics,
+                             ForumTagPersistencePort tags,
+                             ForumReplyPersistencePort replies,
+                             ForumPollPersistencePort polls,
+                             ForumTopicViews views,
+                             ForumTopicAccess access,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions,
+                             ForumModeratorAuthority authority,
+                             ForumTopicScorePersistencePort scores,
+                             BusinessClock clock,
+                             boolean reviewBeforePublish,
+                             RuntimeSettingsProvider runtimeSettings,
+                             IdentityAccountDirectory accounts) {
+        this(boards, topics, tags, replies, polls, views, access, sanitizer, growth, notifications, mentions,
+                sanctions, authority, scores, clock, reviewBeforePublish, runtimeSettings, accounts, null, null);
     }
 
     @Override
@@ -153,7 +185,8 @@ public class ForumTopicService implements ForumTopicUseCase {
     public TopicDetail getTopic(long topicId, Viewer viewer, String viewKey) {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         TopicRecord topic = requireVisible(topicId, safeViewer);
-        if ("PUBLISHED".equals(topic.status()) && viewKey != null && !viewKey.isBlank()
+        if ("PUBLISHED".equals(topic.status()) && access.canAccessBoard(topic, safeViewer)
+                && viewKey != null && !viewKey.isBlank()
                 && topics.tryMarkViewed(topicId, viewKey, clock.today())) {
             topics.increaseViewCount(topicId);
         }
@@ -225,9 +258,13 @@ public class ForumTopicService implements ForumTopicUseCase {
         long authorId = requireActor(actor);
         boolean canBypassReview = actor.moderator();
         TopicRecord topic = requireEditable(authorId, topicId, canBypassReview);
+        if (command.expectedVersion() != null && command.expectedVersion() != topic.version()) {
+            throw new BusinessException(409, "论坛帖子已被其他窗口修改，请刷新后重试");
+        }
         boolean byModerator = topic.authorId() != authorId;
         if (!byModerator) SpeechGuard.requireCanSpeak(sanctions, authorId);
         boolean draft = "DRAFT".equals(topic.status());
+        boolean unvotedReviewEditable = draft || "PENDING".equals(topic.status()) || "REJECTED".equals(topic.status());
         // 锁定是拦作者的，不该把来处理问题的版主也一起拦在外面
         if (!draft && topic.locked() && !byModerator) {
             throw new BusinessException(403, "帖子已锁定，无法编辑");
@@ -235,8 +272,13 @@ public class ForumTopicService implements ForumTopicUseCase {
         if (!draft && (command.boardSlug() != null || command.type() != null)) {
             throw new BusinessException(400, "已发布的帖子不能更换版块或类型");
         }
-        if (!draft && command.poll() != null) {
-            throw new BusinessException(400, "投票创建后不可修改");
+        if (command.poll() != null) {
+            if (!unvotedReviewEditable) {
+                throw new BusinessException(400, "投票创建后不可修改");
+            }
+            if (!draft && polls.findByTopicId(topicId).map(p -> p.voterCount() > 0).orElse(false)) {
+                throw new BusinessException(400, "已有用户参与投票，不可修改");
+            }
         }
 
         Long boardId = null;
@@ -257,30 +299,49 @@ public class ForumTopicService implements ForumTopicUseCase {
         String type = draft && command.type() != null
                 ? (command.type() == TopicType.QUESTION ? "QUESTION" : "DISCUSSION")
                 : null;
-        PollDraft pollDraft = draft ? normalizePoll(command.poll(), topicId) : null;
-        if (!byModerator) {
-            checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
+        PollDraft pollDraft = (draft || (unvotedReviewEditable && command.poll() != null))
+                ? normalizePoll(command.poll(), topicId) : null;
+        checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
+        if (byModerator && revisionImages != null) {
+            Set<Long> added = new LinkedHashSet<>(sanitizer.siteImageIds(
+                    coverImage != null ? coverImage : topic.coverImage(),
+                    contentHtml != null ? contentHtml : topic.contentHtml()));
+            if (!added.isEmpty()) {
+                added.removeAll(sanitizer.siteImageIds(topic.coverImage(), topic.contentHtml()));
+                if (!added.isEmpty()) {
+                    revisionImages.requireNewImages(authorId, added);
+                }
+            }
         }
 
-        topics.updateContent(topicId, new TopicContentPatch(boardId, type, title, contentHtml, coverImage, viewAccess));
-
-        // 话题/标签整体重设（编辑器每次提交完整表单）
-        List<Long> tagIds = resolveLabels(authorId, command.topicName(), command.tagNames());
-        tags.unbindAllFromTopic(topicId);
-        if (!tagIds.isEmpty()) {
-            tags.bindToTopic(topicId, tagIds);
+        boolean updateSucceeded = topics.updateContent(topicId,
+                new TopicContentPatch(boardId, type, title, contentHtml, coverImage, viewAccess, command.expectedVersion()));
+        if (command.expectedVersion() != null && !updateSucceeded) {
+            throw new BusinessException(409, "论坛帖子已被其他窗口修改，请刷新后重试");
         }
 
-        // 草稿的投票整体替换：null 即移除（草稿不可能有票，直接删）
-        if (draft) {
+        if (command.topicName() != null || command.tagNames() != null) {
+            List<Long> tagIds = resolveLabels(authorId, command.topicName(),
+                    command.tagNames() == null ? List.of() : command.tagNames());
+            tags.unbindAllFromTopic(topicId);
+            if (!tagIds.isEmpty()) {
+                tags.bindToTopic(topicId, tagIds);
+            }
+        }
+        if (byModerator && audit != null) {
+            audit.append("TOPIC", topicId, authorId, "REVISE", "版主前台编辑帖子");
+        }
+
+        // 草稿或零票待审/被驳回帖的投票替换
+        if (draft || (unvotedReviewEditable && command.poll() != null)) {
             polls.deleteByTopicId(topicId);
             if (pollDraft != null) {
                 polls.insertPoll(topicId, pollDraft.kind(), pollDraft.endAt(), pollDraft.options());
             }
         }
 
-        // 被驳回的帖子编辑后自动重新送审（或直接发布）
-        if ("REJECTED".equals(topic.status())) {
+        // 作者本人修改被驳回/下架退回的帖子后自动重新送审（或直接发布）；治理方后台修订不改变当前审核状态
+        if (!byModerator && "REJECTED".equals(topic.status())) {
             String target = requiresTopicReview(canBypassReview) ? "PENDING" : "PUBLISHED";
             topics.changeStatus(topicId, Set.of("REJECTED"), target);
             if ("PUBLISHED".equals(target)) {
@@ -308,7 +369,16 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean boardModerator = authority.canModerateBoard(board.id(), authorId, canBypassReview);
         requireCanPost(board, authorId, actor.vip(), canBypassReview);
         enforceCommunityPostingPolicy(authorId, boardModerator, true);
-        checkSensitiveTopicInputs(topic.title(), topic.contentHtml(), null, List.of(), null);
+        var existingLabels = tags.listByTopicIds(Set.of(topicId)).getOrDefault(topicId, List.of());
+        String existingTopicName = existingLabels.stream()
+                .filter(l -> "TOPIC".equals(l.kind())).map(l -> l.name()).findFirst().orElse(null);
+        List<String> existingTagNames = existingLabels.stream()
+                .filter(l -> "TAG".equals(l.kind())).map(l -> l.name()).toList();
+        PollDraft existingPoll = polls.findByTopicId(topicId)
+                .map(p -> new PollDraft(p.kind(), p.endAt(),
+                        p.options().stream().map(o -> o.label()).toList()))
+                .orElse(null);
+        checkSensitiveTopicInputs(topic.title(), topic.contentHtml(), existingTopicName, existingTagNames, existingPoll);
         String target = requiresTopicReview(canBypassReview) ? "PENDING" : "PUBLISHED";
         topics.changeStatus(topicId, Set.of("DRAFT"), target)
                 .orElseThrow(() -> new BusinessException(400, "发布失败，请刷新后重试"));
@@ -492,15 +562,14 @@ public class ForumTopicService implements ForumTopicUseCase {
         TopicRecord topic = topics.findById(topicId)
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
         boolean isAuthor = viewer.present() && viewer.id().equals(topic.authorId());
+        boolean moderator = access.canModerate(topic, viewer);
+        if (!topic.boardActive() && !isAuthor && !moderator) {
+            throw new BusinessException(404, "帖子不存在");
+        }
         boolean visible = switch (topic.status()) {
             case "PUBLISHED" -> true;
-            // 待审/被驳回：作者查看自己的投稿状态；本版版主与管理员要能进来审核
-            case "PENDING", "REJECTED" -> isAuthor || access.canModerate(topic, viewer);
-            // 已隐藏：只有治理方能看（恢复入口在这上面），作者看到的仍是 404
-            case "HIDDEN" -> access.canModerate(topic, viewer);
-            // 草稿只有作者自己看得见——还没发布的东西不该进治理视野
+            case "PENDING", "REJECTED" -> isAuthor || moderator;
             case "DRAFT" -> isAuthor;
-            // DELETED 只在管理端回收站
             default -> false;
         };
         if (!visible) throw new BusinessException(404, "帖子不存在");
@@ -508,9 +577,10 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private boolean requiresTopicReview(boolean canBypassReview) {
-        boolean policyRequireReview = RuntimeSettingsProvider.CommunityPolicy
-                .of(runtimeSettings).threadRequireReview();
-        return (reviewBeforePublish || policyRequireReview) && !canBypassReview;
+        boolean policyRequireReview = runtimeSettings == RuntimeSettingsProvider.DEFAULTS
+                ? reviewBeforePublish
+                : RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).threadRequireReview();
+        return policyRequireReview && !canBypassReview;
     }
 
     private void enforceCommunityPostingPolicy(long authorId, boolean canBypassPolicy, boolean countDailyQuota) {
@@ -715,7 +785,15 @@ public class ForumTopicService implements ForumTopicUseCase {
     private static String normalizeLabelName(String name) {
         if (name == null) return null;
         String normalized = name.trim();
+        while (normalized.startsWith("#")) {
+            normalized = normalized.substring(1).trim();
+        }
         if (normalized.isEmpty()) return null;
+        for (int i = 0; i < normalized.length(); i++) {
+            if (Character.isISOControl(normalized.charAt(i))) {
+                throw new BusinessException(400, "话题/标签包含无效控制字符");
+            }
+        }
         if (normalized.length() > 24) {
             throw new BusinessException(400, "话题/标签不能超过 24 字");
         }
@@ -725,7 +803,10 @@ public class ForumTopicService implements ForumTopicUseCase {
     private static String normalizeCover(String coverImage) {
         if (coverImage == null || coverImage.isBlank()) return "";
         String url = coverImage.trim();
-        if (url.length() > 512 || !(url.startsWith("https://") || url.startsWith("http://") || url.startsWith("/"))) {
+        boolean validScheme = url.startsWith("https://")
+                || url.startsWith("http://")
+                || (url.startsWith("/") && !url.startsWith("//") && !url.contains("\\"));
+        if (url.length() > 512 || !validScheme) {
             throw new BusinessException(400, "封面图片地址无效");
         }
         return url;

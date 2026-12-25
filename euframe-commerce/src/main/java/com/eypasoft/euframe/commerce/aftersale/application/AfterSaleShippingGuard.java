@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.order.application.port.out.AfterSalePort;
 import org.springframework.stereotype.Component;
@@ -9,14 +9,19 @@ import org.springframework.stereotype.Component;
 @Component
 class AfterSaleShippingGuard implements AfterSalePort {
 
-    private final AfterSaleStoragePort afterSales;
+    private final AfterSalePersistencePort afterSales;
 
-    AfterSaleShippingGuard(AfterSaleStoragePort afterSales) {
+    AfterSaleShippingGuard(AfterSalePersistencePort afterSales) {
         this.afterSales = afterSales;
     }
 
     @Override
     public boolean blocksShipping(long orderId) {
         return afterSales.findOpenByOrder(orderId).map(AfterSale::holdsShipment).orElse(false);
+    }
+
+    @Override
+    public boolean hasOpenAfterSale(long orderId) {
+        return afterSales.findOpenByOrder(orderId).isPresent();
     }
 }

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.forum.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.common.security.ViewerKeyResolver;
+import com.eypasoft.euframe.security.ViewerKeyResolver;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicFilter;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase.TopicDetail;
@@ -137,7 +137,7 @@ public class ForumTopicController {
                         request.board(), request.title(), request.content(),
                         request.type() == null ? null : parseType(request.type()),
                         request.coverImage(), request.topic(), request.tags(),
-                        request.viewAccess(), toPollSpec(request.poll()))));
+                        request.viewAccess(), toPollSpec(request.poll()), request.version())));
     }
 
     @PostMapping(value = "/{topicId}/publish", produces = "application/json")
@@ -213,7 +213,8 @@ public class ForumTopicController {
             @Size(max = 24) String topic,
             @Size(max = 10) List<@Size(max = 24) String> tags,
             @Size(max = 16) String viewAccess,
-            PollRequest poll
+            PollRequest poll,
+            Long version
     ) { }
 
     record PollRequest(String kind, Integer durationDays, @Size(max = 8) List<@Size(max = 64) String> options,

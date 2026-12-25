@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.identity.application;
 
-import com.eypasoft.euframe.user.identity.application.port.out.FollowStoragePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -15,7 +15,7 @@ class FollowDirectoryServiceTest {
 
     @Test
     void nonPositiveLimitsShortCircuitAndOversizedOnesAreCapped() {
-        var follows = mock(FollowStoragePort.class);
+        var follows = mock(FollowPersistencePort.class);
         when(follows.findFollowedActiveAccountIds(1L, FollowDirectoryService.MAX_LIMIT)).thenReturn(List.of(2L));
         var service = new FollowDirectoryService(follows);
 

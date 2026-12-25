@@ -3,7 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;

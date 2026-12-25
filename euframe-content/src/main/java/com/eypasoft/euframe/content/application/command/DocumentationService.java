@@ -3,12 +3,12 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.content.application.port.in.ManageDocumentationUseCase;
-import com.eypasoft.euframe.content.application.port.in.ReadDocumentationUseCase;
+import com.eypasoft.euframe.content.api.ManageDocumentationUseCase;
+import com.eypasoft.euframe.content.api.ReadDocumentationUseCase;
 import com.eypasoft.euframe.content.application.port.out.ContentBodyPolicyPort;
 import com.eypasoft.euframe.content.application.port.out.DocumentationStore;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
-import com.eypasoft.euframe.content.application.query.DocumentationView;
+import com.eypasoft.euframe.content.api.query.DocumentationView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanPersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
 
 /** 通行证套餐存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaPassPlanStorageAdapter implements PassPlanStoragePort {
+class JpaPassPlanStorageAdapter implements PassPlanPersistencePort {
 
     private final PassPlanRepository plans;
     private final Clock clock;

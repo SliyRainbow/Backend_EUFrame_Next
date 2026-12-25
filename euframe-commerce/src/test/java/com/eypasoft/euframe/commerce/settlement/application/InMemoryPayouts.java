@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
 import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantWithdrawal;
 import com.eypasoft.euframe.commerce.settlement.domain.SealedPayoutAccount;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -24,7 +24,7 @@ import java.util.function.Predicate;
  * 收款账户与提现存储端口的内存替身。复刻 {@code uk_merchant_withdrawal_pending}（一家店同时至多一笔排队或打款中），
  * 存取都是副本：领域对象改了不 save 就不算数，与真库一致。也记下哪些提现被锁着读过。
  */
-public final class InMemoryPayouts implements PayoutStoragePort {
+public final class InMemoryPayouts implements PayoutPersistencePort {
 
     private static final Set<WithdrawalStatus> PENDING = Set.of(WithdrawalStatus.REQUESTED, WithdrawalStatus.PROCESSING);
 

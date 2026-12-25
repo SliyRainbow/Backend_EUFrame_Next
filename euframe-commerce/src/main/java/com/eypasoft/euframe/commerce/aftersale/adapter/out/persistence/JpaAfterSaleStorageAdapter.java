@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
@@ -21,7 +21,7 @@ import java.util.Optional;
 
 /** 售后单存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaAfterSaleStorageAdapter implements AfterSaleStoragePort {
+class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
 
     /** 办结的状态，与 {@code uk_after_sale_order_open} 的条件一致。 */
     private static final List<String> FINISHED = List.of(AfterSaleStatus.REFUNDED.name(),

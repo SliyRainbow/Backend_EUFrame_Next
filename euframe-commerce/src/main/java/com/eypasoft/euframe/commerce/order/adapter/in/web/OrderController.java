@@ -137,12 +137,11 @@ public class OrderController {
         return new ApiData<>(order);
     }
 
-    /** 取消待付款订单。发起过现金支付的，取消前会先向通道查一次单，所以与补单共用限流。 */
+    /** 取消待付款订单。仅当订单已发起过未关闭的现金支付单时，内部才会向通道核实支付状态。 */
     @PostMapping(value = "/{orderId}/cancel", produces = "application/json")
     public ApiData<OrderView> cancel(@PathVariable long orderId,
                                     @AuthenticationPrincipal AuthenticatedUser user) {
         long buyerId = requireLogin(user);
-        rateGuard.beforeChannelQuery(buyerId);
         return new ApiData<>(lifecycleService.cancelByBuyer(buyerId, orderId));
     }
 

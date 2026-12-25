@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.user.api.ContentAccessPassQuery;
 import org.springframework.stereotype.Component;
 

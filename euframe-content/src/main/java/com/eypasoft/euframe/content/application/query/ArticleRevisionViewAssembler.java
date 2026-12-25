@@ -1,6 +1,9 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
+import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
@@ -11,6 +14,7 @@ import com.eypasoft.euframe.content.domain.model.GameContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -44,7 +48,23 @@ public class ArticleRevisionViewAssembler {
     private final MediaAssetReader assetReader;
     private final TaxonomyCatalogPort taxonomyCatalog;
     private final RichTextSanitizerPort sanitizer;
+    private final LiteratureChapterReader chapterReader;
     private final DetailViewMapping mapping;
+
+    @Autowired
+    public ArticleRevisionViewAssembler(
+            MediaAssetReader assetReader,
+            MediaDeliveryPort mediaDelivery,
+            TaxonomyCatalogPort taxonomyCatalog,
+            RichTextSanitizerPort sanitizer,
+            LiteratureChapterReader chapterReader
+    ) {
+        this.assetReader = assetReader;
+        this.taxonomyCatalog = taxonomyCatalog;
+        this.sanitizer = sanitizer;
+        this.chapterReader = chapterReader;
+        this.mapping = new DetailViewMapping(mediaDelivery);
+    }
 
     public ArticleRevisionViewAssembler(
             MediaAssetReader assetReader,
@@ -52,10 +72,7 @@ public class ArticleRevisionViewAssembler {
             TaxonomyCatalogPort taxonomyCatalog,
             RichTextSanitizerPort sanitizer
     ) {
-        this.assetReader = assetReader;
-        this.taxonomyCatalog = taxonomyCatalog;
-        this.sanitizer = sanitizer;
-        this.mapping = new DetailViewMapping(mediaDelivery);
+        this(assetReader, mediaDelivery, taxonomyCatalog, sanitizer, null);
     }
 
     /**
@@ -85,13 +102,10 @@ public class ArticleRevisionViewAssembler {
     private List<ContentArticleDetailView.TaxonomyView> taxonomy(ContentArticle live, List<Long> termIds) {
         if (termIds.isEmpty()) return List.of();
         Map<Long, ContentArticleDetailView.TaxonomyView> byTerm = new HashMap<>();
-        for (var dimension : taxonomyCatalog.findCatalog(live.type(), false).dimensions()) {
-            for (var term : dimension.terms()) {
-                byTerm.put(term.id(), new ContentArticleDetailView.TaxonomyView(
-                        dimension.key(), dimension.nameZh(), dimension.nameEn(),
-                        id(term.id()), term.key(), term.nameZh(), term.nameEn()
-                ));
-            }
+        for (var term : taxonomyCatalog.findCatalog(live.type(), false).terms()) {
+            byTerm.put(term.id(), new ContentArticleDetailView.TaxonomyView(
+                    id(term.id()), term.key(), term.nameZh(), term.nameEn()
+            ));
         }
         return termIds.stream().map(byTerm::get).filter(Objects::nonNull).toList();
     }
@@ -165,23 +179,54 @@ public class ArticleRevisionViewAssembler {
         Map<Long, LiteratureContent.Chapter> liveChapters = live.content() instanceof LiteratureContent current
                 ? current.chapters().stream().collect(Collectors.toMap(LiteratureContent.Chapter::id, Function.identity()))
                 : Map.of();
+        Map<Long, String> liveBodies = loadLiveChapterBodies(live.id(), proposed, liveChapters);
         List<ContentArticleDetailView.LiteratureChapterView> chapters = new ArrayList<>(proposed.chapters().size());
         int words = 0;
         for (int position = 0; position < proposed.chapters().size(); position++) {
             CreateContentArticleCommand.LiteratureChapterCommand chapter = proposed.chapters().get(position);
             LiteratureContent.Chapter current = chapter.chapterId() == null ? null : liveChapters.get(chapter.chapterId());
-            int wordCount = chapter.bodyHtml() != null
-                    ? LiteratureWordCount.of(sanitizer.sanitizeBody(chapter.bodyHtml()).plainText())
+            String effectiveBodyHtml = chapter.bodyHtml();
+            Integer calculatedWords = null;
+            if (effectiveBodyHtml != null) {
+                RichTextSanitizerPort.SanitizedBody sanitized = sanitizer.sanitizeBody(effectiveBodyHtml);
+                String liveBody = chapter.chapterId() == null ? null : liveBodies.get(chapter.chapterId());
+                if (liveBody != null && (Objects.equals(liveBody, effectiveBodyHtml) || Objects.equals(liveBody, sanitized.html()))) {
+                    effectiveBodyHtml = null;
+                } else {
+                    calculatedWords = LiteratureWordCount.of(sanitized.plainText());
+                }
+            }
+            int wordCount = calculatedWords != null
+                    ? calculatedWords
                     : current == null ? 0 : current.wordCount();
             words += wordCount;
             chapters.add(new ContentArticleDetailView.LiteratureChapterView(
                     optionalId(chapter.chapterId()), chapter.title(), position, wordCount,
-                    current == null ? null : current.publishedAt(), chapter.bodyHtml()
+                    current == null ? null : current.publishedAt(), effectiveBodyHtml
             ));
         }
         return new ContentArticleDetailView.LiteratureContentView(
                 "LITERATURE", words, (int) Math.ceil(words / 500.0), chapters
         );
+    }
+
+    private Map<Long, String> loadLiveChapterBodies(
+            long articleId,
+            CreateContentArticleCommand.LiteratureCommand proposed,
+            Map<Long, LiteratureContent.Chapter> liveChapters
+    ) {
+        if (chapterReader == null || liveChapters.isEmpty()) return Map.of();
+        List<Long> candidateIds = proposed.chapters().stream()
+                .filter(ch -> ch.chapterId() != null && ch.bodyHtml() != null && liveChapters.containsKey(ch.chapterId()))
+                .map(CreateContentArticleCommand.LiteratureChapterCommand::chapterId)
+                .distinct()
+                .toList();
+        if (candidateIds.isEmpty()) return Map.of();
+        Map<Long, String> bodies = new HashMap<>();
+        for (LiteratureChapterView.ChapterBody item : chapterReader.findBodies(articleId, candidateIds)) {
+            bodies.put(Long.parseLong(item.id()), item.bodyHtml());
+        }
+        return bodies;
     }
 
     private List<ContentArticleDetailView.GameMediaView> gameMedia(

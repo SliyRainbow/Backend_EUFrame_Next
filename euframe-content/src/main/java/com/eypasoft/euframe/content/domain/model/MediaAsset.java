@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.MediaKind;
+
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;

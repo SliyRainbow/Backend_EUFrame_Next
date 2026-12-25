@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.identity.application.port.out.FollowStoragePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowQueryPort;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 @Repository
-public class JdbcFollowStorageAdapter implements FollowStoragePort, FollowQueryPort {
+public class JdbcFollowStorageAdapter implements FollowPersistencePort, FollowQueryPort {
     private final NamedParameterJdbcTemplate jdbc;
 
     public JdbcFollowStorageAdapter(NamedParameterJdbcTemplate jdbc) {
@@ -46,7 +46,8 @@ public class JdbcFollowStorageAdapter implements FollowStoragePort, FollowQueryP
         long total = jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE " + ownerColumn + " = :userId",
                 parameters, Long.class);
         List<Long> ids = jdbc.queryForList("SELECT " + relatedColumn + " FROM identity.user_follow WHERE "
-                + ownerColumn + " = :userId ORDER BY id DESC LIMIT :limit OFFSET :offset", parameters, Long.class);
+                + ownerColumn + " = :userId ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset",
+                parameters, Long.class);
         return PageResult.of(ids, page, total);
     }
 
@@ -64,13 +65,8 @@ public class JdbcFollowStorageAdapter implements FollowStoragePort, FollowQueryP
     }
 
     /**
-     * 一条语句完成「目标存在才插、已经关注就不动」：目标不存在时 SELECT 取不到行，
-     * 已经关注时撞 uk_user_follow_pair 被 ON CONFLICT 吞掉——并发的两次关注也只会留下一行，
-     * 不会有一方以唯一约束异常告终（那会把整个事务标记为只能回滚）。
-     *
-     * <p>目标不是正常账号时同样取不到行：封禁与系统占位账号不接受新的关注。</p>
-     *
-     * <p>这几种情况插入行数都是 0，只在这时补一次判断来区分：关系本来就在，就算关注成功（幂等）。</p>
+     * 通过单条条件插入原子保障「目标为正常账号且未重复关注」：封禁与系统账号不产生行，
+     * 并发重复关注由 {@code ON CONFLICT DO NOTHING} 幂等吸收而不使外层事务回滚。
      */
     @Override
     public boolean follow(long followerId, long followingId) {

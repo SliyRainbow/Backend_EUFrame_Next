@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
 
 import java.time.Instant;
 import java.util.Set;

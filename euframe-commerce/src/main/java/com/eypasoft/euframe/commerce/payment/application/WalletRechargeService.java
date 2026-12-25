@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 import com.eypasoft.euframe.common.model.WalletRechargeAmount;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
-import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -44,7 +44,7 @@ public class WalletRechargeService {
     private static final Logger log = LoggerFactory.getLogger(WalletRechargeService.class);
     private static final DateTimeFormatter PAY_NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
-    private final WalletRechargeStoragePort recharges;
+    private final WalletRechargePersistencePort recharges;
     private final EpayClient epayClient;
     private final WalletPayment walletPayment;
     private final RuntimeSettingsProvider runtimeSettings;
@@ -52,14 +52,14 @@ public class WalletRechargeService {
     private final Clock clock;
 
     @Autowired
-    public WalletRechargeService(WalletRechargeStoragePort recharges, EpayClient epayClient,
+    public WalletRechargeService(WalletRechargePersistencePort recharges, EpayClient epayClient,
                                  WalletPayment walletPayment, RuntimeSettingsProvider runtimeSettings,
                                  PlatformTransactionManager transactionManager) {
         this(recharges, epayClient, walletPayment, runtimeSettings, new TransactionTemplate(transactionManager),
                 Clock.systemUTC());
     }
 
-    WalletRechargeService(WalletRechargeStoragePort recharges, EpayClient epayClient,
+    WalletRechargeService(WalletRechargePersistencePort recharges, EpayClient epayClient,
                           WalletPayment walletPayment, RuntimeSettingsProvider runtimeSettings,
                           TransactionOperations transactions, Clock clock) {
         this.recharges = recharges;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 /**
  * 排好分的候选；作者与类型给重排打散用。

@@ -2,8 +2,8 @@ package com.eypasoft.euframe.forum.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.ForumHighlightsService;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.WriteSlot;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.WriteSlot;
 import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
@@ -68,7 +68,7 @@ class ForumHighlightsIntegrationTest {
         jdbc.update("UPDATE forum.home_highlight SET ends_at=NULL WHERE position=1");
         jdbc.update("UPDATE forum.topic SET view_access='VIP' WHERE id=?", first);
         assertThat(store.listPublic()).hasSize(1);
-        jdbc.update("UPDATE forum.topic SET status='HIDDEN' WHERE id=?", second);
+        jdbc.update("UPDATE forum.topic SET status='REJECTED' WHERE id=?", second);
         assertThat(store.listPublic()).isEmpty();
         jdbc.update("UPDATE forum.topic SET status='PUBLISHED',view_access='PUBLIC' WHERE board_id=?", board);
         jdbc.update("UPDATE forum.board SET view_access='SIGNIN' WHERE id=?", board);

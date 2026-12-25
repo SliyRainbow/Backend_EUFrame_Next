@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.sanitization;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.SafeHtml;
 import com.eypasoft.euframe.common.utils.SafeHtmlUrls;
 import com.eypasoft.euframe.common.utils.RichTextDisclosures;
@@ -10,8 +11,10 @@ import org.jsoup.nodes.Element;
 import org.jsoup.safety.Safelist;
 import org.springframework.stereotype.Component;
 
-import java.util.Set;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 论坛富文本白名单。比 content 域更窄：只保留讨论所需的基础排版。
@@ -22,8 +25,9 @@ import java.util.Locale;
 @Component
 public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
     private static final Set<String> HIDE_TYPES = Set.of("signin", "reply", "vip", "pay");
+    private static final Pattern SITE_IMAGE = Pattern.compile("^/api/v1/media/([1-9][0-9]{0,18})/content(?:[?#].*)?$");
     /** 提及 id 必须是纯数字；宽松匹配会让 data-mention 变成任意属性注入点。 */
-    private static final java.util.regex.Pattern MENTION_ID = java.util.regex.Pattern.compile("\\d{1,19}");
+    private static final Pattern MENTION_ID = Pattern.compile("\\d{1,19}");
 
     private static final Safelist SAFELIST = new Safelist()
             .addTags("p", "br", "h2", "h3", "strong", "b", "em", "i", "u", "s", "del",
@@ -75,6 +79,28 @@ public class JsoupForumContentSanitizer implements ForumContentSanitizerPort {
         }
         SafeHtmlUrls.enforceSafeUrls(document);
         return SafeHtml.render(document);
+    }
+
+    @Override
+    public Set<Long> siteImageIds(String coverImage, String sanitizedHtml) {
+        Set<Long> ids = new HashSet<>();
+        if (coverImage != null) addImageId(ids, coverImage.trim());
+        if (sanitizedHtml != null && sanitizedHtml.contains("/api/v1/media/")) {
+            for (Element image : Jsoup.parseBodyFragment(sanitizedHtml).select("img[src]")) {
+                addImageId(ids, image.attr("src"));
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    private static void addImageId(Set<Long> ids, String source) {
+        var matcher = SITE_IMAGE.matcher(source);
+        if (!matcher.matches()) return;
+        try {
+            ids.add(Long.parseLong(matcher.group(1)));
+        } catch (NumberFormatException invalid) {
+            throw new BusinessException(400, "图片标识无效");
+        }
     }
 
     @Override

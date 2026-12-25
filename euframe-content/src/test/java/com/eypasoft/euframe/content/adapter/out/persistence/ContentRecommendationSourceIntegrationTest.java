@@ -4,14 +4,14 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.application.query.TagStatistics;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -100,27 +100,29 @@ class ContentRecommendationSourceIntegrationTest {
 
     @Test
     void scopeFiltersEveryCandidateChannelBeforeItsLimitAndStillEnforcesVisibility() {
-        long dimension = 9_750_801L;
+        long parentTerm = 9_750_801L;
         long term = 9_750_802L;
         jdbc.update("""
-                INSERT INTO content.taxonomy_dimension (id, article_type, dimension_key, name_zh, name_en)
-                VALUES (?, 'LITERATURE', 'recommendation-test', 'Test', 'Test')
-                """, dimension);
+                INSERT INTO content.taxonomy_term (id, article_type, term_key, name_zh, name_en)
+                VALUES (?, 'LITERATURE', 'recommendation-parent', 'Parent', 'Parent')
+                """, parentTerm);
         jdbc.update("""
-                INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en)
-                VALUES (?, ?, 'recommendation-test', 'Test', 'Test')
-                """, term, dimension);
+                INSERT INTO content.taxonomy_term (id, article_type, term_key, name_zh, name_en, parent_id)
+                VALUES (?, 'LITERATURE', 'recommendation-test', 'Test', 'Test', ?)
+                """, term, parentTerm);
         for (long id : List.of(W2, TEEN, UNLISTED, DELETED)) {
             jdbc.update("""
-                    INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id)
-                    VALUES (?, 'LITERATURE', ?, ?)
-                    """, id, dimension, term);
+                    INSERT INTO content.article_taxonomy (article_id, article_type, term_id)
+                    VALUES (?, 'LITERATURE', ?)
+                    """, id, term);
         }
         jdbc.update("UPDATE content.article SET article_type = 'VIDEO' WHERE id = ?", W1);
         ContentScope scope = new ContentScope(ArticleType.LITERATURE, "recommendation-test");
         Instant since = T0.minusSeconds(40 * 86_400L);
 
         assertThat(recommendation.trending(ContentRating.GENERAL, 1, scope))
+                .extracting(ScoredContent::articleId).containsExactly(W2);
+        assertThat(recommendation.trending(ContentRating.GENERAL, 1, new ContentScope(ArticleType.LITERATURE, "recommendation-parent")))
                 .extracting(ScoredContent::articleId).containsExactly(W2);
         assertThat(recommendation.discover(ContentRating.GENERAL, List.of(), 42, 1, scope))
                 .extracting(ScoredContent::articleId).containsExactly(W2);
@@ -142,7 +144,7 @@ class ContentRecommendationSourceIntegrationTest {
         jdbc.update("UPDATE content.taxonomy_term SET active = false WHERE id = ?", term);
         assertThat(recommendation.trending(ContentRating.GENERAL, 10, scope)).isEmpty();
         jdbc.update("UPDATE content.taxonomy_term SET active = true WHERE id = ?", term);
-        jdbc.update("UPDATE content.taxonomy_dimension SET active = false WHERE id = ?", dimension);
+        jdbc.update("UPDATE content.taxonomy_term SET active = false WHERE id = ?", parentTerm);
         assertThat(recommendation.features(List.of(W2), ContentRating.GENERAL, scope)).isEmpty();
     }
 
@@ -251,8 +253,7 @@ class ContentRecommendationSourceIntegrationTest {
     private void cleanup() {
         if (jdbc == null) return;
         jdbc.update("DELETE FROM content.article WHERE author_id IN (?, ?)", AUTHOR_A, AUTHOR_B);
-        jdbc.update("DELETE FROM content.taxonomy_term WHERE id = 9750802");
-        jdbc.update("DELETE FROM content.taxonomy_dimension WHERE id = 9750801");
+        jdbc.update("DELETE FROM content.taxonomy_term WHERE id IN (9750802, 9750801)");
         jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?, ?, ?)", PONY, FUNNY, REPOST, RARE);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_A, AUTHOR_B);
     }

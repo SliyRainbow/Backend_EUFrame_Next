@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.user.api.AccountStandingSql;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +39,41 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                     + " TRUE AS author_in_good_standing";
 
     private static final RowMapper<ReplyRecord> ROW_MAPPER = JdbcForumReplyAdapter::mapRow;
+    private static final RowMapper<AdminReplyRecord> ADMIN_ROW_MAPPER = JdbcForumReplyAdapter::mapAdminRow;
+
+    private static final String ADMIN_SELECT = """
+            SELECT r.id, r.topic_id, t.title AS topic_title, b.slug AS board_slug, b.name AS board_name,
+                   r.author_id, r.parent_reply_id, r.floor_no,
+                   p.floor_no AS parent_floor_no, p.author_id AS parent_author_id,
+                   p.content_html AS parent_content_html, p.status AS parent_status,
+                   r.reply_to_user_id, r.content_html, r.status, r.reaction_count,
+                   CASE
+                       WHEN r.parent_reply_id IS NULL THEN (
+                           SELECT count(*) FROM forum.reply cr
+                           WHERE cr.parent_reply_id = r.id AND cr.status = 'PUBLISHED'
+                       )
+                       ELSE 0
+                   END AS child_count,
+                   r.highlighted,
+                   (t.accepted_reply_id IS NOT NULL AND t.accepted_reply_id = r.id) AS accepted,
+                   r.created_at,
+                   audit_del.operator_id AS deleted_by,
+                   audit_del.created_at AS deleted_at,
+                   audit_del.detail AS delete_reason
+            FROM forum.reply r
+            JOIN forum.topic t ON t.id = r.topic_id AND t.status <> 'DRAFT'
+            JOIN forum.board b ON b.id = t.board_id
+            LEFT JOIN forum.reply p ON p.id = r.parent_reply_id AND p.topic_id = r.topic_id
+            LEFT JOIN LATERAL (
+                SELECT me.operator_id, me.detail, me.created_at
+                FROM forum.moderation_event me
+                WHERE me.target_type = 'REPLY'
+                  AND me.action = 'DELETE'
+                  AND (me.target_id = r.id OR (r.parent_reply_id IS NOT NULL AND me.target_id = r.parent_reply_id))
+                ORDER BY (me.target_id = r.id) DESC, me.id DESC
+                LIMIT 1
+            ) audit_del ON r.status = 'DELETED'
+            """;
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -366,6 +403,86 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                 rs.getBoolean("highlighted"),
                 JdbcForumBoardAdapter.instant(rs, "created_at"),
                 rs.getBoolean("author_in_good_standing")
+        );
+    }
+
+    @Override
+    public List<AdminReplyRecord> pageForAdmin(String status, Long topicId, Long authorId, String keyword,
+                                               int offset, int limit) {
+        StringBuilder sql = new StringBuilder(ADMIN_SELECT);
+        MapSqlParameterSource params = adminReplyFilters(sql, status, topicId, authorId, keyword);
+        sql.append(" ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset");
+        params.addValue("limit", limit).addValue("offset", offset);
+        return jdbc.query(sql.toString(), params, ADMIN_ROW_MAPPER);
+    }
+
+    @Override
+    public long countForAdmin(String status, Long topicId, Long authorId, String keyword) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT count(*) FROM forum.reply r JOIN forum.topic t ON t.id = r.topic_id AND t.status <> 'DRAFT'");
+        MapSqlParameterSource params = adminReplyFilters(sql, status, topicId, authorId, keyword);
+        Long count = jdbc.queryForObject(sql.toString(), params, Long.class);
+        return count == null ? 0L : count;
+    }
+
+    private static MapSqlParameterSource adminReplyFilters(
+            StringBuilder sql, String status, Long topicId, Long authorId, String keyword) {
+        MapSqlParameterSource params = new MapSqlParameterSource("status", status);
+        sql.append(" WHERE r.status = :status");
+        if (topicId != null) {
+            sql.append(" AND r.topic_id = :topicId");
+            params.addValue("topicId", topicId);
+        }
+        if (authorId != null) {
+            sql.append(" AND r.author_id = :authorId");
+            params.addValue("authorId", authorId);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (r.content_html ILIKE :keyword ESCAPE '\\' OR t.title ILIKE :keyword ESCAPE '\\')");
+            params.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
+        }
+        return params;
+    }
+
+    private static AdminReplyRecord mapAdminRow(ResultSet rs, int rowNum) throws SQLException {
+        long parentReplyId = rs.getLong("parent_reply_id");
+        boolean hasParent = !rs.wasNull();
+        int floorNo = rs.getInt("floor_no");
+        boolean hasFloor = !rs.wasNull();
+        int parentFloorNo = rs.getInt("parent_floor_no");
+        boolean hasParentFloor = !rs.wasNull();
+        long parentAuthorId = rs.getLong("parent_author_id");
+        boolean hasParentAuthor = !rs.wasNull();
+        long replyToUserId = rs.getLong("reply_to_user_id");
+        boolean hasReplyTo = !rs.wasNull();
+        long deletedBy = rs.getLong("deleted_by");
+        boolean hasDeletedBy = !rs.wasNull();
+        Instant deletedAt = JdbcForumBoardAdapter.instant(rs, "deleted_at");
+        String deleteReason = rs.getString("delete_reason");
+        return new AdminReplyRecord(
+                rs.getLong("id"),
+                rs.getLong("topic_id"),
+                rs.getString("topic_title"),
+                rs.getString("board_slug"),
+                rs.getString("board_name"),
+                rs.getLong("author_id"),
+                hasParent ? parentReplyId : null,
+                hasFloor ? floorNo : null,
+                hasParentFloor ? parentFloorNo : null,
+                hasParentAuthor ? parentAuthorId : null,
+                rs.getString("parent_content_html"),
+                rs.getString("parent_status"),
+                hasReplyTo ? replyToUserId : null,
+                rs.getString("content_html"),
+                rs.getString("status"),
+                rs.getLong("reaction_count"),
+                rs.getLong("child_count"),
+                rs.getBoolean("highlighted"),
+                rs.getBoolean("accepted"),
+                JdbcForumBoardAdapter.instant(rs, "created_at"),
+                hasDeletedBy ? deletedBy : null,
+                deletedAt,
+                deleteReason == null || deleteReason.isBlank() ? null : deleteReason
         );
     }
 }

@@ -122,6 +122,13 @@ public class MediaAssetContentController {
             if (requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
             }
+            if (requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())) {
+                MediaDeliveryPort.AccessGrant openLink = delivery.openGatewayLink(asset, MediaDeliveryPort.Disposition.INLINE);
+                return ResponseEntity.<StreamingResponseBody>status(HttpStatus.TEMPORARY_REDIRECT)
+                        .location(URI.create(openLink.url()))
+                        .cacheControl(CacheControl.noStore())
+                        .build();
+            }
             // A browser without a session gets one here. Its first page can ask for many files at once, each
             // starting a session of its own, and only the cookie it keeps last matches: such a redirect is not cached.
             Optional<MediaDeliveryPort.BrowserSession> existing = sessions.read(request);

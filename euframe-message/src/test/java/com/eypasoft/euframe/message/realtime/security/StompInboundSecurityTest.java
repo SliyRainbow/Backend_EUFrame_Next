@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.message.realtime.security;
 
-import com.eypasoft.euframe.common.utils.RateLimiter;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
+import com.eypasoft.euframe.security.RateLimiter;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;

@@ -80,6 +80,30 @@ class MavenModuleBoundariesTest {
         }
     }
 
+    @Test void productionModulesDoNotSplitJavaPackages() throws Exception {
+        JsonNode modules = readManifest().path("modules");
+        var packageOwners = new java.util.TreeMap<String, Set<String>>();
+        modules.fieldNames().forEachRemaining(moduleName -> {
+            Path mainJava = ROOT.resolve(moduleName).resolve("src/main/java");
+            if (!Files.isDirectory(mainJava)) return;
+            try (var stream = Files.walk(mainJava)) {
+                stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
+                        .forEach(file -> {
+                            String pkg = mainJava.relativize(file.getParent()).toString().replace('\\', '.').replace('/', '.');
+                            packageOwners.computeIfAbsent(pkg, ignored -> new java.util.TreeSet<>()).add(moduleName);
+                        });
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        var splitPackages = packageOwners.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .toList();
+        assertThat(splitPackages)
+                .as("Each Java package in src/main/java must belong to a single Maven module")
+                .isEmpty();
+    }
+
     private static boolean isTestInfrastructure(String group, String artifact) {
         return group.startsWith("org.junit") || group.startsWith("org.mockito")
                 || group.equals("org.testcontainers") || group.equals("com.tngtech.archunit")

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -11,7 +11,7 @@ import java.util.Optional;
 
 /** 购物车条目持久化及买家级事务锁。 */
 @Component
-class JpaCartStorageAdapter implements CartStoragePort {
+class JpaCartStorageAdapter implements CartPersistencePort {
 
     private final CartItemRepository items;
     private final Clock clock;

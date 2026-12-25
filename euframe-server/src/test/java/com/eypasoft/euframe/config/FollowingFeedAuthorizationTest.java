@@ -1,17 +1,17 @@
 package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.feed.following.adapter.in.web.FollowingFeedController;
-import com.eypasoft.euframe.feed.following.application.port.in.FollowingTimelineFilter;
-import com.eypasoft.euframe.feed.following.application.port.in.FollowingViewer;
-import com.eypasoft.euframe.feed.following.application.port.in.GetFollowingTimelineUseCase;
-import com.eypasoft.euframe.feed.following.application.port.in.SuggestCreatorsUseCase;
-import com.eypasoft.euframe.feed.following.application.query.FollowingTimelineView;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.discovery.feed.following.adapter.in.web.FollowingFeedController;
+import com.eypasoft.euframe.discovery.feed.following.application.port.in.FollowingTimelineFilter;
+import com.eypasoft.euframe.discovery.feed.following.application.port.in.FollowingViewer;
+import com.eypasoft.euframe.discovery.feed.following.application.port.in.GetFollowingTimelineUseCase;
+import com.eypasoft.euframe.discovery.feed.following.application.port.in.SuggestCreatorsUseCase;
+import com.eypasoft.euframe.discovery.feed.following.application.query.FollowingTimelineView;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
@@ -106,7 +106,7 @@ class FollowingFeedAuthorizationTest {
         mvc.perform(as("USER", get("/api/v1/feed/following").param("source", "FORUM_TOPIC"))).andExpect(status().isOk());
         org.mockito.Mockito.verify(context.getBean(GetFollowingTimelineUseCase.class))
                 .timeline(any(), any(), anyInt(), org.mockito.ArgumentMatchers.eq(new FollowingTimelineFilter(
-                        com.eypasoft.euframe.feed.following.domain.TimelineSource.FORUM_TOPIC, null)));
+                        com.eypasoft.euframe.discovery.feed.following.domain.TimelineSource.FORUM_TOPIC, null)));
 
         mvc.perform(as("USER", get("/api/v1/feed/following").param("source", "EVERYTHING")))
                 .andExpect(status().isBadRequest());

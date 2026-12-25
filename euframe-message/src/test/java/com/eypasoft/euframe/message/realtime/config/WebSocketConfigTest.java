@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.realtime.config;
 
-import com.eypasoft.euframe.common.security.WebSocketOrigins;
+import com.eypasoft.euframe.security.WebSocketOrigins;
 import com.eypasoft.euframe.message.realtime.security.StompInboundSecurity;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.config.ChannelRegistration;

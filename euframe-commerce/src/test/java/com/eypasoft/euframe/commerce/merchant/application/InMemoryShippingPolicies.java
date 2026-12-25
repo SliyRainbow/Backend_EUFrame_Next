@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 
 import java.util.Collection;
@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 /** 店铺运费设置的内存替身：一家店一份，没设过的店查不到（按包邮算）。 */
-public final class InMemoryShippingPolicies implements ShippingPolicyStoragePort {
+public final class InMemoryShippingPolicies implements ShippingPolicyPersistencePort {
 
     private final Map<Long, ShippingPolicy> policies = new HashMap<>();
 

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.evaluation.application;
 import com.eypasoft.euframe.commerce.application.port.in.EvaluationModerationView;
 import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
-import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationStoragePort;
+import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -25,16 +25,16 @@ import java.util.List;
 @Service
 public class EvaluationModerationService implements ModerateEvaluationUseCase {
 
-    private final ProductEvaluationStoragePort evaluations;
+    private final ProductEvaluationPersistencePort evaluations;
     private final EvaluationViewAssembler views;
     private final Clock clock;
 
     @Autowired
-    EvaluationModerationService(ProductEvaluationStoragePort evaluations, EvaluationViewAssembler views) {
+    EvaluationModerationService(ProductEvaluationPersistencePort evaluations, EvaluationViewAssembler views) {
         this(evaluations, views, Clock.systemUTC());
     }
 
-    EvaluationModerationService(ProductEvaluationStoragePort evaluations, EvaluationViewAssembler views,
+    EvaluationModerationService(ProductEvaluationPersistencePort evaluations, EvaluationViewAssembler views,
                                 Clock clock) {
         this.evaluations = evaluations;
         this.views = views;

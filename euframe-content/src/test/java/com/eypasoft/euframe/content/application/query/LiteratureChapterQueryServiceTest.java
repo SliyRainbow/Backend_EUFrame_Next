@@ -5,7 +5,7 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.port.in.ReadLiteratureChapterUseCase;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

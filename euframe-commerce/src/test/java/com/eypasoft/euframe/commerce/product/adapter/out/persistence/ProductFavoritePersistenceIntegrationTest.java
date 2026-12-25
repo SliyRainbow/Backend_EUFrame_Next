@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoriteStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -39,7 +39,7 @@ class ProductFavoritePersistenceIntegrationTest {
     private static final long OWNER_ID = 9972L;
 
     private EntityManagerFactory entityManagerFactory;
-    private ProductFavoriteStoragePort favorites;
+    private ProductFavoritePersistencePort favorites;
     private long merchantId;
 
     @BeforeEach

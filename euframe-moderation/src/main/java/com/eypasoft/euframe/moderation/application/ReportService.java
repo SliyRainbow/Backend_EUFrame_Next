@@ -9,7 +9,7 @@ import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort.ReportRecord;
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver.ReportTarget;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver.ReportTarget;
 import com.eypasoft.euframe.moderation.application.query.ReportView;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;

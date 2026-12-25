@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 /**
  * 审核结论、下架、删除 → 作者的站内通知。

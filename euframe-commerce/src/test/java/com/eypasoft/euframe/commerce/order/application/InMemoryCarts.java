@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 
 import java.util.Comparator;
@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** 购物车存储端口的内存替身。手写理由同 InMemoryOrders。 */
-final class InMemoryCarts implements CartStoragePort {
+final class InMemoryCarts implements CartPersistencePort {
 
     private final Map<Long, CartItem> stored = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();

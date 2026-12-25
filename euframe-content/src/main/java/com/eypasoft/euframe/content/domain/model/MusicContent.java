@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+
+import com.eypasoft.euframe.content.api.model.ArticleType;
+
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;

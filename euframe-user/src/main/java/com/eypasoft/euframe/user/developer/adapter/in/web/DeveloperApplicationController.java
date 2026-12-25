@@ -29,6 +29,9 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * 用户自建 OAuth 2.0 开发者应用注册、回调地址维护与密钥轮换控制器（仅限第一方网页 Cookie 会话）。
+ */
 @RestController
 @RequestMapping("/api/v1/me/applications")
 public class DeveloperApplicationController {

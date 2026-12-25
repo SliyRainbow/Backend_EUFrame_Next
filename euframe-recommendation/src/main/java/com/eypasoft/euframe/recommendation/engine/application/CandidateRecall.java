@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.interaction.application.port.in.ArticleEngagementQuery;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.ContentCandidateQuery;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.engagement.api.ArticleEngagementQuery;
 import com.eypasoft.euframe.recommendation.engine.domain.AnchoredScore;
 import com.eypasoft.euframe.recommendation.engine.domain.CandidatePool;
 import com.eypasoft.euframe.recommendation.engine.domain.CoOccurrence;

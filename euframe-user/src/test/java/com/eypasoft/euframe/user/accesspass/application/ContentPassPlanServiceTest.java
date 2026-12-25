@@ -16,35 +16,41 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
-/** 后台管理套餐：按排序列出并带卖出次数；改价不受限；只能删没上架、没卖出过的。 */
+/** 后台管理套餐：支持 TEEN 全年龄会员与 ADULT 成人分级、自定义名称与时长（含永久），同一分级同一时长仅一档在售。 */
 class ContentPassPlanServiceTest {
 
     private final InMemoryAccessPasses store = new InMemoryAccessPasses();
     private final ContentPassPlanService plans = new ContentPassPlanService(store);
 
     @Test
-    void plansAreListedInOrderWithHowManyTimesEachSold() {
-        PlanView year = plans.create(draft("成人年卡", "ADULT", 15, true, 2));
-        PlanView month = plans.create(draft("成人月卡", "ADULT", 30, true, 1));
-        sell(year);
-        sell(year);
+    void plansPreserveCustomNameRatingAndDurationInOrder() {
+        PlanView teenYear = plans.create(draft("全年龄会员年卡", "TEEN", 365, true, 2));
+        PlanView adultMonth = plans.create(draft("高级通行证月卡", "ADULT", 30, true, 1));
+        sell(teenYear);
+        sell(teenYear);
 
-        assertThat(plans.list()).extracting(PlanView::name, PlanView::purchaseCount)
-                .containsExactly(tuple("高级通行证", 0L), tuple("临时高级通行证", 2L));
-        assertThat(month.maxRating()).isEqualTo("ADULT");
-        assertThat(month.priceAmount()).isEqualByComparingTo("6.00");
+        assertThat(plans.list()).extracting(PlanView::name, PlanView::maxRating, PlanView::purchaseCount)
+                .containsExactly(tuple("高级通行证月卡", "ADULT", 0L), tuple("全年龄会员年卡", "TEEN", 2L));
+        assertThat(adultMonth.priceAmount()).isEqualByComparingTo("6.00");
     }
 
     @Test
-    void updatesPricesButRejectsNewRatingTiersAndUnsupportedDurations() {
-        PlanView month = plans.create(draft("Premium", "ADULT", 30, true, 0));
-        PlanView updated = plans.update(month.id(), draft("Temporary", "ADULT", 15, false, 3));
-        assertThat(updated.durationDays()).isEqualTo(15);
-        assertThat(updated.maxRating()).isEqualTo("ADULT");
+    void supportsPermanentAndCustomDurationsWhileGuardingDuplicateListedSlots() {
+        PlanView month = plans.create(draft("全年龄月卡", "TEEN", 30, true, 0));
+        PlanView adultSameDuration = plans.create(draft("成人月卡", "ADULT", 30, true, 1));
+        assertThat(adultSameDuration.durationDays()).isEqualTo(30);
+
+        assertRefused(() -> plans.create(draft("重复全年龄月卡", "TEEN", 30, true, 2)),
+                409, "content_pass.plan_duration_exists");
+
+        PlanView permanent = plans.update(month.id(), draft("全年龄永久卡", "TEEN", null, true, 3));
+        assertThat(permanent.durationDays()).isNull();
+        assertThat(permanent.name()).isEqualTo("全年龄永久卡");
+
         assertRefused(() -> plans.update(999L, draft("x", "ADULT", 30, false, 0)), 404, "content_pass.plan_not_found");
-        assertRefused(() -> plans.create(draft("x", "TEEN", 30, false, 0)), 400, "content_pass.plan_duration_invalid");
-        assertRefused(() -> plans.create(draft("x", "ADULT", 3, false, 0)), 400, "content_pass.plan_duration_invalid");
-        assertRefused(() -> plans.create(draft("x", "ADULT", null, false, 0)), 400, "content_pass.plan_duration_invalid");
+        assertRefused(() -> plans.create(draft("x", "GENERAL", 30, false, 0)), 400, "content_pass.plan_rating_invalid");
+        assertRefused(() -> plans.create(draft("x", "ADULT", 0, false, 0)), 400, "content_pass.plan_duration_invalid");
+        assertRefused(() -> plans.create(draft("x", "ADULT", 3651, false, 0)), 400, "content_pass.plan_duration_invalid");
     }
 
     @Test
@@ -62,7 +68,8 @@ class ContentPassPlanServiceTest {
     }
 
     private void sell(PlanView plan) {
-        store.save(new PassPurchase(PassPurchase.UNSAVED_ID, "P" + System.nanoTime(), 7L, plan.id(), plan.name(), PassRating.ADULT, 30,
+        store.save(new PassPurchase(PassPurchase.UNSAVED_ID, "P" + System.nanoTime(), 7L, plan.id(), plan.name(),
+                PassRating.valueOf(plan.maxRating()), plan.durationDays(),
                 WalletCharge.ofPoints(500), PassChange.GRANT, null, true, "key-" + System.nanoTime(), Instant.EPOCH));
     }
 

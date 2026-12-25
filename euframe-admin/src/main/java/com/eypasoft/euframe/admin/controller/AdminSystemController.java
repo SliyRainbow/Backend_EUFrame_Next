@@ -2,13 +2,14 @@ package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
-import com.eypasoft.euframe.system.service.MailTestService;
-import com.eypasoft.euframe.system.service.StorageLocationAdminService;
-import com.eypasoft.euframe.system.service.SysConfigService;
+import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase;
+import com.eypasoft.euframe.system.application.port.in.ManageSystemConfigUseCase;
+import com.eypasoft.euframe.system.application.port.in.SendMailTestUseCase;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -39,20 +40,23 @@ public class AdminSystemController {
             "announcementEnabled", "announcementText", "announcementLevel"
     );
 
-    private final SysConfigService sysConfigService;
-    private final StorageLocationAdminService storageLocations;
-    private final MailTestService mailTest;
+    private final ManageSystemConfigUseCase sysConfigService;
+    private final ManageStorageLocationsUseCase storageLocations;
+    private final SendMailTestUseCase mailTest;
 
-    public AdminSystemController(SysConfigService sysConfigService, StorageLocationAdminService storageLocations,
-                                 MailTestService mailTest) {
+    public AdminSystemController(
+            ManageSystemConfigUseCase sysConfigService,
+            ManageStorageLocationsUseCase storageLocations,
+            SendMailTestUseCase mailTest
+    ) {
         this.sysConfigService = sysConfigService;
         this.storageLocations = storageLocations;
         this.mailTest = mailTest;
     }
 
     @GetMapping(value = "/configs", produces = "application/json")
-    public ApiData<List<SysConfigDTO.View>> listConfigs(Authentication authentication) {
-        List<SysConfigDTO.View> configs = sysConfigService.listMaskedConfigs();
+    public ApiData<List<ManageSystemConfigUseCase.View>> listConfigs(Authentication authentication) {
+        List<ManageSystemConfigUseCase.View> configs = sysConfigService.listMaskedConfigs();
         if (isAdministrator(authentication)) return new ApiData<>(configs);
         return new ApiData<>(configs.stream()
                 .filter(view -> EDITOR_CONFIG_KEYS.contains(view.configKey()))
@@ -61,27 +65,36 @@ public class AdminSystemController {
     }
 
     @GetMapping(value = "/config/{key}", produces = "application/json")
-    public ApiData<SysConfigDTO.View> getConfig(
+    public ApiData<ManageSystemConfigUseCase.View> getConfig(
             @PathVariable @Size(max = 64) String key, Authentication authentication) {
         assertCanAccessConfig(authentication, key);
-        SysConfigDTO.View view = sysConfigService.getMaskedConfig(key);
+        ManageSystemConfigUseCase.View view = sysConfigService.getMaskedConfig(key);
         return new ApiData<>(isAdministrator(authentication) || view == null ? view : filterEditorFields(view));
     }
 
     @PostMapping("/config")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void saveConfig(
-            @Valid @RequestBody SysConfigDTO.SaveRequest request, Authentication authentication) {
+            @Valid @RequestBody SaveRequest request, Authentication authentication) {
         assertCanAccessConfig(authentication, request.configKey());
         Map<String, Object> value = request.configValue();
-        if (!isAdministrator(authentication)) {
-            if (!EDITOR_ANNOUNCEMENT_FIELDS.containsAll(value.keySet())) {
-                throw new AccessDeniedException("当前审核员无权修改该配置字段");
-            }
+        if (!isAdministrator(authentication) && !EDITOR_ANNOUNCEMENT_FIELDS.containsAll(value.keySet())) {
+            throw new AccessDeniedException("当前审核员无权修改该配置字段");
         }
-        // The service merges patches while holding the configuration row lock.
-        sysConfigService.saveConfig(request.configKey(), request.configName(), value, request.description());
+        if (authentication != null && authentication.getPrincipal() instanceof AuthenticatedUser operator
+                && operator.getId() != null && operator.getId() > 0) {
+            sysConfigService.saveConfig(request.configKey(), request.configName(), value, request.description(), operator.getId());
+        } else {
+            sysConfigService.saveConfig(request.configKey(), request.configName(), value, request.description());
+        }
     }
+
+    public record SaveRequest(
+            @NotBlank @Size(max = 64) String configKey,
+            @Size(max = 100) String configName,
+            @NotNull @Size(max = 100) Map<String, Object> configValue,
+            @Size(max = 500) String description
+    ) { }
 
     /** 全局格式名单的分类清单，以及各媒体大小的缺省与上限；站内图片共用 IMAGE，不另设大小。 */
     @GetMapping(value = "/uploads/policy/catalog", produces = "application/json")
@@ -101,27 +114,27 @@ public class AdminSystemController {
 
     @GetMapping(value = "/storage/adapters", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiData<List<StorageLocationAdminService.AdapterView>> storageAdapters() {
+    public ApiData<List<ManageStorageLocationsUseCase.AdapterView>> storageAdapters() {
         return new ApiData<>(storageLocations.adapters());
     }
 
     /** 交付方式与各自要填的设置（媒体网关的域名、密钥编号与密钥）；适配器只列它能用哪几种 */
     @GetMapping(value = "/storage/delivery", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiData<List<StorageLocationAdminService.DeliveryModeView>> storageDeliveryModes() {
+    public ApiData<List<ManageStorageLocationsUseCase.DeliveryModeView>> storageDeliveryModes() {
         return new ApiData<>(storageLocations.deliveryModes());
     }
 
     @GetMapping(value = "/storage/locations", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiData<List<StorageLocationAdminService.LocationView>> storageLocations() {
+    public ApiData<List<ManageStorageLocationsUseCase.LocationView>> storageLocations() {
         return new ApiData<>(storageLocations.listViews());
     }
 
     @PostMapping(value = "/storage/locations", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiData<StorageLocationAdminService.LocationView> saveStorageLocation(
-            @RequestBody StorageLocationAdminService.SaveLocation request) {
+    public ApiData<ManageStorageLocationsUseCase.LocationView> saveStorageLocation(
+            @Valid @RequestBody ManageStorageLocationsUseCase.SaveLocation request) {
         return new ApiData<>(storageLocations.save(request));
     }
 
@@ -135,7 +148,7 @@ public class AdminSystemController {
     /** 用已保存的邮件设置真的发一封；发不出去也返回 200，结果里说明卡在哪一步 */
     @PostMapping(value = "/mail/test", produces = "application/json")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiData<MailTestService.Result> testMail(@Valid @RequestBody MailTestRequest request) {
+    public ApiData<SendMailTestUseCase.Result> testMail(@Valid @RequestBody MailTestRequest request) {
         return new ApiData<>(mailTest.sendTest(request.recipient()));
     }
 
@@ -149,14 +162,14 @@ public class AdminSystemController {
         }
     }
 
-    private SysConfigDTO.View filterEditorFields(SysConfigDTO.View view) {
+    private ManageSystemConfigUseCase.View filterEditorFields(ManageSystemConfigUseCase.View view) {
         Map<String, Object> visible = new LinkedHashMap<>();
         if (view.configValue() != null) {
             view.configValue().forEach((key, value) -> {
                 if (EDITOR_ANNOUNCEMENT_FIELDS.contains(key)) visible.put(key, value);
             });
         }
-        return new SysConfigDTO.View(view.configKey(), view.configName(), visible, view.description());
+        return new ManageSystemConfigUseCase.View(view.configKey(), view.configName(), visible, view.description());
     }
 
     private boolean isAdministrator(Authentication authentication) {

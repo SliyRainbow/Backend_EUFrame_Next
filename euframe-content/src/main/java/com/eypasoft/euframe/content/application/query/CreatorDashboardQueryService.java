@@ -7,8 +7,8 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.port.out.CreatorDashboardReader;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

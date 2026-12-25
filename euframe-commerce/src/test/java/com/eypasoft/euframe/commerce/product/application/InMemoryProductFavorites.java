@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.application;
 
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoriteStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
@@ -18,7 +18,7 @@ import java.util.function.LongPredicate;
  * {@code listedProducts} 谓词模拟出同样的可观察行为，服务层的用例才能在不起容器的
  * 情况下验证「收藏的商品下架后不再计入」。真库行为由集成测试覆盖。</p>
  */
-final class InMemoryProductFavorites implements ProductFavoriteStoragePort {
+final class InMemoryProductFavorites implements ProductFavoritePersistencePort {
 
     /** 插入顺序即收藏顺序；查询时倒序，与 idx_product_favorite_user 一致。 */
     private final Set<String> stored = new LinkedHashSet<>();

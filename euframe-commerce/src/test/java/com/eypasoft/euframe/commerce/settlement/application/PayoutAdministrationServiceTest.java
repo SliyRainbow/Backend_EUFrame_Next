@@ -15,6 +15,7 @@ import com.eypasoft.euframe.commerce.settlement.domain.PayoutAccount;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.user.api.AccountPasswordVerifier;
 import com.eypasoft.euframe.user.api.WalletPayment;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,7 +57,7 @@ class PayoutAdministrationServiceTest {
     void setUp() {
         when(runtimeSettings.minWithdrawAmount()).thenReturn(new BigDecimal("100"));
         shopkeeper = new MerchantPayoutService(payouts, settlements, merchants, merchants.workspace(), sealer,
-                runtimeSettings, clock);
+                runtimeSettings, mock(AccountPasswordVerifier.class), TransactionOperations.withoutTransaction(), clock);
         MerchantSettlementService settlementService = new MerchantSettlementService(settlements, payouts, orders,
                 afterSales, merchants, merchants.workspace(), mock(WalletPayment.class),
                 TransactionOperations.withoutTransaction(), clock);
@@ -64,7 +65,7 @@ class PayoutAdministrationServiceTest {
                 notifications, clock);
         settlements.save(MerchantSettlement.ofMoney(901L, MERCHANT, PaymentMethod.CASH, new BigDecimal("500.00"),
                 BigDecimal.ZERO, new BigDecimal("0.0500"), NOW));
-        shopkeeper.saveAccount(SHOPKEEPER, CARD);
+        shopkeeper.saveAccount(SHOPKEEPER, CARD, "FixturePassword1234");
     }
 
     private long requested(String amount) {

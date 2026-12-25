@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

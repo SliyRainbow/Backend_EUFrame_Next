@@ -14,25 +14,24 @@
         <module>euframe-security</module>
         <module>euframe-storage-contract</module>
         <module>euframe-storage-adapter</module>
+        <module>euframe-search-meili</module>
         <module>euframe-testkit</module>
         <module>euframe-user-contract</module>
         <module>euframe-content-contract</module>
         <module>euframe-forum-contract</module>
-        <module>euframe-interaction-contract</module>
-        <module>euframe-collection-contract</module>
+        <module>euframe-engagement-contract</module>
         <module>euframe-recommendation-contract</module>
         <module>euframe-moderation-contract</module>
         <module>euframe-commerce-contract</module>
+        <module>euframe-system-contract</module>
         <module>euframe-admin</module>
         <module>euframe-user</module>
         <module>euframe-content</module>
-        <module>euframe-interaction</module>
-        <module>euframe-collection</module>
+        <module>euframe-engagement</module>
         <module>euframe-forum</module>
         <module>euframe-moderation</module>
         <module>euframe-commerce</module>
-        <module>euframe-search</module>
-        <module>euframe-feed</module>
+        <module>euframe-discovery</module>
         <module>euframe-recommendation</module>
         <module>euframe-server</module>
         <module>euframe-message</module>
@@ -127,6 +126,11 @@
             </dependency>
             <dependency>
                 <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-search-meili</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
                 <artifactId>euframe-user-contract</artifactId>
                 <version>${euframe.version}</version>
             </dependency>
@@ -142,12 +146,7 @@
             </dependency>
             <dependency>
                 <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-interaction-contract</artifactId>
-                <version>${euframe.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-collection-contract</artifactId>
+                <artifactId>euframe-engagement-contract</artifactId>
                 <version>${euframe.version}</version>
             </dependency>
             <dependency>
@@ -167,6 +166,11 @@
             </dependency>
             <dependency>
                 <groupId>com.eypasoft</groupId>
+                <artifactId>euframe-system-contract</artifactId>
+                <version>${euframe.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.eypasoft</groupId>
                 <artifactId>euframe-commerce</artifactId>
                 <version>${euframe.version}</version>
             </dependency>
@@ -182,12 +186,7 @@
             </dependency>
             <dependency>
                 <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-interaction</artifactId>
-                <version>${euframe.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-collection</artifactId>
+                <artifactId>euframe-engagement</artifactId>
                 <version>${euframe.version}</version>
             </dependency>
             <dependency>
@@ -202,12 +201,7 @@
             </dependency>
             <dependency>
                 <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-search</artifactId>
-                <version>${euframe.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.eypasoft</groupId>
-                <artifactId>euframe-feed</artifactId>
+                <artifactId>euframe-discovery</artifactId>
                 <version>${euframe.version}</version>
             </dependency>
             <dependency>

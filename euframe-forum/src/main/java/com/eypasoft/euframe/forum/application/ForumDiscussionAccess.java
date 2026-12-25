@@ -28,15 +28,14 @@ public class ForumDiscussionAccess {
         boolean statusVisible = switch (topic.status()) {
             case "PUBLISHED" -> true;
             case "PENDING", "REJECTED" -> owner || moderator;
-            case "HIDDEN" -> moderator;
             case "DRAFT" -> owner;
             default -> false;
         };
-        boolean boardVisible = owner || moderator || switch (topic.boardViewAccess() == null ? "PUBLIC" : topic.boardViewAccess()) {
+        boolean boardVisible = owner || moderator || (topic.boardActive() && switch (topic.boardViewAccess() == null ? "PUBLIC" : topic.boardViewAccess()) {
             case "SIGNIN" -> present;
             case "VIP" -> present && "VIP".equals(account.role());
             default -> true;
-        };
+        });
         if (!statusVisible || !boardVisible) throw new BusinessException(404, "帖子不存在");
         return new Reader(moderator);
     }

@@ -1,20 +1,20 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantTier;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutStoragePort.WithdrawalTotals;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutStoragePort;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort.PendingTotals;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort.SettledTotals;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort.WithdrawalTotals;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort.PendingTotals;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort.SettledTotals;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantFunds;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantSettlement;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -53,27 +53,27 @@ public class MerchantSettlementService {
     /** 积分记给店主时的钱包流水类型。 */
     static final String POINTS_BUSINESS_TYPE = "MERCHANT_SETTLEMENT";
 
-    private final SettlementStoragePort settlements;
-    private final PayoutStoragePort payouts;
-    private final OrderStoragePort orders;
-    private final AfterSaleStoragePort afterSales;
-    private final MerchantStoragePort merchants;
+    private final SettlementPersistencePort settlements;
+    private final PayoutPersistencePort payouts;
+    private final OrderPersistencePort orders;
+    private final AfterSalePersistencePort afterSales;
+    private final MerchantPersistencePort merchants;
     private final MerchantWorkspaceService workspace;
     private final WalletPayment wallet;
     private final TransactionOperations transactions;
     private final Clock clock;
 
     @Autowired
-    MerchantSettlementService(SettlementStoragePort settlements, PayoutStoragePort payouts, OrderStoragePort orders,
-                              AfterSaleStoragePort afterSales, MerchantStoragePort merchants,
+    MerchantSettlementService(SettlementPersistencePort settlements, PayoutPersistencePort payouts, OrderPersistencePort orders,
+                              AfterSalePersistencePort afterSales, MerchantPersistencePort merchants,
                               MerchantWorkspaceService workspace, WalletPayment wallet,
                               PlatformTransactionManager transactionManager) {
         this(settlements, payouts, orders, afterSales, merchants, workspace, wallet,
                 new TransactionTemplate(transactionManager), Clock.systemUTC());
     }
 
-    MerchantSettlementService(SettlementStoragePort settlements, PayoutStoragePort payouts, OrderStoragePort orders,
-                              AfterSaleStoragePort afterSales, MerchantStoragePort merchants,
+    MerchantSettlementService(SettlementPersistencePort settlements, PayoutPersistencePort payouts, OrderPersistencePort orders,
+                              AfterSalePersistencePort afterSales, MerchantPersistencePort merchants,
                               MerchantWorkspaceService workspace, WalletPayment wallet,
                               TransactionOperations transactions, Clock clock) {
         this.settlements = settlements;

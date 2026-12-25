@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -16,7 +16,7 @@ import java.util.Optional;
 
 /** 支付尝试存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaPaymentAttemptStorageAdapter implements PaymentAttemptStoragePort {
+class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
 
     private static final List<String> OPEN = List.of(PaymentAttemptStatus.CREATED.name());
     private static final List<String> UNPAID =

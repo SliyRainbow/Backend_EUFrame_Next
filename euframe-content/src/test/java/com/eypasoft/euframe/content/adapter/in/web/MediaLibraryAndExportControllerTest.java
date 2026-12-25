@@ -2,11 +2,11 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.common.security.ClientIpResolver;
+import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.content.application.port.in.ExportLiteratureUseCase;
 import com.eypasoft.euframe.content.application.port.in.ManageMediaAssetsUseCase;
 import com.eypasoft.euframe.content.application.query.GeneratedLiteratureFile;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.LiteratureExportFormat;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;

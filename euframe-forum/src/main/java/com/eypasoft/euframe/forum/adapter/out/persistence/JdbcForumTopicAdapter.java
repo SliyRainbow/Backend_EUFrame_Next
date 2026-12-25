@@ -1,9 +1,10 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.TimelineBound;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
+import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
-import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -15,8 +16,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -35,7 +40,9 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                    LEFT(t.content_html, 500) AS content_html, t.cover_image,
                    t.status, t.view_access, t.locked, t.pinned_scope, t.featured,
                    t.view_count, t.reply_count, t.favorite_count, t.score_total, t.hot_score,
+                   t.version,
                    b.view_access AS board_view_access,
+                   (b.status = 'ACTIVE') AS board_active,
                    t.last_reply_at, t.created_at, t.published_at, t.preview_images,
                    %s AS author_in_good_standing
             FROM forum.topic t
@@ -167,6 +174,12 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
+    public Optional<String> findStatus(long topicId) {
+        return jdbc.queryForList("SELECT status FROM forum.topic WHERE id = :id", Map.of("id", topicId), String.class)
+                .stream().findFirst();
+    }
+
+    @Override
     public Optional<TopicRecord> findByIdForUpdate(long topicId) {
         return jdbc.query(DETAIL_SELECT + " WHERE t.id = :id FOR UPDATE OF t", Map.of("id", topicId), ROW_MAPPER)
                 .stream().findFirst();
@@ -196,15 +209,23 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
-        return jdbc.query(SUMMARY_SELECT + """
-                WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId
-                ORDER BY (SELECT count(*)
-                          FROM forum.topic_tag src
-                          JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
-                          WHERE src.topic_id = :excludeId AND dst.topic_id = t.id) DESC,
-                         t.last_reply_at DESC, t.id DESC
-                LIMIT :limit
-                """.formatted(LISTED), Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
+        return jdbc.query("""
+                WITH picked AS MATERIALIZED (
+                    SELECT t.id,
+                           (SELECT count(*)
+                              FROM forum.topic_tag src
+                              JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
+                             WHERE src.topic_id = :excludeId AND dst.topic_id = t.id) AS shared_tags,
+                           t.last_reply_at
+                      FROM forum.topic t
+                     WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId
+                     ORDER BY shared_tags DESC, t.last_reply_at DESC, t.id DESC
+                     LIMIT :limit
+                )
+                """.formatted(LISTED)
+                + SUMMARY_SELECT
+                + " JOIN picked ON picked.id = t.id ORDER BY picked.shared_tags DESC, picked.last_reply_at DESC, t.id DESC",
+                Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
     }
 
     @Override
@@ -247,7 +268,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT)
                 .append(" WHERE t.author_id = :authorId AND t.status IN (:statuses) AND ").append(AUTHOR_IN_GOOD_STANDING)
                 .append(" AND ").append(SEARCH_BOARD_ACCESS);
-        MapSqlParameterSource params = searchParameters("", viewer).addValue("limit", limit)
+        MapSqlParameterSource params = baseSearchViewerParameters(viewer).addValue("limit", limit)
                 .addValue("authorId", authorId)
                 .addValue("statuses", statuses);
         if (cursor != null) {
@@ -295,7 +316,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .replace("FROM forum.topic t", "FROM forum.topic_favorite f JOIN forum.topic t ON t.id = f.topic_id")
                 .replace("t.created_at", "t.created_at, f.created_at AS favorited_at"))
                 .append(" WHERE f.user_id = :userId AND ").append(LISTED).append(" AND ").append(SEARCH_BOARD_ACCESS);
-        MapSqlParameterSource params = searchParameters("", viewer).addValue("limit", limit)
+        MapSqlParameterSource params = baseSearchViewerParameters(viewer).addValue("limit", limit)
                 .addValue("userId", userId);
         if (cursor != null) {
             sql.append(" AND (f.created_at, f.topic_id) < (:cursorAt, :cursorId)");
@@ -346,7 +367,9 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         appendSet(set, params, "view_access", "viewAccess", patch.viewAccess());
         if (set.isEmpty()) return true;
         set.append("updated_at = CURRENT_TIMESTAMP, version = version + 1");
-        return jdbc.update("UPDATE forum.topic SET " + set + " WHERE id = :id", params) > 0;
+        if (patch.expectedVersion() != null) params.addValue("expectedVersion", patch.expectedVersion());
+        String versionPredicate = patch.expectedVersion() == null ? "" : " AND version = :expectedVersion";
+        return jdbc.update("UPDATE forum.topic SET " + set + " WHERE id = :id" + versionPredicate, params) > 0;
     }
 
     private static void appendSet(StringBuilder set, MapSqlParameterSource params,
@@ -451,7 +474,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         }
         if (keyword != null && !keyword.isBlank()) {
             sql.append(" AND t.title ILIKE :keyword ESCAPE '\\'");
-            params.addValue("keyword", "%" + escapeLike(keyword) + "%");
+            params.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
         }
         return params;
     }
@@ -466,22 +489,50 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public List<TopicRecord> searchPublished(String keyword, long offset, int limit, ForumSearchViewer viewer) {
+        MapSqlParameterSource params = baseSearchViewerParameters(viewer)
+                .addValue("limit", limit)
+                .addValue("offset", offset);
+        String matchWhere = buildForumKeywordWhere(keyword, params);
+        String relevance = buildForumRelevanceOrder(keyword, params);
         return jdbc.query(SUMMARY_SELECT.replace("LEFT(t.content_html, 500)",
                 "CASE WHEN " + SEARCH_BODY_ACCESS + " THEN LEFT(t.search_text, 500) ELSE '' END")
-                + SEARCH_WHERE + """
-                        ORDER BY t.last_reply_at DESC, t.id DESC
-                        LIMIT :limit OFFSET :offset
-                        """,
-                searchParameters(keyword, viewer)
-                        .addValue("limit", limit).addValue("offset", offset),
+                + "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere
+                + "\nORDER BY " + relevance + ", t.last_reply_at DESC, t.id DESC\nLIMIT :limit OFFSET :offset\n",
+                params,
                 ROW_MAPPER);
     }
 
     @Override
     public long countPublishedByKeyword(String keyword, ForumSearchViewer viewer) {
+        MapSqlParameterSource params = baseSearchViewerParameters(viewer);
+        String matchWhere = buildForumKeywordWhere(keyword, params);
         Long count = jdbc.queryForObject("SELECT count(*) FROM forum.topic t JOIN forum.board b ON b.id = t.board_id"
-                + SEARCH_WHERE, searchParameters(keyword, viewer), Long.class);
+                + "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere, params, Long.class);
         return count == null ? 0 : count;
+    }
+
+    /**
+     * 按外部搜索引擎召回的有序帖子 ID 批量回填卡片，同时强制复核作者状态、版块访问门槛与受限正文脱敏。
+     */
+    public List<TopicRecord> hydratePublishedForSearch(List<Long> orderedIds, ForumSearchViewer viewer) {
+        if (orderedIds == null || orderedIds.isEmpty()) return List.of();
+        MapSqlParameterSource params = baseSearchViewerParameters(viewer).addValue("topicIds", orderedIds);
+        List<TopicRecord> loaded = jdbc.query(SUMMARY_SELECT.replace("LEFT(t.content_html, 500)",
+                "CASE WHEN " + SEARCH_BODY_ACCESS + " THEN LEFT(t.search_text, 500) ELSE '' END")
+                + "\nWHERE t.id IN (:topicIds) AND " + LISTED + " AND " + SEARCH_BOARD_ACCESS,
+                params,
+                ROW_MAPPER);
+        if (loaded.isEmpty()) return List.of();
+        Map<Long, TopicRecord> byId = new LinkedHashMap<>(loaded.size());
+        for (TopicRecord record : loaded) {
+            byId.put(record.id(), record);
+        }
+        List<TopicRecord> ordered = new ArrayList<>(loaded.size());
+        for (Long id : orderedIds) {
+            TopicRecord matched = byId.get(id);
+            if (matched != null) ordered.add(matched);
+        }
+        return List.copyOf(ordered);
     }
 
     private static final String SEARCH_PRIVILEGED = """
@@ -495,32 +546,81 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
              OR (t.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r
                  WHERE r.topic_id = t.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
             """;
-    private static final String SEARCH_BOARD_ACCESS = "(" + SEARCH_PRIVILEGED + " OR " + """
+    private static final String SEARCH_BOARD_ACCESS = "(" + SEARCH_PRIVILEGED + " OR (b.status = 'ACTIVE' AND " + """
             (b.view_access = 'PUBLIC' OR (b.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
-             OR (b.view_access = 'VIP' AND :vip)))
+             OR (b.view_access = 'VIP' AND :vip))))
             """;
-    private static final String SEARCH_WHERE = "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + """
-            AND (t.title ILIKE :keyword ESCAPE '\\' OR (
-            """ + SEARCH_BODY_ACCESS + " AND t.search_text ILIKE :keyword ESCAPE '\\'))\n";
 
-    private static MapSqlParameterSource searchParameters(String keyword, ForumSearchViewer viewer) {
+    private static MapSqlParameterSource baseSearchViewerParameters(ForumSearchViewer viewer) {
         ForumSearchViewer current = viewer == null ? ForumSearchViewer.anonymous() : viewer;
-        return new MapSqlParameterSource("keyword", "%" + escapeLike(keyword) + "%")
-                .addValue("viewerId", current.userId()).addValue("vip", current.vip())
+        return new MapSqlParameterSource()
+                .addValue("viewerId", current.userId())
+                .addValue("vip", current.vip())
                 .addValue("moderator", current.moderator());
+    }
+
+    private static String buildForumKeywordWhere(String keyword, MapSqlParameterSource params) {
+        List<String> tokens = splitForumTokens(keyword);
+        if (tokens.isEmpty()) return "FALSE";
+        List<String> clauses = new ArrayList<>(tokens.size());
+        for (int index = 0; index < tokens.size(); index++) {
+            String param = "fkw_" + index;
+            params.addValue(param, "%" + SqlLikePatterns.escape(tokens.get(index)) + "%");
+            clauses.add("(t.title ILIKE :" + param + " ESCAPE '\\'"
+                    + " OR EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
+                    + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\')"
+                    + " OR (" + SEARCH_BODY_ACCESS + " AND t.search_text ILIKE :" + param + " ESCAPE '\\'))");
+        }
+        return "(" + String.join(" AND ", clauses) + ")";
+    }
+
+    private static String buildForumRelevanceOrder(String keyword, MapSqlParameterSource params) {
+        String trimmed = keyword == null ? "" : keyword.trim();
+        params.addValue("exactTopicLower", trimmed.toLowerCase(Locale.ROOT));
+        params.addValue("prefixTopicPattern", SqlLikePatterns.escape(trimmed) + "%");
+        params.addValue("phraseTopicPattern", "%" + SqlLikePatterns.escape(trimmed) + "%");
+        List<String> tokens = splitForumTokens(keyword);
+        List<String> titleAll = new ArrayList<>(tokens.size());
+        List<String> tagAny = new ArrayList<>(tokens.size());
+        for (int index = 0; index < tokens.size(); index++) {
+            String param = "fkw_" + index;
+            titleAll.add("t.title ILIKE :" + param + " ESCAPE '\\'");
+            tagAny.add("EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
+                    + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\')");
+        }
+        String allTitleExpr = titleAll.isEmpty() ? "FALSE" : String.join(" AND ", titleAll);
+        String anyTagExpr = tagAny.isEmpty() ? "FALSE" : String.join(" OR ", tagAny);
+        return """
+                CASE
+                    WHEN lower(t.title) = :exactTopicLower THEN 400
+                    WHEN t.title ILIKE :prefixTopicPattern ESCAPE '\\' THEN 300
+                    WHEN t.title ILIKE :phraseTopicPattern ESCAPE '\\' OR (%s) THEN 200
+                    WHEN (%s) THEN 100
+                    ELSE 0
+                END DESC
+                """.formatted(allTitleExpr, anyTagExpr);
+    }
+
+    private static List<String> splitForumTokens(String keyword) {
+        if (keyword == null || keyword.isBlank()) return List.of();
+        String[] raw = keyword.trim().split("\\s+");
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String part : raw) {
+            if (!part.isBlank()) {
+                unique.add(part.trim());
+                if (unique.size() >= 6) break;
+            }
+        }
+        return List.copyOf(unique);
     }
 
     private String searchText(String html) {
         return sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(html), Integer.MAX_VALUE);
     }
 
-    /** 与 search_text 同一类可重建投影，随正文在同一条 SQL 里重算（存量由 V65 回填）。 */
+    /** 与 search_text 一并作为正文的可重建派生投影随写入同步重算。 */
     private SqlArrayValue previewImages(String html) {
         return new SqlArrayValue("text", sanitizer.previewImages(html, PREVIEW_IMAGE_LIMIT).toArray());
-    }
-
-    private static String escapeLike(String keyword) {
-        return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     @Override
@@ -672,7 +772,9 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 JdbcForumBoardAdapter.instant(rs, "created_at"),
                 JdbcForumBoardAdapter.instant(rs, "published_at"),
                 textArray(rs, "preview_images"),
-                rs.getBoolean("author_in_good_standing")
+                rs.getBoolean("author_in_good_standing"),
+                rs.getBoolean("board_active"),
+                rs.getLong("version")
         );
     }
 

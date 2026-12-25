@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,8 +30,14 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 import java.util.List;
 
+/**
+ * 用户个人访问令牌（PAT）管理控制器。
+ *
+ * <p>仅允许官方第一方网页 Cookie 会话访问，禁止外部 {@code Bearer} 令牌递归签发或吊销长期凭证。</p>
+ */
 @RestController
 @RequestMapping("/api/v1/me/tokens")
+@Validated
 public class PersonalAccessTokenController {
 
     private final ManagePersonalAccessTokens tokens;

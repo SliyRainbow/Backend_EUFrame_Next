@@ -48,6 +48,10 @@
             <artifactId>euframe-user-contract</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-search-meili</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>

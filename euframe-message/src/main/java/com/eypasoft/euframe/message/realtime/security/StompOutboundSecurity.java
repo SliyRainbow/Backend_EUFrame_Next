@@ -1,29 +1,50 @@
 package com.eypasoft.euframe.message.realtime.security;
 
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
+import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
-/** Existing subscriptions must not outlive revocation, role changes or media access changes. */
+/**
+ * 出站 STOMP 消息安全守卫：实时校验会话吊销/角色降权与分集访问权限，确保多实例环境下登出与令牌吊销即时生效，
+ * 并仅对分集弹幕房间广播可见性采用短周期单调时钟合并，消除高并发房间内的重复数据库查询风暴。
+ */
 @Component
 public class StompOutboundSecurity implements ChannelInterceptor {
     private static final Pattern EPISODE = Pattern.compile("^/topic/video-episode\\.(?:stats\\.)?([0-9]{1,19})$");
+    private static final int MAX_CACHE_ENTRIES = 8192;
+
     private final RealtimeSessionRegistry registry;
     private final AccessSessionVerifier sessions;
     private final Optional<VideoEpisodeAccessGuard> episodes;
+    private final long episodeCacheTtlNanos;
+    private final ConcurrentHashMap<EpisodeKey, CachedAccess> episodeCache = new ConcurrentHashMap<>();
 
     public StompOutboundSecurity(RealtimeSessionRegistry registry, AccessSessionVerifier sessions,
                                  Optional<VideoEpisodeAccessGuard> episodes) {
+        this(registry, sessions, episodes, Duration.ZERO);
+    }
+
+    @Autowired
+    public StompOutboundSecurity(RealtimeSessionRegistry registry, AccessSessionVerifier sessions,
+                                 Optional<VideoEpisodeAccessGuard> episodes,
+                                 @Value("${app.messaging.outbound-episode-cache-ttl:500ms}") Duration episodeCacheTtl) {
         this.registry = registry;
         this.sessions = sessions;
         this.episodes = episodes;
+        this.episodeCacheTtlNanos = episodeCacheTtl == null || episodeCacheTtl.isNegative() ? 0L : episodeCacheTtl.toNanos();
     }
 
     @Override
@@ -37,23 +58,46 @@ public class StompOutboundSecurity implements ChannelInterceptor {
             String role = null;
             if (session.userId() != null) {
                 if (session.authSessionId() == null || session.tokenVersion() == null) return null;
-                var account = sessions.authenticate(session.userId(), session.authSessionId(), session.tokenVersion()).orElse(null);
+                AuthenticatedAccount account = sessions.authenticate(
+                        session.userId(), session.authSessionId(), session.tokenVersion()).orElse(null);
                 if (account == null) return null;
                 role = account.isNativeClient() ? null : account.getRole();
             }
             var episode = EPISODE.matcher(destination);
             if (episode.matches()) {
                 long id = Long.parseLong(episode.group(1));
-                return id > 0 && episodes.isPresent() && episodes.get().canAccess(session.userId(), id) ? message : null;
+                return id > 0 && episodes.isPresent() && resolveEpisodeAccess(session.userId(), id) ? message : null;
             }
             if (destination.startsWith("/topic/admin")) {
                 return "ADMIN".equals(role) || "EDITOR".equals(role) ? message : null;
             }
-            // User destinations have already been resolved to transport-specific
-            // broker queues. They still require a current authenticated session.
             return session.userId() != null ? message : null;
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    private boolean resolveEpisodeAccess(Long userId, long episodeId) {
+        if (episodeCacheTtlNanos <= 0L) {
+            return episodes.get().canAccess(userId, episodeId);
+        }
+        long now = System.nanoTime();
+        EpisodeKey key = new EpisodeKey(userId, episodeId);
+        CachedAccess cached = episodeCache.get(key);
+        if (cached != null && now - cached.createdAtNanos() < episodeCacheTtlNanos) {
+            return cached.allowed();
+        }
+        if (episodeCache.size() >= MAX_CACHE_ENTRIES) {
+            episodeCache.clear();
+        }
+        boolean allowed = episodes.get().canAccess(userId, episodeId);
+        episodeCache.put(key, new CachedAccess(allowed, now));
+        return allowed;
+    }
+
+    private record EpisodeKey(Long userId, long episodeId) {
+    }
+
+    private record CachedAccess(boolean allowed, long createdAtNanos) {
     }
 }

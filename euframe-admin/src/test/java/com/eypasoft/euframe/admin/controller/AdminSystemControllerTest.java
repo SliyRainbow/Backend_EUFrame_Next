@@ -1,9 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.system.model.dto.SysConfigDTO;
-import com.eypasoft.euframe.system.service.MailTestService;
-import com.eypasoft.euframe.system.service.StorageLocationAdminService;
-import com.eypasoft.euframe.system.service.SysConfigService;
+import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase;
+import com.eypasoft.euframe.system.application.port.in.ManageSystemConfigUseCase;
+import com.eypasoft.euframe.system.application.port.in.SendMailTestUseCase;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -24,9 +23,9 @@ import static org.mockito.Mockito.when;
 
 class AdminSystemControllerTest {
 
-    private final SysConfigService configs = mock(SysConfigService.class);
+    private final ManageSystemConfigUseCase configs = mock(ManageSystemConfigUseCase.class);
     private final AdminSystemController controller = new AdminSystemController(
-            configs, mock(StorageLocationAdminService.class), mock(MailTestService.class));
+            configs, mock(ManageStorageLocationsUseCase.class), mock(SendMailTestUseCase.class));
 
     @Test
     void editorOnlyReceivesAnnouncementConfiguration() {
@@ -39,10 +38,10 @@ class AdminSystemControllerTest {
                         "maintenanceMode", true))
         ));
 
-        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_EDITOR")).data();
+        List<ManageSystemConfigUseCase.View> result = controller.listConfigs(auth("ROLE_EDITOR")).data();
 
         assertEquals(List.of("announcement"),
-                result.stream().map(SysConfigDTO.View::configKey).toList());
+                result.stream().map(ManageSystemConfigUseCase.View::configKey).toList());
         assertEquals(Map.of("announcementEnabled", true, "announcementText", "notice"),
                 result.getFirst().configValue());
     }
@@ -56,7 +55,7 @@ class AdminSystemControllerTest {
 
     @Test
     void editorCannotChangeMaintenanceFieldsThroughAnnouncementRecord() {
-        SysConfigDTO.SaveRequest request = new SysConfigDTO.SaveRequest(
+        AdminSystemController.SaveRequest request = new AdminSystemController.SaveRequest(
                 "announcement", null, Map.of("maintenanceMode", true), null);
 
         assertThrows(AccessDeniedException.class,
@@ -69,20 +68,19 @@ class AdminSystemControllerTest {
         when(configs.listMaskedConfigs()).thenReturn(List.of(
                 view("mail_config", Map.of("smtpHost", "smtp.example.com"))));
 
-        List<SysConfigDTO.View> result = controller.listConfigs(auth("ROLE_ADMIN")).data();
+        List<ManageSystemConfigUseCase.View> result = controller.listConfigs(auth("ROLE_ADMIN")).data();
 
         assertEquals("mail_config", result.getFirst().configKey());
     }
 
     @Test
     void announcementPatchIsMergedByTheTransactionalService() {
-        SysConfigDTO.SaveRequest request = new SysConfigDTO.SaveRequest(
+        AdminSystemController.SaveRequest request = new AdminSystemController.SaveRequest(
                 "announcement", "公告", Map.of("announcementText", "new notice"), null);
 
         controller.saveConfig(request, auth("ROLE_ADMIN"));
 
         verify(configs).saveConfig("announcement", "公告", Map.of("announcementText", "new notice"), null);
-        verify(configs, never()).getConfig(any());
     }
 
     /** 上传设置页只能在服务端清单里勾选，清单、缺省与上限都由这里给出 */
@@ -97,8 +95,8 @@ class AdminSystemControllerTest {
                 categories.get(5));
     }
 
-    private static SysConfigDTO.View view(String key, Map<String, Object> value) {
-        return new SysConfigDTO.View(key, key, value, null);
+    private static ManageSystemConfigUseCase.View view(String key, Map<String, Object> value) {
+        return new ManageSystemConfigUseCase.View(key, key, value, null);
     }
 
     private static Authentication auth(String authority) {

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.user.identity.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.identity.application.AccountEmailService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;

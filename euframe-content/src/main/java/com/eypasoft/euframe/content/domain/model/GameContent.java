@@ -1,5 +1,13 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.GamePlatform;
+
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
+
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
+
+import com.eypasoft.euframe.content.api.model.ArticleType;
+
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;

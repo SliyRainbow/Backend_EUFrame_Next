@@ -1,8 +1,9 @@
 package com.eypasoft.euframe.user.developer.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.security.OpaqueCredentials;
-import com.eypasoft.euframe.common.utils.JwtUtil;
+import com.eypasoft.euframe.security.OpaqueCredentials;
+import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
+import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.user.api.OAuthProtocolAccess;
 import com.eypasoft.euframe.user.developer.application.port.in.ManageOAuthAuthorizations;
 import com.eypasoft.euframe.user.developer.application.port.out.DeveloperApplicationStore;
@@ -15,6 +16,7 @@ import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseC
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.IssuedSession;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.RotatedSession;
 import io.jsonwebtoken.JwtException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -45,6 +48,7 @@ public class OAuthAuthorizationService implements ManageOAuthAuthorizations, OAu
     private final OAuthGrantStore grants;
     private final RefreshSessionUseCase refreshSessions;
     private final JwtUtil jwtUtil;
+    private final ScheduledTaskRunner taskRunner;
 
     public OAuthAuthorizationService(
             DeveloperApplicationStore applications,
@@ -52,10 +56,22 @@ public class OAuthAuthorizationService implements ManageOAuthAuthorizations, OAu
             RefreshSessionUseCase refreshSessions,
             JwtUtil jwtUtil
     ) {
+        this(applications, grants, refreshSessions, jwtUtil, Optional.empty());
+    }
+
+    @Autowired
+    public OAuthAuthorizationService(
+            DeveloperApplicationStore applications,
+            OAuthGrantStore grants,
+            RefreshSessionUseCase refreshSessions,
+            JwtUtil jwtUtil,
+            Optional<ScheduledTaskRunner> taskRunner
+    ) {
         this.applications = applications;
         this.grants = grants;
         this.refreshSessions = refreshSessions;
         this.jwtUtil = jwtUtil;
+        this.taskRunner = taskRunner.orElse(null);
     }
 
     @Override
@@ -222,9 +238,12 @@ public class OAuthAuthorizationService implements ManageOAuthAuthorizations, OAu
     }
 
     @Scheduled(fixedDelayString = "${app.oauth.token-cleanup-delay:PT1M}")
-    @Transactional
     public void purgeExpiredAuthorizationCodes() {
-        grants.purgeExpiredCodes(2000);
+        if (taskRunner == null) {
+            grants.purgeExpiredCodes(2000);
+            return;
+        }
+        taskRunner.tryRun("oauth:purge-expired-codes", Duration.ofSeconds(45), () -> grants.purgeExpiredCodes(2000));
     }
 
     private RegisteredClient verifyAuthorizationParameters(

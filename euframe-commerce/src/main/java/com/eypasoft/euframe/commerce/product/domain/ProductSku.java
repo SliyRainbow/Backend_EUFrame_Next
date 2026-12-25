@@ -65,8 +65,12 @@ public final class ProductSku {
                 position, active);
     }
 
-    /**
-     * 改价。
+    /** 创建当前规格的独立值副本，防止跨快照共享可变引用。 */
+    ProductSku copy() {
+        return new ProductSku(id, skuCode, displayName, imageUrl, pricing, stockQuantity, position, active);
+    }
+
+    /** 改价。
      *
      * <p>刻意<strong>不</strong>触发重新审核：商品描述变更要重审（见 {@link Product#editByMerchant}），
      * 但改价与调库存是日常经营动作，每次都塞进审核队列会让开关一打开商城就无法运营。

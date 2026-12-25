@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Advanced;
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Step;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.ReturnDestination;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
@@ -10,7 +10,7 @@ import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -30,13 +30,13 @@ import java.util.List;
 @Service
 public class MerchantAfterSaleService {
 
-    private final AfterSaleStoragePort afterSales;
-    private final OrderStoragePort orders;
+    private final AfterSalePersistencePort afterSales;
+    private final OrderPersistencePort orders;
     private final MerchantWorkspaceService workspace;
     private final AfterSaleWorkflow workflow;
     private final AfterSaleViewAssembler views;
 
-    MerchantAfterSaleService(AfterSaleStoragePort afterSales, OrderStoragePort orders,
+    MerchantAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
                              MerchantWorkspaceService workspace, AfterSaleWorkflow workflow,
                              AfterSaleViewAssembler views) {
         this.afterSales = afterSales;

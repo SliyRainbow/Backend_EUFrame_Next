@@ -40,7 +40,7 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-core</artifactId>
         </dependency>
-        <!-- 作品特征、候选召回与卡片来自内容模块，点赞评论来自互动模块，收藏来自收藏模块，
+        <!-- 作品特征、候选召回与卡片来自内容模块，点赞评论与收藏来自互动收藏域，
              关注关系来自用户模块。只依赖契约，不碰各模块的表和实现 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
@@ -48,11 +48,7 @@
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-interaction-contract</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-collection-contract</artifactId>
+            <artifactId>euframe-engagement-contract</artifactId>
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>

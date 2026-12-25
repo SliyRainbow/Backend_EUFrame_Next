@@ -7,9 +7,9 @@ import com.eypasoft.euframe.content.application.port.out.ArticleParticipationPor
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
 import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.domain.CandidatePool;
 import com.eypasoft.euframe.recommendation.engine.domain.CandidateRanker;
 import com.eypasoft.euframe.recommendation.engine.domain.DiversityReranker;

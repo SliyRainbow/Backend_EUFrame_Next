@@ -13,9 +13,15 @@
 
 断点续传 TTL 由 `APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL` 配置。会话完成、确认、清理通过 `content.media_upload_work` 的持久任务、租约和重试处理。分片进行中的短租约记录在 `content.media_upload_part_lease`。数据库短事务负责认领和写回，远端操作在事务外执行。恢复时核对对象身份、资产登记和仍有效的租约。
 
+## 论坛修订图片
+
+`GET /api/v1/admin/forum/topics/{id}/media` 仅供有后台修订权限的编辑和管理员使用。默认 `scope=SELF` 查询操作者本人的公开图片，`scope=TOPIC` 查询该帖已引用的公开图片。两者均仅返回已就绪、可预览的图片，支持文件名 `keyword`、游标 `cursor` 和每页数量 `size`（默认 30，范围 1 至 100）。切换帖子、操作者、范围或关键词时应重置游标。
+
+封面和正文保存稳定的 `/api/v1/media/{assetId}/content` 地址。修订可沿用原帖图片，新增的站内图片须属于操作者且已公开可读。保存时服务端在同一事务内复核新增图片并更新引用记录。
+
 ## 访问许可
 
-`POST /api/v1/media/{assetId}/grants` 接受 `{"purpose":"PREVIEW"}` 或 `{"purpose":"DOWNLOAD","articleId":"作品ID"}`。作品标识用作可选的下载上下文。服务端核验会话、所有权、作品状态、阅读条件和下载限额。稳定的 `GET /api/v1/media/{assetId}/content` 地址可保存在正文中。
+`POST /api/v1/media/{assetId}/grants` 接受 `{"purpose":"PREVIEW"}` 或 `{"purpose":"DOWNLOAD","articleId":"作品ID"}`。作品标识用作可选的下载上下文。服务端核验会话、来源、所有权、作品状态、阅读条件以及后台可配置的预览与下载分档限流阈值。稳定的 `GET /api/v1/media/{assetId}/content` 地址可保存在正文中。
 
 许可的 `data` 包含 `url`、`expiresAt`、`method`、`headers` 和 `credentials`。客户端只向指定地址发送许可要求的头和凭据。在播放进度处续读或重新下载时，过期许可要重新申请。登录 Bearer、短期签名和媒体会话 Cookie 都按凭据处理。
 
@@ -23,7 +29,7 @@
 | --- | --- |
 | `application-stream` | 具有本地字节能力的位置直接支持 GET、HEAD 与 Range。原生客户端通过单资产短期票据读取本地文件，每次访问继续核验会话及权限。 |
 | `provider-presign` | 使用短期存储商签名 URL 直接读取。已发出的凭据有各自的剩余有效期。 |
-| `worker-gateway` | 网页使用与浏览器媒体会话绑定的短期许可。附件许可在有效期内支持有界断点续传与多线程 `Range` 分片，超出租约上限或过期后需申请新许可。 |
+| `worker-gateway` | 同域官网浏览器使用绑定 `euframe_media` 媒体会话的 `SESSION` 短期许可（`credentials: "include"`）；已认证开放 API `Bearer` 客户端及后端显式白名单内的无共享 Cookie 站点来源（如预览环境联调源）使用更短有效期的 `OPEN` 短期许可（`credentials: "omit"`）。附件许可在有效期内支持有界断点续传与多线程 `Range` 分片，超出租约上限或过期后需申请新许可。 |
 
 资产删除先在同一事务核对所有者和作品、修订稿及站内引用，标记删除并登记 `content.media_asset_deletion`。工作进程异步回收对象，失败后退避重试。外链只移除站内登记。重命名更新显示名称，共享文件与存储键保持稳定。
 

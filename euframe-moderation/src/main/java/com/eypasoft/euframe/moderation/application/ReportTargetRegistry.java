@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.moderation.application;
 
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver;
-import com.eypasoft.euframe.moderation.application.port.out.ReportTargetResolver.ReportTarget;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver;
+import com.eypasoft.euframe.moderation.spi.ReportTargetResolver.ReportTarget;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import org.springframework.stereotype.Component;
 

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -19,9 +19,9 @@ class UploadMessageContractTest {
                         new com.eypasoft.euframe.common.model.UploadPolicy.Rule(java.util.List.of("png"), 1024 * 1024))));
         var validator = new com.eypasoft.euframe.content.application.command.MediaUploadPolicyValidator(settings);
         var format = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> validator.validate(
-                com.eypasoft.euframe.content.domain.model.MediaKind.IMAGE, null, "example.exe", 100));
+                com.eypasoft.euframe.content.api.model.MediaKind.IMAGE, null, "example.exe", 100));
         var size = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> validator.validate(
-                com.eypasoft.euframe.content.domain.model.MediaKind.IMAGE, null, "example.png", 2 * 1024 * 1024));
+                com.eypasoft.euframe.content.api.model.MediaKind.IMAGE, null, "example.png", 2 * 1024 * 1024));
         for (Locale locale : java.util.List.of(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
             LocaleContextHolder.setLocale(locale);
             var handler = new GlobalExceptionHandler();

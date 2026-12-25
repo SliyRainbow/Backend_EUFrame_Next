@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import java.util.Optional;
 
 public interface MediaAssetManagementPort {

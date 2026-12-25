@@ -80,7 +80,15 @@ public final class AvatarUrlNormalizer {
     }
 
     private static boolean isRelative(String value) {
-        if (value.startsWith("//")) return false;
-        return value.startsWith("/") || value.startsWith("./") || value.startsWith("../");
+        if (!value.startsWith("/") || value.startsWith("//") || value.contains("\\") || value.contains("..")) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch <= 0x20 || ch == 0x7F || ch == '"' || ch == '\'' || ch == '<' || ch == '>' || ch == '(' || ch == ')') {
+                return false;
+            }
+        }
+        return true;
     }
 }

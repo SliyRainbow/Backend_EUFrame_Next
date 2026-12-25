@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.content.application.port.out.ArticleParticipationPort;
-import com.eypasoft.euframe.interaction.api.ArticleParticipationQuery;
+import com.eypasoft.euframe.engagement.api.ArticleParticipationQuery;
 import org.springframework.stereotype.Component;
 
 @Component

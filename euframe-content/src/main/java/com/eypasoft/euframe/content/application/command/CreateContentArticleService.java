@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.command;
 
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -31,11 +31,11 @@ import java.util.UUID;
 import static com.eypasoft.euframe.content.application.command.ContentInputRules.optionalText;
 import static com.eypasoft.euframe.content.application.command.ContentInputRules.requiredText;
 import org.springframework.cache.annotation.CacheConfig;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 
 /**
  * 作者创建作品，并为创建与编辑共用同一套写入校验（{@link ContentArticleWriteModelPreparer}）。

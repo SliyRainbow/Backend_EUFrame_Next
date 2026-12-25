@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
-import com.eypasoft.euframe.content.application.query.ContentSearchView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.SearchContentUseCase;
+import com.eypasoft.euframe.content.api.query.ContentSearchView;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

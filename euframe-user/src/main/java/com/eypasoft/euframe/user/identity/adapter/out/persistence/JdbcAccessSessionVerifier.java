@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
-import com.eypasoft.euframe.common.security.OpaqueCredentials;
+import com.eypasoft.euframe.security.OpaqueCredentials;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.jdbc.core.RowMapper;

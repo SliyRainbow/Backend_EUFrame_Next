@@ -62,7 +62,7 @@ class ForumSubjectIntegrationTest {
         post(subject, "PUBLISHED", AUTHOR, "NONE");
         post(subject, "DRAFT", AUTHOR, "NONE");
         post(subject, "PENDING", AUTHOR, "NONE");
-        post(subject, "HIDDEN", AUTHOR, "NONE");
+        post(subject, "REJECTED", AUTHOR, "NONE");
         post(subject, "DELETED", AUTHOR, "NONE");
         post(subject, "PUBLISHED", BANNED, "NONE");
         post(other, "DRAFT", AUTHOR, "NONE");
@@ -108,7 +108,7 @@ class ForumSubjectIntegrationTest {
         jdbc.update("UPDATE forum.topic SET featured=true WHERE id=?", first);
         assertThat(posts.listStream(board, StreamSort.NEWEST, StreamFilter.FEATURED, null, false, null, 20, subject))
                 .extracting(row -> row.id()).containsExactly(first);
-        jdbc.update("UPDATE forum.topic SET status='HIDDEN' WHERE id=?", first);
+        jdbc.update("UPDATE forum.topic SET status='REJECTED' WHERE id=?", first);
         assertThat(subjects.find(subject, null, false).orElseThrow().postCount()).isEqualTo(2);
     }
 
@@ -125,6 +125,28 @@ class ForumSubjectIntegrationTest {
         labels.bindToTopic(draft, List.of(other));
         assertThat(subjects.find(subject, null, false)).isEmpty();
         assertThat(subjects.find(other, null, false).orElseThrow().postCount()).isEqualTo(1);
+    }
+
+    @Test
+    void pinnedOfficialSubjectsSurfaceAtZeroPostsAndRankAheadOfOrganicSubjects() {
+        post(subject, "PUBLISHED", AUTHOR, "NONE");
+        post(subject, "PUBLISHED", AUTHOR, "NONE");
+        long officialZeroPost = labels.insertStrict("TOPIC", "subject-official-event", true, AUTHOR).orElseThrow();
+        long unpinnedZeroPost = labels.insertStrict("TOPIC", "subject-empty-organic", false, AUTHOR).orElseThrow();
+
+        var discovered = subjects.discover("subject-", 8, null, false);
+        assertThat(discovered).containsExactly(
+                new Subject(Long.toString(officialZeroPost), "subject-official-event", 0, true),
+                new Subject(Long.toString(subject), "subject-probe", 2, false)
+        );
+        assertThat(subjects.find(officialZeroPost, null, false))
+                .contains(new Subject(Long.toString(officialZeroPost), "subject-official-event", 0, true));
+        assertThat(subjects.find(unpinnedZeroPost, null, false)).isEmpty();
+
+        labels.updatePinned(officialZeroPost, false);
+        assertThat(subjects.find(officialZeroPost, null, false)).isEmpty();
+        assertThat(subjects.discover("subject-", 8, null, false))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 2, false));
     }
 
     private long post(long subjectId, String status, long author, String pinned) {

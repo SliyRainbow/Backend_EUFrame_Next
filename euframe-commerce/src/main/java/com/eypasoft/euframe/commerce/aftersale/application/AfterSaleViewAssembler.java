@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.aftersale.domain.ReturnDestination;
@@ -12,9 +12,9 @@ import com.eypasoft.euframe.commerce.application.port.in.RefundView;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.model.PageResult;
 import org.springframework.stereotype.Component;
@@ -34,14 +34,14 @@ import java.util.stream.Collectors;
 @Component
 class AfterSaleViewAssembler {
 
-    private final AfterSaleStoragePort afterSales;
-    private final RefundStoragePort refunds;
-    private final OrderStoragePort orders;
-    private final PaymentAttemptStoragePort attempts;
+    private final AfterSalePersistencePort afterSales;
+    private final RefundPersistencePort refunds;
+    private final OrderPersistencePort orders;
+    private final PaymentAttemptPersistencePort attempts;
     private final MerchantDirectory merchants;
 
-    AfterSaleViewAssembler(AfterSaleStoragePort afterSales, RefundStoragePort refunds, OrderStoragePort orders,
-                           PaymentAttemptStoragePort attempts, MerchantDirectory merchants) {
+    AfterSaleViewAssembler(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
+                           PaymentAttemptPersistencePort attempts, MerchantDirectory merchants) {
         this.afterSales = afterSales;
         this.refunds = refunds;
         this.orders = orders;

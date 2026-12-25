@@ -2,7 +2,7 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort.AdminBoardRecord;
@@ -34,7 +34,6 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -109,7 +108,7 @@ class ForumBoardModerationServiceTest {
     void plainUserIsRejected() {
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic(BOARD_ID, "NONE", "PUBLISHED")));
 
-        assertThrows(BusinessException.class, () -> service.hideTopic(TOPIC_ID, "广告", OUTSIDER_ID, false));
+        assertThrows(BusinessException.class, () -> service.takeDownTopic(TOPIC_ID, "广告", OUTSIDER_ID, false));
         verifyNoInteractions(admin);
     }
 
@@ -232,31 +231,25 @@ class ForumBoardModerationServiceTest {
     // ---------- 精彩回复 ----------
 
     @Test
-    void highlightAuditsAndNotifiesTheReplyAuthorOnlyWhenTurnedOn() {
+    void highlightChecksBoardAuthorityAndDelegatesToAdminUseCase() {
         when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply(99L, TOPIC_ID)));
         when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic(BOARD_ID, "NONE", "PUBLISHED")));
-        when(replies.setHighlighted(anyLong(), anyBoolean())).thenReturn(true);
 
         service.highlightReply(99L, true, MODERATOR_ID, false);
-        verify(audit).append("REPLY", 99L, MODERATOR_ID, "HIGHLIGHT", "topic=" + TOPIC_ID);
-        verify(notifications).publish(any());
+        verify(admin).highlightReply(99L, true, MODERATOR_ID);
 
         service.highlightReply(99L, false, MODERATOR_ID, false);
-        verify(audit).append("REPLY", 99L, MODERATOR_ID, "UNHIGHLIGHT", "topic=" + TOPIC_ID);
-        // 取消精彩不该再打扰作者，所以通知总数仍是 1
-        verify(notifications, times(1)).publish(any());
+        verify(admin).highlightReply(99L, false, MODERATOR_ID);
     }
 
-    /** 标记没真正落库（状态没变）时不写审计，否则反复点会刷出一串无意义流水。 */
     @Test
-    void highlightWithoutAnActualChangeIsNotAudited() {
+    void highlightRejectsModeratorFromAnotherBoard() {
         when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply(99L, TOPIC_ID)));
-        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic(BOARD_ID, "NONE", "PUBLISHED")));
-        when(replies.setHighlighted(anyLong(), anyBoolean())).thenReturn(false);
+        when(topics.findById(TOPIC_ID)).thenReturn(Optional.of(topic(OTHER_BOARD_ID, "NONE", "PUBLISHED")));
 
-        service.highlightReply(99L, true, MODERATOR_ID, false);
-
-        verifyNoInteractions(audit, notifications);
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> service.highlightReply(99L, true, MODERATOR_ID, false)).getStatus());
+        verify(admin, never()).highlightReply(anyLong(), anyBoolean(), anyLong());
     }
 
     // ---------- 代采纳 ----------

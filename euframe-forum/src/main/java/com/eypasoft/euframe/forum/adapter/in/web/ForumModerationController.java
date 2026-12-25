@@ -126,15 +126,15 @@ public class ForumModerationController {
         return new ApiData<>(request.value() ? "已锁定" : "已解锁");
     }
 
-    @PostMapping(value = "/topics/{topicId}/hide", produces = "application/json")
-    public ApiData<String> hide(
+    @PostMapping(value = "/topics/{topicId}/withdraw", produces = "application/json")
+    public ApiData<String> withdraw(
             @PathVariable @Positive long topicId,
             @Valid @RequestBody ReasonRequest request,
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.hideTopic(topicId, request.reason(), requireUserId(user), isSiteWide(authentication));
-        return new ApiData<>("已隐藏");
+        moderation.takeDownTopic(topicId, request.reason(), requireUserId(user), isSiteWide(authentication));
+        return new ApiData<>("已下架退回");
     }
 
     @PostMapping(value = "/topics/{topicId}/restore", produces = "application/json")

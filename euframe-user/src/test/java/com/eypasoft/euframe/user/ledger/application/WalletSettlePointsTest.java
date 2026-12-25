@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.ledger.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.ledger.application.port.out.WalletStoragePort;
+import com.eypasoft.euframe.user.ledger.application.port.out.WalletPersistencePort;
 import com.eypasoft.euframe.user.ledger.domain.WalletAsset;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,7 +26,7 @@ class WalletSettlePointsTest {
 
     private static final long SHOPKEEPER = 31L;
 
-    private final WalletStoragePort storage = mock(WalletStoragePort.class);
+    private final WalletPersistencePort storage = mock(WalletPersistencePort.class);
     private final UserWalletService service = new UserWalletService(storage);
 
     @BeforeEach
@@ -46,7 +46,7 @@ class WalletSettlePointsTest {
     @Test
     void replayingTheSameSettlementIsANoop() {
         when(storage.findChanges(SHOPKEEPER, "SETTLE:202610010001")).thenReturn(List.of(
-                new WalletStoragePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(800),
+                new WalletPersistencePort.RecordedChange(WalletAsset.POINTS, BigDecimal.valueOf(800),
                         BigDecimal.valueOf(810), "MERCHANT_SETTLEMENT", null, "商城订单结算")));
 
         service.settlePoints(SHOPKEEPER, 800L, "MERCHANT_SETTLEMENT", "SETTLE:202610010001", "商城订单结算");

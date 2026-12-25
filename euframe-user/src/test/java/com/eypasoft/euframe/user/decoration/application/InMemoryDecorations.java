@@ -3,9 +3,9 @@ package com.eypasoft.euframe.user.decoration.application;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.DecorationKind;
-import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.PurchaseStoragePort;
-import com.eypasoft.euframe.user.decoration.application.port.out.WardrobeStoragePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.DecorationCatalogPersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.PurchasePersistencePort;
+import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
 import com.eypasoft.euframe.user.decoration.domain.Purchase;
@@ -26,7 +26,7 @@ import java.util.function.Predicate;
  * 装扮三个存储端口的内存实现，共享同一份数据（拥有引用目录、穿戴引用拥有）。
  * 不模拟事务与锁：并发与回滚由真实库上的集成测试覆盖。
  */
-final class InMemoryDecorations implements DecorationCatalogStoragePort, WardrobeStoragePort, PurchaseStoragePort {
+final class InMemoryDecorations implements DecorationCatalogPersistencePort, WardrobePersistencePort, PurchasePersistencePort {
 
     private final Map<Long, CatalogItem> items = new LinkedHashMap<>();
     private final Map<String, OwnedItem> owned = new LinkedHashMap<>();

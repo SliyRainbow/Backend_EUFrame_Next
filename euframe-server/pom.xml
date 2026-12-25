@@ -32,6 +32,10 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-storage-adapter</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-search-meili</artifactId>
+        </dependency>
         <!-- 聚合业务模块 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
@@ -43,11 +47,7 @@
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-interaction</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-collection</artifactId>
+            <artifactId>euframe-engagement</artifactId>
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
@@ -63,11 +63,7 @@
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-search</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.eypasoft</groupId>
-            <artifactId>euframe-feed</artifactId>
+            <artifactId>euframe-discovery</artifactId>
         </dependency>
         <dependency>
             <groupId>com.eypasoft</groupId>
@@ -82,7 +78,7 @@
             <artifactId>euframe-message</artifactId>
         </dependency>
 
-        <!-- 【新增】引入 System 模块，否则 SysConfig 不会生效 -->
+        <!-- 系统配置与存储位置定义模块 -->
         <dependency>
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-system</artifactId>

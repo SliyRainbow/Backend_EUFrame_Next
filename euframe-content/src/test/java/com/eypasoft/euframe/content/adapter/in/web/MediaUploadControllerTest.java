@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import org.junit.jupiter.api.Test;

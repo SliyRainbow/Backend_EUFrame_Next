@@ -35,6 +35,10 @@
             <groupId>com.eypasoft</groupId>
             <artifactId>euframe-storage-contract</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.eypasoft</groupId>
+            <artifactId>euframe-system-contract</artifactId>
+        </dependency>
 
         <!-- 数据库相关 (JPA) -->
         <dependency>

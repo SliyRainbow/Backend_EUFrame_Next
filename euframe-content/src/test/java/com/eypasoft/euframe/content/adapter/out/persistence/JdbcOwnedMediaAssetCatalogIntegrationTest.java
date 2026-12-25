@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.query.MediaAssetCatalogView;
+import com.eypasoft.euframe.content.api.ForumImageCatalog.Scope;
+import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
+import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
 import com.eypasoft.euframe.content.application.query.OwnedMediaAssetQueryService;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -34,14 +36,15 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
     private static final long OTHER_OWNER_ASSET_ID = 9_730_005L;
 
     private JdbcTemplate jdbc;
+    private JdbcOwnedMediaAssetReader reader;
     private OwnedMediaAssetQueryService service;
 
     @BeforeEach
     void setUp() {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
-        service = new OwnedMediaAssetQueryService(
-                new JdbcOwnedMediaAssetReader(new NamedParameterJdbcTemplate(dataSource)));
+        reader = new JdbcOwnedMediaAssetReader(new NamedParameterJdbcTemplate(dataSource));
+        service = new OwnedMediaAssetQueryService(reader);
         cleanup();
         seedUsers();
         seedAssets();
@@ -84,6 +87,40 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
     }
 
     @Test
+    void forumPickerLimitsPublicImagesToTheTopicOrOperatorAndBindsTheCursor() {
+        long topicId = 9_750_001L;
+        jdbc.update("UPDATE content.media_asset SET publicly_readable = true WHERE id IN (?, ?, ?)",
+                FIRST_ID, THIRD_ID, OTHER_OWNER_ASSET_ID);
+        jdbc.update("""
+                INSERT INTO content.site_media_reference (source_kind, source_id, asset_id) VALUES
+                    ('forum.topic', ?, ?), ('forum.topic', ?, ?), ('forum.topic', ?, ?), ('forum.reply', ?, ?)
+                """, Long.toString(topicId), FIRST_ID, Long.toString(topicId), OTHER_OWNER_ASSET_ID,
+                Long.toString(topicId + 1), THIRD_ID, Long.toString(topicId), THIRD_ID);
+
+        assertEquals(List.of(Long.toString(THIRD_ID), Long.toString(FIRST_ID)),
+                ids(service.listTopicImages(topicId, OWNER_ID, Scope.SELF, null, null, 30)));
+        var first = service.listTopicImages(topicId, OWNER_ID, Scope.TOPIC, "", null, 1);
+        assertEquals(List.of(Long.toString(OTHER_OWNER_ASSET_ID)), ids(first));
+        String cursor = first.nextCursor();
+        assertNotNull(cursor);
+        assertEquals(List.of(Long.toString(FIRST_ID)),
+                ids(service.listTopicImages(topicId, OWNER_ID, Scope.TOPIC, null, cursor, 1)));
+        assertThrows(BusinessException.class,
+                () -> service.listTopicImages(topicId, OWNER_ID, Scope.SELF, null, cursor, 1));
+        assertThrows(BusinessException.class,
+                () -> service.listTopicImages(topicId + 1, OWNER_ID, Scope.TOPIC, null, cursor, 1));
+        assertThrows(BusinessException.class,
+                () -> service.listTopicImages(topicId, OTHER_OWNER_ID, Scope.TOPIC, null, cursor, 1));
+        assertEquals(List.of(Long.toString(FIRST_ID)),
+                ids(service.listTopicImages(topicId, OWNER_ID, Scope.TOPIC, " FIRST ", null, 30)));
+        jdbc.update("UPDATE content.media_asset SET publicly_readable = false WHERE id = ?", FIRST_ID);
+        assertEquals(List.of(Long.toString(THIRD_ID)),
+                ids(service.listTopicImages(topicId, OWNER_ID, Scope.SELF, null, null, 30)));
+        assertEquals(List.of(Long.toString(OTHER_OWNER_ASSET_ID)),
+                ids(service.listTopicImages(topicId, OWNER_ID, Scope.TOPIC, null, null, 30)));
+    }
+
+    @Test
     void lookupPreservesRequestOrderAndDoesNotLeakOtherOwners() {
         List<MediaAssetCatalogView.Summary> found = service.lookup(OWNER_ID, List.of(
                 Long.toString(SECOND_ID), Long.toString(OTHER_OWNER_ASSET_ID), Long.toString(FIRST_ID)));
@@ -122,6 +159,73 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
                         + "\"durationMs\":null,\"status\":\"READY\",\"createdAt\":\"2026-08-06T10:00:00Z\","
                         + "\"previewable\":true,\"inUse\":false}",
                 json);
+    }
+
+    @Test
+    void filtersByFilenameKeywordWithEscapedWildcardsAndCursorGuard() {
+        long literalWildcardId = 9_730_010L;
+        long decoyId = 9_730_011L;
+        insertAsset(literalWildcardId, OWNER_ID, "100%_ep!01.ass", "SUBTITLE", "text/x-ssa",
+                512, null, null, null, "READY", Instant.parse("2026-08-06T14:00:00Z"));
+        insertAsset(decoyId, OWNER_ID, "100X9epX01.ass", "SUBTITLE", "text/x-ssa",
+                512, null, null, null, "READY", Instant.parse("2026-08-06T15:00:00Z"));
+
+        MediaAssetCatalogView.Page matched = service.list(
+                OWNER_ID, MediaKind.SUBTITLE, MediaAssetStatus.READY, "100%_EP!01", null, 30);
+        assertEquals(List.of(Long.toString(literalWildcardId)), ids(matched));
+
+        String cursor = service.list(OWNER_ID, null, MediaAssetStatus.READY, "first", null, 1).nextCursor();
+        if (cursor != null) {
+            assertThrows(BusinessException.class,
+                    () -> service.list(OWNER_ID, null, MediaAssetStatus.READY, "second", cursor, 1));
+        }
+    }
+
+    @Test
+    void authorWorkIsolationExcludesPublicSiteImagesPrivateThemeAndOtherDraftOrPrivateArticles() {
+        long targetArticleId = 9_740_001L;
+        long otherDraftArticleId = 9_740_002L;
+        long otherPrivateArticleId = 9_740_003L;
+        long attachedCoverId = 9_730_020L;
+        long publicAvatarId = 9_730_021L;
+        long draftCoverId = 9_730_022L;
+        long privateCoverId = 9_730_023L;
+        long themeReferenceId = 9_730_024L;
+
+        insertAsset(attachedCoverId, OWNER_ID, "target-cover.png", "IMAGE", "image/png",
+                400, 800, 450, null, "READY", Instant.parse("2026-08-07T10:00:00Z"));
+        insertAsset(publicAvatarId, OWNER_ID, "avatar.png", "IMAGE", "image/png",
+                200, 200, 200, null, "READY", Instant.parse("2026-08-07T11:00:00Z"));
+        jdbc.update("UPDATE content.media_asset SET publicly_readable = true WHERE id = ?", publicAvatarId);
+        insertAsset(draftCoverId, OWNER_ID, "secret-draft.png", "IMAGE", "image/png",
+                400, 800, 450, null, "READY", Instant.parse("2026-08-07T12:00:00Z"));
+        insertAsset(privateCoverId, OWNER_ID, "secret-private.png", "IMAGE", "image/png",
+                400, 800, 450, null, "READY", Instant.parse("2026-08-07T13:00:00Z"));
+        insertAsset(themeReferenceId, OWNER_ID, "theme-bg.png", "IMAGE", "image/png",
+                400, 800, 450, null, "READY", Instant.parse("2026-08-07T14:00:00Z"));
+        jdbc.update("INSERT INTO content.site_media_reference (source_kind, source_id, asset_id) VALUES ('theme.user_theme', ?, ?)",
+                Long.toString(OWNER_ID), themeReferenceId);
+
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, body_html, cover_asset_id, content_rating, published_at
+                ) VALUES
+                    (?, ?, 'GALLERY', 'PUBLISHED', 'PUBLIC', '目标作品', '', ?, 'GENERAL', CURRENT_TIMESTAMP),
+                    (?, ?, 'GALLERY', 'DRAFT', 'PUBLIC', '未提交草稿', '', ?, 'GENERAL', NULL),
+                    (?, ?, 'GALLERY', 'PUBLISHED', 'PRIVATE', '私密作品', '', ?, 'GENERAL', CURRENT_TIMESTAMP)
+                """,
+                targetArticleId, OWNER_ID, attachedCoverId,
+                otherDraftArticleId, OWNER_ID, draftCoverId,
+                otherPrivateArticleId, OWNER_ID, privateCoverId);
+
+        List<OwnedMediaAssetReader.SummaryRow> rows = reader.findOwned(new OwnedMediaAssetReader.Query(
+                OWNER_ID, List.of(MediaKind.IMAGE), MediaAssetStatus.READY, null,
+                targetArticleId, true, null, 30));
+        List<Long> returnedIds = rows.stream().map(OwnedMediaAssetReader.SummaryRow::id).toList();
+
+        assertEquals(List.of(attachedCoverId, THIRD_ID, FIRST_ID), returnedIds);
+        assertTrue(rows.getFirst().usedInArticle());
+        assertFalse(rows.get(1).usedInArticle());
     }
 
     private List<String> ids(MediaAssetCatalogView.Page page) {
@@ -179,6 +283,11 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
 
     private void cleanup() {
         if (jdbc == null) return;
+        jdbc.update("DELETE FROM content.site_media_reference WHERE source_kind IN ('forum.topic', 'forum.reply') "
+                + "AND source_id IN ('9750001', '9750002')");
+        jdbc.update("DELETE FROM content.site_media_reference WHERE source_kind = 'theme.user_theme' AND source_id = ?",
+                Long.toString(OWNER_ID));
+        jdbc.update("DELETE FROM content.article WHERE author_id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE owner_id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
     }

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.port.out;
 
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -24,6 +24,11 @@ public interface ArticleRevisionPort {
 
     /** 作者放弃修订稿 */
     OptionalLong discard(long articleId, long authorId, long expectedVersion);
+
+    /** 审核员在待审修订稿上原位修订内容：保持修订稿排队顺序与待审状态不变，同时推进作品版本号 */
+    default OptionalLong updateInReview(long articleId, long expectedVersion, CreateContentArticleCommand content) {
+        return OptionalLong.empty();
+    }
 
     /** 审核员驳回待审的修订稿，线上版本不变 */
     OptionalLong reject(long articleId, String reason, long expectedVersion);

@@ -4,7 +4,7 @@ import com.eypasoft.euframe.content.application.port.out.ContentBodyPolicyPort;
 import com.eypasoft.euframe.content.application.port.out.ContentDownloadReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetAccessReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.stereotype.Service;
 
 import java.util.Set;

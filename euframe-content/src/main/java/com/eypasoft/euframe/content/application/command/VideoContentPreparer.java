@@ -2,8 +2,8 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 import java.util.List;
 import java.util.Locale;

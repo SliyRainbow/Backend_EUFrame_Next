@@ -3,8 +3,8 @@ package com.eypasoft.euframe.commerce.merchant.application;
 import com.eypasoft.euframe.commerce.application.port.in.MerchantApplicationView;
 import com.eypasoft.euframe.commerce.application.port.in.ReviewMerchantApplicationUseCase;
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationStoragePort;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantApplication;
 import com.eypasoft.euframe.commerce.merchant.domain.NewMerchant;
 import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
@@ -33,31 +33,31 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
     /** 当前入驻表单的版本。新增材料时递增，历史行仍按自己那一版解释 extraFields。 */
     public static final int CURRENT_FORM_VERSION = 1;
 
-    private final MerchantApplicationStoragePort applications;
-    private final MerchantStoragePort merchants;
+    private final MerchantApplicationPersistencePort applications;
+    private final MerchantPersistencePort merchants;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
-    public MerchantOnboardingService(MerchantApplicationStoragePort applications,
-                                     MerchantStoragePort merchants) {
+    public MerchantOnboardingService(MerchantApplicationPersistencePort applications,
+                                     MerchantPersistencePort merchants) {
         this(applications, merchants, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
     }
 
-    MerchantOnboardingService(MerchantApplicationStoragePort applications,
-                              MerchantStoragePort merchants,
+    MerchantOnboardingService(MerchantApplicationPersistencePort applications,
+                              MerchantPersistencePort merchants,
                               Clock clock) {
         this(applications, merchants, RuntimeSettingsProvider.DEFAULTS, clock);
     }
 
     @Autowired
-    public MerchantOnboardingService(MerchantApplicationStoragePort applications,
-                                     MerchantStoragePort merchants,
+    public MerchantOnboardingService(MerchantApplicationPersistencePort applications,
+                                     MerchantPersistencePort merchants,
                                      RuntimeSettingsProvider runtimeSettings) {
         this(applications, merchants, runtimeSettings, Clock.systemUTC());
     }
 
-    MerchantOnboardingService(MerchantApplicationStoragePort applications,
-                              MerchantStoragePort merchants,
+    MerchantOnboardingService(MerchantApplicationPersistencePort applications,
+                              MerchantPersistencePort merchants,
                               RuntimeSettingsProvider runtimeSettings,
                               Clock clock) {
         this.applications = applications;
@@ -121,8 +121,8 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
     @Transactional
     public MerchantApplicationView approve(long applicationId, long reviewerUserId, String note) {
         MerchantApplication application = load(applicationId);
-        // 先开商户再落审核结论：聚合要求通过时必须带上已落库的商户 id，
-        // 顺序反过来就只能先写一个空 id 再补，等于把「已通过但没有商户」的中间态留在库里。
+        // 先校验待审状态与非自审约束，通过后再创建商户主体，避免无效审批先行插入商户或触发唯一约束异常。
+        application.requireApprovable(reviewerUserId);
         long merchantId = merchants.create(NewMerchant.fromApplication(application));
         application.approve(reviewerUserId, merchantId, note, clock.instant());
         return toView(applications.save(application));

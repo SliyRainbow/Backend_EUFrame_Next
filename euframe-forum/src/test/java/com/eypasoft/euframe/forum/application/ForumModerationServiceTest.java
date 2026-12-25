@@ -2,9 +2,9 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase.ReviewDecision;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase.TopicModeration;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase.ReviewDecision;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase.TopicModeration;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumGrowthPort;
@@ -13,6 +13,9 @@ import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort.ReplyRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumRevisionImagePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicHistoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,19 +23,23 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -48,10 +55,12 @@ class ForumModerationServiceTest {
     private ForumTopicPersistencePort topics;
     private ForumReplyPersistencePort replies;
     private ForumModerationAuditPort audit;
+    private ForumTopicHistoryPort history;
     private ForumAuthorDirectoryPort authors;
     private ForumGrowthPort growth;
     private ForumNotificationPort notifications;
     private ForumModerationService service;
+    private ForumRevisionImagePort revisionImages;
 
     @BeforeEach
     void setUp() {
@@ -59,12 +68,49 @@ class ForumModerationServiceTest {
         topics = mock(ForumTopicPersistencePort.class);
         replies = mock(ForumReplyPersistencePort.class);
         audit = mock(ForumModerationAuditPort.class);
+        history = mock(ForumTopicHistoryPort.class);
         authors = mock(ForumAuthorDirectoryPort.class);
         growth = mock(ForumGrowthPort.class);
         notifications = mock(ForumNotificationPort.class);
         when(authors.findByIds(any())).thenReturn(Map.of());
-        service = new ForumModerationService(boards, topics, replies, audit, authors,
-                new JsoupForumContentSanitizer(), growth, notifications);
+        revisionImages = mock(ForumRevisionImagePort.class);
+        service = new ForumModerationService(boards, topics, mock(ForumTagPersistencePort.class), replies, audit, history,
+                authors, new JsoupForumContentSanitizer(), growth, notifications,
+                new ForumMentionNotifier(authors, notifications), revisionImages);
+    }
+
+    @Test
+    void topicHistoryExcludesDraftsAndUnresolvableTopics() {
+        when(topics.findStatus(TOPIC_ID)).thenReturn(Optional.of("DRAFT")).thenReturn(Optional.empty());
+        assertEquals(404, assertThrows(BusinessException.class, () -> service.listTopicHistory(TOPIC_ID, 1, 10)).getStatus());
+        assertEquals(404, assertThrows(BusinessException.class, () -> service.listTopicHistory(TOPIC_ID, 1, 10)).getStatus());
+        verifyNoInteractions(history);
+    }
+
+    @Test
+    void topicHistoryIncludesDeletedTopicsAndResolvesOperatorsInOneBatch() {
+        when(topics.findStatus(TOPIC_ID)).thenReturn(Optional.of("DELETED"));
+        when(history.countTopicEvents(TOPIC_ID)).thenReturn(12L);
+        when(history.listTopicEvents(TOPIC_ID, 10L, 10)).thenReturn(List.of(
+                new ForumTopicHistoryPort.TopicEvent(2L, OPERATOR_ID, "REVISE", "补充来源", Instant.EPOCH),
+                new ForumTopicHistoryPort.TopicEvent(1L, AUTHOR_ID, "APPROVE", "", Instant.EPOCH)));
+        var page = service.listTopicHistory(TOPIC_ID, 2, 10);
+        assertEquals(12L, page.totalElements());
+        assertEquals("补充来源", page.content().getFirst().detail());
+        verify(authors).findByIds(Set.of(OPERATOR_ID, AUTHOR_ID));
+    }
+
+    @Test
+    void publishedRepliesInCommentManagementOmitDeletedParentContent() {
+        var row = new ForumReplyPersistencePort.AdminReplyRecord(
+                301L, TOPIC_ID, "讨论", "art", "创作交流", AUTHOR_ID, 201L, null, 3, 77L,
+                "<p>已删除</p>", "DELETED", null, "<p>回复</p>", "PUBLISHED", 0L, 0L,
+                false, false, Instant.EPOCH, null, null, null);
+        when(replies.countForAdmin("PUBLISHED", TOPIC_ID, null, null)).thenReturn(1L);
+        when(replies.pageForAdmin("PUBLISHED", TOPIC_ID, null, null, 0, 20)).thenReturn(List.of(row));
+        var result = service.listReplies("PUBLISHED", TOPIC_ID, null, null, 1, 20).content().getFirst();
+        assertEquals("回复", result.content());
+        assertNull(result.parentExcerpt());
     }
 
     // ---------- 审核 ----------
@@ -112,26 +158,88 @@ class ForumModerationServiceTest {
         verifyNoInteractions(audit, notifications);
     }
 
-    // ---------- 隐藏 / 恢复 / 删除 ----------
+    // ---------- 下架退回 / 原地修订 / 恢复 / 删除 ----------
 
     @Test
-    void hidingOnlyAcceptsPublishedTopics() {
-        stubTopic("HIDDEN");
-        when(topics.changeStatus(TOPIC_ID, Set.of("PUBLISHED"), "HIDDEN")).thenReturn(Optional.empty());
+    void takeDownRequiresReasonTransitionsPublishedToRejectedAndNotifiesAuthor() {
+        stubTopic("PUBLISHED");
+        assertThrows(BusinessException.class, () -> service.takeDownTopic(TOPIC_ID, "   ", OPERATOR_ID));
+        verifyNoInteractions(audit, notifications);
 
-        assertThrows(BusinessException.class, () -> service.hideTopic(TOPIC_ID, "违规", OPERATOR_ID));
-        verifyNoInteractions(audit);
+        when(topics.changeStatus(TOPIC_ID, Set.of("PUBLISHED"), "REJECTED")).thenReturn(Optional.of("PUBLISHED"));
+        service.takeDownTopic(TOPIC_ID, "请补充授权来源说明", OPERATOR_ID);
+
+        verify(topics).changeStatus(TOPIC_ID, Set.of("PUBLISHED"), "REJECTED");
+        verify(audit).append("TOPIC", TOPIC_ID, OPERATOR_ID, "TAKE_DOWN", "请补充授权来源说明");
+        ArgumentCaptor<ForumNotificationPort.ForumNotification> notice =
+                ArgumentCaptor.forClass(ForumNotificationPort.ForumNotification.class);
+        verify(notifications).publish(notice.capture());
+        assertEquals(ForumNotificationPort.TYPE_TOPIC_REJECTED, notice.getValue().type());
+        assertEquals("请补充授权来源说明", notice.getValue().payload().get("reason"));
     }
 
     @Test
-    void restoreBringsBackBothHiddenAndRecycledTopics() {
+    void takeDownOnlyAcceptsPublishedTopics() {
+        stubTopic("REJECTED");
+        when(topics.changeStatus(TOPIC_ID, Set.of("PUBLISHED"), "REJECTED")).thenReturn(Optional.empty());
+
+        assertThrows(BusinessException.class, () -> service.takeDownTopic(TOPIC_ID, "违规", OPERATOR_ID));
+        verifyNoInteractions(audit, notifications);
+    }
+
+    @Test
+    void revisionMediaUsesTheSameTopicStatusRulesAsRevision() {
+        assertThrows(BusinessException.class, () -> service.requireRevisableTopic(TOPIC_ID));
+        for (String status : List.of("DRAFT", "DELETED")) {
+            when(topics.findStatus(TOPIC_ID)).thenReturn(Optional.of(status));
+            assertThrows(BusinessException.class, () -> service.requireRevisableTopic(TOPIC_ID));
+        }
+        for (String status : List.of("PENDING", "PUBLISHED", "REJECTED")) {
+            when(topics.findStatus(TOPIC_ID)).thenReturn(Optional.of(status));
+            service.requireRevisableTopic(TOPIC_ID);
+        }
+        verify(topics, never()).findById(anyLong());
+    }
+
+    @Test
+    void revisionPreservesSiteImageUrlsInCoverAndSanitizedContent() {
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topic("PUBLISHED", null)));
+        String cover = "/api/v1/media/1001/content";
+        String body = "<p>图示<img src='/api/v1/media/1002/content' alt='' loading='lazy'></p>";
+        service.reviseTopic(TOPIC_ID, new ManageForumUseCase.TopicRevision(
+                "更新配图", body, cover, "PUBLIC", null, List.of(), "替换插图及封面"
+        ), OPERATOR_ID);
+
+        verify(revisionImages).requireNewImages(OPERATOR_ID, Set.of(1001L, 1002L));
+        var patch = ArgumentCaptor.forClass(ForumTopicPersistencePort.TopicContentPatch.class);
+        verify(topics).updateContent(eq(TOPIC_ID), patch.capture());
+        assertEquals(cover, patch.getValue().coverImage());
+        assertEquals(List.of("/api/v1/media/1002/content"),
+                new JsoupForumContentSanitizer().previewImages(patch.getValue().contentHtml(), 4));
+    }
+
+    @Test
+    void reviseUpdatesTopicContentAndWritesAuditWithoutChangingStatus() {
+        when(topics.findByIdForUpdate(TOPIC_ID)).thenReturn(Optional.of(topic("REJECTED", null)));
+
+        service.reviseTopic(TOPIC_ID, new ManageForumUseCase.TopicRevision(
+                "修正后的标题", "<p>修正后的正文</p>", "", "PUBLIC", null, List.of(), "修正标题错别字"
+        ), OPERATOR_ID);
+
+        verify(topics).updateContent(eq(TOPIC_ID), any());
+        verify(topics, never()).changeStatus(anyLong(), any(), anyString());
+        verify(audit).append("TOPIC", TOPIC_ID, OPERATOR_ID, "REVISE", "修正标题错别字");
+    }
+
+    @Test
+    void restoreBringsBackBothTakenDownAndRecycledTopics() {
         stubTopic("DELETED");
-        when(topics.changeStatus(TOPIC_ID, Set.of("HIDDEN", "DELETED"), "PUBLISHED"))
+        when(topics.changeStatus(TOPIC_ID, Set.of("REJECTED", "DELETED"), "PUBLISHED"))
                 .thenReturn(Optional.of("DELETED"));
 
         service.restoreTopic(TOPIC_ID, OPERATOR_ID);
 
-        verify(topics).changeStatus(TOPIC_ID, Set.of("HIDDEN", "DELETED"), "PUBLISHED");
+        verify(topics).changeStatus(TOPIC_ID, Set.of("REJECTED", "DELETED"), "PUBLISHED");
         verify(audit).append("TOPIC", TOPIC_ID, OPERATOR_ID, "RESTORE", "");
     }
 
@@ -195,6 +303,56 @@ class ForumModerationServiceTest {
     void adminTopicListRejectsAnUnknownStatusFilter() {
         assertThrows(BusinessException.class, () -> service.listTopics("NOPE", null, null, 1, 20));
         verify(topics, never()).pageForAdmin(any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void adminReplyListResolvesAuthorsParentContextImagesAndDeletionAuditInOneBatch() {
+        var row = new ForumReplyPersistencePort.AdminReplyRecord(
+                301L, TOPIC_ID, "冬季创作合志讨论", "art", "创作交流",
+                AUTHOR_ID, 201L, null, 3, 77L, "<p>主楼原话内容</p>", "DELETED",
+                88L, "<p>补充设定图 <img src=\"/api/v1/media/55/content\" /></p>", "DELETED",
+                5L, 0L, false, false, Instant.EPOCH, OPERATOR_ID, Instant.EPOCH, "广告引流"
+        );
+        when(replies.countForAdmin("DELETED", TOPIC_ID, null, "设定")).thenReturn(1L);
+        when(replies.pageForAdmin("DELETED", TOPIC_ID, null, "设定", 0, 20)).thenReturn(List.of(row));
+        when(authors.findByIds(Set.of(AUTHOR_ID, 77L, 88L, OPERATOR_ID))).thenReturn(Map.of(
+                AUTHOR_ID, new com.eypasoft.euframe.common.model.AuthorSummary(AUTHOR_ID, "云宝", "/av/1.png"),
+                77L, new com.eypasoft.euframe.common.model.AuthorSummary(77L, "紫悦", ""),
+                88L, new com.eypasoft.euframe.common.model.AuthorSummary(88L, "柔柔", ""),
+                OPERATOR_ID, new com.eypasoft.euframe.common.model.AuthorSummary(OPERATOR_ID, "总编", "")
+        ));
+
+        var page = service.listReplies("deleted", TOPIC_ID, null, " 设定 ", 1, 20);
+        assertEquals(1, page.content().size());
+        var item = page.content().getFirst();
+        assertEquals("云宝", item.authorName());
+        assertEquals("紫悦", item.parentAuthorName());
+        assertEquals("主楼原话内容", item.parentExcerpt());
+        assertEquals(true, item.parentDeleted());
+        assertEquals("柔柔", item.replyToAuthorName());
+        assertEquals("总编", item.deletedByName());
+        assertEquals("广告引流", item.deleteReason());
+        assertEquals(List.of("/api/v1/media/55/content"), item.imageUrls());
+
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> service.listReplies("INVALID", null, null, null, 1, 20)).getStatus());
+    }
+
+    @Test
+    void highlightReplyAuditsAndNotifiesAuthorOnlyWhenTurnedOn() {
+        var reply = new ForumReplyPersistencePort.ReplyRecord(
+                99L, TOPIC_ID, AUTHOR_ID, null, null, 2, "<p>精彩见解</p>", 3L, false, Instant.EPOCH, true);
+        when(replies.findPublishedById(99L)).thenReturn(Optional.of(reply));
+        stubTopic("PUBLISHED");
+        when(replies.setHighlighted(anyLong(), anyBoolean())).thenReturn(true);
+
+        service.highlightReply(99L, true, OPERATOR_ID);
+        verify(audit).append("REPLY", 99L, OPERATOR_ID, "HIGHLIGHT", "topic=" + TOPIC_ID);
+        verify(notifications).publish(any());
+
+        service.highlightReply(99L, false, OPERATOR_ID);
+        verify(audit).append("REPLY", 99L, OPERATOR_ID, "UNHIGHLIGHT", "topic=" + TOPIC_ID);
+        verify(notifications, times(1)).publish(any());
     }
 
     // ---------- 版块门槛与分类 ----------

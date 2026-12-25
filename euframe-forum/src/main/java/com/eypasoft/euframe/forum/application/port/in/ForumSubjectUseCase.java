@@ -8,5 +8,9 @@ public interface ForumSubjectUseCase {
 
     Subject get(long id, ForumTopicUseCase.Viewer viewer);
 
-    record Subject(String id, String name, long postCount) { }
+    record Subject(String id, String name, long postCount, boolean pinned) {
+        public Subject(String id, String name, long postCount) {
+            this(id, name, postCount, false);
+        }
+    }
 }

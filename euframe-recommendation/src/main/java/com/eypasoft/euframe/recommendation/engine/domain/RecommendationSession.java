@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import java.util.List;
 import java.util.Objects;

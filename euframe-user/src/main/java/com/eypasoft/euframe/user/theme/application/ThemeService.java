@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.theme.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.theme.application.port.out.ThemeStoragePort;
+import com.eypasoft.euframe.user.theme.application.port.out.ThemePersistencePort;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,15 +19,15 @@ import java.util.Optional;
 @Service
 public class ThemeService {
 
-    private final ThemeStoragePort themes;
+    private final ThemePersistencePort themes;
     private final Clock clock;
 
     @Autowired
-    ThemeService(ThemeStoragePort themes) {
+    ThemeService(ThemePersistencePort themes) {
         this(themes, Clock.systemUTC());
     }
 
-    ThemeService(ThemeStoragePort themes, Clock clock) {
+    ThemeService(ThemePersistencePort themes, Clock clock) {
         this.themes = themes;
         this.clock = clock;
     }

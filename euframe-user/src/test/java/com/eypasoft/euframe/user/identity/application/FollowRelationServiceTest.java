@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.identity.application.port.out.FollowStoragePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -51,7 +51,7 @@ class FollowRelationServiceTest {
     }
 
     /** 与 JdbcFollowStorageAdapter 同语义：目标不存在时不建关系，写操作幂等。 */
-    private static final class InMemoryFollows implements FollowStoragePort {
+    private static final class InMemoryFollows implements FollowPersistencePort {
         private final Set<Long> accounts;
         final Set<List<Long>> pairs = new HashSet<>();
 

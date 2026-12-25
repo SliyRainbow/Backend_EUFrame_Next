@@ -2,10 +2,10 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,7 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JdbcArticleTaxonomyWriteIntegrationTest {
     private static final long USER_ID = 9_140_099L;
     private static final long ASSET_ID = 9_140_010L;
-    private static final long DIM_ID = 9_140_200L;
     private static final long TERM_1 = 9_140_201L;
     private static final long TERM_2 = 9_140_202L;
 
@@ -58,8 +57,8 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
     void writesAssignmentsOnCreateAndReadsThemBackWithNames() {
         var created = creator.create(UUID.randomUUID(), USER_ID, "a".repeat(64),
                 videoModel(List.of(
-                        new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_1, 0),
-                        new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_2, 1)
+                        new ContentArticleWriteModel.TaxonomyAssignment(TERM_1, 0),
+                        new ContentArticleWriteModel.TaxonomyAssignment(TERM_2, 1)
                 )));
         createdArticleId = created.articleId();
 
@@ -69,24 +68,20 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
 
         List<ArticleTaxonomyReader.Assignment> assignments = taxonomyReader.assignmentsOf(createdArticleId);
         assertThat(assignments).extracting(ArticleTaxonomyReader.Assignment::termId).containsExactly(TERM_1, TERM_2);
-        assertThat(assignments).allSatisfy(a -> {
-            assertThat(a.dimensionId()).isEqualTo(DIM_ID);
-            assertThat(a.dimensionKey()).isEqualTo("itw-format");
-            assertThat(a.termNameZh()).isNotBlank();
-        });
+        assertThat(assignments).allSatisfy(a -> assertThat(a.termNameZh()).isNotBlank());
     }
 
     @Test
     void replacesAssignmentsOnUpdate() {
         var created = creator.create(UUID.randomUUID(), USER_ID, "b".repeat(64),
                 videoModel(List.of(
-                        new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_1, 0)
+                        new ContentArticleWriteModel.TaxonomyAssignment(TERM_1, 0)
                 )));
         createdArticleId = created.articleId();
 
         updater.update(createdArticleId, USER_ID, created.version(),
                 videoModel(List.of(
-                        new ContentArticleWriteModel.TaxonomyAssignment(DIM_ID, TERM_2, 0)
+                        new ContentArticleWriteModel.TaxonomyAssignment(TERM_2, 0)
                 )));
 
         assertThat(taxonomyReader.assignmentsOf(createdArticleId))
@@ -120,21 +115,15 @@ class JdbcArticleTaxonomyWriteIntegrationTest {
                 VALUES (?, ?, 's3', 'content', 'video/itw.mp4', 'itw.mp4', 'VIDEO', 'video/mp4', 100, ?, 1000, 'READY')
                 """, ASSET_ID, USER_ID, "f".repeat(64));
         jdbc.update("""
-                INSERT INTO content.taxonomy_dimension
-                    (id, article_type, dimension_key, name_zh, name_en, selection_mode)
-                VALUES (?, 'VIDEO', 'itw-format', '视频形式', 'Format', 'MULTI')
-                """, DIM_ID);
-        jdbc.update("""
-                INSERT INTO content.taxonomy_term (id, dimension_id, term_key, name_zh, name_en)
-                VALUES (?, ?, 'itw-a', '甲', 'A'), (?, ?, 'itw-b', '乙', 'B')
-                """, TERM_1, DIM_ID, TERM_2, DIM_ID);
+                INSERT INTO content.taxonomy_term (id, article_type, term_key, name_zh, name_en)
+                VALUES (?, 'VIDEO', 'itw-a', '甲', 'A'), (?, 'VIDEO', 'itw-b', '乙', 'B')
+                """, TERM_1, TERM_2);
     }
 
     private void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM content.article_taxonomy WHERE dimension_id = ?", DIM_ID);
-        jdbc.update("DELETE FROM content.taxonomy_term WHERE dimension_id = ?", DIM_ID);
-        jdbc.update("DELETE FROM content.taxonomy_dimension WHERE id = ?", DIM_ID);
+        jdbc.update("DELETE FROM content.article_taxonomy WHERE term_id IN (?, ?)", TERM_1, TERM_2);
+        jdbc.update("DELETE FROM content.taxonomy_term WHERE id IN (?, ?)", TERM_1, TERM_2);
         jdbc.update("""
                 DELETE FROM content.article_command
                 WHERE article_id IN (SELECT id FROM content.article WHERE author_id = ?)

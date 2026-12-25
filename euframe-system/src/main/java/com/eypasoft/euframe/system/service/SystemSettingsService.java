@@ -44,11 +44,7 @@ public class SystemSettingsService {
         out.put("community", buildCommunity());
         out.put("announcement", buildAnnouncement());
         out.put("upload", buildUpload());
-        var payment = runtimeSettings.epay();
-        java.util.List<String> paymentOrigins = payment != null && payment.acceptsNewPayments()
-                ? java.util.List.of(java.net.URI.create(payment.gateway().strip()).resolve("/").toString().replaceFirst("/$", ""))
-                : java.util.List.of();
-        out.put("payments", Map.of("formOrigins", paymentOrigins));
+        out.put("payments", Map.of("formOrigins", runtimeSettings.epayFormOrigins()));
         out.put("recharge", RechargeDisplaySettings.read(sysConfigService.getConfig("mall_payment")));
         Map<String, Object> oauthConfig = sysConfigService.getConfig("oauth_config");
         out.put("oauth", Map.of("qqEnabled", bool(oauthConfig, "qqEnabled", false)));
@@ -62,6 +58,10 @@ public class SystemSettingsService {
         m.put("siteUrl", str(c, "siteUrl", ""));
         m.put("logoUrl", str(c, "logoUrl", ""));
         m.put("faviconUrl", str(c, "faviconUrl", ""));
+        m.put("homeHeroUrl", str(c, "homeHeroUrl", ""));
+        m.put("authBannerUrl", str(c, "authBannerUrl", ""));
+        m.put("ogImageUrl", str(c, "ogImageUrl", ""));
+        m.put("mascotName", str(c, "mascotName", ""));
         m.put("slogan", str(c, "slogan", ""));
         m.put("description", str(c, "description", ""));
         m.put("keywords", str(c, "keywords", ""));
@@ -84,6 +84,12 @@ public class SystemSettingsService {
         m.put("community", bool(c, "community", modules.community()));
         m.put("market", bool(c, "market", true) && runtimeSettings.mallEnabled());
         m.put("search", bool(c, "search", modules.search()));
+        m.put("mascot", bool(c, "mascot", modules.mascot()));
+        m.put("checkin", bool(c, "checkin", modules.checkin()));
+        m.put("contentPass", bool(c, "contentPass", modules.contentPass()));
+        m.put("decorations", bool(c, "decorations", modules.decorations()));
+        m.put("userTheme", bool(c, "userTheme", modules.userTheme()));
+        m.put("messages", bool(c, "messages", modules.messages()));
         return m;
     }
 
@@ -94,6 +100,7 @@ public class SystemSettingsService {
         m.put("requireEmailVerification", bool(c, "requireEmailVerification", false));
         m.put("allowGuestBrowse", bool(c, "allowGuestBrowse", true));
         m.put("allowChangeUsername", bool(c, "allowChangeUsername", true));
+        m.put("enableProfileRace", bool(c, "enableProfileRace", true));
         int usernameMin = runtimeSettings.usernameMinLength();
         int passwordMin = runtimeSettings.passwordMinLength();
         m.put("usernameMinLength", usernameMin > 0 ? usernameMin : 3);

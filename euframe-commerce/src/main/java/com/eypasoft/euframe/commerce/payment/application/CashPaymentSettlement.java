@@ -4,11 +4,11 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
 import com.eypasoft.euframe.commerce.order.application.port.out.CashPaymentPort;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -32,7 +32,7 @@ import java.util.Objects;
  * 现金支付落账与订单支付状态核对，实现 {@link CashPaymentPort}。
  *
  * <p>通知、主动核对及关单前检查统一通过 {@link #recordReceived} 落账。
- * 写入先通过 {@link OrderStoragePort#findByIdForUpdate} 锁定订单，再读取支付尝试；
+ * 写入先通过 {@link OrderPersistencePort#findByIdForUpdate} 锁定订单，再读取支付尝试；
  * 订单已无法结清时将收款登记为待退款，避免与取消或其他支付方式冲突。</p>
  *
  * <p>通道网络查询在数据库事务外执行，取得结果后以短事务落账。</p>
@@ -42,8 +42,8 @@ class CashPaymentSettlement implements CashPaymentPort {
 
     private static final Logger log = LoggerFactory.getLogger(CashPaymentSettlement.class);
 
-    private final OrderStoragePort orders;
-    private final PaymentAttemptStoragePort attempts;
+    private final OrderPersistencePort orders;
+    private final PaymentAttemptPersistencePort attempts;
     private final EpayClient epayClient;
     private final RuntimeSettingsProvider runtimeSettings;
     private final OrderNotifier notifier;
@@ -51,14 +51,14 @@ class CashPaymentSettlement implements CashPaymentPort {
     private final Clock clock;
 
     @Autowired
-    CashPaymentSettlement(OrderStoragePort orders, PaymentAttemptStoragePort attempts, EpayClient epayClient,
+    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts, EpayClient epayClient,
                           RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                           PlatformTransactionManager transactionManager) {
         this(orders, attempts, epayClient, runtimeSettings, notifier, new TransactionTemplate(transactionManager),
                 Clock.systemUTC());
     }
 
-    CashPaymentSettlement(OrderStoragePort orders, PaymentAttemptStoragePort attempts, EpayClient epayClient,
+    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts, EpayClient epayClient,
                           RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                           TransactionOperations transactions, Clock clock) {
         this.orders = orders;

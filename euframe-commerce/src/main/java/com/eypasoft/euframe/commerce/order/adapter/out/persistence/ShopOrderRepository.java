@@ -72,4 +72,25 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     /** 超时取消扫描：待支付且创建时间早于阈值的订单，最老的先处理，每轮至多取 {@code limit} 张。 */
     List<ShopOrderEntity> findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(String status, Instant before, Limit limit);
+
+    /**
+     * 超时自动确认扫描：直接按 {@code status = 'SHIPPED'} 与未确认发货记录连接，并排除存在未完结售后的订单，
+     * 避免已退款历史发货单在每轮扫描中被反复读取。
+     */
+    @Query(value = """
+            SELECT o.*
+            FROM commerce.shop_order o
+            JOIN commerce.order_shipment s ON s.order_id = o.id
+            WHERE o.status = 'SHIPPED'
+              AND s.confirmed_at IS NULL
+              AND s.shipped_at < :before
+              AND NOT EXISTS (
+                  SELECT 1 FROM commerce.after_sale a
+                  WHERE a.order_id = o.id AND a.closed_at IS NULL
+              )
+            ORDER BY s.shipped_at ASC, o.id ASC
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<ShopOrderEntity> findShippedOverdueWithoutOpenAfterSale(@Param("before") Instant before,
+                                                                 @Param("limit") int limit);
 }

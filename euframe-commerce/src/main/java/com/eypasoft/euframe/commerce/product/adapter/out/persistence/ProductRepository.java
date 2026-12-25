@@ -90,7 +90,7 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     String MIN_CASH_PRICE = "(SELECT MIN(s.priceAmount) FROM ProductSkuEntity s"
             + " WHERE s.productId = p.id AND s.active = true)";
 
-    /** 店面：最近上架的排在前面，对齐 {@code idx_product_storefront}。 */
+    /** 店面按最新上架时间倒序分页，对齐 {@code idx_product_listed_latest} 与 {@code idx_product_category_listed_latest}。 */
     @Query("SELECT p FROM ProductEntity p" + STOREFRONT_WHERE + " ORDER BY p.listedAt DESC, p.id DESC")
     Page<ProductEntity> findListedLatest(@Param("status") String status,
                                          @Param("merchantId") Long merchantId,
@@ -119,12 +119,8 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
                                               @Param("keyword") String keyword, Pageable pageable);
 
     /**
-     * 顶栏搜索联想：在售商品的标题。
-     *
-     * <p>只取 title 一列而不是整个实体：联想面板只显示标题，把商品实体查出来
-     * 还要再触发一轮图册/规格装配，为一个输入中途的请求做这些不值当。
-     * 只匹配标题不匹配副标题——副标题命中而标题看不出为什么命中，
-     * 联想词就成了"莫名其妙冒出来的一行字"。</p>
+     * 顶栏搜索联想：仅投影在售商品标题单列，避免加载完整商品聚合与图册规格关联。
+     * 仅匹配标题而不匹配副标题，保证返回的联想词与用户输入具备直观字面对应关系。
      */
     @Query("SELECT p.title FROM ProductEntity p"
             + " WHERE p.status = :status" + ACTIVE_SHOP + " AND LOWER(p.title) LIKE :keyword ESCAPE '\\'"
@@ -132,7 +128,7 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     List<String> suggestListedTitles(@Param("status") String status,
                                      @Param("keyword") String keyword, Pageable pageable);
 
-    /** 只取 (id, title)：后台列评价时标注"评的是哪件"，不为一行文字装配整个聚合。 */
+    /** 仅投影商品主键与标题，供管理后台评价列表轻量关联商品名称。 */
     @Query("SELECT p.id AS id, p.title AS title FROM ProductEntity p WHERE p.id IN :ids")
     List<ProductTitle> findTitlesByIdIn(@Param("ids") Collection<Long> ids);
 

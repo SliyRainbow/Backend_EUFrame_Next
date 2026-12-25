@@ -4,9 +4,9 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetOwnedMediaAssetsUseCase;
-import com.eypasoft.euframe.content.application.query.MediaAssetCatalogView;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -35,10 +35,11 @@ public class MediaAssetCatalogController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false) MediaKind kind,
             @RequestParam(defaultValue = "READY") MediaAssetStatus status,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(required = false) @Size(max = 256) String cursor,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        return new ApiData<>(mediaAssets.list(requireOwner(user), kind, status, cursor, size));
+        return new ApiData<>(mediaAssets.list(requireOwner(user), kind, status, keyword, cursor, size));
     }
 
     @GetMapping(value = "/lookup", produces = "application/json")

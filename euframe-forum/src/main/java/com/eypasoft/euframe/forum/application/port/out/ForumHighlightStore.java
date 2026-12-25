@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.forum.application.port.out;
 
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.Highlight;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.Slot;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase.WriteSlot;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.Highlight;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.Slot;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.WriteSlot;
 
 import java.util.Collection;
 import java.util.List;

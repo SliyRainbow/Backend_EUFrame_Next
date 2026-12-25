@@ -7,17 +7,21 @@ import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.UploadedImageUrls;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 校验商品封面、主图视频、图册及规格图的地址安全性与站内媒体资产归属，并在同一事务内同步资产引用。
+ *
+ * <p>安全边界：凡以 {@code /} 开头的路径必须精确匹配标准站内媒体端点 {@code /api/v1/media/{id}/content}
+ * （严禁协议相对路径 {@code //host} 或附加参数绕过资产归属校验）；外部绝对地址必须通过 {@link UploadedImageUrls#isAcceptable}
+ * 校验为合法的 HTTPS URI。</p>
  */
 @Component
 public class ProductMediaAssetService {
@@ -105,29 +109,26 @@ public class ProductMediaAssetService {
         if (rawUrl == null) return;
         String url = rawUrl.strip();
         if (url.isEmpty()) return;
-        if (enforceSafeUrl && !isSafeMediaUrl(url)) {
-            throw new BusinessException(400, invalidCode, invalidMessage);
-        }
+
         Matcher matcher = SITE_MEDIA_ASSET.matcher(url);
-        if (!matcher.matches()) return;
-        try {
-            target.add(Long.parseLong(matcher.group(1)));
-        } catch (NumberFormatException invalid) {
-            if (enforceSafeUrl) {
+        if (matcher.matches()) {
+            try {
+                target.add(Long.parseLong(matcher.group(1)));
+                return;
+            } catch (NumberFormatException invalid) {
+                if (enforceSafeUrl) {
+                    throw new BusinessException(400, invalidCode, invalidMessage);
+                }
+                return;
+            }
+        }
+
+        if (enforceSafeUrl) {
+            // 任何以 "/" 开头但未精确命中站内媒体资产路径的地址（含 "//host" 协议相对地址或附加查询串的路径）一律拒绝
+            if (url.startsWith("/") || !UploadedImageUrls.isAcceptable(url)) {
                 throw new BusinessException(400, invalidCode, invalidMessage);
             }
         }
-    }
-
-    private static boolean isSafeMediaUrl(String url) {
-        for (int i = 0; i < url.length(); i++) {
-            if (Character.isISOControl(url.charAt(i))) return false;
-        }
-        String lowered = url.toLowerCase(Locale.ROOT);
-        if (lowered.startsWith("javascript:") || lowered.startsWith("data:") || lowered.startsWith("vbscript:")) {
-            return false;
-        }
-        return url.startsWith("/") || lowered.startsWith("https://") || lowered.startsWith("http://");
     }
 
     record PreparedMedia(Set<Long> assetIds) {

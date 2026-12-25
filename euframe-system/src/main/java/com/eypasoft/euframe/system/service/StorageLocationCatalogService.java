@@ -60,6 +60,14 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
 
     @Override
     @Transactional(readOnly = true)
+    public List<StorageLocationDefinition> allEnabledWithoutSecrets() {
+        return repository.findAllByEnabledTrueOrderByDisplayNameAsc().stream()
+                .map(this::definitionWithoutSecrets)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<String> allLocationCodes() {
         return repository.findAllLocationCodes();
     }
@@ -68,6 +76,13 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
         return new StorageLocationDefinition(entity.getLocationCode(), entity.getDisplayName(), entity.getProviderKind(),
                 entity.isEnabled(), entity.isDefaultUpload(), entity.getDeliveryMode(), entity.getDeliveryBaseUrl(),
                 entity.settingValues(), cipher.decrypt(entity.getLocationCode(), entity.getEncryptedSecrets()),
+                entity.getUpdatedAt());
+    }
+
+    private StorageLocationDefinition definitionWithoutSecrets(StorageLocationEntity entity) {
+        return new StorageLocationDefinition(entity.getLocationCode(), entity.getDisplayName(), entity.getProviderKind(),
+                entity.isEnabled(), entity.isDefaultUpload(), entity.getDeliveryMode(), entity.getDeliveryBaseUrl(),
+                entity.settingValues(), java.util.Map.of(),
                 entity.getUpdatedAt());
     }
 

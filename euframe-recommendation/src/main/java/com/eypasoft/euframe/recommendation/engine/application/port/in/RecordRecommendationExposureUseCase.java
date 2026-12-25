@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application.port.in;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 
 import java.util.Collection;
 

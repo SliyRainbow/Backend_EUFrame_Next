@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content;
 
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.mockito.Mockito;
 
 import java.util.Arrays;

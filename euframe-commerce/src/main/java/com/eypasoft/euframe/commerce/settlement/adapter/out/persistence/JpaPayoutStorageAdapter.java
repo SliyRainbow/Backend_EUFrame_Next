@@ -2,7 +2,7 @@ package com.eypasoft.euframe.commerce.settlement.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.PayoutMethod;
 import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantWithdrawal;
 import com.eypasoft.euframe.commerce.settlement.domain.SealedPayoutAccount;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -17,7 +17,7 @@ import java.util.Optional;
 
 /** 店铺收款账户与提现存储端口的 JPA 实现。职责只有实体与领域互转；存的都是密文与打码。 */
 @Component
-class JpaPayoutStorageAdapter implements PayoutStoragePort {
+class JpaPayoutStorageAdapter implements PayoutPersistencePort {
 
     private final MerchantPayoutAccountRepository accounts;
     private final MerchantWithdrawalRepository withdrawals;

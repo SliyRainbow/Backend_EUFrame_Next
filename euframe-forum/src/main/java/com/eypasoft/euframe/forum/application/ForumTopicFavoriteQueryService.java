@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.forum.application;
 
-import com.eypasoft.euframe.forum.application.port.in.TopicFavoriteQuery;
+import com.eypasoft.euframe.forum.api.TopicFavoriteQuery;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

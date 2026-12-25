@@ -12,6 +12,8 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.content.api.ForumImageCatalog;
+import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
 import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -122,6 +124,15 @@ public class AdminForumController {
         return new ApiData<>(adminForumService.listTopics(status, boardId, keyword, page, size));
     }
 
+    @GetMapping(value = "/topics/{id}/history", produces = "application/json")
+    public ApiData<PageResult<ForumAdministrationView.TopicEvent>> listTopicHistory(
+            @PathVariable @Positive long id,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        return new ApiData<>(adminForumService.listTopicHistory(id, page, size));
+    }
+
     @PostMapping(value = "/topics/{id}/review", produces = "application/json")
     public ApiData<String> reviewTopic(
             @PathVariable @Positive long id,
@@ -142,14 +153,36 @@ public class AdminForumController {
         return new ApiData<>("帖子属性更新成功");
     }
 
-    @PostMapping(value = "/topics/{id}/hide", produces = "application/json")
-    public ApiData<String> hideTopic(
+    @PostMapping(value = "/topics/{id}/withdraw", produces = "application/json")
+    public ApiData<String> withdrawTopic(
             @PathVariable @Positive long id,
-            @Valid @RequestBody AdminForumDTO.ReasonRequest request,
+            @Valid @RequestBody AdminForumDTO.TakeDownRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.hide(id, request.getReason(), requireOperator(operator));
-        return new ApiData<>("帖子已隐藏");
+        adminForumService.takeDown(id, request.getReason(), requireOperator(operator));
+        return new ApiData<>("帖子已下架退回");
+    }
+
+    @GetMapping(value = "/topics/{id}/media", produces = "application/json")
+    public ApiData<MediaAssetCatalogView.Page> topicMedia(
+            @PathVariable @Positive long id,
+            @RequestParam(defaultValue = "SELF") ForumImageCatalog.Scope scope,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
+            @RequestParam(required = false) @Size(max = 256) String cursor,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser operator
+    ) {
+        return new ApiData<>(adminForumService.topicMedia(id, requireOperator(operator), scope, keyword, cursor, size));
+    }
+
+    @PostMapping(value = "/topics/{id}/revise", produces = "application/json")
+    public ApiData<String> reviseTopic(
+            @PathVariable @Positive long id,
+            @Valid @RequestBody AdminForumDTO.TopicRevisionRequest request,
+            @AuthenticationPrincipal AuthenticatedUser operator
+    ) {
+        adminForumService.revise(id, request, requireOperator(operator));
+        return new ApiData<>("帖子修订已保存");
     }
 
     @PostMapping(value = "/topics/{id}/restore", produces = "application/json")
@@ -172,6 +205,29 @@ public class AdminForumController {
     }
 
     // ---------- 回复 ----------
+
+    @GetMapping(value = "/replies", produces = "application/json")
+    public ApiData<PageResult<ForumAdministrationView.ReplyItem>> listReplies(
+            @RequestParam(defaultValue = "PUBLISHED") @Size(max = 16) String status,
+            @RequestParam(required = false) @Positive Long topicId,
+            @RequestParam(required = false) @Positive Long userId,
+            @RequestParam(required = false) @Size(max = 120) String keyword,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+    ) {
+        return new ApiData<>(adminForumService.listReplies(status, topicId, userId, keyword, page, size));
+    }
+
+    @PostMapping(value = "/replies/{id}/highlight", produces = "application/json")
+    public ApiData<String> highlightReply(
+            @PathVariable @Positive long id,
+            @Valid @RequestBody AdminForumDTO.HighlightReplyRequest request,
+            @AuthenticationPrincipal AuthenticatedUser operator
+    ) {
+        boolean highlighted = Boolean.TRUE.equals(request.getHighlighted());
+        adminForumService.highlightReply(id, highlighted, requireOperator(operator));
+        return new ApiData<>(highlighted ? "已设为精彩回复" : "已取消精彩回复");
+    }
 
     @PostMapping(value = "/replies/{id}/delete", produces = "application/json")
     public ApiData<String> deleteReply(

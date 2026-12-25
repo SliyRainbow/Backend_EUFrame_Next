@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.port.in;
 
 import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import java.util.Optional;
 

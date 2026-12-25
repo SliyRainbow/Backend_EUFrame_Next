@@ -65,7 +65,8 @@ final class BusinessApiAccess {
             new Rule(null, Access.USER, "/api/v1/recommendations/**"),
             // 浏览历史只有「我的」：上报、翻看、删除都要登录。
             new Rule(null, Access.USER, "/api/v1/me/history", "/api/v1/me/history/**"),
-            // 公开站点设置（功能模块开关 / 站点信息 / 公告）：前台游客也需读取
+            // 公开站点设置（功能模块开关 / 站点信息 / 公告）与首次建站一次性初始化向导
+            new Rule(HttpMethod.POST, Access.PUBLIC, "/api/v1/system/bootstrap"),
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/system/**"),
             new Rule(null, Access.PUBLIC, "/api/ws/**"),
             // 高敏感管理：仅 ADMIN
@@ -77,7 +78,9 @@ final class BusinessApiAccess {
             new Rule(HttpMethod.DELETE, Access.ADMIN, "/api/v1/admin/users/*/pass"),
             new Rule(HttpMethod.POST, Access.ADMIN, "/api/v1/admin/growth/users/*/adjust"),
             // 基础设施凭据只允许超级管理员；站点与运营配置由控制器继续按配置键、字段做细粒度授权。
-            new Rule(null, Access.ADMIN, "/api/v1/admin/system/storage/**"),
+            new Rule(null, Access.ADMIN, "/api/v1/admin/system/storage/**",
+                    "/api/v1/admin/system/mail/**",
+                    "/api/v1/admin/system/uploads/**"),
             new Rule(null, Access.EDITOR, "/api/v1/admin/system/**"),
             // 内容审核：EDITOR 即可（管理员自动包含 EDITOR 权限，依赖 RoleHierarchy）
             new Rule(null, Access.EDITOR, "/api/v1/admin/content/**"),

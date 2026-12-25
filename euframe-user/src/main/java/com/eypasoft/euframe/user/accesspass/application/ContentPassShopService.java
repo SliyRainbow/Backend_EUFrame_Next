@@ -2,10 +2,10 @@ package com.eypasoft.euframe.user.accesspass.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassPersistencePort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.AccountBirthdayPort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanPersistencePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchasePersistencePort;
 import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
 import com.eypasoft.euframe.user.accesspass.domain.PassMethod;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
@@ -35,16 +35,16 @@ public class ContentPassShopService {
     private static final char PURCHASE_NO_PREFIX = 'P';
     static final int ADULT_AGE = 18;
 
-    private final PassPlanStoragePort plans;
-    private final AccessPassStoragePort passes;
-    private final PassPurchaseStoragePort purchases;
+    private final PassPlanPersistencePort plans;
+    private final AccessPassPersistencePort passes;
+    private final PassPurchasePersistencePort purchases;
     private final AccountBirthdayPort birthdays;
     private final WalletCheckout checkout;
     private final BusinessClock clock;
     private final PassPurchaseHistoryPort history;
 
-    public ContentPassShopService(PassPlanStoragePort plans, AccessPassStoragePort passes,
-                                  PassPurchaseStoragePort purchases, AccountBirthdayPort birthdays,
+    public ContentPassShopService(PassPlanPersistencePort plans, AccessPassPersistencePort passes,
+                                  PassPurchasePersistencePort purchases, AccountBirthdayPort birthdays,
                                   WalletCheckout checkout, BusinessClock clock, PassPurchaseHistoryPort history) {
         this.plans = plans;
         this.passes = passes;
@@ -65,7 +65,7 @@ public class ContentPassShopService {
                 .filter(PassPlan::supported)
                 .map(plan -> PassOverview.PlanOffer.of(plan, minor && plan.rating().adultsOnly()
                         ? new PlanOutcome.Unavailable(UnavailableReason.UNDER_AGE)
-                        : plan.outcomeFor(current, now)))
+                        : plan.outcomeFor(current, now), current == null ? null : current.expiresAt()))
                 .toList();
         String name = current != null && current.method() == PassMethod.PURCHASE
                 ? history.nameForGrant(userId, current.grantedAt()).orElse("高级通行证") : "高级通行证";
@@ -100,6 +100,9 @@ public class ContentPassShopService {
             case PlanOutcome.Available available -> available;
             case PlanOutcome.Unavailable unavailable -> throw unavailable.reason().toException();
         };
+        if (outcome.shortensCurrent() && !command.acceptShorterPass()) {
+            throw new BusinessException(409, "content_pass.shortens_current", "升级该套餐会缩短当前通行证剩余有效期，请勾选确认后再购买");
+        }
         String purchaseNo = WalletCheckout.newPurchaseNo(PURCHASE_NO_PREFIX, now);
         checkout.pay(userId, charge, WALLET_BUSINESS_TYPE, purchaseNo, "购买内容通行证「" + plan.name() + "」");
         passes.save(AccessPass.purchased(current, userId, plan.rating(), outcome.expiresAt(),

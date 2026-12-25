@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -45,7 +45,7 @@ class PaymentPersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
-    private PaymentAttemptStoragePort attempts;
+    private PaymentAttemptPersistencePort attempts;
     private long orderId;
 
     @BeforeEach

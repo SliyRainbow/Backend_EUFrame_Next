@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
@@ -21,10 +21,10 @@ import java.util.Optional;
 @Service
 public class MerchantWorkspaceService {
 
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
     private final MerchantDirectory directory;
 
-    public MerchantWorkspaceService(MerchantStoragePort merchants, MerchantDirectory directory) {
+    public MerchantWorkspaceService(MerchantPersistencePort merchants, MerchantDirectory directory) {
         this.merchants = merchants;
         this.directory = directory;
     }

@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
@@ -76,16 +76,17 @@ final class JdbcContentArticleAggregateWriter {
     private void writeTaxonomy(
             long articleId, ArticleType type, List<ContentArticleWriteModel.TaxonomyAssignment> assignments
     ) {
-        for (ContentArticleWriteModel.TaxonomyAssignment assignment : assignments) {
-            jdbc.update("""
-                    INSERT INTO content.article_taxonomy (article_id, article_type, dimension_id, term_id, position)
-                    VALUES (:articleId, :articleType, :dimensionId, :termId, :position)
-                    """, new MapSqlParameterSource()
-                    .addValue("articleId", articleId)
-                    .addValue("articleType", type.name())
-                    .addValue("dimensionId", assignment.dimensionId())
-                    .addValue("termId", assignment.termId())
-                    .addValue("position", assignment.position()));
-        }
+        if (assignments.isEmpty()) return;
+        MapSqlParameterSource[] batch = assignments.stream()
+                .map(assignment -> new MapSqlParameterSource()
+                        .addValue("articleId", articleId)
+                        .addValue("articleType", type.name())
+                        .addValue("termId", assignment.termId())
+                        .addValue("position", assignment.position()))
+                .toArray(MapSqlParameterSource[]::new);
+        jdbc.batchUpdate("""
+                INSERT INTO content.article_taxonomy (article_id, article_type, term_id, position)
+                VALUES (:articleId, :articleType, :termId, :position)
+                """, batch);
     }
 }

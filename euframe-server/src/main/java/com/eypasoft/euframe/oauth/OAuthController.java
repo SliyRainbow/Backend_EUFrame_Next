@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.oauth;
 
-import com.eypasoft.euframe.common.security.ClientIpResolver;
-import com.eypasoft.euframe.common.utils.RateLimiter;
+import com.eypasoft.euframe.security.ClientIpResolver;
+import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.api.OAuthProtocolAccess;
 import com.eypasoft.euframe.user.api.OAuthProtocolAccess.ClientAuthentication;
 import com.eypasoft.euframe.user.api.OAuthProtocolAccess.CodeExchangeCommand;

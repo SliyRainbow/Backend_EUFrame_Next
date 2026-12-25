@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.content.application.port.in.GetPublicVideoEpisodeAccessUseCase;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;

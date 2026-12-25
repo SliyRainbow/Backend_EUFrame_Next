@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -10,7 +10,7 @@ import java.util.Optional;
 
 /** 店铺退货地址存储端口的 JPA 实现。职责只有实体与值对象互转。 */
 @Component
-class JpaReturnAddressStorageAdapter implements ReturnAddressStoragePort {
+class JpaReturnAddressStorageAdapter implements ReturnAddressPersistencePort {
 
     private final MerchantReturnAddressRepository addresses;
     private final Clock clock;

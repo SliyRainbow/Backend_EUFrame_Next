@@ -1,13 +1,13 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.PickItem;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.WritePick;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.PickItem;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.WritePick;
 import com.eypasoft.euframe.content.application.port.out.ChannelHeroPickPort;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

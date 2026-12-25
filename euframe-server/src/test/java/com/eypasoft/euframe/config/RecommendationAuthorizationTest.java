@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.application.query.ContentScope;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RecommendationController;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RecommendationExplanationController;
 import com.eypasoft.euframe.recommendation.engine.adapter.in.web.RelatedContentController;
@@ -250,7 +250,7 @@ class RecommendationAuthorizationTest {
         mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body))).andExpect(status().isNoContent());
         verify(context.getBean(RecordRecommendationExposureUseCase.class)).record(
                 eq(RecommendationViewer.member(42L, ContentRating.TEEN)), eq("11111111-1111-4111-8111-111111111111"),
-                eq(new ContentScope(com.eypasoft.euframe.content.domain.model.ArticleType.GAME, null)), eq(List.of(5L)), eq(false));
+                eq(new ContentScope(com.eypasoft.euframe.content.api.model.ArticleType.GAME, null)), eq(List.of(5L)), eq(false));
         mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body.replace("[5]", "[]")))).andExpect(status().isBadRequest());
         mvc.perform(as("USER", json(post("/api/v1/recommendations/exposures"), body.replace("[5]", "[-1]")))).andExpect(status().isBadRequest());
     }

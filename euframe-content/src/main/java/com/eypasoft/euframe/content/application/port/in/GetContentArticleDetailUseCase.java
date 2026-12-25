@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.port.in;
 
-import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.application.query.EditableContentArticleView;
 
 import java.util.Optional;

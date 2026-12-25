@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.SpendDiscountPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
 
 import java.time.Clock;
@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 /** 店铺满减的内存替身：一家店一份，整份替换；是否在活动期由调用方按时刻判断（与真库一致）。 */
-public final class InMemorySpendDiscounts implements SpendDiscountStoragePort {
+public final class InMemorySpendDiscounts implements SpendDiscountPersistencePort {
 
     private final Map<Long, SpendDiscount> discounts = new HashMap<>();
 

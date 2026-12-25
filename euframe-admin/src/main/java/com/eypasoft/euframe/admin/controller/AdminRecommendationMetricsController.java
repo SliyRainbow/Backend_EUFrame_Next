@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.recommendation.engine.application.port.in.HomeFeedMetricsQuery;
-import com.eypasoft.euframe.recommendation.engine.application.query.HomeFeedMetricsView;
+import com.eypasoft.euframe.recommendation.api.HomeFeedMetricsQuery;
+import com.eypasoft.euframe.recommendation.api.HomeFeedMetricsView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.security.access.prepost.PreAuthorize;

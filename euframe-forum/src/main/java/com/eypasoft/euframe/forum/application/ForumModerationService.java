@@ -4,7 +4,7 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
@@ -15,13 +15,19 @@ import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort.AdminReplyRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumRevisionImagePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicHistoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicContentPatch;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,53 +44,51 @@ public class ForumModerationService implements ManageForumUseCase {
     /** 与 V28 的 CHECK 约束一致 */
     private static final Set<String> BOARD_VIEW_ACCESS = Set.of("PUBLIC", "SIGNIN", "VIP");
     private static final Set<String> BOARD_POST_ACCESS = Set.of("ALL", "SIGNIN", "VIP", "MODERATOR");
+    private static final int MAX_TAGS = 5;
+    private static final Set<String> TOPIC_VIEW_ACCESS = Set.of("PUBLIC", "SIGNIN", "REPLY", "VIP");
     private static final Set<String> TOPIC_STATUSES =
-            Set.of("PUBLISHED", "PENDING", "REJECTED", "HIDDEN", "DELETED");
+            Set.of("PUBLISHED", "PENDING", "REJECTED", "DELETED");
     private static final Set<String> PINNED_SCOPES = Set.of("NONE", "BOARD", "GLOBAL");
     /** 管理端可删除的状态（作者草稿不受管理端处置）。 */
-    private static final Set<String> ADMIN_DELETABLE = Set.of("PUBLISHED", "PENDING", "REJECTED", "HIDDEN");
+    private static final Set<String> ADMIN_DELETABLE = Set.of("PUBLISHED", "PENDING", "REJECTED");
 
     private final ForumBoardPersistencePort boards;
     private final ForumTopicPersistencePort topics;
+    private final ForumTagPersistencePort tags;
     private final ForumReplyPersistencePort replies;
     private final ForumModerationAuditPort audit;
+    private final ForumTopicHistoryPort history;
     private final ForumAuthorDirectoryPort authors;
     private final ForumContentSanitizerPort sanitizer;
     private final ForumGrowthPort growth;
     private final ForumNotificationPort notifications;
     private final ForumMentionNotifier mentions;
+    private final ForumRevisionImagePort revisionImages;
 
-    public ForumModerationService(ForumBoardPersistencePort boards,
-                                  ForumTopicPersistencePort topics,
-                                  ForumReplyPersistencePort replies,
-                                  ForumModerationAuditPort audit,
-                                  ForumAuthorDirectoryPort authors,
-                                  ForumContentSanitizerPort sanitizer,
-                                  ForumGrowthPort growth,
-                                  ForumNotificationPort notifications) {
-        this(boards, topics, replies, audit, authors, sanitizer, growth, notifications,
-                new ForumMentionNotifier(authors, notifications));
-    }
-
-    @Autowired
     ForumModerationService(ForumBoardPersistencePort boards,
                            ForumTopicPersistencePort topics,
+                           ForumTagPersistencePort tags,
                            ForumReplyPersistencePort replies,
                            ForumModerationAuditPort audit,
+                           ForumTopicHistoryPort history,
                            ForumAuthorDirectoryPort authors,
                            ForumContentSanitizerPort sanitizer,
                            ForumGrowthPort growth,
                            ForumNotificationPort notifications,
-                           ForumMentionNotifier mentions) {
+                           ForumMentionNotifier mentions,
+                           ForumRevisionImagePort revisionImages) {
         this.boards = boards;
         this.topics = topics;
+        this.tags = tags;
         this.replies = replies;
         this.audit = audit;
+        this.history = history;
         this.authors = authors;
         this.sanitizer = sanitizer;
         this.growth = growth;
         this.notifications = notifications;
         this.mentions = mentions;
+        this.revisionImages = revisionImages;
     }
 
     // ---------- 版块 ----------
@@ -191,6 +195,26 @@ public class ForumModerationService implements ManageForumUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public PageResult<ForumAdministrationView.TopicEvent> listTopicHistory(long topicId, int page, int size) {
+        topics.findStatus(topicId).filter(TOPIC_STATUSES::contains)
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        int pageIndex = Math.max(0, page - 1);
+        int pageSize = clampSize(size);
+        long offset = (long) pageIndex * pageSize;
+        long total = history.countTopicEvents(topicId);
+        if (offset >= total) return pageResult(List.of(), total, pageIndex, pageSize);
+
+        var events = history.listTopicEvents(topicId, offset, pageSize);
+        var operators = authors.findByIds(events.stream()
+                .map(ForumTopicHistoryPort.TopicEvent::operatorId).collect(Collectors.toSet()));
+        var items = events.stream().map(event -> new ForumAdministrationView.TopicEvent(
+                event.id(), event.action(), event.detail(), resolveDisplayName(operators, event.operatorId()),
+                event.createdAt())).toList();
+        return pageResult(items, total, pageIndex, pageSize);
+    }
+
+    @Override
     @Transactional
     public void reviewTopic(long topicId, ReviewDecision decision, String reason, long operatorId) {
         TopicRecord topic = requireTopic(topicId);
@@ -249,19 +273,82 @@ public class ForumModerationService implements ManageForumUseCase {
 
     @Override
     @Transactional
-    public void hideTopic(long topicId, String reason, long operatorId) {
-        requireTopic(topicId);
-        topics.changeStatus(topicId, Set.of("PUBLISHED"), "HIDDEN")
-                .orElseThrow(() -> new BusinessException(400, "只有已发布的帖子可以隐藏"));
-        audit.append("TOPIC", topicId, operatorId, "HIDE", normalizeDetail(reason));
+    public void takeDownTopic(long topicId, String reason, long operatorId) {
+        TopicRecord topic = requireTopic(topicId);
+        String detail = normalizeDetail(reason);
+        if (detail.isEmpty()) {
+            throw new BusinessException(400, "请填写下架退回原因");
+        }
+        topics.changeStatus(topicId, Set.of("PUBLISHED"), "REJECTED")
+                .orElseThrow(() -> new BusinessException(400, "只有已发布的帖子可以下架退回"));
+        audit.append("TOPIC", topicId, operatorId, "TAKE_DOWN", detail);
+        notifications.publish(new ForumNotification(
+                topic.authorId(), ForumNotificationPort.TYPE_TOPIC_REJECTED, operatorId, topicId,
+                Map.of("topicTitle", topic.title(), "reason", detail)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void requireRevisableTopic(long topicId) {
+        requireRevisableStatus(topics.findStatus(topicId)
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在")));
+    }
+
+    private static void requireRevisableStatus(String status) {
+        if ("DRAFT".equals(status) || "DELETED".equals(status)) {
+            throw new BusinessException(400, "草稿与回收站中的帖子不支持后台修订");
+        }
+    }
+
+    @Override
+    @Transactional
+    public void reviseTopic(long topicId, TopicRevision command, long operatorId) {
+        TopicRecord topic = topics.findByIdForUpdate(topicId)
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        requireRevisableStatus(topic.status());
+        String note = normalizeDetail(command.note());
+        if (note.isEmpty()) {
+            throw new BusinessException(400, "请填写修订说明");
+        }
+        String title = command.title() == null ? "" : command.title().trim();
+        if (title.length() < 2 || title.length() > 120) {
+            throw new BusinessException(400, "标题长度需在 2-120 字之间");
+        }
+        String contentHtml = sanitizer.sanitize(command.content());
+        if (sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(contentHtml), 1).isEmpty()
+                && sanitizer.toExcerpt(contentHtml, 1).isEmpty()) {
+            throw new BusinessException(400, "内容不能为空");
+        }
+        if (contentHtml.length() > 300_000) {
+            throw new BusinessException(400, "内容过长");
+        }
+        String coverImage = normalizeTopicCover(command.coverImage());
+        Set<Long> added = new LinkedHashSet<>(sanitizer.siteImageIds(coverImage, contentHtml));
+        if (!added.isEmpty()) {
+            added.removeAll(sanitizer.siteImageIds(topic.coverImage(), topic.contentHtml()));
+            if (!added.isEmpty()) revisionImages.requireNewImages(operatorId, added);
+        }
+        String viewAccess = normalizeEnum(command.viewAccess(), TOPIC_VIEW_ACCESS,
+                topic.viewAccess() == null ? "PUBLIC" : topic.viewAccess(), "阅读权限设置无效");
+
+        topics.updateContent(topicId, new TopicContentPatch(null, null, title, contentHtml, coverImage, viewAccess));
+
+        if (command.topicName() != null || command.tagNames() != null) {
+            List<Long> tagIds = resolveTopicLabels(operatorId, command.topicName(), command.tagNames());
+            tags.unbindAllFromTopic(topicId);
+            if (!tagIds.isEmpty()) {
+                tags.bindToTopic(topicId, tagIds);
+            }
+        }
+        audit.append("TOPIC", topicId, operatorId, "REVISE", note);
     }
 
     @Override
     @Transactional
     public void restoreTopic(long topicId, long operatorId) {
         requireTopic(topicId);
-        topics.changeStatus(topicId, Set.of("HIDDEN", "DELETED"), "PUBLISHED")
-                .orElseThrow(() -> new BusinessException(400, "只有已隐藏/回收站中的帖子可以恢复"));
+        topics.changeStatus(topicId, Set.of("REJECTED", "DELETED"), "PUBLISHED")
+                .orElseThrow(() -> new BusinessException(400, "只有已下架或回收站中的帖子可以恢复"));
         audit.append("TOPIC", topicId, operatorId, "RESTORE", "");
     }
 
@@ -275,6 +362,57 @@ public class ForumModerationService implements ManageForumUseCase {
     }
 
     // ---------- 回复 ----------
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<ForumAdministrationView.ReplyItem> listReplies(
+            String status, Long topicId, Long authorId, String keyword, int page, int size) {
+        String normalizedStatus = normalizeReplyStatus(status);
+        String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        int pageSize = clampSize(size);
+        int pageIndex = Math.max(0, page - 1);
+
+        long total = replies.countForAdmin(normalizedStatus, topicId, authorId, normalizedKeyword);
+        List<AdminReplyRecord> rows = replies.pageForAdmin(
+                normalizedStatus, topicId, authorId, normalizedKeyword, pageIndex * pageSize, pageSize);
+
+        Map<Long, AuthorSummary> authorMap = replyAuthors(rows);
+        List<ForumAdministrationView.ReplyItem> items = rows.stream()
+                .map(row -> toReplyItem(row, authorMap))
+                .toList();
+        return pageResult(items, total, pageIndex, pageSize);
+    }
+
+    private Map<Long, AuthorSummary> replyAuthors(List<AdminReplyRecord> rows) {
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (AdminReplyRecord row : rows) {
+            userIds.add(row.authorId());
+            if (row.parentAuthorId() != null) userIds.add(row.parentAuthorId());
+            if (row.replyToUserId() != null) userIds.add(row.replyToUserId());
+            if (row.deletedBy() != null) userIds.add(row.deletedBy());
+        }
+        return userIds.isEmpty() ? Map.of() : authors.findByIds(userIds);
+    }
+
+    @Override
+    @Transactional
+    public void highlightReply(long replyId, boolean highlighted, long operatorId) {
+        var reply = replies.findPublishedById(replyId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        var topic = topics.findById(reply.topicId())
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        if (!replies.setHighlighted(replyId, highlighted)) {
+            return;
+        }
+        audit.append("REPLY", replyId, operatorId, highlighted ? "HIGHLIGHT" : "UNHIGHLIGHT",
+                "topic=" + topic.id());
+        if (highlighted && reply.authorId() != operatorId) {
+            notifications.publish(new ForumNotification(
+                    reply.authorId(), ForumNotificationPort.TYPE_REPLY_HIGHLIGHTED, operatorId, topic.id(),
+                    Map.of("topicTitle", topic.title()),
+                    ForumNotificationPort.TYPE_REPLY_HIGHLIGHTED + ":" + replyId));
+        }
+    }
 
     @Override
     @Transactional
@@ -313,6 +451,71 @@ public class ForumModerationService implements ManageForumUseCase {
                 topic.type(), topic.status(), topic.pinnedScope(), topic.featured(), topic.locked(),
                 topic.viewCount(), topic.replyCount(),
                 topic.createdAt(), topic.lastReplyAt());
+    }
+
+    private ForumAdministrationView.ReplyItem toReplyItem(
+            AdminReplyRecord row, Map<Long, AuthorSummary> authorMap) {
+        AuthorSummary author = authorMap.get(row.authorId());
+        String authorName = author == null ? "用户" + row.authorId() : author.displayName();
+        String avatarUrl = author == null || author.avatarUrl() == null ? "" : author.avatarUrl();
+        String parentAuthorName = row.parentAuthorId() == null
+                ? null : resolveDisplayName(authorMap, row.parentAuthorId());
+        String parentExcerpt = row.parentContentHtml() == null
+                ? null : sanitizer.toExcerpt(row.parentContentHtml(), 120);
+        boolean parentDeleted = row.parentReplyId() != null
+                && (row.parentStatus() == null || !"PUBLISHED".equals(row.parentStatus()));
+        String replyToAuthorName = row.replyToUserId() == null
+                ? null : resolveDisplayName(authorMap, row.replyToUserId());
+        String deletedByName = row.deletedBy() == null
+                ? null : resolveDisplayName(authorMap, row.deletedBy());
+        String contentText = sanitizer == null ? "" : sanitizer.toExcerpt(row.contentHtml(), 600);
+        List<String> imageUrls = sanitizer == null ? List.of() : sanitizer.previewImages(row.contentHtml(), 4);
+        return new ForumAdministrationView.ReplyItem(
+                row.id(),
+                row.topicId(),
+                row.topicTitle(),
+                row.boardSlug(),
+                row.boardName(),
+                row.authorId(),
+                authorName,
+                avatarUrl,
+                row.parentReplyId(),
+                row.floorNo(),
+                row.parentFloorNo(),
+                parentAuthorName,
+                parentExcerpt == null || parentExcerpt.isBlank() || (parentDeleted && "PUBLISHED".equals(row.status()))
+                        ? null : parentExcerpt,
+                parentDeleted,
+                replyToAuthorName,
+                contentText,
+                imageUrls,
+                row.status(),
+                row.reactionCount(),
+                row.childCount(),
+                row.highlighted(),
+                row.accepted(),
+                row.createdAt(),
+                row.deletedBy(),
+                deletedByName,
+                row.deletedAt(),
+                row.deleteReason()
+        );
+    }
+
+    private static String resolveDisplayName(Map<Long, AuthorSummary> authorMap, long userId) {
+        AuthorSummary summary = authorMap.get(userId);
+        return summary == null ? "用户" + userId : summary.displayName();
+    }
+
+    private static String normalizeReplyStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return "PUBLISHED";
+        }
+        return switch (status.trim().toUpperCase(Locale.ROOT)) {
+            case "PUBLISHED", "VISIBLE" -> "PUBLISHED";
+            case "DELETED" -> "DELETED";
+            default -> throw new BusinessException(400, "无效的回复状态筛选");
+        };
     }
 
     private static BoardUpsert normalizeBoard(BoardUpsert command, boolean creating) {
@@ -372,6 +575,58 @@ public class ForumModerationService implements ManageForumUseCase {
         if (featured != null) detail.append("featured=").append(featured).append(' ');
         if (locked != null) detail.append("locked=").append(locked);
         return detail.toString().trim();
+    }
+
+    private List<Long> resolveTopicLabels(long actorId, String topicName, List<String> tagNames) {
+        List<Long> ids = new ArrayList<>();
+        String topic = normalizeTopicLabel(topicName);
+        if (topic != null) {
+            ids.add(tags.upsert("TOPIC", topic, actorId));
+        }
+        Set<String> uniqueTags = new LinkedHashSet<>();
+        if (tagNames != null) {
+            for (String raw : tagNames) {
+                String name = normalizeTopicLabel(raw);
+                if (name != null) uniqueTags.add(name);
+            }
+        }
+        if (uniqueTags.size() > MAX_TAGS) {
+            throw new BusinessException(400, "标签最多 " + MAX_TAGS + " 个");
+        }
+        for (String name : uniqueTags) {
+            ids.add(tags.upsert("TAG", name, actorId));
+        }
+        return ids;
+    }
+
+    private static String normalizeTopicLabel(String name) {
+        if (name == null) return null;
+        String normalized = name.trim();
+        while (normalized.startsWith("#")) {
+            normalized = normalized.substring(1).trim();
+        }
+        if (normalized.isEmpty()) return null;
+        for (int i = 0; i < normalized.length(); i++) {
+            if (Character.isISOControl(normalized.charAt(i))) {
+                throw new BusinessException(400, "话题/标签包含无效控制字符");
+            }
+        }
+        if (normalized.length() > 24) {
+            throw new BusinessException(400, "话题/标签不能超过 24 字");
+        }
+        return normalized;
+    }
+
+    private static String normalizeTopicCover(String coverImage) {
+        if (coverImage == null || coverImage.isBlank()) return "";
+        String url = coverImage.trim();
+        boolean validScheme = url.startsWith("https://")
+                || url.startsWith("http://")
+                || (url.startsWith("/") && !url.startsWith("//") && !url.contains("\\"));
+        if (url.length() > 512 || !validScheme) {
+            throw new BusinessException(400, "封面图片地址无效");
+        }
+        return url;
     }
 
     private static String normalizeDetail(String detail) {

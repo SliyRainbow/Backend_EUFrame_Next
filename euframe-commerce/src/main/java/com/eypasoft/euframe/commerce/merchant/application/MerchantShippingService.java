@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.ShippingPolicyPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,10 +18,10 @@ import java.util.Map;
 @Service
 public class MerchantShippingService {
 
-    private final ShippingPolicyStoragePort policies;
+    private final ShippingPolicyPersistencePort policies;
     private final MerchantWorkspaceService workspace;
 
-    public MerchantShippingService(ShippingPolicyStoragePort policies, MerchantWorkspaceService workspace) {
+    public MerchantShippingService(ShippingPolicyPersistencePort policies, MerchantWorkspaceService workspace) {
         this.policies = policies;
         this.workspace = workspace;
     }

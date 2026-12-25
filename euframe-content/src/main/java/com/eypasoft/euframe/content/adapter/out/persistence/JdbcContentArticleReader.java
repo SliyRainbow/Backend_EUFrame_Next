@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,19 +16,19 @@ import java.util.Map;
 import java.util.Optional;
 import com.eypasoft.euframe.content.domain.model.ArticleContent;
 import com.eypasoft.euframe.content.domain.model.ArticleStatistics;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
 import com.eypasoft.euframe.content.domain.model.ContentArticle;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.GalleryContent;
-import com.eypasoft.euframe.content.domain.model.GameArchitecture;
+import com.eypasoft.euframe.content.api.model.GameArchitecture;
 import com.eypasoft.euframe.content.domain.model.GameContent;
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
-import com.eypasoft.euframe.content.domain.model.LyricsFormat;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
 import com.eypasoft.euframe.content.domain.model.MusicContent;
-import com.eypasoft.euframe.content.domain.model.SubtitleFormat;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 import com.eypasoft.euframe.content.domain.model.VideoContent;
 
 @Repository

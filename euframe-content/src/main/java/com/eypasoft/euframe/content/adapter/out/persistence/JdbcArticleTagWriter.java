@@ -24,7 +24,7 @@ final class JdbcArticleTagWriter {
     private static final String UPSERT = """
             INSERT INTO content.tag (name, normalized_name)
             VALUES (:name, :normalized)
-            ON CONFLICT (normalized_name) DO UPDATE SET name = EXCLUDED.name
+            ON CONFLICT (normalized_name) DO UPDATE SET name = content.tag.name
             RETURNING id
             """;
     private static final String CANONICAL = "SELECT canonical_tag_id FROM content.tag_alias WHERE tag_id = :tagId";
@@ -35,24 +35,48 @@ final class JdbcArticleTagWriter {
         this.jdbc = jdbc;
     }
 
-    /** 调用方负责先删掉作品原有的标签（新建的作品本来就没有）。 */
+    /**
+     * 先按规范名升序完成行锁获取以消除并发 AB/BA 死锁并保留已存在的标准显示大小写，
+     * 再按作者原始填写顺序去重绑定至作品标签关联表。
+     */
     void write(long articleId, List<String> names) {
-        Set<Long> attached = new HashSet<>();
-        int position = 0;
+        if (names == null || names.isEmpty()) return;
+        java.util.Map<String, String> displayByNormalized = new java.util.TreeMap<>();
+        java.util.List<String> orderedNormalized = new java.util.ArrayList<>(names.size());
         for (String name : names) {
+            if (name == null || name.isBlank()) continue;
+            String normalized = name.toLowerCase(Locale.ROOT);
+            displayByNormalized.putIfAbsent(normalized, name);
+            orderedNormalized.add(normalized);
+        }
+        if (displayByNormalized.isEmpty()) return;
+
+        java.util.Map<String, Long> canonicalIdByNormalized = new java.util.HashMap<>(displayByNormalized.size());
+        for (var entry : displayByNormalized.entrySet()) {
             Long upserted = jdbc.queryForObject(UPSERT,
-                    Map.of("name", name, "normalized", name.toLowerCase(Locale.ROOT)), Long.class);
+                    Map.of("name", entry.getValue(), "normalized", entry.getKey()), Long.class);
             if (upserted == null) continue;
             long tagId = jdbc.queryForList(CANONICAL, Map.of("tagId", upserted), Long.class).stream()
                     .findFirst().orElse(upserted);
-            if (!attached.add(tagId)) continue;
-            jdbc.update("""
-                    INSERT INTO content.article_tag (article_id, tag_id, position)
-                    VALUES (:articleId, :tagId, :position)
-                    """, new MapSqlParameterSource()
+            canonicalIdByNormalized.put(entry.getKey(), tagId);
+        }
+
+        Set<Long> attached = new HashSet<>();
+        java.util.List<MapSqlParameterSource> batch = new java.util.ArrayList<>(orderedNormalized.size());
+        int position = 0;
+        for (String normalized : orderedNormalized) {
+            Long tagId = canonicalIdByNormalized.get(normalized);
+            if (tagId == null || !attached.add(tagId)) continue;
+            batch.add(new MapSqlParameterSource()
                     .addValue("articleId", articleId)
                     .addValue("tagId", tagId)
                     .addValue("position", position++));
+        }
+        if (!batch.isEmpty()) {
+            jdbc.batchUpdate("""
+                    INSERT INTO content.article_tag (article_id, tag_id, position)
+                    VALUES (:articleId, :tagId, :position)
+                    """, batch.toArray(MapSqlParameterSource[]::new));
         }
     }
 }

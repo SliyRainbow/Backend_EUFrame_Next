@@ -275,22 +275,40 @@ class SysConfigServiceTest {
     }
 
     @Test
-    void acceptsTwoTierDownloadPolicy() {
+    void acceptsTwoTierDownloadPolicyAndNormalizesLegacyZeroDownloadLimitsForEditing() {
         when(repository.findById("download_policy")).thenReturn(Optional.empty());
 
-        assertDoesNotThrow(() -> service.saveConfig("download_policy", null, new HashMap<>(Map.of(
-                "requireLogin", true,
-                "userPerMinute", 20,
-                "userPerHour", 200,
-                "passPerMinute", 60,
-                "passPerHour", 600,
-                "ipPerHour", 400
+        assertDoesNotThrow(() -> service.saveConfig("download_policy", null, new HashMap<>(Map.ofEntries(
+                Map.entry("requireLogin", true),
+                Map.entry("userPerMinute", 20),
+                Map.entry("userPerHour", 200),
+                Map.entry("passPerMinute", 60),
+                Map.entry("passPerHour", 600),
+                Map.entry("ipPerHour", 400),
+                Map.entry("previewUserPerMinute", 0),
+                Map.entry("previewUserPerHour", 1200),
+                Map.entry("previewPassPerMinute", 300),
+                Map.entry("previewPassPerHour", 3000),
+                Map.entry("previewIpPerHour", 0)
         )), null));
 
         verify(repository).save(org.mockito.ArgumentMatchers.argThat(config ->
                 "download_policy".equals(config.getConfigKey())
                         && Boolean.TRUE.equals(config.getConfigValue().get("requireLogin"))
-                        && config.getConfigValue().get("passPerHour").equals(600)));
+                        && config.getConfigValue().get("passPerHour").equals(600)
+                        && config.getConfigValue().get("previewUserPerMinute").equals(0)));
+
+        SysConfig legacy = new SysConfig();
+        legacy.setConfigKey("download_policy");
+        legacy.setConfigValue(Map.of("requireLogin", true, "userPerMinute", 0, "userPerHour", 0,
+                "passPerMinute", 0, "passPerHour", 0, "ipPerHour", 0));
+        when(repository.findById("download_policy")).thenReturn(Optional.of(legacy));
+        Map<String, Object> view = service.getMaskedConfig("download_policy").configValue();
+        assertEquals(20, view.get("userPerMinute"));
+        assertEquals(200, view.get("userPerHour"));
+        assertEquals(60, view.get("passPerMinute"));
+        assertEquals(600, view.get("passPerHour"));
+        assertEquals(400, view.get("ipPerHour"));
     }
 
     @Test
@@ -474,6 +492,33 @@ class SysConfigServiceTest {
         ), null));
         assertThrows(BusinessException.class,
                 () -> service.saveConfig("announcement", null, Map.of("maintenanceNotice", "x".repeat(1001)), null));
+
+        assertDoesNotThrow(() -> service.saveConfig("site_basic", null, Map.of(
+                "logoUrl", "/logo.svg",
+                "faviconUrl", "/favicon.ico",
+                "homeHeroUrl", "/home/hero.png",
+                "authBannerUrl", "/auth/panel.webp",
+                "ogImageUrl", "/og-default.png"
+        ), null));
+        for (String unsafePath : List.of("/../logo.svg", "//evil.example/logo.svg", "/api/internal/logo.svg", "/logo.html")) {
+            assertThrows(BusinessException.class,
+                    () -> service.saveConfig("site_basic", null, Map.of("logoUrl", unsafePath), null),
+                    unsafePath);
+        }
+
+        var imageAccess = mock(com.eypasoft.euframe.system.application.port.out.SystemImageAccessPort.class);
+        var guardedService = new SysConfigService(repository, secrets, imageAccess);
+        var storedSite = new SysConfig();
+        storedSite.setConfigKey("site_basic");
+        storedSite.setConfigValue(new HashMap<>(Map.of("logoUrl", "/api/v1/media/10/content")));
+        when(repository.findByIdForUpdate("site_basic")).thenReturn(Optional.of(storedSite));
+
+        guardedService.saveConfig("site_basic", null, Map.of(
+                "logoUrl", "/api/v1/media/10/content",
+                "homeHeroUrl", "/api/v1/media/25/content"
+        ), null, 7L);
+
+        verify(imageAccess).requireUsableImages(7L, java.util.Set.of(10L, 25L), java.util.Set.of(10L));
     }
 
     private static Map<String, Object> mailConfig() {

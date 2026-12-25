@@ -21,7 +21,7 @@ class StorageBrowserOriginServiceTest {
 
     @Test
     void listsTheOriginsBrowsersConnectToDirectly() {
-        when(catalog.allEnabled()).thenReturn(List.of(
+        when(catalog.allEnabledWithoutSecrets()).thenReturn(List.of(
                 location("r2-legacy", "gateway-only", DeliveryMode.WORKER_GATEWAY, "https://File.example.test/media/",
                         Map.of("bucket", "media")),
                 // 开发机经站内路径 /media 访问网关，同源不用列

@@ -5,10 +5,10 @@ import com.eypasoft.euframe.commerce.product.adapter.in.web.ShopContactControlle
 import com.eypasoft.euframe.commerce.product.application.ShopContactService;
 import com.eypasoft.euframe.commerce.merchant.adapter.in.web.StorefrontShopController;
 import com.eypasoft.euframe.commerce.merchant.application.StorefrontShopService;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.RateLimiter;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.RateLimiter;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;

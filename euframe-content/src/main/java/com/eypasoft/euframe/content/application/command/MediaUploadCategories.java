@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.model.UploadCategory;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 
 import java.util.Optional;
 

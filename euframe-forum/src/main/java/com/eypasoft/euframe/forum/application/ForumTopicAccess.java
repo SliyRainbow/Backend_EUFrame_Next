@@ -23,8 +23,15 @@ class ForumTopicAccess {
         return viewer.present() && authority.canModerateBoard(topic.boardId(), viewer.id(), viewer.moderator());
     }
 
+    boolean canAccessBoard(TopicRecord topic, Viewer viewer) {
+        if (isAuthor(topic, viewer) || canModerate(topic, viewer)) {
+            return true;
+        }
+        return topic.boardActive() && allows(topic.boardViewAccess(), viewer, false);
+    }
+
     void requireBoard(TopicRecord topic, Viewer viewer) {
-        if (!allows(topic.boardViewAccess(), viewer, false) && !isAuthor(topic, viewer) && !canModerate(topic, viewer)) {
+        if (!canAccessBoard(topic, viewer)) {
             throw new BusinessException(404, "帖子不存在");
         }
     }
@@ -32,7 +39,7 @@ class ForumTopicAccess {
     Body body(TopicRecord topic, Viewer viewer) {
         boolean moderator = canModerate(topic, viewer);
         boolean privileged = moderator || isAuthor(topic, viewer);
-        boolean boardAllowed = privileged || allows(topic.boardViewAccess(), viewer, false);
+        boolean boardAllowed = privileged || (topic.boardActive() && allows(topic.boardViewAccess(), viewer, false));
         boolean needsReply = "REPLY".equals(topic.viewAccess())
                 || (topic.contentHtml() != null && topic.contentHtml().contains("data-hide"));
         boolean replied = boardAllowed && !privileged && viewer.present() && needsReply

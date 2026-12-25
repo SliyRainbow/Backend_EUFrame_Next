@@ -1,5 +1,15 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.ContentRating;
+
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+
+import com.eypasoft.euframe.content.api.model.ArticleType;
+
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;

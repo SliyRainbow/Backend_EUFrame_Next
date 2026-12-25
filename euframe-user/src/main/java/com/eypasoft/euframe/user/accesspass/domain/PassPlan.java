@@ -8,8 +8,10 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * 高级通行证套餐。当前目录仅销售30天和15天，旧记录仍可读取用于对账。
- * 改价、改时长不影响已经卖出的——买家的到期时刻在购买时就算定了。
+ * 内容与会员通行证套餐。
+ *
+ * <p>支持 {@link PassRating#TEEN}（全年龄会员通行证，享下载提速与会员专属内容，不涉及成人分级）与
+ * {@link PassRating#ADULT}（成人与会员完整权益），时长支持永久（{@code durationDays == null}）或 1–3650 天。</p>
  *
  * @param durationDays 一次购买得到的天数，空为永久
  * @param listed       是否在卖；下架不影响已经买到的通行证
@@ -55,21 +57,40 @@ public record PassPlan(
         return new PassPlan(newId, name, description, rating, durationDays, price, listed, sortOrder);
     }
 
-    /** Whether this plan belongs to the current premium-pass catalogue. */
+    /** 当前套餐是否属于合法可售规格。 */
     public boolean supported() {
-        return rating == PassRating.ADULT && (Integer.valueOf(15).equals(durationDays)
-                || Integer.valueOf(30).equals(durationDays));
+        return rating != null && (durationDays == null || (durationDays >= 1 && durationDays <= MAX_DURATION_DAYS));
     }
 
-    /** Both durations grant the same access and extend an active pass without losing remaining time. */
+    /** 计算买家在持有 {@code current} 通行证时购买本套餐的变更结果（新开、续期、升级或不可购买原因）。 */
     public PlanOutcome outcomeFor(AccessPass current, Instant now) {
         if (!supported()) return new PlanOutcome.Unavailable(UnavailableReason.PLAN_RETIRED);
+        Instant grantExpiry = durationDays == null ? null : now.plus(Duration.ofDays(durationDays));
         if (current == null || !current.activeAt(now)) {
-            return new PlanOutcome.Available(PassChange.GRANT, now.plus(Duration.ofDays(durationDays)), false);
+            return new PlanOutcome.Available(PassChange.GRANT, grantExpiry, false);
         }
-        if (current.isPermanent()) return new PlanOutcome.Unavailable(UnavailableReason.ALREADY_PERMANENT);
+        if (current.rating().outranks(this.rating)) {
+            return new PlanOutcome.Unavailable(UnavailableReason.HIGHER_RATING_HELD);
+        }
+        if (this.rating.outranks(current.rating())) {
+            if (current.isPermanent() && !this.isPermanent()) {
+                return new PlanOutcome.Unavailable(UnavailableReason.PERMANENT_LOWER_HELD);
+            }
+            boolean shortensCurrent = grantExpiry != null
+                    && current.expiresAt() != null
+                    && grantExpiry.isBefore(current.expiresAt());
+            return new PlanOutcome.Available(PassChange.UPGRADE, grantExpiry, shortensCurrent);
+        }
+        if (current.isPermanent()) {
+            return new PlanOutcome.Unavailable(UnavailableReason.ALREADY_PERMANENT);
+        }
+        if (this.isPermanent()) {
+            return new PlanOutcome.Available(PassChange.EXTEND, null, false);
+        }
         Instant extended = current.expiresAt().plus(Duration.ofDays(durationDays));
-        if (extended.isAfter(now.plus(MAX_REMAINING))) return new PlanOutcome.Unavailable(UnavailableReason.RENEWAL_LIMIT);
+        if (extended.isAfter(now.plus(MAX_REMAINING))) {
+            return new PlanOutcome.Unavailable(UnavailableReason.RENEWAL_LIMIT);
+        }
         return new PlanOutcome.Available(PassChange.EXTEND, extended, false);
     }
 

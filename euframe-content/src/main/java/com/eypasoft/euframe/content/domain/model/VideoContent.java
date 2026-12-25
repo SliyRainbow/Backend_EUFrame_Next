@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.content.domain.model;
 
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
+
+import com.eypasoft.euframe.content.api.model.ArticleType;
+
 import java.util.List;
 import java.util.Objects;
 

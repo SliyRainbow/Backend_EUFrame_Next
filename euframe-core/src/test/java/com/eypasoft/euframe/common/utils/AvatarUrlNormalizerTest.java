@@ -33,6 +33,9 @@ class AvatarUrlNormalizerTest {
         assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("http://q1.qlogo.cn.evil.example/a.png"));
         assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("http://evil.example@q1.qlogo.cn/a.png"));
         assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("http://q1.qlogo.cn@evil.example/a.png"));
+        assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("/\\evil.example/a.png"));
+        assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("../evil/a.png"));
+        assertThrows(BusinessException.class, () -> AvatarUrlNormalizer.normalizeForWrite("javascript:alert(1)"));
     }
 
     @Test

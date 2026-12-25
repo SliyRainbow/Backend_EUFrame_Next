@@ -103,15 +103,22 @@ public class JdbcPersonalAccessTokenStore implements PersonalAccessTokenStore {
     @Override
     public void purgeExpired(int limit) {
         jdbc.update("""
-                DELETE FROM identity.personal_access_token
-                WHERE id IN (
-                    SELECT id
+                WITH expired AS (
+                    SELECT id, session_id
                     FROM identity.personal_access_token
                     WHERE expires_at <= CURRENT_TIMESTAMP
                     ORDER BY expires_at, id
                     LIMIT :limit
                     FOR UPDATE SKIP LOCKED
+                ), deleted_tokens AS (
+                    DELETE FROM identity.personal_access_token t
+                    USING expired e
+                    WHERE t.id = e.id
+                    RETURNING e.session_id
                 )
+                DELETE FROM identity.auth_session s
+                USING deleted_tokens d
+                WHERE s.id = d.session_id
                 """, Map.of("limit", limit));
     }
 }

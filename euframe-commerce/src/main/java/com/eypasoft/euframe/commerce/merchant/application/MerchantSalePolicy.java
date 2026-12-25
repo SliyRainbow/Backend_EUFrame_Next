@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
@@ -19,9 +19,9 @@ import java.util.Set;
 @Service
 public class MerchantSalePolicy {
 
-    private final MerchantStoragePort merchants;
+    private final MerchantPersistencePort merchants;
 
-    public MerchantSalePolicy(MerchantStoragePort merchants) {
+    public MerchantSalePolicy(MerchantPersistencePort merchants) {
         this.merchants = merchants;
     }
 

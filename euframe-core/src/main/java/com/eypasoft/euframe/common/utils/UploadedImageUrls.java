@@ -12,23 +12,22 @@ import java.util.regex.Pattern;
  */
 public final class UploadedImageUrls {
 
+    /** 限制最多 18 位十进制正整数，确保纯正则匹配即可保证不越出 PostgreSQL bigint 上界。 */
     private static final Pattern SITE_MEDIA_ASSET = Pattern.compile("^/api/v1/media/[1-9][0-9]{0,17}/content$");
 
     private UploadedImageUrls() {
     }
 
-    /** 地址是不是上面两种形态之一。调用方先去掉首尾空白。 */
+    /** 校验图片地址是否为合法站内媒体路径或受控 HTTPS 绝对地址（调用方需先去除首尾空白）。 */
     public static boolean isAcceptable(String url) {
         if (url == null || url.isEmpty()) return false;
         if (url.startsWith("/")) return SITE_MEDIA_ASSET.matcher(url).matches();
-        // 前缀按字面比对（区分大小写）：数据库 CHECK 的正则也是区分大小写的，
-        // 这里若放行 "HTTPS://"，同一个地址就会在落库时撞约束变成 500。
+        // 前缀按字面区分大小写比对，与数据库 CHECK 约束保持一致。
         if (!url.startsWith("https://")) return false;
         try {
             URI uri = new URI(url);
             return uri.getHost() != null
                     && uri.getRawUserInfo() == null
-                    // 与数据库 CHECK 同口径：主机之后必须跟路径，裸域名不是一张图
                     && uri.getRawPath() != null && uri.getRawPath().startsWith("/");
         } catch (URISyntaxException malformed) {
             return false;

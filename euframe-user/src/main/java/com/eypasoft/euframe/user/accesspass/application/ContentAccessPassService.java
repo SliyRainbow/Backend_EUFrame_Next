@@ -3,38 +3,52 @@ package com.eypasoft.euframe.user.accesspass.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassPersistencePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccountBirthdayPort;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
 import com.eypasoft.euframe.user.api.ContentAccessPassAdministration;
 import com.eypasoft.euframe.user.api.ContentAccessPassQuery;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.Period;
 import java.util.Optional;
 
 /**
- * 内容分级通行证：内容侧的热路径查询，以及管理员的授予与撤销。用户自己买在 {@link ContentPassShopService}。
+ * 内容与会员通行证：内容侧的热路径查询，以及管理员的授予与撤销。用户自己买在 {@link ContentPassShopService}。
  *
- * <p>{@link #activeMaxRating} 是热路径：内容侧每次解析查看者分级都会调用一次。
- * 刻意不加缓存——这是单行索引查找，而缓存一个授权判定需要在授予/撤销/到期三个时机
- * 保证失效，其中「到期」没有写事件可挂。先保证快而正确，量测到瓶颈再谈缓存。</p>
- *
- * <p>授予与撤销先拿这个人的通行证锁（与购买同一把），不会与一次正在进行的购买互相覆盖。</p>
+ * <p>{@link #activeMaxRating} 同时识别 {@link PassRating#TEEN}（全年龄会员权益）与 {@link PassRating#ADULT}（成人与会员权益）；
+ * 若持证人后续在个人资料中登记了未满 18 周岁的生日，成人权益将在读取时自动降级为 {@code TEEN}，确保未成年人无法访问成人内容。</p>
  */
 @Service
 public class ContentAccessPassService implements ContentAccessPassQuery, ContentAccessPassAdministration {
 
-    private final AccessPassStoragePort passes;
+    private static final int ADULT_AGE = 18;
+
+    private final AccessPassPersistencePort passes;
     private final IdentityAccountDirectory accounts;
     private final BusinessClock clock;
+    private final AccountBirthdayPort birthdays;
 
-    public ContentAccessPassService(AccessPassStoragePort passes, IdentityAccountDirectory accounts, BusinessClock clock) {
+    public ContentAccessPassService(AccessPassPersistencePort passes, IdentityAccountDirectory accounts, BusinessClock clock) {
+        this(passes, accounts, clock, userId -> Optional.empty());
+    }
+
+    @Autowired
+    public ContentAccessPassService(
+            AccessPassPersistencePort passes,
+            IdentityAccountDirectory accounts,
+            BusinessClock clock,
+            AccountBirthdayPort birthdays
+    ) {
         this.passes = passes;
         this.accounts = accounts;
         this.clock = clock;
+        this.birthdays = birthdays == null ? (userId -> Optional.empty()) : birthdays;
     }
 
     @Override
@@ -44,8 +58,12 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         Instant now = clock.now();
         return passes.findCurrent(userId)
                 .filter(pass -> pass.activeAt(now))
-                .filter(pass -> pass.rating() == PassRating.ADULT)
-                .map(pass -> pass.rating().name());
+                .map(pass -> {
+                    if (pass.rating() == PassRating.ADULT && isKnownMinor(userId)) {
+                        return PassRating.TEEN.name();
+                    }
+                    return pass.rating().name();
+                });
     }
 
     @Override
@@ -60,8 +78,10 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
     public PassView grant(long userId, GrantCommand command, AuthenticatedAccount operator) {
         requireAdmin(operator);
         PassRating rating = Optional.ofNullable(command).flatMap(given -> PassRating.parse(given.maxRating()))
-                .filter(value -> value == PassRating.ADULT)
-                .orElseThrow(() -> new BusinessException(400, "content_pass.rating_invalid", "仅可授予高级通行证"));
+                .orElseThrow(() -> new BusinessException(400, "content_pass.rating_invalid", "请选择有效的通行证分级（TEEN 或 ADULT）"));
+        if (rating.adultsOnly() && isKnownMinor(userId)) {
+            throw new BusinessException(403, "content_pass.under_age", "该用户未满 18 周岁，不能授予成人通行证");
+        }
         Instant now = clock.now();
         if (command.expiresAt() != null && !command.expiresAt().isAfter(now)) {
             throw new BusinessException(400, "content_pass.expiry_invalid", "通行证到期时间必须晚于当前时间");
@@ -84,6 +104,12 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         AccessPass current = passes.findCurrent(userId)
                 .orElseThrow(() -> new BusinessException(400, "content_pass.nothing_to_revoke", "该用户没有可撤销的通行证"));
         passes.revoke(current.id(), operator.getId(), clock.now());
+    }
+
+    private boolean isKnownMinor(long userId) {
+        return birthdays.birthdayOf(userId)
+                .map(birthday -> Period.between(birthday, clock.today()).getYears() < ADULT_AGE)
+                .orElse(false);
     }
 
     private static void requireAdmin(AuthenticatedAccount operator) {

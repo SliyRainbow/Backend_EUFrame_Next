@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.content.application.query;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.stereotype.Service;
 
 /** Only ADULT content requires a premium pass; publication and visibility are checked separately. */

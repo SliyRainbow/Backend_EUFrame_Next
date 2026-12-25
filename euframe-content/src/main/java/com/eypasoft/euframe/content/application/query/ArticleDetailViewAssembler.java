@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
@@ -78,7 +80,6 @@ public class ArticleDetailViewAssembler {
         ArticleStatistics statistics = article.statistics();
         List<ContentArticleDetailView.TaxonomyView> taxonomy = taxonomyReader.assignmentsOf(article.id()).stream()
                 .map(assignment -> new ContentArticleDetailView.TaxonomyView(
-                        assignment.dimensionKey(), assignment.dimensionNameZh(), assignment.dimensionNameEn(),
                         id(assignment.termId()), assignment.termKey(), assignment.termNameZh(), assignment.termNameEn()
                 ))
                 .toList();
@@ -164,8 +165,8 @@ public class ArticleDetailViewAssembler {
         if (asset == null) return complete
                 ? new ContentArticleDetailView.GameMediaView(item.position(), item.label(), mapping.referencedMedia(item.assetId(), assets))
                 : null;
-        if (asset.kind() != com.eypasoft.euframe.content.domain.model.MediaKind.IMAGE
-                && asset.kind() != com.eypasoft.euframe.content.domain.model.MediaKind.VIDEO) return null;
+        if (asset.kind() != com.eypasoft.euframe.content.api.model.MediaKind.IMAGE
+                && asset.kind() != com.eypasoft.euframe.content.api.model.MediaKind.VIDEO) return null;
         return new ContentArticleDetailView.GameMediaView(item.position(), item.label(), mapping.referencedMedia(item.assetId(), assets));
     }
 

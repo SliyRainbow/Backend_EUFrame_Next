@@ -87,7 +87,7 @@ public class NotificationService {
         IdentityAccountView actor = row.actorId() == null ? null : actors.get(row.actorId());
         return new NotificationView(
                 Long.toString(row.id()), row.type(), row.actorId() == null ? null : Long.toString(row.actorId()),
-                actor == null ? null : actor.nickname(), actor == null ? null : actor.avatar(),
+                actor == null ? null : actor.displayName(), actor == null ? null : actor.avatar(),
                 row.targetType(), row.targetId(), row.payload(), row.read(), row.createdAt());
     }
 }

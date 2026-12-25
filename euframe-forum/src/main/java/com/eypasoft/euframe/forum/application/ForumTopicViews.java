@@ -105,7 +105,8 @@ public class ForumTopicViews {
                 myScore,
                 topic.createdAt(),
                 !topic.authorInGoodStanding(),
-                masked
+                masked,
+                topic.version()
         );
     }
 

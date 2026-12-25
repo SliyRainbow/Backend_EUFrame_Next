@@ -70,10 +70,10 @@ class JdbcForumTopicTimelineIntegrationTest {
         adapter.changeStatus(draft, Set.of("DRAFT"), "PUBLISHED");
         assertThat(publishedAt(draft)).isNotNull();
 
-        // 回拨到一个固定时刻，才看得出「隐藏再恢复」有没有把它改成恢复的那一刻
+        // 回拨到一个固定时刻，才看得出「下架退回再恢复」有没有把它改成恢复的那一刻
         jdbc.update("UPDATE forum.topic SET published_at = ? WHERE id = ?", Timestamp.from(T), draft);
-        adapter.changeStatus(draft, Set.of("PUBLISHED"), "HIDDEN");
-        adapter.changeStatus(draft, Set.of("HIDDEN"), "PUBLISHED");
+        adapter.changeStatus(draft, Set.of("PUBLISHED"), "REJECTED");
+        adapter.changeStatus(draft, Set.of("REJECTED"), "PUBLISHED");
         assertThat(publishedAt(draft)).isEqualTo(T);
     }
 
@@ -157,7 +157,7 @@ class JdbcForumTopicTimelineIntegrationTest {
         long aliceSecond = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
         long bob = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(1));
         seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(1));
-        seedTopic(PUBLIC_BOARD, ALICE, "HIDDEN", T.plusSeconds(2));
+        seedTopic(PUBLIC_BOARD, ALICE, "REJECTED", T.plusSeconds(2));
         seedTopic(PUBLIC_BOARD, ALICE, "DRAFT", null);
         List<Long> followed = List.of(ALICE, BOB);
 

@@ -333,12 +333,14 @@ class ForumTopicServiceTest {
     }
 
     @Test
-    void hiddenTopicsAreInvisibleEvenToTheirAuthor() {
-        stubTopic(topic("HIDDEN"));
+    void takenDownOrRejectedTopicsRemainReadableByTheirAuthorButNotStrangers() {
+        stubTopic(topic("REJECTED"));
         ForumTopicService service = service(false);
         Viewer author = new Viewer(AUTHOR_ID, false, false);
+        Viewer stranger = new Viewer(AUTHOR_ID + 1, false, false);
 
-        assertThrows(BusinessException.class, () -> service.getTopic(TOPIC_ID, author, null));
+        assertEquals("REJECTED", service.getTopic(TOPIC_ID, author, null).status());
+        assertThrows(BusinessException.class, () -> service.getTopic(TOPIC_ID, stranger, null));
     }
 
     // ---------- 封禁作者的帖子：链接还在，内容换成屏蔽提示 ----------
@@ -398,7 +400,7 @@ class ForumTopicServiceTest {
 
     /** 版主要能打开待审的帖子，否则前台的"通过/驳回"按钮永远到不了。 */
     @Test
-    void boardModeratorsCanOpenPendingAndHiddenTopicsOfTheirBoard() {
+    void boardModeratorsCanOpenPendingAndRejectedTopicsOfTheirBoard() {
         ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
         long moderatorId = AUTHOR_ID + 5;
         when(moderators.isModerator(3L, moderatorId)).thenReturn(true);
@@ -407,8 +409,8 @@ class ForumTopicServiceTest {
         stubTopic(topic("PENDING"));
         assertEquals("PENDING", service(false, moderators).getTopic(TOPIC_ID, moderator, null).status());
 
-        stubTopic(topic("HIDDEN"));
-        assertEquals("HIDDEN", service(false, moderators).getTopic(TOPIC_ID, moderator, null).status());
+        stubTopic(topic("REJECTED"));
+        assertEquals("REJECTED", service(false, moderators).getTopic(TOPIC_ID, moderator, null).status());
     }
 
     @Test
@@ -736,5 +738,25 @@ class ForumTopicServiceTest {
         ArgumentCaptor<java.util.Collection<String>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
         verify(topics).listByAuthor(eq(AUTHOR_ID), captor.capture(), any(), org.mockito.ArgumentMatchers.anyInt(), any());
         assertTrue(captor.getValue().stream().noneMatch("DELETED"::equals));
+    }
+
+    @Test
+    void deactivatedBoardsHideTopicsFromVisitorsWhilePreservingLabelsOnPartialPatch() {
+        TopicRecord inHiddenBoard = new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, "DISCUSSION", null,
+                "标题", "<p>正文</p>", "", "PUBLISHED", "PUBLIC", false, "NONE", false,
+                0, 0, 0, 0, 0, "PUBLIC", Instant.EPOCH, Instant.EPOCH, Instant.EPOCH, List.of(), true, false);
+        stubTopic(inHiddenBoard);
+        ForumTopicService service = service(false);
+
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.getTopic(TOPIC_ID, Viewer.GUEST, "guest-1")).getStatus());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.getTopic(TOPIC_ID, new Viewer(AUTHOR_ID + 99, true, false), "u-99")).getStatus());
+        assertEquals("PUBLISHED", service.getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), null).status());
+
+        stubTopic(topic("PUBLISHED"));
+        UpdateTopic titleOnlyPatch = new UpdateTopic(null, "只改标题不丢标签", null, null, null, null, null, null, null);
+        service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, titleOnlyPatch);
+        verify(tags, never()).unbindAllFromTopic(TOPIC_ID);
     }
 }

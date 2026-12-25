@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.application.port.in;
 
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.history.application.query.ViewHistoryView;
 
 /** 自己的浏览历史：上报、翻看、删一条、清空。 */

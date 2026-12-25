@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application.query;
 
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;

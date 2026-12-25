@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.realtime.security;
 
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
+import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
@@ -61,5 +61,34 @@ class StompOutboundSecurityTest {
         var message = MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
         assertThat(security.preSend(message, null)).isSameAs(message);
         assertThat(security.preSend(message, null)).isNull();
+    }
+
+    @Test
+    void shortDecisionCacheCoalescesBurstChecksAndExpiresDeterministically() throws InterruptedException {
+        var registry = new RealtimeSessionRegistry();
+        registry.register("viewer-1", null, null, null);
+        registry.register("viewer-2", null, null, null);
+        var gate = mock(VideoEpisodeAccessGuard.class);
+        when(gate.canAccess(null, 99L)).thenReturn(true, false);
+        var security = new StompOutboundSecurity(registry, mock(AccessSessionVerifier.class),
+                Optional.of(gate), java.time.Duration.ofMillis(40));
+
+        var headers1 = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers1.setSessionId("viewer-1");
+        headers1.setDestination("/topic/video-episode.99");
+        var msg1 = MessageBuilder.createMessage(new byte[0], headers1.getMessageHeaders());
+
+        var headers2 = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers2.setSessionId("viewer-2");
+        headers2.setDestination("/topic/video-episode.99");
+        var msg2 = MessageBuilder.createMessage(new byte[0], headers2.getMessageHeaders());
+
+        assertThat(security.preSend(msg1, null)).isSameAs(msg1);
+        assertThat(security.preSend(msg2, null)).isSameAs(msg2);
+        org.mockito.Mockito.verify(gate, org.mockito.Mockito.times(1)).canAccess(null, 99L);
+
+        Thread.sleep(60L);
+        assertThat(security.preSend(msg1, null)).isNull();
+        org.mockito.Mockito.verify(gate, org.mockito.Mockito.times(2)).canAccess(null, 99L);
     }
 }

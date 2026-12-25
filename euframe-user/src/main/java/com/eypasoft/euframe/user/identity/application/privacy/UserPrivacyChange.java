@@ -5,9 +5,14 @@ public record UserPrivacyChange(
         Boolean followingListPublic,
         Boolean followerListPublic,
         Boolean birthdayPublic,
-        UserPrivacySettings.ProfileVisibility profileVisibility
+        UserPrivacySettings.ProfileVisibility profileVisibility,
+        UserPrivacySettings.DirectMessagePolicy directMessagePolicy
 ) {
     public boolean isEmpty() {
-        return followingListPublic == null && followerListPublic == null && birthdayPublic == null && profileVisibility == null;
+        return followingListPublic == null
+                && followerListPublic == null
+                && birthdayPublic == null
+                && profileVisibility == null
+                && directMessagePolicy == null;
     }
 }

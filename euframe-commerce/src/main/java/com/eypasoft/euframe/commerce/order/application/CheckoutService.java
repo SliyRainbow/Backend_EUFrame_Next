@@ -7,9 +7,9 @@ import com.eypasoft.euframe.commerce.merchant.application.SpendDiscountService;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingCharge;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
-import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
-import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistencePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
@@ -20,7 +20,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
@@ -65,32 +65,32 @@ public class CheckoutService {
      */
     public static final int MAX_LINES_PER_CHECKOUT = 50;
 
-    private final CartStoragePort carts;
-    private final OrderStoragePort orders;
-    private final ProductStoragePort products;
+    private final CartPersistencePort carts;
+    private final OrderPersistencePort orders;
+    private final ProductPersistencePort products;
     private final StockPort stock;
     private final MerchantSalePolicy salePolicy;
     private final MerchantShippingService shipping;
     private final SpendDiscountService spendDiscounts;
     private final ProductDiscountService discounts;
-    private final ShippingAddressStoragePort addresses;
+    private final ShippingAddressPersistencePort addresses;
     private final RuntimeSettingsProvider runtimeSettings;
     private final Clock clock;
 
     @Autowired
-    public CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
+    public CheckoutService(CartPersistencePort carts, OrderPersistencePort orders, ProductPersistencePort products,
                            StockPort stock, MerchantSalePolicy salePolicy,
                            MerchantShippingService shipping, SpendDiscountService spendDiscounts,
-                           ProductDiscountService discounts, ShippingAddressStoragePort addresses,
+                           ProductDiscountService discounts, ShippingAddressPersistencePort addresses,
                            RuntimeSettingsProvider runtimeSettings) {
         this(carts, orders, products, stock, salePolicy, shipping, spendDiscounts, discounts, addresses,
                 runtimeSettings, Clock.systemUTC());
     }
 
-    CheckoutService(CartStoragePort carts, OrderStoragePort orders, ProductStoragePort products,
+    CheckoutService(CartPersistencePort carts, OrderPersistencePort orders, ProductPersistencePort products,
                     StockPort stock, MerchantSalePolicy salePolicy,
                     MerchantShippingService shipping, SpendDiscountService spendDiscounts, ProductDiscountService discounts,
-                    ShippingAddressStoragePort addresses, RuntimeSettingsProvider runtimeSettings, Clock clock) {
+                    ShippingAddressPersistencePort addresses, RuntimeSettingsProvider runtimeSettings, Clock clock) {
         this.carts = carts;
         this.orders = orders;
         this.products = products;

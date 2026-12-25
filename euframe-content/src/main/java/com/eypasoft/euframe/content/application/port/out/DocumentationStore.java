@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.application.port.out;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.eypasoft.euframe.content.application.query.DocumentationView;
+import com.eypasoft.euframe.content.api.query.DocumentationView;
 import java.util.List;
 import java.util.Optional;
 

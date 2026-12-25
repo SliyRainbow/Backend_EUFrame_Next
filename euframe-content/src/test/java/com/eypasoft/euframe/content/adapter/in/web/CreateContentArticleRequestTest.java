@@ -2,7 +2,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
 import org.junit.jupiter.api.Test;
 

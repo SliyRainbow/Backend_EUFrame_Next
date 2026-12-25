@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
@@ -17,9 +17,9 @@ import com.eypasoft.euframe.commerce.order.application.CheckoutService;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
 import com.eypasoft.euframe.commerce.order.application.OrderLifecycleService;
 import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
-import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistencePort;
 import com.eypasoft.euframe.commerce.order.application.port.out.CashPaymentPort;
-import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
@@ -94,8 +94,7 @@ class StockDeductionConcurrencyIntegrationTest {
         var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
         JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
         stock = new JpaStockAdapter(
-                transactional(repositories.getRepository(ProductSkuRepository.class), transactions),
-                java.time.Clock.systemUTC());
+                transactional(repositories.getRepository(ProductSkuRepository.class), transactions));
 
         executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                 + " updated_at, username, version, token_version)"
@@ -214,7 +213,7 @@ class StockDeductionConcurrencyIntegrationTest {
     }
 
     private void checkout(StockPort inventory, long first, long second) {
-        var products = mock(ProductStoragePort.class);
+        var products = mock(ProductPersistencePort.class);
         var purchaseSkus = new java.util.HashMap<Long, PurchaseSku>();
         for (long skuId : List.of(first, second)) {
             var sku = ProductSku.rehydrate(skuId, null, "Standard", new SkuPricing(BigDecimal.ONE, null, null), 10, 0, true, null);
@@ -222,13 +221,13 @@ class StockDeductionConcurrencyIntegrationTest {
                     skuId, merchantId, ProductStatus.LISTED, "Stock probe", null, null, sku));
         }
         when(products.findPurchaseSkus(any())).thenReturn(purchaseSkus);
-        var addresses = mock(ShippingAddressStoragePort.class);
+        var addresses = mock(ShippingAddressPersistencePort.class);
         when(addresses.findDefaultOf(21L)).thenReturn(Optional.of(ShippingAddress.create(21L, OrderTestFixtures.consignee(), true)));
         var settings = mock(RuntimeSettingsProvider.class);
         when(settings.mallEnabled()).thenReturn(true);
         var shipping = mock(MerchantShippingService.class);
         when(shipping.policiesOf(any())).thenReturn(Map.of(merchantId, new ShippingPolicy(BigDecimal.ZERO, 0L, null, null)));
-        var service = new CheckoutService(mock(CartStoragePort.class), new InMemoryOrders(Clock.systemUTC()), products,
+        var service = new CheckoutService(mock(CartPersistencePort.class), new InMemoryOrders(Clock.systemUTC()), products,
                 inventory, mock(MerchantSalePolicy.class), shipping,
                 mock(SpendDiscountService.class), mock(ProductDiscountService.class), addresses, settings);
         var created = service.checkout(21L, List.of(new CheckoutService.Item(first, 1), new CheckoutService.Item(second, 1)),

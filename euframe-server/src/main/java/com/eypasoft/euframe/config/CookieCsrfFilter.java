@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.common.exception.ApiErrorResponses;
-import com.eypasoft.euframe.common.security.WebSocketOrigins;
+import com.eypasoft.euframe.server.exception.ApiErrorResponses;
+import com.eypasoft.euframe.security.WebSocketOrigins;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;

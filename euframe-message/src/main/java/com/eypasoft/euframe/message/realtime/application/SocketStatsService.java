@@ -92,12 +92,6 @@ public class SocketStatsService {
         return presence.count(rid);
     }
 
-    public synchronized void forcePurgeRoom(String rid) {
-        local.values().forEach(subscriptions -> subscriptions.values().removeIf(subscription -> subscription.room().equals(rid)));
-        local.values().removeIf(Map::isEmpty);
-        presence.purge(rid);
-    }
-
     @PreDestroy
     public synchronized void close() {
         for (String sid : new HashSet<>(local.keySet())) {

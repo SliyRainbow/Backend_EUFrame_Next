@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.content.domain.model.GamePlatform;
+import com.eypasoft.euframe.content.api.model.GamePlatform;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.util.ArrayList;

@@ -1,10 +1,10 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.RefundProgress;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -27,14 +27,14 @@ import java.util.function.Predicate;
  * <p>复刻真库的 {@code uk_after_sale_order_open}（一张单同时至多一个进行中的售后）：替身比真库宽松，缺陷就会躲过单测。
  * 买家与店铺的列表按订单回答，所以要拿着订单存储。</p>
  */
-public final class InMemoryAfterSales implements AfterSaleStoragePort {
+public final class InMemoryAfterSales implements AfterSalePersistencePort {
 
     private final Map<Long, AfterSale> stored = new LinkedHashMap<>();
     private final Map<Long, List<AfterSaleEventRecord>> events = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
 
-    public InMemoryAfterSales(OrderStoragePort orders) {
+    public InMemoryAfterSales(OrderPersistencePort orders) {
         this.orders = orders;
     }
 

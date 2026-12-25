@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -7,19 +9,19 @@ import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.TimelineBound;
-import com.eypasoft.euframe.content.application.port.in.GetContentFeedUseCase;
-import com.eypasoft.euframe.content.application.port.in.ListContentByAuthorsUseCase;
-import com.eypasoft.euframe.content.application.port.in.ListContentByIdsUseCase;
+import com.eypasoft.euframe.content.api.GetContentFeedUseCase;
+import com.eypasoft.euframe.content.api.ListContentByAuthorsUseCase;
+import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -282,12 +284,19 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         return trimmed.isEmpty() ? null : trimmed.toLowerCase(Locale.ROOT);
     }
 
-    /** 把子分类 key 解析为该分区下匹配的 active 子分类 id 集合（term key 在同 type 下通常唯一）。 */
+    /** 把分类 key 解析为该分区下匹配的启用分类 id 集合；命中二级父分类时自动展开包含其下启用的三级细分类。 */
     private List<Long> resolveTermIds(ArticleType type, String categoryKey) {
-        return taxonomyCatalog.findCatalog(type, true).dimensions().stream()
-                .flatMap(dimension -> dimension.terms().stream())
+        var terms = taxonomyCatalog.findCatalog(type, true).terms();
+        List<Long> rootMatched = terms.stream()
                 .filter(term -> term.key().equalsIgnoreCase(categoryKey))
                 .map(term -> term.id())
+                .toList();
+        if (rootMatched.isEmpty()) return List.of();
+        return terms.stream()
+                .filter(term -> rootMatched.contains(term.id())
+                        || (term.parentId() != null && rootMatched.contains(term.parentId())))
+                .map(term -> term.id())
+                .distinct()
                 .toList();
     }
 

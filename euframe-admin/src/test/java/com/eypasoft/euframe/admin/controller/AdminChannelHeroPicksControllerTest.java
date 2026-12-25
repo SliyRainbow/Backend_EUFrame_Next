@@ -2,10 +2,10 @@ package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.ChannelPicks;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase.WritePick;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.ChannelPicks;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase.WritePick;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;
 

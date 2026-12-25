@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.accesspass.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.PassPlanPersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration;
@@ -11,14 +11,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
-/** 通行证套餐的后台管理：用户中心卖哪几档、各自多少天、多少钱。 */
+/** 通行证套餐的后台管理：支持全年龄会员通行证（TEEN）与成人通行证（ADULT）及自定义时长、永久套餐配置。 */
 @Service
 public class ContentPassPlanService implements ContentPassPlanAdministration {
 
-    private final PassPlanStoragePort plans;
+    private final PassPlanPersistencePort plans;
 
-    public ContentPassPlanService(PassPlanStoragePort plans) {
+    public ContentPassPlanService(PassPlanPersistencePort plans) {
         this.plans = plans;
     }
 
@@ -33,16 +34,18 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
     @Override
     @Transactional
     public PlanView create(PlanDraft draft) {
-        requireAvailableDuration(PassPlan.UNSAVED_ID, draft);
-        return view(plans.save(build(PassPlan.UNSAVED_ID, draft)), 0L);
+        PassPlan candidate = build(PassPlan.UNSAVED_ID, draft);
+        requireAvailableSlot(PassPlan.UNSAVED_ID, candidate);
+        return view(plans.save(candidate), 0L);
     }
 
     @Override
     @Transactional
     public PlanView update(long planId, PlanDraft draft) {
         plans.findById(planId).orElseThrow(ContentPassPlanService::notFound);
-        requireAvailableDuration(planId, draft);
-        PassPlan saved = plans.save(build(planId, draft));
+        PassPlan candidate = build(planId, draft);
+        requireAvailableSlot(planId, candidate);
+        PassPlan saved = plans.save(candidate);
         return view(saved, plans.countPurchases(List.of(planId)).getOrDefault(planId, 0L));
     }
 
@@ -65,20 +68,26 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
 
     private static PassPlan build(long id, PlanDraft draft) {
         if (draft == null) throw new BusinessException(400, "content_pass.plan_required", "请填写套餐信息");
-        if (!"ADULT".equals(draft.maxRating()) || (!Integer.valueOf(15).equals(draft.durationDays())
-                && !Integer.valueOf(30).equals(draft.durationDays()))) {
-            throw new BusinessException(400, "content_pass.plan_duration_invalid", "高级通行证仅支持30天或15天套餐");
-        }
-        String name = draft.durationDays() == 15 ? "临时高级通行证" : "高级通行证";
-        return new PassPlan(id, name, draft.description(), PassRating.ADULT,
-                draft.durationDays(), new WalletPrice(draft.pricePoints(), draft.priceAmount()), draft.listed(),
-                draft.sortOrder());
+        PassRating rating = PassRating.parse(draft.maxRating())
+                .orElseThrow(() -> new BusinessException(400, "content_pass.plan_rating_invalid", "通行证分级无效，请选择全年龄会员或成人分级"));
+        return new PassPlan(
+                id,
+                draft.name(),
+                draft.description(),
+                rating,
+                draft.durationDays(),
+                new WalletPrice(draft.pricePoints(), draft.priceAmount()),
+                draft.listed(),
+                draft.sortOrder()
+        );
     }
 
-    private void requireAvailableDuration(long id, PlanDraft draft) {
-        if (draft != null && draft.listed() && plans.findListed().stream()
-                .anyMatch(plan -> plan.id() != id && java.util.Objects.equals(plan.durationDays(), draft.durationDays()))) {
-            throw new BusinessException(409, "content_pass.plan_duration_exists", "该时长已有在售套餐，请修改现有套餐");
+    private void requireAvailableSlot(long id, PassPlan candidate) {
+        if (candidate.listed() && plans.findListed().stream()
+                .anyMatch(plan -> plan.id() != id
+                        && plan.rating() == candidate.rating()
+                        && Objects.equals(plan.durationDays(), candidate.durationDays()))) {
+            throw new BusinessException(409, "content_pass.plan_duration_exists", "同一分级下该时长已有在售套餐，请修改现有套餐");
         }
     }
 

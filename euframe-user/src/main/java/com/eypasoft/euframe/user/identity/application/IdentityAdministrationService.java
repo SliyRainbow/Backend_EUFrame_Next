@@ -6,15 +6,18 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.api.IdentityAdministration;
+import com.eypasoft.euframe.user.api.MerchantAccountOwnershipQuery;
 import com.eypasoft.euframe.user.ledger.domain.WalletBalance;
 import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
 import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -34,6 +37,8 @@ public class IdentityAdministrationService implements IdentityAdministration {
     private final TokenBlacklistService tokenBlacklist;
     private final PasswordEncoder passwordEncoder;
     private final long jwtMaxLifeMs;
+    private final MerchantAccountOwnershipQuery merchantOwnership;
+    private final RuntimeSettingsProvider runtimeSettings;
 
     public IdentityAdministrationService(
             IdentityAccountPersistencePort users,
@@ -41,7 +46,22 @@ public class IdentityAdministrationService implements IdentityAdministration {
             UserGrowthUseCase growthService,
             TokenBlacklistService tokenBlacklist,
             PasswordEncoder passwordEncoder,
-            @Value("${jwt.expiration}") long jwtMaxLifeMs
+            long jwtMaxLifeMs
+    ) {
+        this(users, walletService, growthService, tokenBlacklist, passwordEncoder, jwtMaxLifeMs,
+                MerchantAccountOwnershipQuery.NONE, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    @Autowired
+    public IdentityAdministrationService(
+            IdentityAccountPersistencePort users,
+            UserWalletService walletService,
+            UserGrowthUseCase growthService,
+            TokenBlacklistService tokenBlacklist,
+            PasswordEncoder passwordEncoder,
+            @Value("${jwt.expiration}") long jwtMaxLifeMs,
+            MerchantAccountOwnershipQuery merchantOwnership,
+            RuntimeSettingsProvider runtimeSettings
     ) {
         this.users = users;
         this.walletService = walletService;
@@ -49,6 +69,8 @@ public class IdentityAdministrationService implements IdentityAdministration {
         this.tokenBlacklist = tokenBlacklist;
         this.passwordEncoder = passwordEncoder;
         this.jwtMaxLifeMs = jwtMaxLifeMs;
+        this.merchantOwnership = merchantOwnership == null ? MerchantAccountOwnershipQuery.NONE : merchantOwnership;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     @Override
@@ -81,25 +103,28 @@ public class IdentityAdministrationService implements IdentityAdministration {
     @Transactional
     public void updateAccount(Long userId, AccountUpdateCommand command, AuthenticatedAccount operator) {
         requireBackoffice(operator);
-        IdentityAccount user = users.lockById(userId).orElseThrow(() -> new BusinessException("用户不存在"));
+        IdentityAccount user = users.lockById(userId).orElseThrow(() -> new BusinessException(404, "用户不存在"));
         enforceUpdateBoundary(operator, user, command);
 
+        boolean authenticationChanged = false;
         if (command.username() != null && !command.username().isBlank()) {
             String username = command.username().trim();
-            if (!username.equalsIgnoreCase(user.getUsername()) && users.existsByUsername(username)) {
-                throw new BusinessException(409, "用户名已被占用");
+            if (!username.equalsIgnoreCase(user.getUsername())) {
+                if (users.existsByUsername(username)) {
+                    throw new BusinessException(409, "用户名已被占用");
+                }
+                user.setUsername(username);
+                authenticationChanged = true;
             }
-            user.setUsername(username);
         }
 
-        boolean authenticationChanged = false;
         if (command.role() != null && !command.role().isBlank()
                 && !Objects.equals(user.getRole(), command.role())) {
             user.setRole(command.role());
             authenticationChanged = true;
         }
-        if (command.status() != null) {
-            AccountStatus targetStatus = "ACTIVE".equalsIgnoreCase(command.status()) ? AccountStatus.ACTIVE : AccountStatus.BANNED;
+        if (command.status() != null && !command.status().isBlank()) {
+            AccountStatus targetStatus = parseManagedAccountStatus(command.status());
             if (!Integer.valueOf(targetStatus.code()).equals(user.getStatus())) {
                 user.setStatus(targetStatus.code());
                 authenticationChanged = true;
@@ -107,6 +132,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
         }
         boolean passwordChanged = command.password() != null && !command.password().isBlank();
         if (passwordChanged) {
+            PasswordPolicy.requireAcceptable(command.password(), user.getUsername(), runtimeSettings.passwordMinLength());
             user.setPassword(passwordEncoder.encode(command.password()));
             authenticationChanged = true;
         }
@@ -135,7 +161,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     }
 
     private IdentityAccount requireUser(Long id) {
-        return users.findById(id).orElseThrow(() -> new BusinessException("用户不存在"));
+        return users.findById(id).orElseThrow(() -> new BusinessException(404, "用户不存在"));
     }
 
     /**
@@ -169,6 +195,15 @@ public class IdentityAdministrationService implements IdentityAdministration {
             if (targetIsBackoffice) {
                 throw new BusinessException(403, "审核员不能修改后台工作人员账号");
             }
+            boolean targetOwnsShop = "MERCHANT".equalsIgnoreCase(target.getRole())
+                    || (target.getId() != null && merchantOwnership.ownsActiveOrSuspendedMerchant(target.getId()));
+            if (targetOwnsShop && "BANNED".equalsIgnoreCase(command.status())) {
+                throw new BusinessException(403, "商户账号涉及在途交易与资金结算，请交由管理员处置");
+            }
+            if (command.username() != null && !command.username().isBlank()
+                    && !command.username().trim().equalsIgnoreCase(target.getUsername())) {
+                throw new BusinessException(403, "仅管理员可以修改用户登录名");
+            }
             if (command.password() != null && !command.password().isBlank()) {
                 throw new BusinessException(403, "仅管理员可以重置用户密码");
             }
@@ -187,6 +222,15 @@ public class IdentityAdministrationService implements IdentityAdministration {
                 throw new BusinessException(403, "管理员不能封禁自己的账号");
             }
         }
+    }
+
+    private static AccountStatus parseManagedAccountStatus(String raw) {
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "ACTIVE" -> AccountStatus.ACTIVE;
+            case "BANNED" -> AccountStatus.BANNED;
+            default -> throw new BusinessException(400, "账号状态取值无效");
+        };
     }
 
     private boolean isBackoffice(String role) {

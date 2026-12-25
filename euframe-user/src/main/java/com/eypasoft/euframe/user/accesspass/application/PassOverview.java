@@ -32,27 +32,30 @@ public record PassOverview(MyPass pass, List<PlanOffer> plans) {
      * 一档套餐与买下它的结果。能买时 change 有值（resultingExpiresAt 空为永久），不能买时 unavailableReason 有值。
      *
      * @param ageAttestationRequired 兑换高级通行证时需声明已满18周岁
-     * @param shortensCurrent        保留原响应协议；当前套餐恒为 false
+     * @param currentExpiresAt       当前通行证到期时刻，供升级确认显示，空为永久或没有当前通行证
+     * @param shortensCurrent        升级后是否早于当前到期时刻
      */
     public record PlanOffer(
             long id, String name, String description, PassRating rating, Integer durationDays,
             Long pricePoints, BigDecimal priceAmount, boolean ageAttestationRequired,
-            PassChange change, Instant resultingExpiresAt, boolean shortensCurrent, UnavailableReason unavailableReason
+            PassChange change, Instant currentExpiresAt, Instant resultingExpiresAt,
+            boolean shortensCurrent, UnavailableReason unavailableReason
     ) {
 
-        static PlanOffer of(PassPlan plan, PlanOutcome outcome) {
+        static PlanOffer of(PassPlan plan, PlanOutcome outcome, Instant currentExpiresAt) {
             return switch (outcome) {
                 case PlanOutcome.Available available -> offer(plan, available.change(), available.expiresAt(),
-                        available.shortensCurrent(), null);
-                case PlanOutcome.Unavailable unavailable -> offer(plan, null, null, false, unavailable.reason());
+                        currentExpiresAt, available.shortensCurrent(), null);
+                case PlanOutcome.Unavailable unavailable -> offer(plan, null, null, currentExpiresAt, false, unavailable.reason());
             };
         }
 
-        private static PlanOffer offer(PassPlan plan, PassChange change, Instant expiresAt, boolean shortens,
+        private static PlanOffer offer(PassPlan plan, PassChange change, Instant expiresAt, Instant currentExpiresAt,
+                                       boolean shortens,
                                        UnavailableReason reason) {
             return new PlanOffer(plan.id(), plan.name(), plan.description(), plan.rating(), plan.durationDays(),
                     plan.price().points(), plan.price().amount(), plan.rating().adultsOnly(),
-                    change, expiresAt, shortens, reason);
+                    change, currentExpiresAt, expiresAt, shortens, reason);
         }
     }
 }

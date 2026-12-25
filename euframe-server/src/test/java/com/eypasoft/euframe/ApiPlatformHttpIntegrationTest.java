@@ -1,6 +1,6 @@
 package com.eypasoft.euframe;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.user.developer.domain.PkceChallenge;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -308,7 +308,7 @@ class ApiPlatformHttpIntegrationTest extends ApplicationHttpTestSupport {
 
     @Test
     void concurrentCheckoutReceiptsCommitOneIntentAndRollBackFailedAttempts(
-            @Autowired OrderStoragePort orders, @Autowired TransactionTemplate transactions) throws Exception {
+            @Autowired OrderPersistencePort orders, @Autowired TransactionTemplate transactions) throws Exception {
         String cookie = login("receiptbuyer");
         long buyer = data(get("/api/v1/me/profile", cookie)).path("id").asLong();
         var start = new java.util.concurrent.CountDownLatch(1);

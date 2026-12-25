@@ -4,6 +4,7 @@ import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.identity.application.port.out.AccountCredentialStore;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
@@ -37,16 +38,18 @@ public class JpaAccountCredentialAdapter implements AccountCredentialStore {
     }
 
     @Override
+    @Transactional
     public void replacePassword(long userId, String passwordHash) {
-        User user = users.findById(userId).orElseThrow(() -> new IllegalStateException("account disappeared: " + userId));
+        User user = users.findByIdForUpdate(userId).orElseThrow(() -> new IllegalStateException("account disappeared: " + userId));
         user.setPassword(passwordHash);
         user.bumpTokenVersion();
         users.saveAndFlush(user);
     }
 
     @Override
+    @Transactional
     public boolean replaceEmail(long userId, String email) {
-        User user = users.findById(userId).orElseThrow(() -> new IllegalStateException("account disappeared: " + userId));
+        User user = users.findByIdForUpdate(userId).orElseThrow(() -> new IllegalStateException("account disappeared: " + userId));
         user.setEmail(email);
         try {
             users.saveAndFlush(user);

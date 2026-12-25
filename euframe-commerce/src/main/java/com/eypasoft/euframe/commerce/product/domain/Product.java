@@ -50,7 +50,9 @@ public final class Product {
         this.reviewNote = reviewNote;
         this.reviewedAt = reviewedAt;
         this.listedAt = listedAt;
-        this.skus = new ArrayList<>(skus == null ? List.of() : skus);
+        this.skus = skus == null
+                ? new ArrayList<>()
+                : skus.stream().map(ProductSku::copy).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
     }
 
     /** 商户新建商品。新建必然是草稿，没有别的可能。 */
@@ -148,18 +150,44 @@ public final class Product {
     // 规格
     // ------------------------------------------------------------------
 
-    /** 新增规格。商户卖的都是实物，必须给出库存数量——仓里没有的东西不该能无限卖。 */
+    /** 新增规格；实物商品须显式指定库存上限并校验编码唯一性。 */
     public void addSku(ProductSku sku) {
         requireMerchantEditable();
+        if (skus.size() >= MAX_SKUS) {
+            throw new BusinessException(400, "commerce.product.too_many_skus",
+                    "单件商品最多配置 " + MAX_SKUS + " 条规格");
+        }
         if (sku.isUnlimitedStock()) throw stockRequired();
         sku.pricing().requireWithinLimits();
+        requireUniqueSkuCode(sku.skuCode(), UNSAVED_ID);
         skus.add(sku);
     }
 
-    /** 改规格的描述性字段（含规格图）。 */
+    /** 修改规格的编码、名称、规格图与排序位置。 */
     public void describeSku(long skuId, String skuCode, String displayName, String imageUrl, int position) {
         requireMerchantEditable();
-        requireSku(skuId).describe(skuCode, displayName, imageUrl, position);
+        ProductSku target = requireSku(skuId);
+        String normalizedCode = skuCode == null || skuCode.strip().isEmpty() ? null : skuCode.strip();
+        requireUniqueSkuCode(normalizedCode, skuId);
+        target.describe(skuCode, displayName, imageUrl, position);
+    }
+
+    /** 在售商品发生规格展示文本或图片变更时，按站点审核策略退回待审队列。 */
+    public void requireReReviewIfListed(boolean reviewRequired) {
+        if (status == ProductStatus.LISTED && reviewRequired) {
+            this.status = ProductStatus.IN_REVIEW;
+            clearReview();
+        }
+    }
+
+    private void requireUniqueSkuCode(String candidateCode, long currentSkuId) {
+        if (candidateCode == null) return;
+        for (ProductSku existing : skus) {
+            if (existing.id() != currentSkuId && candidateCode.equals(existing.skuCode())) {
+                throw new BusinessException(400, "commerce.product.duplicate_sku_code",
+                        "同一商品下的规格编码不能重复：" + candidateCode);
+            }
+        }
     }
 
     /** 改价。刻意不触发重新审核，理由见 {@link ProductSku#reprice}。 */

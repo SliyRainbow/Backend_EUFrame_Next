@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.settlement.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantSettlement;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -15,7 +15,7 @@ import java.util.List;
 
 /** 商户结算存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaSettlementStorageAdapter implements SettlementStoragePort {
+class JpaSettlementStorageAdapter implements SettlementPersistencePort {
 
     private final MerchantSettlementRepository settlements;
 

@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.content.application.query.ContentArticleDetailView;
-import com.eypasoft.euframe.content.application.query.ContentCreatorView;
-import com.eypasoft.euframe.content.application.query.ContentFeedView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.api.query.ContentCreatorView;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.RedisSerializer;
@@ -85,7 +85,7 @@ class RedisCacheSerializationTest {
                 "深夜放送", "简介", "<p>正文</p>", ContentRating.GENERAL,
                 Instant.parse("2026-09-24T09:40:00Z"), Instant.parse("2026-09-24T10:00:00Z"), 3L,
                 List.of("日常"),
-                List.of(new ContentArticleDetailView.TaxonomyView("genre", "类型", "Genre", "11", "vlog", "日常", "Vlog")),
+                List.of(new ContentArticleDetailView.TaxonomyView("11", "vlog", "日常", "Vlog")),
                 source,
                 new ContentArticleDetailView.AuthorView("7", "柚子茶", null),
                 new ContentArticleDetailView.StatisticsView(23_140L, 186L, 3L, 2L),

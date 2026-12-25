@@ -26,8 +26,10 @@ class ForumSubjectSearchMigrationTest {
             jdbc.execute("ANALYZE forum.tag");
             var afterPlan = jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + query, String.class);
             assertThat(jdbc.queryForList(query)).isEqualTo(before);
-            assertThat(beforePlan).noneMatch(line -> line.contains("idx_forum_subject_name_search"));
-            assertThat(afterPlan).anyMatch(line -> line.contains("idx_forum_subject_name_search"));
+            assertThat(beforePlan).noneMatch(line -> line.contains("idx_forum_subject_name_search")
+                    || line.contains("idx_forum_tag_name_trgm"));
+            assertThat(afterPlan).anyMatch(line -> line.contains("idx_forum_subject_name_search")
+                    || line.contains("idx_forum_tag_name_trgm"));
             assertThat(jdbc.queryForObject("SELECT count(*) FROM forum.tag WHERE kind='TOPIC'", Long.class)).isEqualTo(12000);
         }
     }

@@ -4,14 +4,20 @@ import java.util.Optional;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.HtmlEscapeUtil;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.message.chat.application.command.SendPrivateMessage;
 import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageEventPort;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
+import com.eypasoft.euframe.message.chat.application.port.out.PrivateMessagePolicyPort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.message.chat.application.query.ConversationView;
+import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
+import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,16 +37,47 @@ public class MessageService implements ChatMessageUseCase {
     private final ChatMessagePersistencePort messages;
     private final IdentityAccountDirectory accounts;
     private final ChatMessageEventPort events;
+    private final UserSanctionQuery sanctions;
+    private final RuntimeSettingsProvider runtimeSettings;
+    private final PrivateMessagePolicyPort messagePolicy;
 
     public MessageService(ChatMessagePersistencePort messages, IdentityAccountDirectory accounts, ChatMessageEventPort events) {
+        this(messages, accounts, events, null, RuntimeSettingsProvider.DEFAULTS, PrivateMessagePolicyPort.ALLOW_ALL);
+    }
+
+    public MessageService(ChatMessagePersistencePort messages,
+                          IdentityAccountDirectory accounts,
+                          ChatMessageEventPort events,
+                          UserSanctionQuery sanctions,
+                          RuntimeSettingsProvider runtimeSettings) {
+        this(messages, accounts, events, sanctions, runtimeSettings, PrivateMessagePolicyPort.ALLOW_ALL);
+    }
+
+    @Autowired
+    public MessageService(ChatMessagePersistencePort messages,
+                          IdentityAccountDirectory accounts,
+                          ChatMessageEventPort events,
+                          UserSanctionQuery sanctions,
+                          RuntimeSettingsProvider runtimeSettings,
+                          Optional<PrivateMessagePolicyPort> messagePolicy) {
+        this(messages, accounts, events, sanctions, runtimeSettings,
+                messagePolicy == null ? PrivateMessagePolicyPort.ALLOW_ALL
+                        : messagePolicy.orElse(PrivateMessagePolicyPort.ALLOW_ALL));
+    }
+
+    private MessageService(ChatMessagePersistencePort messages,
+                           IdentityAccountDirectory accounts,
+                           ChatMessageEventPort events,
+                           UserSanctionQuery sanctions,
+                           RuntimeSettingsProvider runtimeSettings,
+                           PrivateMessagePolicyPort messagePolicy) {
         this.messages = messages;
         this.accounts = accounts;
         this.events = events;
+        this.sanctions = sanctions;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.messagePolicy = messagePolicy == null ? PrivateMessagePolicyPort.ALLOW_ALL : messagePolicy;
     }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<ConversationView> listConversations(Long currentUserId) { return listConversations(currentUserId, 0, 100); }
 
     @Override
     @Transactional(readOnly = true)
@@ -84,6 +121,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public Optional<ChatMessageView> sendPrivateMessage(Long senderId, SendPrivateMessage command) {
         requireActor(senderId);
+        SpeechGuard.requireCanSpeak(sanctions, senderId);
         if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
         requireTarget(command.receiverId());
         String content = command.content() == null ? "" : command.content().trim();
@@ -94,7 +132,9 @@ public class MessageService implements ChatMessageUseCase {
             throw new BusinessException(400, "api.invalid_request", "clientId 格式不合法");
         }
         if (senderId.equals(command.receiverId())) throw new BusinessException(400, "不能向自己发送私信");
-        if (!accounts.exists(command.receiverId())) throw new BusinessException(404, "接收用户不存在");
+        SensitiveWordMatcher.of(runtimeSettings).requireClean(content, "私信内容");
+        if (!accounts.isActive(command.receiverId())) throw new BusinessException(404, "接收用户不存在");
+        messagePolicy.checkAllowed(senderId, command.receiverId());
         // The shared conversation lock precedes ID allocation and is also acquired by read transitions.
         messages.lockConversation(senderId, command.receiverId());
         String encoded = HtmlEscapeUtil.escape(content);

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.engine.domain.RelatedContentRanker.Source;
 import org.junit.jupiter.api.Test;
 

@@ -58,6 +58,17 @@ class JdbcForumModerationAuditAdapterIntegrationTest {
     }
 
     @Test
+    void pagesOnlyTheRequestedTopicsEventsNewestFirst() {
+        adapter.append("TOPIC", TARGET_ID, OPERATOR_ID, "APPROVE", "");
+        adapter.append("TOPIC", TARGET_ID, OPERATOR_ID, "REVISE", "note");
+        adapter.append("REPLY", TARGET_ID, OPERATOR_ID, "DELETE", "");
+        adapter.append("TOPIC", TARGET_ID + 1, OPERATOR_ID, "DELETE", "");
+        assertEquals(2L, adapter.countTopicEvents(TARGET_ID));
+        assertEquals("note", adapter.listTopicEvents(TARGET_ID, 0, 1).getFirst().detail());
+        assertEquals("APPROVE", adapter.listTopicEvents(TARGET_ID, 1, 1).getFirst().action());
+    }
+
+    @Test
     void nullDetailIsStoredAsAnEmptyString() {
         adapter.append("TOPIC", TARGET_ID, OPERATOR_ID, "HIDE", null);
 

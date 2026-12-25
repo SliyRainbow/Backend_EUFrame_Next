@@ -14,4 +14,11 @@ public interface AfterSalePort {
      * <p>必须在锁住订单行的事务里调用：申请售后也先锁订单，二者于是排队，不会一边刚申请、一边已发货。</p>
      */
     boolean blocksShipping(long orderId);
+
+    /**
+     * 判断订单是否存在尚未完结（{@code closed_at IS NULL}）的售后单，供超时自动确认收货在锁单后跳过争议中订单。
+     */
+    default boolean hasOpenAfterSale(long orderId) {
+        return blocksShipping(orderId);
+    }
 }

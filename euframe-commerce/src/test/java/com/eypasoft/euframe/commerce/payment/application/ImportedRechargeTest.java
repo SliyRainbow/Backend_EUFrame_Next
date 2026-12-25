@@ -3,7 +3,7 @@ package com.eypasoft.euframe.commerce.payment.application;
 import com.eypasoft.euframe.testsupport.PaymentTestKeys;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
-import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRechargeStatus;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
 class ImportedRechargeTest {
     @Test
     void refundedRechargeCannotBeCreditedAgainBySyncOrNotify() {
-        var storage = mock(WalletRechargeStoragePort.class);
+        var storage = mock(WalletRechargePersistencePort.class);
         var gateway = mock(EpayClient.class);
         var wallet = mock(WalletPayment.class);
         var settings = mock(RuntimeSettingsProvider.class);
@@ -42,7 +42,7 @@ class ImportedRechargeTest {
 
     @Test
     void aRechargeRefundedDuringGatewayQueryIsNotCreditedAgain() {
-        var storage = mock(WalletRechargeStoragePort.class);
+        var storage = mock(WalletRechargePersistencePort.class);
         var gateway = mock(EpayClient.class);
         var wallet = mock(WalletPayment.class);
         var settings = mock(RuntimeSettingsProvider.class);

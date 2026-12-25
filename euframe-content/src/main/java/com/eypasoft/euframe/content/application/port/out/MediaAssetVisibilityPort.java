@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.application.port.out;
 
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import java.util.List;
 
 public interface MediaAssetVisibilityPort {

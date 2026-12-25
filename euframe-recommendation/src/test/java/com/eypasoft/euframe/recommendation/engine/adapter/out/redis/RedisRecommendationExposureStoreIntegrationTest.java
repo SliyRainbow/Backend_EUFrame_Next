@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.out.redis;
 
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.testsupport.RedisIntegrationServer;
 import org.junit.jupiter.api.Test;

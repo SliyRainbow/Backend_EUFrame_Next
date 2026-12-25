@@ -5,6 +5,7 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,7 +37,11 @@ final class JdbcGalleryContentWriter {
     void replace(long articleId, ContentArticleWriteModel.GalleryWriteModel gallery) {
         jdbc.update("UPDATE content.gallery_article SET layout_style = :layout WHERE article_id = :articleId",
                 Map.of("articleId", articleId, "layout", gallery.layout().name()));
-        Set<Long> retained = gallery.images().stream().map(ContentArticleWriteModel.GalleryImageWriteModel::imageId)
+        replaceImages(articleId, gallery.images());
+    }
+
+    void replaceImages(long articleId, List<ContentArticleWriteModel.GalleryImageWriteModel> images) {
+        Set<Long> retained = images.stream().map(ContentArticleWriteModel.GalleryImageWriteModel::imageId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         JdbcChildRows.deleteRemoved(jdbc, JdbcChildRows.Table.GALLERY_IMAGE, articleId, retained,
                 "提交了不属于当前图集的图片 ID");
@@ -48,7 +53,7 @@ final class JdbcGalleryContentWriter {
                     """, new MapSqlParameterSource().addValue("offset", JdbcChildRows.TEMPORARY_POSITION_OFFSET)
                     .addValue("articleId", articleId).addValue("ids", retained));
         }
-        for (ContentArticleWriteModel.GalleryImageWriteModel image : gallery.images()) {
+        for (ContentArticleWriteModel.GalleryImageWriteModel image : images) {
             if (image.imageId() == null) {
                 insertImage(articleId, image);
                 continue;

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
@@ -9,14 +9,14 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.RefundProgress;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
 import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient.EpayRefundResult;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient.RefundOutcome;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
-import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptStoragePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
@@ -68,10 +68,10 @@ class RefundExecutor {
     private static final int ORDER_NOTE_MAX_LENGTH = 300;
     private static final int AFTER_SALE_NOTE_MAX_LENGTH = 500;
 
-    private final AfterSaleStoragePort afterSales;
-    private final RefundStoragePort refunds;
-    private final OrderStoragePort orders;
-    private final PaymentAttemptStoragePort attempts;
+    private final AfterSalePersistencePort afterSales;
+    private final RefundPersistencePort refunds;
+    private final OrderPersistencePort orders;
+    private final PaymentAttemptPersistencePort attempts;
     private final StockPort stock;
     private final WalletPayment wallet;
     private final EpayClient epay;
@@ -81,16 +81,16 @@ class RefundExecutor {
     private final Clock clock;
 
     @Autowired
-    RefundExecutor(AfterSaleStoragePort afterSales, RefundStoragePort refunds, OrderStoragePort orders,
-                   PaymentAttemptStoragePort attempts, StockPort stock, WalletPayment wallet, EpayClient epay,
+    RefundExecutor(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
+                   PaymentAttemptPersistencePort attempts, StockPort stock, WalletPayment wallet, EpayClient epay,
                    RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                    PlatformTransactionManager transactionManager) {
         this(afterSales, refunds, orders, attempts, stock, wallet, epay, runtimeSettings, notifier,
                 new TransactionTemplate(transactionManager), Clock.systemUTC());
     }
 
-    RefundExecutor(AfterSaleStoragePort afterSales, RefundStoragePort refunds, OrderStoragePort orders,
-                   PaymentAttemptStoragePort attempts, StockPort stock, WalletPayment wallet, EpayClient epay,
+    RefundExecutor(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
+                   PaymentAttemptPersistencePort attempts, StockPort stock, WalletPayment wallet, EpayClient epay,
                    RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                    TransactionOperations transactions, Clock clock) {
         this.afterSales = afterSales;

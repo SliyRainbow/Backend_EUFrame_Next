@@ -1,35 +1,47 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
+import com.eypasoft.euframe.content.api.ManageContentUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import com.eypasoft.euframe.content.application.port.out.ContentReviewNotificationPort;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.eypasoft.euframe.content.application.query.ContentTaxonomyView;
-import com.eypasoft.euframe.content.domain.model.ArticleRevisionStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleVisibility;
-import com.eypasoft.euframe.content.domain.model.ContentDownloadSettings;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.content.domain.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
+import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleVisibility;
+import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
+import com.eypasoft.euframe.content.api.model.LyricsFormat;
+import com.eypasoft.euframe.content.domain.model.MediaAsset;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -240,13 +252,12 @@ class ContentAdministrationServiceTest {
 
         ManageContentUseCase.ReviewRevision ratedRevision = new ManageContentUseCase.ReviewRevision(
                 "title", "summary", "<script>x</script><p>body</p>", 23L, ContentRating.TEEN,
-                List.of(), List.of(), List.of(), List.of(), null, "fixed metadata and rating", 2L
+                List.of(), List.of(), null, "fixed metadata and rating", 2L
         );
         long version = service.revise(11L, ratedRevision, 7L);
 
         assertEquals(3L, version);
         verify(content).replaceReviewTags(11L, List.of());
-        verify(content).replaceReviewAttachments(11L, List.of());
         verify(content).replaceBodyImages(11L, List.of());
         verify(content).appendReviewEvent(11L, 7L, "REVISE", ArticleStatus.IN_REVIEW,
                 ArticleStatus.IN_REVIEW, "MODERATOR_REVISION", null, "fixed metadata and rating", false);
@@ -296,15 +307,101 @@ class ContentAdministrationServiceTest {
     }
 
     @Test
-    void refusesToReviseLiveContentWhileItsRevisionAwaitsReview() {
+    void revisesPendingRevisionInPlaceWithoutMutatingLivePublishedArticle() {
         when(content.findReviewTarget(11L)).thenReturn(Optional.of(
                 target(ArticleStatus.PUBLISHED, 4L, ArticleRevisionStatus.IN_REVIEW)));
+        CreateContentArticleCommand storedCommand = new CreateContentArticleCommand(
+                ArticleType.LITERATURE,
+                null,
+                ArticleVisibility.PUBLIC,
+                "旧修订标题",
+                "旧修订简介",
+                "<p>导读</p>",
+                null,
+                ContentRating.GENERAL,
+                List.of("奇幻"),
+                List.of(),
+                new CreateContentArticleCommand.LiteratureCommand(List.of(
+                        new CreateContentArticleCommand.LiteratureChapterCommand(101L, "第一章", null),
+                        new CreateContentArticleCommand.LiteratureChapterCommand(102L, "第二章（违规）", "<p>违规内容</p>"),
+                        new CreateContentArticleCommand.LiteratureChapterCommand(null, "第三章（新加）", "<p>初稿</p>")
+                )),
+                null
+        );
+        when(revisions.find(11L)).thenReturn(Optional.of(new ArticleRevisionPort.StoredRevision(
+                ArticleRevisionStatus.IN_REVIEW, storedCommand, null, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-01T00:00:00Z")
+        )));
+        when(sanitizer.sanitize("<p>修饰后的导读</p>")).thenReturn("<p>修饰后的导读</p>");
+        when(sanitizer.sanitizeBody("<p>修饰后的新章正文</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>修饰后的新章正文</p>", "修饰后的新章正文", RichTextSanitizerPort.EmbeddedImages.NONE
+        ));
+        when(revisions.updateInReview(eq(11L), eq(4L), any())).thenReturn(OptionalLong.of(5L));
 
-        BusinessException error = assertThrows(BusinessException.class,
-                () -> service.revise(11L, revision(4L, null, "fix typo"), 7L));
+        ManageContentUseCase.ReviewRevision moderatorEdit = new ManageContentUseCase.ReviewRevision(
+                "新修订标题",
+                "新修订简介",
+                "<p>修饰后的导读</p>",
+                null,
+                ContentRating.TEEN,
+                ArticleVisibility.PUBLIC,
+                List.of("奇幻", "长篇"),
+                null,
+                List.of(new ManageContentUseCase.ChapterRevision(null, 2, "第三章 正式标题", "<p>修饰后的新章正文</p>")),
+                List.of(102L),
+                List.of(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "移除违规第二章并润色新提交的第三章",
+                4L
+        );
 
-        assertEquals(409, error.getStatus());
+        long nextVersion = service.revise(11L, moderatorEdit, 7L);
+
+        assertEquals(5L, nextVersion);
         verify(content, never()).updateReviewRevision(anyLong(), any(), any(), any(), any(), any(), anyLong());
+        ArgumentCaptor<CreateContentArticleCommand> captor = ArgumentCaptor.forClass(CreateContentArticleCommand.class);
+        verify(revisions).updateInReview(eq(11L), eq(4L), captor.capture());
+        CreateContentArticleCommand saved = captor.getValue();
+        assertEquals("新修订标题", saved.title());
+        assertEquals(ContentRating.TEEN, saved.rating());
+        CreateContentArticleCommand.LiteratureCommand savedLit = (CreateContentArticleCommand.LiteratureCommand) saved.content();
+        assertEquals(2, savedLit.chapters().size());
+        assertEquals(101L, savedLit.chapters().get(0).chapterId());
+        assertNull(savedLit.chapters().get(0).bodyHtml());
+        assertNull(savedLit.chapters().get(1).chapterId());
+        assertEquals("第三章 正式标题", savedLit.chapters().get(1).title());
+        assertEquals("<p>修饰后的新章正文</p>", savedLit.chapters().get(1).bodyHtml());
+        verify(content).appendReviewEvent(11L, 7L, "REVISE", ArticleStatus.PUBLISHED,
+                ArticleStatus.PUBLISHED, "MODERATOR_REVISION", null, "移除违规第二章并润色新提交的第三章", true);
+    }
+
+    @Test
+    void removesViolatingChaptersOnLiveOrSubmittedLiteratureAndRejectsSimultaneousEdit() {
+        reviewTarget(2L);
+        when(sanitizer.sanitize("<p>intro</p>")).thenReturn("<p>intro</p>");
+        when(content.updateReviewRevision(11L, "小说", "简介", "<p>intro</p>", null, null, 2L)).thenReturn(1);
+
+        ManageContentUseCase.ReviewRevision conflicting = new ManageContentUseCase.ReviewRevision(
+                "小说", "简介", "<p>intro</p>", null, null, null, List.of(), null,
+                List.of(new ManageContentUseCase.ChapterRevision(102L, "第二章", "<p>内容</p>")),
+                List.of(102L), List.of(), null, null, null, null, null, null, null, null, null, "冲突操作", 2L
+        );
+        assertThrows(BusinessException.class, () -> service.revise(11L, conflicting, 7L));
+        verify(content, never()).removeReviewLiteratureChapters(anyLong(), any());
+
+        ManageContentUseCase.ReviewRevision validRemoval = new ManageContentUseCase.ReviewRevision(
+                "小说", "简介", "<p>intro</p>", null, null, null, List.of(), null,
+                List.of(), List.of(102L, 105L), List.of(), null, null, null, null, null, null, null, null, null, "移除两章违规章节", 2L
+        );
+        assertEquals(3L, service.revise(11L, validRemoval, 7L));
+        verify(content).removeReviewLiteratureChapters(11L, Set.of(102L, 105L));
     }
 
     @Test
@@ -319,41 +416,102 @@ class ContentAdministrationServiceTest {
     }
 
     @Test
-    void replacesTagsAttachmentsAndMediaInOneAuditedRevision() {
+    void normalizesDeduplicatedTagsInAuditedRevision() {
         reviewTarget(5L);
-        when(content.isUsableReviewAsset(11L, 31L, 7L)).thenReturn(true);
-        when(content.isCompatibleReviewReplacement(11L, 41L, 42L, 7L)).thenReturn(true);
         when(sanitizer.sanitize(any())).thenReturn("<p>body</p>");
         when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", null, null, 5L)).thenReturn(1);
         ManageContentUseCase.ReviewRevision revision = new ManageContentUseCase.ReviewRevision(
                 "title", "summary", "<p>body</p>", null,
-                List.of(" Nuxt " , "nuxt", "Spring Boot"),
-                List.of(new ManageContentUseCase.ReviewAttachment(31L, "attachment", "说明文档")),
-                List.of(new ManageContentUseCase.MediaReplacement(41L, 42L)),
-                "补充标签与附件，并更换媒体文件", 5L);
+                List.of(" Nuxt ", "nuxt", "Spring Boot"),
+                "整理规范标签", 5L);
 
         assertEquals(6L, service.revise(11L, revision, 7L));
 
         verify(content).replaceReviewTags(11L, List.of("Nuxt", "Spring Boot"));
-        verify(content).replaceReviewAttachments(11L, List.of(
-                new ContentAdministrationPort.ReviewAttachment(31L, "ATTACHMENT", "说明文档")));
-        verify(content).replaceReviewAsset(11L, 41L, 42L);
         verify(content).appendReviewEvent(11L, 7L, "REVISE", ArticleStatus.IN_REVIEW,
-                ArticleStatus.IN_REVIEW, "MODERATOR_REVISION", null, "补充标签与附件，并更换媒体文件", false);
+                ArticleStatus.IN_REVIEW, "MODERATOR_REVISION", null, "整理规范标签", false);
     }
 
     @Test
-    void rejectsUsingOneNewAssetForMultipleMediaReferences() {
-        reviewTarget(2L);
-        when(content.isCompatibleReviewReplacement(11L, 41L, 50L, 7L)).thenReturn(true);
-        ManageContentUseCase.ReviewRevision revision = new ManageContentUseCase.ReviewRevision(
-                "title", "summary", "<p>body</p>", null, List.of(), List.of(),
-                List.of(new ManageContentUseCase.MediaReplacement(41L, 50L),
-                        new ManageContentUseCase.MediaReplacement(42L, 50L)), "note", 2L);
+    void revisesStructuredVideoEpisodesSubtitlesAndMusicTracksWithAuthorAndReviewerOwnershipGuard() {
+        MediaAssetReader assetReader = mock(MediaAssetReader.class);
+        ContentAdministrationService structuredService = new ContentAdministrationService(
+                content, revisions, revisionApplier, sanitizer, notifications, null, null, assetReader, null
+        );
+        when(content.findReviewTarget(61L)).thenReturn(Optional.of(new ContentAdministrationPort.ReviewTarget(
+                61L, 9L, ArticleType.VIDEO, ArticleStatus.PUBLISHED, 3L, "剧集", null
+        )));
+        when(sanitizer.sanitize("<p>body</p>")).thenReturn("<p>body</p>");
+        when(content.updateReviewRevision(61L, "剧集精校版", "简介", "<p>body</p>", null, null, 3L)).thenReturn(1);
 
-        assertThrows(BusinessException.class, () -> service.revise(11L, revision, 7L));
+        MediaAsset authorVideo = readyAsset(501L, 9L, MediaKind.VIDEO, 180_000L);
+        MediaAsset reviewerSub = readyAsset(601L, 7L, MediaKind.SUBTITLE, null);
+        MediaAsset intruderSub = readyAsset(699L, 999L, MediaKind.SUBTITLE, null);
 
+        when(assetReader.findAllById(Set.of(501L, 699L))).thenReturn(Map.of(501L, authorVideo, 699L, intruderSub));
+        ManageContentUseCase.ReviewRevision unauthorizedVideo = new ManageContentUseCase.ReviewRevision(
+                "剧集精校版", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(),
+                List.of(new ManageContentUseCase.VideoEpisodeRevision(
+                        11L, "第一集", 0, 501L, null,
+                        List.of(new ManageContentUseCase.VideoSubtitleRevision(null, 699L, "zh-CN", "中文字幕", SubtitleFormat.ASS, true, 0)))),
+                null, null, null, null, null, null, null, null, "尝试引用第三方资产", 3L
+        );
+        BusinessException forbidden = assertThrows(BusinessException.class, () -> structuredService.revise(61L, unauthorizedVideo, 7L));
+        assertEquals(403, forbidden.getStatus());
         verify(content, never()).updateReviewRevision(anyLong(), any(), any(), any(), any(), any(), anyLong());
+
+        when(assetReader.findAllById(Set.of(501L, 601L))).thenReturn(Map.of(501L, authorVideo, 601L, reviewerSub));
+        ManageContentUseCase.ReviewRevision validVideo = new ManageContentUseCase.ReviewRevision(
+                "剧集精校版", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(),
+                List.of(new ManageContentUseCase.VideoEpisodeRevision(
+                        11L, " 第一集 · 精校 ", 0, 501L, null,
+                        List.of(new ManageContentUseCase.VideoSubtitleRevision(null, 601L, "zh-CN", " 简体中文 ", SubtitleFormat.ASS, true, 0)))),
+                null, null, null, null, null, null, null,
+                new ContentDownloadSettings(List.of(
+                        new ContentDownloadSettings.Resource(501L, DownloadPolicy.ALLOW),
+                        new ContentDownloadSettings.Resource(601L, DownloadPolicy.SIGNIN)
+                ), DownloadPolicy.ALLOW),
+                "补齐第一集精校 ASS 字幕并开放字幕登录下载", 3L
+        );
+        assertEquals(4L, structuredService.revise(61L, validVideo, 7L));
+        verify(content).replaceReviewVideoContent(61L, new ContentArticleWriteModel.VideoWriteModel(List.of(
+                new ContentArticleWriteModel.VideoEpisodeWriteModel(
+                        11L, "第一集 · 精校", 0, 501L, null, 180_000L,
+                        List.of(new ContentArticleWriteModel.VideoSubtitleWriteModel(
+                                null, 601L, "zh-CN", "简体中文", SubtitleFormat.ASS, true, 0)))
+        )));
+        verify(content).updateReviewDownloads(61L, new ContentDownloadSettings(List.of(
+                new ContentDownloadSettings.Resource(501L, DownloadPolicy.ALLOW),
+                new ContentDownloadSettings.Resource(601L, DownloadPolicy.SIGNIN)
+        ), DownloadPolicy.ALLOW));
+
+        // 音乐单曲结构化修订：更新曲目并绑定审核员补传的 LRC 歌词与时间轴偏移
+        when(content.findReviewTarget(62L)).thenReturn(Optional.of(new ContentAdministrationPort.ReviewTarget(
+                62L, 9L, ArticleType.MUSIC, ArticleStatus.IN_REVIEW, 1L, "专辑", null
+        )));
+        when(content.updateReviewRevision(62L, "专辑", "简介", "<p>body</p>", null, null, 1L)).thenReturn(1);
+        MediaAsset authorAudio = readyAsset(701L, 9L, MediaKind.AUDIO, 215_000L);
+        MediaAsset reviewerLrc = readyAsset(702L, 7L, MediaKind.LYRICS, null);
+        when(assetReader.findAllById(Set.of(701L, 702L))).thenReturn(Map.of(701L, authorAudio, 702L, reviewerLrc));
+
+        ManageContentUseCase.ReviewRevision validMusicTracks = new ManageContentUseCase.ReviewRevision(
+                "专辑", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(),
+                null,
+                List.of(new ManageContentUseCase.MusicTrackRevision(
+                        21L, " 归途 ", " 奥克塔维亚 ", 1, 1, 0, 701L, null,
+                        List.of(new ManageContentUseCase.MusicLyricsRevision(null, "zh-CN", LyricsFormat.LRC, null, 702L, -300, true)))),
+                null, null, null, null, null, null, null, "为第一首补传时间轴对齐 LRC 歌词", 1L
+        );
+        assertEquals(2L, structuredService.revise(62L, validMusicTracks, 7L));
+        verify(content).replaceReviewMusicTracks(62L, List.of(
+                new ContentArticleWriteModel.MusicTrackWriteModel(
+                        21L, "归途", "奥克塔维亚", 1, 1, 0, 701L, null, 215_000L,
+                        List.of(new ContentArticleWriteModel.MusicLyricsWriteModel(
+                                null, "zh-CN", LyricsFormat.LRC, null, 702L, -300, true)))
+        ));
     }
 
     @Test
@@ -370,7 +528,7 @@ class ContentAdministrationServiceTest {
         when(content.updateReviewRevision(11L, "小说", "简介", "<p>intro</p>", null, null, 2L)).thenReturn(1);
 
         ManageContentUseCase.ReviewRevision revision = new ManageContentUseCase.ReviewRevision(
-                "小说", "简介", "<p>intro</p>", null, List.of(), List.of(), List.of(),
+                "小说", "简介", "<p>intro</p>", null, List.of(),
                 List.of(new ManageContentUseCase.ChapterRevision(101L, " 第一章 序幕 ", "<p>修订后的第一章正文</p>")),
                 null, "修正第一章错别字", 2L
         );
@@ -391,7 +549,7 @@ class ContentAdministrationServiceTest {
                 " 溯光工作室 ", " Godot 4.3 ", LocalDate.of(2026, 9, 1)
         );
         ManageContentUseCase.ReviewRevision invalid = new ManageContentUseCase.ReviewRevision(
-                "小说", "简介", "<p>body</p>", null, List.of(), List.of(), List.of(),
+                "小说", "简介", "<p>body</p>", null, List.of(),
                 List.of(), metadata, "补充引擎信息", 2L
         );
         assertThrows(BusinessException.class, () -> service.revise(11L, invalid, 7L));
@@ -402,7 +560,7 @@ class ContentAdministrationServiceTest {
         when(sanitizer.sanitize("<p>body</p>")).thenReturn("<p>body</p>");
         when(content.updateReviewRevision(21L, "独立游戏", "简介", "<p>body</p>", null, null, 2L)).thenReturn(1);
         ManageContentUseCase.ReviewRevision valid = new ManageContentUseCase.ReviewRevision(
-                "独立游戏", "简介", "<p>body</p>", null, List.of(), List.of(), List.of(),
+                "独立游戏", "简介", "<p>body</p>", null, List.of(),
                 List.of(), metadata, "补充开发团队与引擎", 2L
         );
 
@@ -411,7 +569,7 @@ class ContentAdministrationServiceTest {
     }
 
     @Test
-    void revisesTaxonomyVisibilityDownloadsAndGameLinkPolicies() {
+    void revisesTaxonomyVisibilityAndDownloads() {
         TaxonomyCatalogPort taxonomyCatalog = mock(TaxonomyCatalogPort.class);
         ContentAdministrationService fullService = new ContentAdministrationService(
                 content, revisions, revisionApplier, sanitizer, notifications, taxonomyCatalog
@@ -420,41 +578,34 @@ class ContentAdministrationServiceTest {
                 31L, 9L, ArticleType.GAME, ArticleStatus.PUBLISHED, 4L, "游戏资源", null
         )));
         when(taxonomyCatalog.findCatalog(ArticleType.GAME, true)).thenReturn(new ContentTaxonomyView.Catalog(List.of(
-                new ContentTaxonomyView.Dimension(3L, ArticleType.GAME, "genre", "题材", "Genre", null,
-                        ContentTaxonomyView.SelectionMode.SINGLE, true, 0, List.of(
-                        new ContentTaxonomyView.Term(17L, 3L, "rpg", "角色扮演", "RPG", null, null, true, 0)
-                ))
+                new ContentTaxonomyView.Term(17L, ArticleType.GAME, "rpg", "角色扮演", "RPG", null, null, true, 0)
         )));
-        when(content.isCompatibleReviewReplacement(31L, 41L, 42L, 7L)).thenReturn(true);
+        when(content.isUsableReviewDownloadAsset(31L, 42L, 7L)).thenReturn(true);
         when(content.isUsableReviewDownloadAsset(31L, 99L, 7L)).thenReturn(true);
         when(sanitizer.sanitize("<p>body</p>")).thenReturn("<p>body</p>");
         when(content.updateReviewRevision(31L, "游戏资源", "简介", "<p>body</p>", null, ContentRating.TEEN, 4L)).thenReturn(1);
 
         ManageContentUseCase.ReviewRevision revision = new ManageContentUseCase.ReviewRevision(
                 "游戏资源", "简介", "<p>body</p>", null, ContentRating.TEEN, ArticleVisibility.MEMBERS_ONLY,
-                List.of("RPG"), List.of(17L), List.of(),
-                List.of(new ManageContentUseCase.MediaReplacement(41L, 42L)),
-                List.of(), null, null, null,
+                List.of("RPG"), List.of(17L),
+                List.of(), List.of(), List.of(),
+                null, null, null, null, null, null, null, null,
                 new ContentDownloadSettings(List.of(
-                        new ContentDownloadSettings.Resource(41L, DownloadPolicy.SIGNIN),
+                        new ContentDownloadSettings.Resource(42L, DownloadPolicy.SIGNIN),
                         new ContentDownloadSettings.Resource(99L, DownloadPolicy.REPLY)
                 ), DownloadPolicy.ALLOW),
-                List.of(new ManageContentUseCase.GameLinkPolicyRevision(501L, DownloadPolicy.PASS)),
                 "同步调整下载权限与分类", 4L
         );
 
         assertEquals(5L, fullService.revise(31L, revision, 7L));
         verify(content).updateReviewVisibility(31L, ArticleVisibility.MEMBERS_ONLY);
         verify(content).replaceReviewTaxonomy(31L, ArticleType.GAME, List.of(
-                new ContentArticleWriteModel.TaxonomyAssignment(3L, 17L, 0)
+                new ContentArticleWriteModel.TaxonomyAssignment(17L, 0)
         ));
         verify(content).updateReviewDownloads(31L, new ContentDownloadSettings(List.of(
                 new ContentDownloadSettings.Resource(42L, DownloadPolicy.SIGNIN),
                 new ContentDownloadSettings.Resource(99L, DownloadPolicy.REPLY)
         ), DownloadPolicy.ALLOW));
-        verify(content).updateReviewGameLinkPolicies(31L, List.of(
-                new ContentAdministrationPort.GameLinkPolicy(501L, DownloadPolicy.PASS)
-        ));
     }
 
     @Test
@@ -466,16 +617,18 @@ class ContentAdministrationServiceTest {
         when(content.updateReviewRevision(41L, "新曲", "简介", "<p>body</p>", null, null, 1L)).thenReturn(1);
 
         ManageContentUseCase.ReviewRevision wrongGallery = new ManageContentUseCase.ReviewRevision(
-                "新曲", "简介", "<p>body</p>", null, null, null, List.of(), null, List.of(), List.of(),
-                List.of(), null, null, "GRID", null, List.of(), "错用图集布局", 1L
+                "新曲", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(), null, null, null, null, null,
+                null, null, "GRID", null, "错用图集布局", 1L
         );
         assertThrows(BusinessException.class, () -> service.revise(41L, wrongGallery, 7L));
 
         ManageContentUseCase.ReviewRevision validMusic = new ManageContentUseCase.ReviewRevision(
-                "新曲", "简介", "<p>body</p>", null, null, null, List.of(), null, List.of(), List.of(),
-                List.of(), null,
+                "新曲", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(), null, null, null, null, null,
+                null,
                 new ManageContentUseCase.MusicMetadataRevision(" 星尘专辑 ", " 溯光 ", LocalDate.of(2026, 7, 1)),
-                null, null, List.of(), "补充专辑信息", 1L
+                null, null, "补充专辑信息", 1L
         );
         assertEquals(2L, service.revise(41L, validMusic, 7L));
         verify(content).updateReviewMusicMetadata(41L, "星尘专辑", "溯光", LocalDate.of(2026, 7, 1));
@@ -485,8 +638,9 @@ class ContentAdministrationServiceTest {
         )));
         when(content.updateReviewRevision(42L, "画集", "简介", "<p>body</p>", null, null, 1L)).thenReturn(1);
         ManageContentUseCase.ReviewRevision validGallery = new ManageContentUseCase.ReviewRevision(
-                "画集", "简介", "<p>body</p>", null, null, null, List.of(), null, List.of(), List.of(),
-                List.of(), null, null, "SLIDESHOW", null, List.of(), "改为幻灯片布局", 1L
+                "画集", "简介", "<p>body</p>", null, null, null, List.of(), null,
+                List.of(), List.of(), List.of(), null, null, null, null, null,
+                null, null, "SLIDESHOW", null, "改为幻灯片布局", 1L
         );
         assertEquals(2L, service.revise(42L, validGallery, 7L));
         verify(content).updateReviewGalleryLayout(42L, GalleryLayout.SLIDESHOW);
@@ -508,9 +662,18 @@ class ContentAdministrationServiceTest {
         when(content.findReviewTarget(11L)).thenReturn(Optional.of(target(ArticleStatus.IN_REVIEW, version, null)));
     }
 
+    private static MediaAsset readyAsset(long id, long ownerId, MediaKind kind, Long durationMs) {
+        Instant now = Instant.parse("2026-12-01T00:00:00Z");
+        return new MediaAsset(
+                id, ownerId, "key-" + id, "bucket", "local", "LOCAL", "file-" + id,
+                kind, "application/octet-stream", 1024L, null, null, null, durationMs,
+                MediaAssetStatus.READY, Map.of(), now, now, 0L
+        );
+    }
+
     private ManageContentUseCase.ReviewRevision revision(long version, Long coverAssetId, String note) {
         return new ManageContentUseCase.ReviewRevision("title", "summary",
                 "<script>x</script><p>body</p>", coverAssetId,
-                List.of(), List.of(), List.of(), note, version);
+                List.of(), note, version);
     }
 }

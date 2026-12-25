@@ -1,20 +1,18 @@
 package com.eypasoft.euframe.architecture;
 
+import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
-import com.tngtech.archunit.core.importer.ImportOption;
-
-
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.RestController;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.RestController;
 
 import static com.tngtech.archunit.base.DescribedPredicate.not;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
@@ -30,14 +28,27 @@ class ArchitectureRulesTest {
     static final ArchRule legacyImageStorageMustNotAcquireNewBusinessConsumers = noClasses()
             .that().resideOutsideOfPackages("com.eypasoft.euframe.common.service..", "com.eypasoft.euframe.common.controller")
             .should().dependOnClassesThat().haveFullyQualifiedName("com.eypasoft.euframe.common.service.StorageService")
-            .because("new uploads use media assets; the legacy public image protocol is restricted to FileController");
+            .because("new uploads use media assets via euframe-storage-contract SPI; legacy StorageService must not acquire new consumers");
 
     @ArchTest
     static final ArchRule applicationPortsMustNotLeakFrameworkAdapters = noClasses()
-            .that().resideInAnyPackage("..application.port..", "com.eypasoft.euframe.user.api..")
+            .that().resideInAnyPackage(
+                    "..application.port..",
+                    "com.eypasoft.euframe.user.api..",
+                    "com.eypasoft.euframe.content.api..",
+                    "com.eypasoft.euframe.forum.api..",
+                    "com.eypasoft.euframe.engagement.api..",
+                    "com.eypasoft.euframe.moderation.spi..",
+                    "com.eypasoft.euframe.recommendation.api..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "org.springframework.web..", "org.springframework.data..", "jakarta.servlet..",
                     "jakarta.persistence..", "..adapter.in..", "..adapter.out..");
+
+    @ArchTest
+    static final ArchRule databaseOutboundPortsMustNotUseStoragePortSuffix = noClasses()
+            .that().resideOutsideOfPackage("com.eypasoft.euframe.objectstorage..")
+            .should().haveSimpleNameEndingWith("StoragePort")
+            .because("database persistence ports use *PersistencePort or *RepositoryPort; Storage is reserved for object storage SPI");
 
     @ArchTest
     static final ArchRule adminControllersMustDeclareMethodAuthorization = classes()
@@ -86,21 +97,17 @@ class ArchitectureRulesTest {
             .that().resideInAnyPackage(
                     "com.eypasoft.euframe.user.api..",
                     "com.eypasoft.euframe.user.dto..",
-                    "com.eypasoft.euframe.content.application.port.in..",
-                    "com.eypasoft.euframe.content.application.query..",
-                    "com.eypasoft.euframe.content.domain.model..",
-                    "com.eypasoft.euframe.forum.application.port.in..",
-                    "com.eypasoft.euframe.forum.application.query..",
-                    "com.eypasoft.euframe.interaction.application.port.in..",
-                    "com.eypasoft.euframe.collection.application.port.in..",
+                    "com.eypasoft.euframe.content.api..",
+                    "com.eypasoft.euframe.forum.api..",
+                    "com.eypasoft.euframe.engagement.api..",
                     "com.eypasoft.euframe.moderation.application.port.in..",
-                    "com.eypasoft.euframe.moderation.application.port.out..",
+                    "com.eypasoft.euframe.moderation.spi..",
                     "com.eypasoft.euframe.moderation.application.query..",
                     "com.eypasoft.euframe.moderation.domain..",
                     "com.eypasoft.euframe.commerce.application.port.in..",
                     "com.eypasoft.euframe.commerce.domain..",
-                    "com.eypasoft.euframe.recommendation..application.port.in..",
-                    "com.eypasoft.euframe.recommendation..application.query..")
+                    "com.eypasoft.euframe.recommendation.api..",
+                    "com.eypasoft.euframe.system.application.port.in..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "jakarta.persistence..",
                     "org.hibernate..",
@@ -113,12 +120,12 @@ class ArchitectureRulesTest {
             .that().resideInAnyPackage(
                     "com.eypasoft.euframe.content.application..",
                     "com.eypasoft.euframe.content.domain..",
-                    "com.eypasoft.euframe.interaction.application..",
-                    "com.eypasoft.euframe.collection.application..",
+                    "com.eypasoft.euframe.content.danmaku.application..",
+                    "com.eypasoft.euframe.engagement..application..",
+                    "com.eypasoft.euframe.engagement..domain..",
                     "com.eypasoft.euframe.forum.application..",
                     "com.eypasoft.euframe.message.notification.application..",
                     "com.eypasoft.euframe.message.chat.application..",
-                    "com.eypasoft.euframe.message.danmaku.application..",
                     "com.eypasoft.euframe.moderation.application..",
                     "com.eypasoft.euframe.commerce.merchant.application..",
                     "com.eypasoft.euframe.commerce.merchant.domain..",
@@ -134,25 +141,43 @@ class ArchitectureRulesTest {
                     "com.eypasoft.euframe.commerce.aftersale.domain..",
                     "com.eypasoft.euframe.commerce.settlement.application..",
                     "com.eypasoft.euframe.commerce.settlement.domain..",
-                    "com.eypasoft.euframe.feed..application..",
-                    "com.eypasoft.euframe.feed..domain..",
+                    "com.eypasoft.euframe.discovery.feed..application..",
+                    "com.eypasoft.euframe.discovery.feed..domain..",
                     "com.eypasoft.euframe.recommendation..application..",
-                    "com.eypasoft.euframe.recommendation..domain..")
-            .should().dependOnClassesThat().resideInAnyPackage("..adapter.in..", "..adapter.out..")
+                    "com.eypasoft.euframe.recommendation..domain..",
+                    "com.eypasoft.euframe.user..application..",
+                    "com.eypasoft.euframe.user..domain..",
+                    "com.eypasoft.euframe.moderation.domain..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..adapter.in..", "..adapter.out..", "com.eypasoft.euframe.meilisearch..")
             .because("ports and application logic must remain independent from inbound and outbound adapters");
 
     @ArchTest
     static final ArchRule sharedSupportMustNotDependOnFeatures = noClasses()
             .that().resideInAPackage("com.eypasoft.euframe.common..")
             .should().dependOnClassesThat().resideInAnyPackage(
+                    "jakarta.persistence..",
+                    "com.eypasoft.euframe.security..",
                     "com.eypasoft.euframe.user..",
                     "com.eypasoft.euframe.content..",
+                    "com.eypasoft.euframe.forum..",
+                    "com.eypasoft.euframe.commerce..",
+                    "com.eypasoft.euframe.engagement..",
+                    "com.eypasoft.euframe.moderation..",
+                    "com.eypasoft.euframe.system..",
                     "com.eypasoft.euframe.message..",
                     "com.eypasoft.euframe.admin..",
-                    "com.eypasoft.euframe.search..",
-                    "com.eypasoft.euframe.feed..",
-                    "com.eypasoft.euframe.recommendation..")
-            .because("shared support must not acquire feature-module dependencies");
+                    "com.eypasoft.euframe.discovery..",
+                    "com.eypasoft.euframe.meilisearch..",
+                    "com.eypasoft.euframe.recommendation..",
+                    "com.eypasoft.euframe.server..")
+            .because("shared support must not acquire feature-module or JPA persistence dependencies");
+
+    @ArchTest
+    static final ArchRule outboundAdaptersAndRealtimeBusMustNotDependOnInboundWebDtos = noClasses()
+            .that().resideInAnyPackage("..adapter.out..", "com.eypasoft.euframe.message.realtime")
+            .should().dependOnClassesThat().resideInAPackage("..adapter.in..")
+            .because("outbound adapters and realtime event contracts must not couple to inbound web DTOs");
 
     @ArchTest
     static final ArchRule objectStorageContractsStayVendorNeutral = noClasses()
@@ -174,22 +199,12 @@ class ArchitectureRulesTest {
                     .and(not(resideInAnyPackage("com.eypasoft.euframe.objectstorage..", "com.eypasoft.euframe.common.."))))
             .because("storage adapters implement the neutral SPI and may use core support, never a feature module");
 
-    /**
-     * 推荐模块内部的方向：engine 用 history、privacy、feedback、interest，interest 用 feedback，
-     * 输入侧要作废会话时依赖 shared 里的端口、由 engine 的适配器实现——谁也不能反过来依赖 engine。
-     */
     @ArchTest
     static final ArchRule recommendationFeaturesMustBeFreeOfCycles = slices()
             .matching("com.eypasoft.euframe.recommendation.(*)..")
             .should().beFreeOfCycles()
             .because("the recommendation engine consumes its input features, never the other way round");
 
-    /**
-     * 商城子域的方向：product、order 用 merchant，order 用 product，payment、evaluation 用 order，
-     * aftersale 用 order 与 payment，settlement 用 order 与 aftersale——应用核心里谁也不能反过来依赖。订单要问现金通道或售后时，经 order 自己定义、
-     * payment / aftersale 实现的端口（{@code CashPaymentPort}、{@code AfterSalePort}）；只有入站适配器（控制器）
-     * 可以同时调用两边。
-     */
     @ArchTest
     static final ArchRule commerceSubdomainCoresMustBeFreeOfCycles = slices()
             .matching("com.eypasoft.euframe.commerce.(*).application..")
@@ -205,8 +220,10 @@ class ArchitectureRulesTest {
 
     @ArchTest
     static final ArchRule messageUseCasesMustNotDependOnPersistenceOrTransport = noClasses()
-            .that().resideInAnyPackage("com.eypasoft.euframe.message.notification.application..",
-                    "com.eypasoft.euframe.message.chat.application..", "com.eypasoft.euframe.message.danmaku.application..")
+            .that().resideInAnyPackage(
+                    "com.eypasoft.euframe.message.notification.application..",
+                    "com.eypasoft.euframe.message.chat.application..",
+                    "com.eypasoft.euframe.content.danmaku.application..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "org.springframework.jdbc..", "org.springframework.data..", "jakarta.persistence..",
                     "com.fasterxml.jackson..", "com.eypasoft.euframe.message.realtime..");

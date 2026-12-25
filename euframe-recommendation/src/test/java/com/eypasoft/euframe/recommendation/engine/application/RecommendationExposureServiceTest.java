@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
 import com.eypasoft.euframe.common.service.BusinessClock;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.application.query.ContentScope;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.ContentScope;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.RecommendationViewer;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.HomeFeedStatPort;
 import com.eypasoft.euframe.recommendation.engine.application.port.out.RecommendationExposureStore;
@@ -71,5 +71,25 @@ class RecommendationExposureServiceTest {
         verify(sessions).markExposed(1, Set.of(5L));
         verify(stats).addObserved(day, "GAME", Map.of(RecallChannel.DISCOVERY, 1), Map.of(RecallChannel.DISCOVERY, 1));
         verify(exposures, times(1)).record(anyLong(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void attributesExposureViaBatchSnapshotEvenAfterScopedSessionWasEvicted() {
+        LocalDate day = LocalDate.of(2026, 11, 19);
+        var session = new RecommendationSession(4, ContentRating.GENERAL,
+                List.of(new RecommendedArticle(5, new RecommendationReason(RecallChannel.DISCOVERY, null))), scope);
+        when(privacy.settingOf(1)).thenReturn(PrivacySetting.DEFAULT);
+        when(sessions.findBatch(1, scope, session.batchId())).thenReturn(Optional.of(session));
+        when(sessions.find(1, scope)).thenReturn(Optional.empty());
+        when(clock.today()).thenReturn(day);
+        when(content.features(List.of(5L), ContentRating.GENERAL, scope)).thenReturn(Map.of(5L,
+                new ContentFeatures(5, 8, ArticleType.GAME, Instant.EPOCH, List.of())));
+        when(exposures.record(1, scope, day, Map.of(5L, RecallChannel.DISCOVERY), true))
+                .thenReturn(Map.of(5L, new RecommendationExposureStore.Receipt(true, true, RecallChannel.DISCOVERY)));
+
+        service.record(viewer, session.batchId(), scope, List.of(5L), true);
+
+        verify(sessions).markExposed(1, Set.of(5L));
+        verify(stats).addObserved(day, "GAME", Map.of(RecallChannel.DISCOVERY, 1), Map.of(RecallChannel.DISCOVERY, 1));
     }
 }

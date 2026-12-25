@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.message.realtime.security;
 
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.RateLimiter;
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.RateLimiter;
+import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,7 +47,8 @@ public class StompInboundSecurity implements ChannelInterceptor {
     static final String USER_QUEUE_EXPIRES_MS = "600000";
     private static final Set<String> USER_DESTINATIONS = Set.of(
             "/user/exchange/amq.direct/messages", "/user/exchange/amq.direct/read",
-            "/user/exchange/amq.direct/read-bulk", "/user/exchange/amq.direct/notifications");
+            "/user/exchange/amq.direct/read-bulk", "/user/exchange/amq.direct/notifications",
+            "/user/exchange/amq.direct/errors");
     private static final Set<String> ADMIN_DESTINATIONS = Set.of("/topic/admin.reports");
     private static final Set<String> CHAT_DESTINATIONS = Set.of("/app/private-message", "/app/ack");
 
@@ -156,10 +157,14 @@ public class StompInboundSecurity implements ChannelInterceptor {
         // 游客设备 ID 落到 session attributes：CONNECT 帧的 nativeHeaders
         // 不会自动转发到后续帧，SUBSCRIBE / DISCONNECT 都从 attributes 取。
         String deviceId = accessor.getFirstNativeHeader("x-device-id");
-        if (deviceId != null && !deviceId.isBlank()) {
-            Map<String, Object> attrs = accessor.getSessionAttributes();
-            if (attrs != null) {
-                attrs.put("device-id", deviceId);
+        if (deviceId != null) {
+            String trimmedDeviceId = deviceId.trim();
+            if (!trimmedDeviceId.isEmpty() && trimmedDeviceId.length() <= 64
+                    && trimmedDeviceId.matches("^[A-Za-z0-9:_-]+$")) {
+                Map<String, Object> attrs = accessor.getSessionAttributes();
+                if (attrs != null) {
+                    attrs.put("device-id", trimmedDeviceId);
+                }
             }
         }
         Map<String, Object> attributes = accessor.getSessionAttributes();

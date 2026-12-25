@@ -5,7 +5,7 @@ import com.eypasoft.euframe.common.model.UploadCategory;
 import com.eypasoft.euframe.common.model.UploadPolicy;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import org.springframework.stereotype.Component;
 

@@ -3,6 +3,8 @@ package com.eypasoft.euframe.forum.application.port.out;
 /** 富文本入库前的白名单净化、纯文本摘要提取，以及内联隐藏块（div[data-hide]）的读路径处理。 */
 public interface ForumContentSanitizerPort {
     String sanitize(String html);
+    /** 提取封面和全部正文插图的站内资产标识，包括隐藏块内的图片。 */
+    java.util.Set<Long> siteImageIds(String coverImage, String sanitizedHtml);
     String toExcerpt(String html, int maxLength);
     /** 摘要与无权正文用：移除全部隐藏块，防止受限内容泄漏到列表流。 */
     String stripHiddenBlocks(String html);

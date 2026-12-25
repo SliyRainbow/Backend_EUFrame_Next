@@ -1,16 +1,19 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
-import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
-import org.springframework.stereotype.Repository;
-import java.util.Optional;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
+import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
+import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Repository;
+
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 
 @Repository
 public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort {
@@ -23,8 +26,14 @@ public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort
     @Override public Optional<IdentityAccount> findById(Long id) { return repository.findById(id).map(JpaIdentityAccountAdapter::toAccount); }
     @Override public Optional<IdentityAccount> lockById(Long id) { return repository.findByIdForUpdate(id).map(JpaIdentityAccountAdapter::toAccount); }
     @Override
+    public Optional<IdentityAccount> findByLogin(String account) {
+        String normalized = account == null ? null : account.trim().toLowerCase(Locale.ROOT);
+        return repository.findByEmailNormalized(normalized)
+                .or(() -> repository.findByUsernameNormalized(normalized)).map(JpaIdentityAccountAdapter::toAccount);
+    }
+    @Override
     public Optional<IdentityAccount> lockByLogin(String account) {
-        String normalized = account == null ? null : account.trim().toLowerCase(java.util.Locale.ROOT);
+        String normalized = account == null ? null : account.trim().toLowerCase(Locale.ROOT);
         return repository.findByEmailForUpdate(normalized)
                 .or(() -> repository.findByUsernameForUpdate(normalized)).map(JpaIdentityAccountAdapter::toAccount);
     }
@@ -37,13 +46,21 @@ public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort
     @Override public long count() { return repository.count(); }
     @Override public IdentityAccount save(IdentityAccount account) { return toAccount(repository.saveAndFlush(toEntity(account))); }
 
-    @Override public PageResult<IdentityAccount> searchPublicUsers(String keyword, PageWindow page) {
+    @Override
+    public PageResult<IdentityAccount> searchPublicUsers(String keyword, PageWindow page) {
         page.offset();
-        return result(repository.searchPublicUsers(keyword, PageRequest.of(page.number(), page.size(), Sort.by("id").descending())));
+        String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        String escaped = SqlLikePatterns.escape(safeKeyword);
+        return result(repository.searchPublicUsers(safeKeyword, escaped, PageRequest.of(page.number(), page.size())));
     }
-    @Override public PageResult<IdentityAccount> searchAdminUsers(String keyword, PageWindow page) {
+
+    @Override
+    public PageResult<IdentityAccount> searchAdminUsers(String keyword, PageWindow page) {
         page.offset();
-        return result(repository.searchAdminUsers(keyword, PageRequest.of(page.number(), page.size(), Sort.by("id").descending())));
+        String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        String escaped = SqlLikePatterns.escape(safeKeyword);
+        return result(repository.searchAdminUsers(safeKeyword, escaped,
+                PageRequest.of(page.number(), page.size(), Sort.by("id").descending())));
     }
     private static PageResult<IdentityAccount> result(Page<User> page) {
         return new PageResult<>(page.getContent().stream().map(JpaIdentityAccountAdapter::toAccount).toList(),

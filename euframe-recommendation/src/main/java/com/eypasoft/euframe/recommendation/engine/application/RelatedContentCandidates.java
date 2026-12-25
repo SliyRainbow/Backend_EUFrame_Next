@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
-import com.eypasoft.euframe.content.application.port.in.ContentCandidateQuery;
-import com.eypasoft.euframe.content.application.port.in.ContentFeatureQuery;
-import com.eypasoft.euframe.content.application.query.ContentFeatures;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.application.query.TagStatistics;
-import com.eypasoft.euframe.content.application.query.TitleMatch;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.ContentCandidateQuery;
+import com.eypasoft.euframe.content.api.ContentFeatureQuery;
+import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
+import com.eypasoft.euframe.content.api.query.TitleMatch;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.domain.AnchoredScore;
 import com.eypasoft.euframe.recommendation.engine.domain.RelatedContentRanker;
 import com.eypasoft.euframe.recommendation.engine.domain.RelatedContentRanker.Source;

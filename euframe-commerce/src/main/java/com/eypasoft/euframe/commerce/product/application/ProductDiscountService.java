@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountStoragePort;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductDiscountPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
@@ -29,18 +29,18 @@ import java.util.Optional;
 @Service
 public class ProductDiscountService {
 
-    private final ProductDiscountStoragePort sales;
-    private final ProductStoragePort products;
+    private final ProductDiscountPersistencePort sales;
+    private final ProductPersistencePort products;
     private final MerchantWorkspaceService workspace;
     private final Clock clock;
 
     @Autowired
-    public ProductDiscountService(ProductDiscountStoragePort sales, ProductStoragePort products,
+    public ProductDiscountService(ProductDiscountPersistencePort sales, ProductPersistencePort products,
                             MerchantWorkspaceService workspace) {
         this(sales, products, workspace, Clock.systemUTC());
     }
 
-    ProductDiscountService(ProductDiscountStoragePort sales, ProductStoragePort products, MerchantWorkspaceService workspace,
+    ProductDiscountService(ProductDiscountPersistencePort sales, ProductPersistencePort products, MerchantWorkspaceService workspace,
                      Clock clock) {
         this.sales = sales;
         this.products = products;

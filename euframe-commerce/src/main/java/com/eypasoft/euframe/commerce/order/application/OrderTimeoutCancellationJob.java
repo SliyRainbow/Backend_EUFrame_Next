@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
@@ -45,18 +45,18 @@ public class OrderTimeoutCancellationJob {
      */
     static final Duration SWEEP_BUDGET = Duration.ofMinutes(3);
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final OrderLifecycleService lifecycle;
     private final ScheduledTaskRunner taskRunner;
     private final Clock clock;
 
     @Autowired
-    public OrderTimeoutCancellationJob(OrderStoragePort orders, OrderLifecycleService lifecycle,
+    public OrderTimeoutCancellationJob(OrderPersistencePort orders, OrderLifecycleService lifecycle,
                                        ScheduledTaskRunner taskRunner) {
         this(orders, lifecycle, taskRunner, Clock.systemUTC());
     }
 
-    OrderTimeoutCancellationJob(OrderStoragePort orders, OrderLifecycleService lifecycle,
+    OrderTimeoutCancellationJob(OrderPersistencePort orders, OrderLifecycleService lifecycle,
                                 ScheduledTaskRunner taskRunner, Clock clock) {
         this.orders = orders;
         this.lifecycle = lifecycle;

@@ -4,9 +4,9 @@ import com.eypasoft.euframe.common.model.PageWindow;
 
 import com.eypasoft.euframe.common.model.PageResult;
 
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import java.time.Instant;
 import java.util.List;

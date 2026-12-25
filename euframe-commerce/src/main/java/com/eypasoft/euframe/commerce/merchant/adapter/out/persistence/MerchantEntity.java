@@ -39,9 +39,6 @@ class MerchantEntity {
     @Column(name = "tier_code", nullable = false, length = 32)
     private String tierCode;
 
-    @Column(name = "approved_at")
-    private Instant approvedAt;
-
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     private Instant createdAt;
 
@@ -56,13 +53,11 @@ class MerchantEntity {
         // JPA 要求的无参构造
     }
 
-    MerchantEntity(Long ownerUserId, String displayName, String status, String tierCode,
-                   Instant approvedAt, Instant updatedAt) {
+    MerchantEntity(Long ownerUserId, String displayName, String status, String tierCode, Instant updatedAt) {
         this.ownerUserId = ownerUserId;
         this.displayName = displayName;
         this.status = status;
         this.tierCode = tierCode;
-        this.approvedAt = approvedAt;
         this.updatedAt = updatedAt;
     }
 

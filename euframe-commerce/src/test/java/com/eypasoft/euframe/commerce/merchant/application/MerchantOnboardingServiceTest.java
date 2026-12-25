@@ -3,8 +3,8 @@ package com.eypasoft.euframe.commerce.merchant.application;
 import com.eypasoft.euframe.commerce.application.port.in.MerchantApplicationView;
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationStoragePort;
-import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantStoragePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantApplication;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
@@ -108,6 +108,24 @@ class MerchantOnboardingServiceTest {
     }
 
     @Test
+    void selfReviewOrRepeatedApprovalDoesNotCreateAMerchantBeforeFailing() {
+        long applicationId = service.submit(APPLICANT, profile(), Map.of()).id();
+
+        assertThatThrownBy(() -> service.approve(applicationId, APPLICANT, "自审"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("messageKey", "commerce.merchant.self_review_forbidden");
+        assertThat(merchants.created).isEmpty();
+
+        service.approve(applicationId, REVIEWER, "通过");
+        assertThat(merchants.created).hasSize(1);
+
+        assertThatThrownBy(() -> service.approve(applicationId, REVIEWER, "重复通过"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("messageKey", "commerce.merchant.application_already_closed");
+        assertThat(merchants.created).hasSize(1);
+    }
+
+    @Test
     void rejectionLeavesNoMerchantBehind() {
         long applicationId = service.submit(APPLICANT, profile(), Map.of()).id();
 
@@ -150,7 +168,7 @@ class MerchantOnboardingServiceTest {
     }
 
     /** 只保留用例需要的行为：分配 id、按状态筛选、记住最后一条。 */
-    private static final class InMemoryApplications implements MerchantApplicationStoragePort {
+    private static final class InMemoryApplications implements MerchantApplicationPersistencePort {
         private final Map<Long, MerchantApplication> stored = new HashMap<>();
         private final AtomicLong sequence = new AtomicLong();
 
@@ -196,7 +214,7 @@ class MerchantOnboardingServiceTest {
         }
     }
 
-    private static final class InMemoryMerchants implements MerchantStoragePort {
+    private static final class InMemoryMerchants implements MerchantPersistencePort {
         private final List<NewMerchant> created = new ArrayList<>();
         private final List<Long> owners = new ArrayList<>();
         /** ownerUserId -> merchantId，供归属查询使用。 */

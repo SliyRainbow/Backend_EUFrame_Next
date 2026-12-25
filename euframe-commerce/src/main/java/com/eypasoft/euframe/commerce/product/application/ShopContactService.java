@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.StorefrontShopService;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,9 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ShopContactService {
     private final StorefrontShopService shops;
-    private final ProductStoragePort products;
+    private final ProductPersistencePort products;
 
-    public ShopContactService(StorefrontShopService shops, ProductStoragePort products) {
+    public ShopContactService(StorefrontShopService shops, ProductPersistencePort products) {
         this.shops = shops;
         this.products = products;
     }

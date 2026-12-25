@@ -2,8 +2,8 @@ package com.eypasoft.euframe.content.application.port.in;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.application.query.CreatorDashboardView;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 
 public interface GetCreatorDashboardUseCase {
     CreatorDashboardView.Dashboard dashboard(long ownerId);

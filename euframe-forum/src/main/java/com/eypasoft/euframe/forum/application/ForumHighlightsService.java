@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.forum.application.port.in.ForumHighlightsUseCase;
+import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumHighlightStore;
 import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import org.springframework.stereotype.Service;

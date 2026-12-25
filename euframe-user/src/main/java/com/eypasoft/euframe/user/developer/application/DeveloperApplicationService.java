@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.developer.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.common.security.OpaqueCredentials;
+import com.eypasoft.euframe.security.OpaqueCredentials;
 import com.eypasoft.euframe.user.developer.application.port.in.ManageDeveloperApplications;
 import com.eypasoft.euframe.user.developer.application.port.out.DeveloperApplicationStore;
 import com.eypasoft.euframe.user.developer.application.port.out.DeveloperApplicationStore.RotateOutcome;
@@ -81,7 +81,13 @@ public class DeveloperApplicationService implements ManageDeveloperApplications 
     @Override
     @Transactional
     public void delete(long ownerId, UUID clientId) {
-        if (clientId == null || !store.delete(ownerId, clientId)) throw missing();
+        if (clientId == null || store.findOwned(ownerId, clientId).isEmpty()) {
+            throw missing();
+        }
+        refreshSessions.revokeByApplication(clientId);
+        if (!store.delete(ownerId, clientId)) {
+            throw missing();
+        }
     }
 
     private static String normalizeName(String rawName) {

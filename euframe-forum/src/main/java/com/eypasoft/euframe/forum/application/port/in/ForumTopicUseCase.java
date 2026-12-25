@@ -102,9 +102,16 @@ public interface ForumTopicUseCase {
             String topicName,
             List<String> tagNames,
             String viewAccess,
-            PollSpec poll
+            PollSpec poll,
+            Long expectedVersion
     ) {
-        public UpdateTopic { tagNames = tagNames == null ? List.of() : List.copyOf(tagNames); }
+        public UpdateTopic { tagNames = tagNames == null ? null : List.copyOf(tagNames); }
+
+        public UpdateTopic(String boardSlug, String title, String content, TopicType type,
+                           String coverImage, String topicName, List<String> tagNames,
+                           String viewAccess, PollSpec poll) {
+            this(boardSlug, title, content, type, coverImage, topicName, tagNames, viewAccess, poll, null);
+        }
     }
 
     record LabelView(String id, String kind, String name) { }
@@ -184,7 +191,8 @@ public interface ForumTopicUseCase {
             /** 作者账号已被封禁：版主和管理员看到原文与提示，别人看到的是屏蔽提示 */
             boolean authorBanned,
             /** 这位查看者看到的是屏蔽提示：标题、正文、标签、投票都已去掉（见 BannedAuthorContent） */
-            boolean contentMasked
+            boolean contentMasked,
+            long version
     ) {
         public TopicDetail { labels = List.copyOf(labels); }
     }

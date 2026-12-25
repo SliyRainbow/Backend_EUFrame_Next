@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.content.application.port.in.ManageContentUseCase;
+import com.eypasoft.euframe.content.api.ManageContentUseCase;
 
 import java.util.Locale;
 

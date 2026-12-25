@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
-import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassStoragePort;
+import com.eypasoft.euframe.user.accesspass.application.port.out.AccessPassPersistencePort;
 import com.eypasoft.euframe.user.accesspass.domain.AccessPass;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -11,7 +11,7 @@ import java.util.Optional;
 
 /** 内容通行证存储端口的 JPA 实现；按人的锁是事务级咨询锁。 */
 @Component
-class JpaAccessPassStorageAdapter implements AccessPassStoragePort {
+class JpaAccessPassStorageAdapter implements AccessPassPersistencePort {
 
     private static final String LOCK_SQL = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:key, 0))";
     /** 前缀与别的咨询锁（装扮衣柜、论坛、上传会话……）区分开。 */

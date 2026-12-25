@@ -3,11 +3,11 @@ package com.eypasoft.euframe.commerce.order.application;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSalePolicy;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
-import com.eypasoft.euframe.commerce.order.application.port.out.CartStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
-import com.eypasoft.euframe.commerce.product.application.port.out.ProductStoragePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
@@ -30,20 +30,20 @@ import java.util.Map;
 @Service
 public class CartService {
 
-    private final CartStoragePort carts;
-    private final ProductStoragePort products;
+    private final CartPersistencePort carts;
+    private final ProductPersistencePort products;
     private final MerchantDirectory merchants;
     private final MerchantSalePolicy salePolicy;
     private final ProductDiscountService discounts;
     private final RuntimeSettingsProvider runtimeSettings;
 
-    public CartService(CartStoragePort carts, ProductStoragePort products,
+    public CartService(CartPersistencePort carts, ProductPersistencePort products,
                        MerchantDirectory merchants, MerchantSalePolicy salePolicy, ProductDiscountService discounts) {
         this(carts, products, merchants, salePolicy, discounts, RuntimeSettingsProvider.DEFAULTS);
     }
 
     @Autowired
-    public CartService(CartStoragePort carts, ProductStoragePort products,
+    public CartService(CartPersistencePort carts, ProductPersistencePort products,
                        MerchantDirectory merchants, MerchantSalePolicy salePolicy,
                        ProductDiscountService discounts, RuntimeSettingsProvider runtimeSettings) {
         this.carts = carts;

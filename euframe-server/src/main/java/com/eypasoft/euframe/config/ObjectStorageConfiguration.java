@@ -138,7 +138,7 @@ public class ObjectStorageConfiguration {
 
         /** 旧 provider 进入宽限期后异步关闭；宽限期内注册表关闭则立即执行。 */
         private void retire(ObjectStorageProvider provider, String locationCode) {
-            RetiredProvider entry = new RetiredProvider(provider, Instant.now().plus(CLOSE_GRACE));
+            RetiredProvider entry = new RetiredProvider(provider);
             retired.add(entry);
             closer.schedule(() -> {
                 if (retired.remove(entry)) closeQuietly(entry.provider(), "grace-elapsed:" + locationCode);
@@ -172,6 +172,6 @@ public class ObjectStorageConfiguration {
 
         private record CachedProvider(Instant updatedAt, ObjectStorageProvider provider) {}
 
-        private record RetiredProvider(ObjectStorageProvider provider, Instant closeAt) {}
+        private record RetiredProvider(ObjectStorageProvider provider) {}
     }
 }

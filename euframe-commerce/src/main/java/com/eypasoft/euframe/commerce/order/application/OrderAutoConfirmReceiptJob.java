@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
-import com.eypasoft.euframe.commerce.order.application.port.out.OrderStoragePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
@@ -35,19 +35,20 @@ public class OrderAutoConfirmReceiptJob {
      * 将来若要让平台可配，这里换成读 mall_policy，而不是散到调用处。</p>
      */
     static final Duration CONFIRM_WINDOW = Duration.ofDays(15);
+    static final int BATCH_SIZE = 100;
 
-    private final OrderStoragePort orders;
+    private final OrderPersistencePort orders;
     private final OrderShippingService shipping;
     private final ScheduledTaskRunner taskRunner;
     private final Clock clock;
 
     @Autowired
-    public OrderAutoConfirmReceiptJob(OrderStoragePort orders, OrderShippingService shipping,
+    public OrderAutoConfirmReceiptJob(OrderPersistencePort orders, OrderShippingService shipping,
                                       ScheduledTaskRunner taskRunner) {
         this(orders, shipping, taskRunner, Clock.systemUTC());
     }
 
-    OrderAutoConfirmReceiptJob(OrderStoragePort orders, OrderShippingService shipping,
+    OrderAutoConfirmReceiptJob(OrderPersistencePort orders, OrderShippingService shipping,
                                ScheduledTaskRunner taskRunner, Clock clock) {
         this.orders = orders;
         this.shipping = shipping;
@@ -62,7 +63,7 @@ public class OrderAutoConfirmReceiptJob {
     }
 
     void sweepBatch() {
-        List<ShopOrder> overdue = orders.findShippedBefore(clock.instant().minus(CONFIRM_WINDOW));
+        List<ShopOrder> overdue = orders.findShippedBefore(clock.instant().minus(CONFIRM_WINDOW), BATCH_SIZE);
         for (ShopOrder order : overdue) {
             try {
                 shipping.confirmReceiptBySystem(order.id());

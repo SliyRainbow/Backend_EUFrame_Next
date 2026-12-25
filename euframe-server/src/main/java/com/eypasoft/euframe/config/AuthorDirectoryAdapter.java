@@ -3,7 +3,7 @@ package com.eypasoft.euframe.config;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
-import com.eypasoft.euframe.interaction.application.port.out.CommentAuthorDirectoryPort;
+import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentAuthorDirectoryPort;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.stereotype.Component;

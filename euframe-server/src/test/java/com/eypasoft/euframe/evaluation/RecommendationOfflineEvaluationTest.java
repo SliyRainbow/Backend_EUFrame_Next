@@ -6,10 +6,10 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcContentRecommendationReader;
 import com.eypasoft.euframe.content.application.query.ContentRecommendationQueryService;
-import com.eypasoft.euframe.content.application.query.ScoredContent;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
-import com.eypasoft.euframe.interaction.adapter.out.persistence.JdbcEngagementSignalAdapter;
-import com.eypasoft.euframe.interaction.application.ArticleEngagementQueryService;
+import com.eypasoft.euframe.content.api.query.ScoredContent;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.engagement.interaction.adapter.out.persistence.JdbcEngagementSignalAdapter;
+import com.eypasoft.euframe.engagement.interaction.application.ArticleEngagementQueryService;
 import com.eypasoft.euframe.recommendation.engine.application.CandidateRecall;
 import com.eypasoft.euframe.recommendation.engine.application.RecommendationPipeline;
 import com.eypasoft.euframe.recommendation.engine.domain.Interaction;

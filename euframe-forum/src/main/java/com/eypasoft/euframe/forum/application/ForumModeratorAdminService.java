@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumModeratorsUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumModeratorsUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
@@ -10,9 +10,12 @@ import com.eypasoft.euframe.forum.application.port.out.ForumModeratorApplication
 import com.eypasoft.euframe.forum.application.port.out.ForumModeratorApplicationPort.ApplicationRow;
 import com.eypasoft.euframe.forum.application.port.out.ForumModeratorPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumModeratorPersistencePort.ModeratorRow;
+import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,17 +32,29 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
     private final ForumAuthorDirectoryPort people;
     private final ForumModerationAuditPort audit;
     private final ForumModeratorApplicationPort applications;
+    private final ForumNotificationPort notifications;
 
     public ForumModeratorAdminService(ForumModeratorPersistencePort moderators,
                                       ForumBoardPersistencePort boards,
                                       ForumAuthorDirectoryPort people,
                                       ForumModerationAuditPort audit,
                                       ForumModeratorApplicationPort applications) {
+        this(moderators, boards, people, audit, applications, notification -> { });
+    }
+
+    @Autowired
+    public ForumModeratorAdminService(ForumModeratorPersistencePort moderators,
+                                      ForumBoardPersistencePort boards,
+                                      ForumAuthorDirectoryPort people,
+                                      ForumModerationAuditPort audit,
+                                      ForumModeratorApplicationPort applications,
+                                      ForumNotificationPort notifications) {
         this.moderators = moderators;
         this.boards = boards;
         this.people = people;
         this.audit = audit;
         this.applications = applications;
+        this.notifications = notifications == null ? notification -> { } : notifications;
     }
 
     @Override
@@ -118,14 +133,29 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
             audit.append("BOARD", row.boardId(), operatorId, "GRANT_MODERATOR",
                     "user=" + row.userId() + " (申请 #" + applicationId + ")");
         }
-        applications.handle(applicationId, "APPROVED", operatorId, trimNote(note));
+        String trimmedNote = trimNote(note);
+        applications.handle(applicationId, "APPROVED", operatorId, trimmedNote);
+        notifyApplicationResult(row, ForumNotificationPort.TYPE_MODERATOR_APPROVED, trimmedNote, applicationId);
     }
 
     @Override
     @Transactional
     public void rejectApplication(long applicationId, long operatorId, String note) {
-        requirePending(applicationId);
-        applications.handle(applicationId, "REJECTED", operatorId, trimNote(note));
+        ApplicationRow row = requirePending(applicationId);
+        String trimmedNote = trimNote(note);
+        applications.handle(applicationId, "REJECTED", operatorId, trimmedNote);
+        notifyApplicationResult(row, ForumNotificationPort.TYPE_MODERATOR_REJECTED, trimmedNote, applicationId);
+    }
+
+    private void notifyApplicationResult(ApplicationRow row, String type, String note, long applicationId) {
+        Map<String, String> payload = new HashMap<>();
+        payload.put("title", row.boardName() == null ? "" : row.boardName());
+        if (note != null && !note.isBlank()) {
+            payload.put("reason", note);
+        }
+        notifications.publish(new ForumNotificationPort.ForumNotification(
+                row.userId(), type, null, "BOARD", row.boardId(), payload, type + ":" + applicationId
+        ));
     }
 
     private ApplicationRow requirePending(long applicationId) {

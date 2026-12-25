@@ -1,8 +1,10 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.content.application.port.in.RankContentCreatorsUseCase;
+import com.eypasoft.euframe.content.api.query.ContentCreatorView;
+
+import com.eypasoft.euframe.content.api.RankContentCreatorsUseCase;
 import com.eypasoft.euframe.content.application.port.out.CreatorRankingReader;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
-import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementStoragePort;
+import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,11 +23,11 @@ public class MerchantSettlementJob {
     /** 一轮至多结算这么多张；积压的下一轮接着结，先收货的先结。 */
     static final int BATCH_SIZE = 200;
 
-    private final SettlementStoragePort settlements;
+    private final SettlementPersistencePort settlements;
     private final MerchantSettlementService service;
     private final ScheduledTaskRunner taskRunner;
 
-    MerchantSettlementJob(SettlementStoragePort settlements, MerchantSettlementService service,
+    MerchantSettlementJob(SettlementPersistencePort settlements, MerchantSettlementService service,
                           ScheduledTaskRunner taskRunner) {
         this.settlements = settlements;
         this.service = service;

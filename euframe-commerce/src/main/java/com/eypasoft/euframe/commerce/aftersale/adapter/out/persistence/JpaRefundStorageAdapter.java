@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.adapter.out.persistence;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
@@ -17,7 +17,7 @@ import java.util.Optional;
 
 /** 退款执行记录存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
-class JpaRefundStorageAdapter implements RefundStoragePort {
+class JpaRefundStorageAdapter implements RefundPersistencePort {
 
     private final RefundRepository refunds;
 

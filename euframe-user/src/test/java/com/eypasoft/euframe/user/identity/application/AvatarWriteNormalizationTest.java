@@ -2,8 +2,8 @@ package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.user.decoration.application.Appearance;
 import com.eypasoft.euframe.user.decoration.application.WardrobeService;
 import com.eypasoft.euframe.user.theme.application.ThemeService;

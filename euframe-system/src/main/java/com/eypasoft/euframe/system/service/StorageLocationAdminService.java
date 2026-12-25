@@ -12,6 +12,7 @@ import com.eypasoft.euframe.objectstorage.StorageAdapterRegistry;
 import com.eypasoft.euframe.objectstorage.StorageLocationCatalog;
 import com.eypasoft.euframe.objectstorage.StorageLocationDefinition;
 import com.eypasoft.euframe.objectstorage.StorageLocationUsage;
+import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase;
 import com.eypasoft.euframe.system.entity.StorageLocationEntity;
 import com.eypasoft.euframe.system.repository.StorageLocationRepository;
 import org.springframework.context.annotation.DependsOn;
@@ -43,7 +44,7 @@ import java.util.stream.Collectors;
  */
 @Service
 @DependsOn("storageCredentialRotation")
-public class StorageLocationAdminService {
+public class StorageLocationAdminService implements ManageStorageLocationsUseCase {
 
     private static final Pattern CODE = Pattern.compile("^[a-z][a-z0-9-]{1,62}$");
     private static final Set<String> DELIVERY_FIELD_KEYS = Arrays.stream(DeliveryMode.values())
@@ -106,10 +107,10 @@ public class StorageLocationAdminService {
         }
 
         List<ConfigurationField> fields = fieldsOf(adapter, delivery);
-        Map<String, String> settingValues = withDefaults(fields, accepted(command.settings(), fields));
+        Map<String, String> settingValues = withDefaults(fields, accepted(command.settings(), fields, false));
         Map<String, String> secrets = new LinkedHashMap<>();
         if (existing) secrets.putAll(onlyFields(cipher.decrypt(code, entity.getEncryptedSecrets()), fields));
-        accepted(command.secrets(), fields).forEach((key, value) -> {
+        accepted(command.secrets(), fields, true).forEach((key, value) -> {
             if (!value.isBlank()) secrets.put(key, value);
         });
         if (existing && (entity.getBindingLockedAt() != null || isReferenced(code))) {
@@ -146,6 +147,16 @@ public class StorageLocationAdminService {
     }
 
     private LocationView view(StorageLocationEntity entity) {
+        Map<String, String> publicSettings = new LinkedHashMap<>();
+        adapters.find(entity.getProviderKind()).ifPresent(factory -> {
+            Set<String> publicKeys = fieldsOf(factory.descriptor(), entity.getDeliveryMode()).stream()
+                    .filter(field -> !field.secret())
+                    .map(ConfigurationField::key)
+                    .collect(Collectors.toUnmodifiableSet());
+            entity.settingValues().forEach((key, value) -> {
+                if (publicKeys.contains(key)) publicSettings.put(key, value);
+            });
+        });
         Set<String> configuredSecretKeys = cipher.decrypt(entity.getLocationCode(), entity.getEncryptedSecrets())
                 .entrySet().stream()
                 .filter(secret -> secret.getValue() != null && !secret.getValue().isBlank())
@@ -153,7 +164,7 @@ public class StorageLocationAdminService {
                 .collect(Collectors.toUnmodifiableSet());
         return new LocationView(entity.getLocationCode(), entity.getDisplayName(), entity.getProviderKind(),
                 entity.isEnabled(), entity.isDefaultUpload(), entity.getDeliveryMode().code(),
-                entity.getDeliveryBaseUrl(), entity.settingValues(), configuredSecretKeys,
+                entity.getDeliveryBaseUrl(), publicSettings, configuredSecretKeys,
                 entity.getBindingLockedAt() != null || isReferenced(entity.getLocationCode()), entity.getUpdatedAt());
     }
 
@@ -198,15 +209,20 @@ public class StorageLocationAdminService {
      * The submitted values of this location's fields. Another delivery mode's values are dropped (the form still
      * holds them right after the mode changes); keys nobody declares are refused.
      */
-    private static Map<String, String> accepted(Map<String, String> submitted, List<ConfigurationField> fields) {
-        Set<String> known = keys(fields);
+    private static Map<String, String> accepted(Map<String, String> submitted, List<ConfigurationField> fields,
+                                               boolean secrets) {
+        Map<String, ConfigurationField> known = fields.stream()
+                .collect(Collectors.toUnmodifiableMap(ConfigurationField::key, field -> field, (first, ignored) -> first));
         Map<String, String> accepted = new LinkedHashMap<>();
         if (submitted == null) return accepted;
         submitted.forEach((rawKey, rawValue) -> {
             if (rawKey == null || rawKey.isBlank()) return;
             String key = rawKey.trim();
-            if (known.contains(key)) {
+            ConfigurationField field = known.get(key);
+            if (field != null && field.secret() == secrets) {
                 accepted.put(key, trim(rawValue));
+            } else if (field != null) {
+                throw new BusinessException("配置字段的普通值和密钥值必须分别提交");
             } else if (!DELIVERY_FIELD_KEYS.contains(key)) {
                 throw new BusinessException("配置包含适配器和交付方式都不认识的字段");
             }
@@ -313,33 +329,5 @@ public class StorageLocationAdminService {
 
     private static String normalize(String value) {
         return trim(value).toLowerCase(Locale.ROOT);
-    }
-
-    /** An installed adapter as the admin console renders it; delivery modes by code. */
-    public record AdapterView(String providerKind, String displayName, String description,
-                              List<ConfigurationField> fields, List<String> deliveryModes, boolean readOnly, boolean serverUploadTransit) {
-        static AdapterView of(StorageAdapterDescriptor descriptor) {
-            return new AdapterView(descriptor.providerKind(), descriptor.displayName(), descriptor.description(),
-                    descriptor.fields(), descriptor.deliveryModes().stream().map(DeliveryMode::code).toList(),
-                    descriptor.readOnly(), descriptor.serverUploadTransit());
-        }
-    }
-
-    /** A delivery mode and the settings it needs on a location, as the admin console renders them. */
-    public record DeliveryModeView(String code, List<ConfigurationField> fields) {
-        static DeliveryModeView of(DeliveryMode mode) {
-            return new DeliveryModeView(mode.code(), mode.fields());
-        }
-    }
-
-    public record LocationView(String locationCode, String displayName, String providerKind, boolean enabled,
-                               boolean defaultUpload, String deliveryMode, String deliveryBaseUrl,
-                               Map<String, String> settings, Set<String> configuredSecretKeys, boolean referenced,
-                               Instant updatedAt) {
-    }
-
-    public record SaveLocation(String locationCode, String displayName, String providerKind, boolean enabled,
-                               boolean defaultUpload, String deliveryMode, String deliveryBaseUrl,
-                               Map<String, String> settings, Map<String, String> secrets) {
     }
 }

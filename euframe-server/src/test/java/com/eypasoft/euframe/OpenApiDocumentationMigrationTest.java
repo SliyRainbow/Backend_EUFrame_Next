@@ -4,7 +4,7 @@ import com.eypasoft.euframe.content.adapter.out.persistence.JdbcDocumentationSto
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupRichTextSanitizer;
 import com.eypasoft.euframe.content.application.command.DocumentationService;
-import com.eypasoft.euframe.content.application.query.DocumentationView;
+import com.eypasoft.euframe.content.api.query.DocumentationView;
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -18,13 +18,24 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 验证 V153 迁移在已有管理员账号的环境自动写入「开发者与开放接口」分类及三篇开放 API 文档，
- * 且所有预置正文在后台文档编辑器经富文本净化器重新编辑保存后仍保持完整结构。
+ * 验证 V153-V157 用户文档迁移：
+ * 1. 全站文档分类与 18 篇官方指南统一使用无连字符的简洁英文单词地址标识；
+ * 2. 旧版带连字符路径在 {@code content.document_route} 中保留永久重定向别名；
+ * 3. 所有预置正文经后台富文本净化器重新编辑保存后仍保持完整排版结构。
  */
 class OpenApiDocumentationMigrationTest {
 
+    private static final List<String> ALL_DOCUMENT_SLUGS = List.of(
+            "account", "navigation", "search", "profile", "personalize",
+            "publishing", "formatting",
+            "forum", "posting", "rules",
+            "shopping", "merchant",
+            "openapi", "oauth", "integrations",
+            "about", "privacy", "terms"
+    );
+
     @Test
-    void seedsEditableOpenApiGuidesAndPreservesStructureAcrossAdminEdits() throws Exception {
+    void seedsSingleWordDocumentationCatalogWithLegacyRouteAliasesAndEditableRichText() throws Exception {
         try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "152");
@@ -37,7 +48,7 @@ class OpenApiDocumentationMigrationTest {
                         """);
             }
 
-            migrate(postgres, "153");
+            migrate(postgres, "157");
 
             var dataSource = new DriverManagerDataSource(
                     postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
@@ -48,12 +59,22 @@ class OpenApiDocumentationMigrationTest {
 
             assertThat(service.categories())
                     .extracting(DocumentationView.Category::slug)
-                    .contains("developers");
+                    .containsExactly("start", "creation", "community", "commerce", "developers", "about")
+                    .allSatisfy(slug -> assertThat(slug).doesNotContain("-"));
 
-            for (String slug : List.of("open-api-overview", "open-api-authentication", "open-api-capabilities")) {
+            assertThat(service.resolveRoute("/docs/open-api-overview")).contains("/docs/openapi");
+            assertThat(service.resolveRoute("/docs/open-api-authentication")).contains("/docs/oauth");
+            assertThat(service.resolveRoute("/docs/open-api-capabilities")).contains("/docs/integrations");
+            assertThat(service.resolveRoute("/docs/openapi").isEmpty()).isTrue();
+
+            assertThat(service.read("openapi").bodyHtml()).contains("/docs/reference").doesNotContain("/docs/api-reference");
+            assertThat(service.read("integrations").bodyHtml()).contains("/docs/reference").doesNotContain("/docs/api-reference");
+
+            for (String slug : ALL_DOCUMENT_SLUGS) {
+                assertThat(slug).doesNotContain("-");
                 DocumentationView.Detail doc = service.read(slug);
                 assertThat(doc.status()).isEqualTo(DocumentationView.Status.PUBLISHED);
-                assertThat(doc.bodyHtml()).contains("<h2>").contains("<code>");
+                assertThat(doc.bodyHtml()).contains("<h2>");
 
                 DocumentationView.Detail edited = service.save(
                         Long.parseLong(doc.id()),
@@ -68,7 +89,7 @@ class OpenApiDocumentationMigrationTest {
                                 doc.version()),
                         99501L);
                 assertThat(edited.title()).endsWith("（修订）");
-                assertThat(edited.bodyHtml()).contains("<h2>").contains("<code>");
+                assertThat(edited.bodyHtml()).contains("<h2>");
             }
         }
     }

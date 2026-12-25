@@ -7,11 +7,13 @@ import com.eypasoft.euframe.admin.controller.AdminCommentController;
 import com.eypasoft.euframe.admin.controller.AdminContentPassPlanController;
 import com.eypasoft.euframe.admin.controller.AdminDashboardController;
 import com.eypasoft.euframe.admin.controller.AdminDocumentationController;
-import com.eypasoft.euframe.content.application.port.in.ManageChannelHeroPicksUseCase;
-import com.eypasoft.euframe.content.application.port.in.ManageDocumentationUseCase;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
+import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase;
+import com.eypasoft.euframe.content.api.ManageDocumentationUseCase;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.admin.controller.AdminDecorationController;
+import com.eypasoft.euframe.admin.controller.AdminForumController;
 import com.eypasoft.euframe.admin.controller.AdminForumModeratorController;
+import com.eypasoft.euframe.admin.controller.AdminForumTagController;
 import com.eypasoft.euframe.admin.controller.AdminGrowthController;
 import com.eypasoft.euframe.admin.controller.AdminMerchantController;
 import com.eypasoft.euframe.admin.controller.AdminOrderController;
@@ -23,6 +25,7 @@ import com.eypasoft.euframe.admin.controller.AdminSystemController;
 import com.eypasoft.euframe.admin.controller.AdminUserController;
 import com.eypasoft.euframe.admin.controller.AdminWithdrawalController;
 import com.eypasoft.euframe.admin.service.AdminDashboardService;
+import com.eypasoft.euframe.admin.service.AdminForumService;
 import com.eypasoft.euframe.admin.service.AdminGrowthService;
 import com.eypasoft.euframe.admin.service.AdminUserService;
 import com.eypasoft.euframe.commerce.application.port.in.AdministerMerchantUseCase;
@@ -32,12 +35,16 @@ import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUs
 import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.OverseeCashPaymentsUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.OverseeOrdersUseCase;
-import com.eypasoft.euframe.common.exception.GlobalExceptionHandler;
-import com.eypasoft.euframe.common.utils.JwtUtil;
-import com.eypasoft.euframe.common.utils.TokenBlacklistService;
-import com.eypasoft.euframe.forum.application.port.in.ManageForumModeratorsUseCase;
-import com.eypasoft.euframe.interaction.application.port.in.ModerateCommentsUseCase;
-import com.eypasoft.euframe.recommendation.engine.application.port.in.HomeFeedMetricsQuery;
+import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.security.JwtUtil;
+import com.eypasoft.euframe.security.TokenBlacklistService;
+import com.eypasoft.euframe.content.api.ForumImageCatalog;
+import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
+import com.eypasoft.euframe.forum.api.ManageForumModeratorsUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumUseCase;
+import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase;
+import com.eypasoft.euframe.engagement.api.ModerateCommentsUseCase;
+import com.eypasoft.euframe.recommendation.api.HomeFeedMetricsQuery;
 import com.eypasoft.euframe.system.service.MailTestService;
 import com.eypasoft.euframe.system.service.StorageLocationAdminService;
 import com.eypasoft.euframe.system.service.SysConfigService;
@@ -135,6 +142,33 @@ class AdminAuthorizationIntegrationTest {
             verifyNoInteractions(heroPicks);
         }
         mvc.perform(as(role, get("/api/v1/admin/dashboard/stats"))).andExpect(status().is(editor ? 200 : denied(role)));
+        var images = context.getBean(ForumImageCatalog.class);
+        var forum = context.getBean(ManageForumUseCase.class);
+        when(images.listTopicImages(88L, 42L, ForumImageCatalog.Scope.SELF, null, null, 30))
+                .thenReturn(new MediaAssetCatalogView.Page(List.of(), null));
+        mvc.perform(as(role, get("/api/v1/admin/forum/topics/88/media").param("ownerId", "999")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/forum/topics/88/history").param("page", "2").param("size", "12")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, get("/api/v1/admin/forum/replies").param("topicId", "88")))
+                .andExpect(status().is(editor ? 200 : denied(role)));
+        if (editor) {
+            verify(forum).requireRevisableTopic(88L);
+            verify(forum).listTopicHistory(88L, 2, 12);
+            verify(forum).listReplies("PUBLISHED", 88L, null, null, 1, 20);
+            verify(images).listTopicImages(88L, 42L, ForumImageCatalog.Scope.SELF, null, null, 30);
+        } else {
+            verifyNoInteractions(forum, images);
+        }
+        mvc.perform(as(role, get("/api/v1/admin/forum/tags"))).andExpect(status().is(editor ? 200 : denied(role)));
+        mvc.perform(as(role, delete("/api/v1/admin/forum/tags/88"))).andExpect(status().is(editor ? 204 : denied(role)));
+        if (editor) {
+            verify(context.getBean(ManageForumTagsUseCase.class)).listTags(
+                    ManageForumTagsUseCase.TagListFilter.TOPIC, null, 1, 20);
+            verify(context.getBean(ManageForumTagsUseCase.class)).deleteTag(88L, 42L);
+        } else {
+            verifyNoInteractions(context.getBean(ManageForumTagsUseCase.class));
+        }
         mvc.perform(as(role, get("/api/v1/admin/growth/levels"))).andExpect(status().is(administrator ? 200 : denied(role)));
         mvc.perform(as(role, get("/api/v1/admin/forum/moderators/applications")))
                 .andExpect(status().is(administrator ? 200 : denied(role)));
@@ -324,7 +358,9 @@ class AdminAuthorizationIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @Import({SecurityConfig.class, CatalogSecurityTestSupport.class, CookieCsrfFilter.class, JwtAuthenticationFilter.class,
-            AdminDashboardController.class, AdminForumModeratorController.class, AdminDocumentationController.class,
+            AdminDashboardController.class, AdminForumModeratorController.class, AdminForumTagController.class,
+            AdminForumController.class, AdminForumService.class,
+            AdminDocumentationController.class,
             AdminChannelHeroPicksController.class,
             AdminGrowthController.class, AdminUserController.class, AdminCommentController.class,
             AdminRecommendationMetricsController.class, AdminProductEvaluationController.class,
@@ -350,6 +386,9 @@ class AdminAuthorizationIntegrationTest {
         @Bean AdminGrowthService growth() { return mock(AdminGrowthService.class); }
         @Bean AdminUserService users() { return mock(AdminUserService.class); }
         @Bean ManageForumModeratorsUseCase moderators() { return mock(ManageForumModeratorsUseCase.class); }
+        @Bean ManageForumUseCase forum() { return mock(ManageForumUseCase.class); }
+        @Bean ForumImageCatalog forumImages() { return mock(ForumImageCatalog.class); }
+        @Bean ManageForumTagsUseCase forumTags() { return mock(ManageForumTagsUseCase.class); }
         @Bean ModerateCommentsUseCase comments() { return mock(ModerateCommentsUseCase.class); }
         @Bean HomeFeedMetricsQuery metrics() { return mock(HomeFeedMetricsQuery.class); }
         @Bean ModerateEvaluationUseCase evaluations() { return mock(ModerateEvaluationUseCase.class); }

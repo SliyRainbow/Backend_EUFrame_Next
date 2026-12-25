@@ -76,7 +76,7 @@ class ChatMessageTransactionIntegrationTest {
         events = new ChatMessageOutboxAdapter(new RealtimeOutboxService(named,
                 new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)));
         accounts = mock(IdentityAccountDirectory.class);
-        when(accounts.exists(READER)).thenReturn(true);
+        when(accounts.isActive(READER)).thenReturn(true);
         service = proxied(events);
     }
 

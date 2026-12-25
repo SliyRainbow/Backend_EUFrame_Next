@@ -32,6 +32,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -118,11 +119,12 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
     }
 
     @Test
-    void nativeBearerClientReceivesWorkerGatewayGrantInsteadOfRawStorageEndpoint(
+    void nativeBearerClientAndCookielessSiteOriginReceiveOpenGatewayGrantsWhileUntrustedCrossOriginRequiresBearer(
             @Autowired JdbcTemplate jdbc,
             @Autowired StorageLocationAdminService locations,
             @Autowired com.eypasoft.euframe.system.service.SysConfigService sysConfigs,
             @Autowired CloudPlugin plugin) throws Exception {
+        clearInvocations(plugin.provider);
         sysConfigs.saveConfig("site_basic", "基础设置", Map.of("siteUrl", "https://example.com"), "");
         String bearer = nativeLogin("gateway-native-media");
         long owner = jdbc.queryForObject("SELECT id FROM identity.user_account WHERE username='gateway-native-media'", Long.class);
@@ -131,13 +133,53 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
                 Map.of("workerGatewayAudience", "file.example.com", "workerGatewayKeyId", "k1"),
                 Map.of("workerGatewayTokenSecret", java.util.Base64.getEncoder().encodeToString(new byte[32]))));
         long asset = asset(jdbc, owner, "grant-gateway", "uploads/9/pony.mp4", 4096);
+        jdbc.update("UPDATE content.media_asset SET publicly_readable = true WHERE id=?", asset);
+
         var response = call("POST", "/api/v1/media/" + asset + "/grants", bearer, Map.of("purpose", "PREVIEW"));
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
-        assertThat(response.headers().allValues("Set-Cookie")).anyMatch(value -> value.startsWith("euframe_media="));
+        assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
         JsonNode grant = body(response).path("data");
-        assertThat(grant.path("url").asText()).startsWith("https://file.example.com/v2/o/");
-        assertThat(grant.path("credentials").asText()).isEqualTo("include");
+        String openBinding = com.eypasoft.euframe.content.adapter.out.delivery.WorkerGatewaySigner.OPEN_BINDING;
+        assertThat(grant.path("url").asText())
+                .startsWith("https://file.example.com/v2/o/")
+                .contains("b=" + openBinding);
+        assertThat(grant.path("credentials").asText()).isEqualTo("omit");
+        assertThat(grant.path("headers").size()).isZero();
         verify(plugin.provider, never()).createReadGrant(any());
+
+        // Anonymous external Origin without Bearer token must be rejected: 403 without CSRF header, and 401 even if CSRF header is supplied.
+        var anonymousCrossOriginNoCsrf = raw(HttpRequest.newBuilder(uri("/api/v1/media/" + asset + "/grants"))
+                .header("Origin", "https://untrusted-third-party.example")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("purpose", "PREVIEW")))));
+        assertThat(anonymousCrossOriginNoCsrf.statusCode()).isEqualTo(403);
+
+        var anonymousCrossOriginWithCsrf = raw(HttpRequest.newBuilder(uri("/api/v1/media/" + asset + "/grants"))
+                .header("Origin", "https://untrusted-third-party.example")
+                .header("X-EUFrame-CSRF", "1")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("purpose", "PREVIEW")))));
+        assertThat(anonymousCrossOriginWithCsrf.statusCode()).isEqualTo(401);
+
+        // Authenticated third-party OAuth/PAT Bearer client with external Origin receives OPEN grant.
+        var authenticatedCrossOrigin = raw(HttpRequest.newBuilder(uri("/api/v1/media/" + asset + "/grants"))
+                .header("Origin", "https://custom-pony-ui.example")
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("purpose", "PREVIEW")))));
+        assertThat(authenticatedCrossOrigin.statusCode()).isEqualTo(200);
+        assertThat(body(authenticatedCrossOrigin).path("data").path("credentials").asText()).isEqualTo("omit");
+        assertThat(body(authenticatedCrossOrigin).path("data").path("url").asText()).contains("b=" + openBinding);
+
+        // Allowed cookieless local dev origin (http://localhost:3000 in default allowed-origins vs example.com siteUrl) receives OPEN grant.
+        var localDevOrigin = raw(HttpRequest.newBuilder(uri("/api/v1/media/" + asset + "/grants"))
+                .header("Origin", "http://localhost:3000")
+                .header("X-EUFrame-CSRF", "1")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("purpose", "PREVIEW")))));
+        assertThat(localDevOrigin.statusCode()).isEqualTo(200);
+        assertThat(body(localDevOrigin).path("data").path("credentials").asText()).isEqualTo("omit");
+        assertThat(body(localDevOrigin).path("data").path("url").asText()).contains("b=" + openBinding);
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.eypasoft.euframe.moderation.application.port.in;
 
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 
+
 /** 用户侧举报入口；处置在 {@link ManageReportsUseCase}。 */
 public interface SubmitReportUseCase {
 

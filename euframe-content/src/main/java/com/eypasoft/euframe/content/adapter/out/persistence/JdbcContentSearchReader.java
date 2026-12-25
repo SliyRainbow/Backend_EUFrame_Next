@@ -1,16 +1,14 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
-
-import com.eypasoft.euframe.common.model.PageWindow;
-
 import com.eypasoft.euframe.common.model.PageResult;
-
-import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ArticleStatus;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+import com.eypasoft.euframe.content.api.model.ArticleStatus;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -19,40 +17,29 @@ import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
+/**
+ * 基于 PostgreSQL 的作品检索与卡片批量回填适配器。
+ *
+ * <p>同时承担双重职责：</p>
+ * <ol>
+ *   <li>当 Meilisearch 在线时，按外部引擎给出的有序作品 ID 单次批量回填卡片并做最终可见性/内容分级复核；</li>
+ *   <li>当本地开发、CI 或 Meilisearch 处于熔断冷却窗口时，基于内存同义词词典提供多词交集、跨元数据召回与单遍物化分页统计的关系型兜底。</li>
+ * </ol>
+ */
 @Repository
 public class JdbcContentSearchReader implements ContentSearchReader {
-    /**
-     * 作品文本与小说章节联合检索谓词：匹配作品标题、简介、正文，或关联小说章节的标题与正文。
-     *
-     * <p>通过 {@code a.id IN (... UNION ...)} 使作品主表部分索引与章节三元组（trigram）子串索引各自独立命中，
-     * 避免顶层 {@code OR} 子查询导致作品主表索引失效；命中章节归并回作品 ID 后统一由外层可见性谓词校验访问权限。</p>
-     */
-    private static final String TEXT_MATCH = """
-            a.id IN (
-                SELECT matched.id FROM content.article matched
-                WHERE matched.status = 'PUBLISHED' AND matched.visibility = 'PUBLIC' AND matched.deleted_at IS NULL
-                  AND (
-                      matched.search_vector @@ websearch_to_tsquery('simple', :query)
-                      OR matched.search_text ILIKE :keyword ESCAPE '\\'
-                      OR matched.title ILIKE :keyword ESCAPE '\\'
-                  )
-                UNION
-                SELECT chapter.article_id FROM content.literature_chapter chapter
-                WHERE chapter.search_text ILIKE :keyword ESCAPE '\\'
-            )
-            """;
 
-    /** 综合搜索分组展示的品类；小说按作品与章节正文一起命中 */
-    private static final List<ArticleType> OVERVIEW_TYPES =
-            List.of(ArticleType.values());
-
-    /** 建议列表也走这条谓词：标题本身就可能是分级内容的泄露面。 */
-    private static final String PUBLIC_PREDICATE = ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + TEXT_MATCH;
+    /** 综合搜索分组展示的全部作品品类。 */
+    private static final List<ArticleType> OVERVIEW_TYPES = List.of(ArticleType.values());
 
     private static final String SEARCH_SELECT = """
                 SELECT a.id, a.author_id, a.title, a.summary, a.article_type, a.status, a.content_rating,
@@ -101,62 +88,132 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ContentAccessPolicy access;
+    private final TagSynonymMemoryCache synonymCache;
 
-    public JdbcContentSearchReader(NamedParameterJdbcTemplate jdbc,
-                                  ContentAccessPolicy access) {
+    public JdbcContentSearchReader(NamedParameterJdbcTemplate jdbc, ContentAccessPolicy access) {
+        this(jdbc, access, new TagSynonymMemoryCache());
+    }
+
+    @Autowired
+    public JdbcContentSearchReader(
+            NamedParameterJdbcTemplate jdbc,
+            ContentAccessPolicy access,
+            TagSynonymMemoryCache synonymCache
+    ) {
         this.jdbc = jdbc;
         this.access = access;
+        this.synonymCache = synonymCache;
+    }
+
+    /**
+     * 按外部检索引擎给出的有序作品 ID 列表单次批量回填卡片，并按当前查看者分级与启用分区复核可见性。
+     */
+    public List<SearchRow> hydrateByIds(List<Long> orderedIds, ContentRating viewerRating) {
+        if (orderedIds == null || orderedIds.isEmpty()) return List.of();
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleIds", orderedIds)
+                .addValue("viewerRatings", ratingNames(viewerRating));
+        String predicate = "a.id IN (:articleIds) AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER
+                + ContentVisibilitySql.enabledTypes(access, parameters);
+        List<SearchRow> loaded = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate, parameters, this::mapRow));
+        if (loaded.isEmpty()) return List.of();
+        Map<Long, SearchRow> byId = new LinkedHashMap<>(loaded.size());
+        for (SearchRow row : loaded) {
+            byId.put(row.id(), row);
+        }
+        List<SearchRow> ordered = new ArrayList<>(loaded.size());
+        for (Long id : orderedIds) {
+            SearchRow matched = byId.get(id);
+            if (matched != null) ordered.add(matched);
+        }
+        return List.copyOf(ordered);
+    }
+
+    /**
+     * 解析标签筛选参数对应的规范标签 ID（若该标签是同义词则自动归并至目标规范标签）。
+     */
+    public Optional<Long> resolveCanonicalTagId(String normalizedTag) {
+        if (normalizedTag == null || normalizedTag.isBlank()) return Optional.empty();
+        List<Long> found = new ArrayList<>(1);
+        jdbc.query("""
+                SELECT COALESCE(alias.canonical_tag_id, tag.id) AS canonical_id
+                FROM content.tag tag
+                LEFT JOIN content.tag_alias alias ON alias.tag_id = tag.id
+                WHERE tag.normalized_name = :tag
+                """, new MapSqlParameterSource("tag", normalizedTag), rs -> {
+            found.add(rs.getLong("canonical_id"));
+        });
+        return found.stream().findFirst();
     }
 
     @Override
-    public java.util.Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating) {
-        var parameters = new MapSqlParameterSource()
-                .addValue("keyword", pattern(keyword)).addValue("query", keyword.trim())
-                .addValue("viewerRatings", ratingNames(viewerRating)).addValue("limit", size)
+    public Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating) {
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, keyword);
+        if (plan.isEmpty()) return Map.of();
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("viewerRatings", ratingNames(viewerRating))
+                .addValue("limit", size)
                 .addValue("overviewTypes", OVERVIEW_TYPES.stream().map(ArticleType::name).toList());
+        String matchPredicate = ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + plan.buildMatchPredicate(parameters);
+        String relevanceExpr = plan.buildRelevanceScoreExpression(parameters);
         String ranked = """
                 WITH matched AS MATERIALIZED (
-                    SELECT a.id,a.article_type,COALESCE(s.like_count,0) AS likes
-                    FROM content.article a LEFT JOIN content.article_stat s ON s.article_id=a.id
-                    WHERE
-                """ + PUBLIC_PREDICATE + ContentVisibilitySql.enabledTypes(access, parameters) + """
+                    SELECT a.id, a.article_type, COALESCE(s.like_count, 0) AS likes,
+                           (%s) AS relevance
+                    FROM content.article a LEFT JOIN content.article_stat s ON s.article_id = a.id
+                    WHERE %s%s
                     AND a.article_type IN (:overviewTypes)
-                ), totals AS (SELECT article_type,count(*) AS total FROM matched GROUP BY article_type),
+                ), totals AS (SELECT article_type, count(*) AS total FROM matched GROUP BY article_type),
                 selected AS MATERIALIZED (
-                    SELECT top.id,totals.total,top.likes FROM totals CROSS JOIN LATERAL (
-                        SELECT id,likes FROM matched WHERE article_type=totals.article_type
-                        ORDER BY likes DESC,id DESC LIMIT :limit
+                    SELECT top.id, totals.total, top.likes, top.relevance FROM totals CROSS JOIN LATERAL (
+                        SELECT id, likes, relevance FROM matched WHERE article_type = totals.article_type
+                        ORDER BY relevance DESC, likes DESC, id DESC LIMIT :limit
                     ) top
                 )
-                """;
+                """.formatted(relevanceExpr, matchPredicate, ContentVisibilitySql.enabledTypes(access, parameters));
         String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
-        var rows = jdbc.query(ranked + cards + " ORDER BY a.article_type,selected.likes DESC,a.id DESC", parameters,
-                (row, index) -> new OverviewRow(mapRow(row, index), row.getLong("total")));
-        var result = new java.util.EnumMap<ArticleType, PageResult<SearchRow>>(ArticleType.class);
+        var rows = jdbc.query(ranked + cards + " ORDER BY a.article_type, selected.relevance DESC, selected.likes DESC, a.id DESC",
+                parameters, (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
+        var result = new EnumMap<ArticleType, PageResult<SearchRow>>(ArticleType.class);
         for (ArticleType type : OVERVIEW_TYPES) {
             var selected = rows.stream().filter(row -> row.item().type() == type).toList();
-            List<SearchRow> pageItems = selected.stream().map(OverviewRow::item).toList();
+            List<SearchRow> pageItems = selected.stream().map(CountedRow::item).toList();
             if (type == ArticleType.GAME) pageItems = enrichGames(pageItems);
             result.put(type, PageResult.of(pageItems,
                     new PageWindow(0, size), selected.isEmpty() ? 0 : selected.getFirst().total()));
         }
-        return java.util.Map.copyOf(result);
+        return Map.copyOf(result);
     }
 
-    private record OverviewRow(SearchRow item, long total) { }
+    private record CountedRow(SearchRow item, long total) {
+    }
 
     @Override
     public List<String> suggestions(String keyword, int size, ContentRating viewerRating) {
-        var parameters = new MapSqlParameterSource()
-                .addValue("keyword", pattern(keyword)).addValue("query", keyword.trim())
-                .addValue("viewerRatings", ratingNames(viewerRating)).addValue("limit", size);
-        return jdbc.queryForList("""
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, keyword);
+        if (plan.isEmpty()) return List.of();
+        int fetchLimit = Math.min(Math.max(size * 2, size), 30);
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("viewerRatings", ratingNames(viewerRating))
+                .addValue("limit", fetchLimit);
+        String matchPredicate = ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + plan.buildSuggestionMatchPredicate(parameters);
+        String relevanceExpr = plan.buildSuggestionScoreExpression(parameters);
+        List<String> rawTitles = jdbc.queryForList("""
                 SELECT a.title
                 FROM content.article a
-                WHERE """ + " " + PUBLIC_PREDICATE + ContentVisibilitySql.enabledTypes(access, parameters) + """
-                ORDER BY a.published_at DESC, a.id DESC
+                WHERE %s%s
+                ORDER BY (%s) DESC, a.published_at DESC, a.id DESC
                 LIMIT :limit
-                """, parameters, String.class);
+                """.formatted(matchPredicate, ContentVisibilitySql.enabledTypes(access, parameters), relevanceExpr),
+                parameters, String.class);
+        LinkedHashSet<String> deduplicated = new LinkedHashSet<>();
+        for (String title : rawTitles) {
+            if (title != null && !title.isBlank()) {
+                deduplicated.add(title);
+                if (deduplicated.size() >= size) break;
+            }
+        }
+        return List.copyOf(deduplicated);
     }
 
     @Override
@@ -170,14 +227,15 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     private PageResult<SearchRow> searchPage(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst,
-                                            ContentRating viewerRating, String tag) {
+                                             ContentRating viewerRating, String tag) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
-                .addValue("keyword", pattern(keyword))
-                .addValue("query", keyword.trim())
                 .addValue("viewerRatings", ratingNames(viewerRating))
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
-        String predicate = keyword.isBlank() ? ContentVisibilitySql.VISIBLE_TO_VIEWER : PUBLIC_PREDICATE;
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, keyword);
+        String predicate = plan.isEmpty()
+                ? ContentVisibilitySql.VISIBLE_TO_VIEWER
+                : ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + plan.buildMatchPredicate(parameters);
         predicate += ContentVisibilitySql.enabledTypes(access, parameters);
         if (tag != null) {
             parameters.addValue("tag", tag);
@@ -196,24 +254,45 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             typePredicate = " AND a.article_type = :articleType ";
             parameters.addValue("articleType", type.name());
         }
-        String order = popularFirst
-                ? " ORDER BY COALESCE(s.like_count, 0) DESC, a.id DESC "
-                : " ORDER BY a.published_at DESC, a.id DESC ";
-        // Page lightweight candidates before loading media previews and tags. Otherwise a deep
-        // offset can hydrate every matching article merely to discard it during the final sort.
-        String selected = """
-                WITH selected AS MATERIALIZED (
-                    SELECT a.id, a.published_at, COALESCE(s.like_count, 0) AS likes
+        String relevanceExpr = popularFirst || plan.isEmpty() ? "0" : plan.buildRelevanceScoreExpression(parameters);
+        String matchedOrder = popularFirst
+                ? " ORDER BY m.likes DESC, m.id DESC "
+                : (plan.isEmpty()
+                        ? " ORDER BY m.published_at DESC, m.id DESC "
+                        : " ORDER BY m.relevance DESC, m.published_at DESC, m.id DESC ");
+        // 单遍物化候选作品 ID 集合并同时求得总行数与当前页切片，消除原先列表与 COUNT(*) 的双倍表扫描
+        String singlePassCte = """
+                WITH matched AS MATERIALIZED (
+                    SELECT a.id, a.published_at, COALESCE(s.like_count, 0) AS likes, (%s) AS relevance
                     FROM content.article a LEFT JOIN content.article_stat s ON s.article_id = a.id
-                    WHERE
-                """ + predicate + typePredicate + order + " LIMIT :limit OFFSET :offset) ";
+                    WHERE %s%s
+                ), total_count AS (
+                    SELECT count(*) AS total FROM matched
+                ), selected AS MATERIALIZED (
+                    SELECT m.id, m.published_at, m.likes, m.relevance, total_count.total
+                    FROM matched m CROSS JOIN total_count
+                    %s
+                    LIMIT :limit OFFSET :offset
+                )
+                """.formatted(relevanceExpr, predicate, typePredicate, matchedOrder);
         String selectedOrder = popularFirst
                 ? " ORDER BY selected.likes DESC, selected.id DESC "
-                : " ORDER BY selected.published_at DESC, selected.id DESC ";
-        List<SearchRow> items = enrichGames(jdbc.query(selected + selectedCardSelect() + selectedOrder, parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE "
-                + predicate + typePredicate, parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+                : " ORDER BY selected.relevance DESC, selected.published_at DESC, selected.id DESC ";
+        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
+        List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
+                (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
+        List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
+        long total;
+        if (!countedRows.isEmpty()) {
+            total = countedRows.getFirst().total();
+        } else if (pageable.offset() == 0) {
+            total = 0L;
+        } else {
+            Long fallbackTotal = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM content.article a WHERE " + predicate + typePredicate, parameters, Long.class);
+            total = fallbackTotal == null ? 0L : fallbackTotal;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     @Override
@@ -271,8 +350,6 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 JOIN collection.collection_article favorite ON favorite.article_id = a.id
                 JOIN collection.user_collection collection ON collection.id = favorite.collection_id
                 """;
-        // 内容分级始终按当前查看者（viewerRatings）而非收藏夹所有者过滤，防止越级暴露历史收藏中的成人分级作品；
-        // 非公开列出（UNLISTED）的作品仅对收藏夹所有者本人可见。
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
@@ -310,8 +387,6 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     private static String selectedCardSelect() {
-        // Keep the bounded page as the driving relation; OFFSET 0 prevents flattening the
-        // indexed article lookup back into a scan of the full article table.
         return SEARCH_SELECT.replace("FROM content.article a",
                 "FROM selected JOIN LATERAL (SELECT * FROM content.article WHERE id=selected.id OFFSET 0) a ON TRUE");
     }
@@ -350,11 +425,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         return rs.wasNull() ? null : value;
     }
 
-    private static String pattern(String keyword) {
-        return "%" + keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-    }
-
-    /** 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧。 */
+    /** 内容分级缺失时按最严格的 GENERAL 兜底，确保默认失败方向为收紧可见范围。 */
     private static List<String> ratingNames(ContentRating viewerRating) {
         return (viewerRating == null ? ContentRating.GENERAL : viewerRating).atMostNames();
     }

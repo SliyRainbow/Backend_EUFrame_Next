@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.content.application.port.in.GetPublicVideoEpisodeAccessUseCase;
-import com.eypasoft.euframe.content.application.port.in.GetViewerContentRatingUseCase;
-import com.eypasoft.euframe.message.danmaku.application.VideoEpisodeAccessGuard;
+import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import org.springframework.stereotype.Component;
 

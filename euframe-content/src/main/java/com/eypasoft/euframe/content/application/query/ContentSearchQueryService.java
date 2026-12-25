@@ -1,30 +1,41 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.content.api.query.ContentSearchView;
 
-import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
 
-import com.eypasoft.euframe.common.model.PageResult;
-import com.eypasoft.euframe.content.application.port.in.SearchContentUseCase;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.AuthorSummary;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.content.api.SearchContentUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
-import com.eypasoft.euframe.content.domain.model.ArticleType;
-import com.eypasoft.euframe.content.domain.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.ArticleType;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
-import com.eypasoft.euframe.content.domain.model.MediaAssetStatus;
-import com.eypasoft.euframe.content.domain.model.MediaKind;
+import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
+import com.eypasoft.euframe.content.api.model.MediaKind;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+/**
+ * 作品检索查询应用服务。
+ *
+ * <p>在线全文检索方法（{@link #suggestions}、{@link #overview}、{@link #search}、{@link #byTag}）不包裹外层数据库事务，
+ * 确保第一阶段调用外部搜索引擎（Meilisearch）网络期间绝不占用 HikariCP 数据库连接池；第二阶段按主键批量回填直接走短连接查询。</p>
+ */
 @Service
 public class ContentSearchQueryService implements SearchContentUseCase {
 
@@ -47,14 +58,12 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<String> suggestions(String keyword, int size, ContentRating viewerRating) {
         if (keyword == null || keyword.isBlank()) return List.of();
         return reader.suggestions(keyword.trim(), Math.max(1, Math.min(size, 20)), viewerRating);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public Map<ArticleType, PageResult<ContentSearchView.Item>> overview(String keyword, int size, ContentRating viewerRating) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         if (keyword == null || keyword.isBlank()) return Map.of();
@@ -69,13 +78,12 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         }));
         var covers = assets.findAllById(ids);
         var authorDirectory = authorDirectory(authorIds);
-        var result = new java.util.EnumMap<ArticleType, PageResult<ContentSearchView.Item>>(ArticleType.class);
+        var result = new EnumMap<ArticleType, PageResult<ContentSearchView.Item>>(ArticleType.class);
         grouped.forEach((type, page) -> result.put(type, page.map(row -> toView(row, covers, authorDirectory))));
         return Map.copyOf(result);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public PageResult<ContentSearchView.Item> search(
             String keyword,
             ArticleType type,
@@ -99,12 +107,11 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public PageResult<ContentSearchView.Item> byTag(String tag, String keyword, ArticleType type, int page, int size, ContentRating viewerRating) {
         if (tag == null || tag.isBlank() || tag.trim().length() > 60) {
-            throw new com.eypasoft.euframe.common.exception.BusinessException(400, "标签名称无效");
+            throw new BusinessException(400, "标签名称无效");
         }
-        return map(reader.findByTag(tag.trim().toLowerCase(java.util.Locale.ROOT), keyword == null ? "" : keyword.trim(),
+        return map(reader.findByTag(tag.trim().toLowerCase(Locale.ROOT), keyword == null ? "" : keyword.trim(),
                 type, pageRequest(page, size), viewerRating));
     }
 

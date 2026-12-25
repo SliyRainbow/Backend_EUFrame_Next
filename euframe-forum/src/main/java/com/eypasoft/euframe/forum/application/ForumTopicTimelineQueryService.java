@@ -2,7 +2,7 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.model.TimelineBound;
-import com.eypasoft.euframe.forum.application.port.in.ListTopicsByAuthorsUseCase;
+import com.eypasoft.euframe.forum.api.ListTopicsByAuthorsUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;

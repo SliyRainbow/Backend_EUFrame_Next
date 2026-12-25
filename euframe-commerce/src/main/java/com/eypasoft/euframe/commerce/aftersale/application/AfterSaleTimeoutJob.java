@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
-import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleStoragePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
@@ -26,19 +26,21 @@ public class AfterSaleTimeoutJob {
 
     /** 一轮至多推进这么多张；积压的下一轮接着推，先到期的先推。 */
     static final int BATCH_SIZE = 100;
+    /** 单轮扫描挂钟时间上限，严格小于分布式任务租约（4 分钟），防止外部支付通道慢响应导致租约过期重叠。 */
+    static final Duration SWEEP_BUDGET = Duration.ofMinutes(3);
 
-    private final AfterSaleStoragePort afterSales;
+    private final AfterSalePersistencePort afterSales;
     private final AfterSaleWorkflow workflow;
     private final ScheduledTaskRunner taskRunner;
     private final Clock clock;
 
     @Autowired
-    AfterSaleTimeoutJob(AfterSaleStoragePort afterSales, AfterSaleWorkflow workflow,
+    AfterSaleTimeoutJob(AfterSalePersistencePort afterSales, AfterSaleWorkflow workflow,
                         ScheduledTaskRunner taskRunner) {
         this(afterSales, workflow, taskRunner, Clock.systemUTC());
     }
 
-    AfterSaleTimeoutJob(AfterSaleStoragePort afterSales, AfterSaleWorkflow workflow, ScheduledTaskRunner taskRunner,
+    AfterSaleTimeoutJob(AfterSalePersistencePort afterSales, AfterSaleWorkflow workflow, ScheduledTaskRunner taskRunner,
                         Clock clock) {
         this.afterSales = afterSales;
         this.workflow = workflow;
@@ -53,7 +55,11 @@ public class AfterSaleTimeoutJob {
     }
 
     void sweepBatch() {
+        java.time.Instant deadline = clock.instant().plus(SWEEP_BUDGET);
         for (AfterSale overdue : afterSales.findOverdue(clock.instant(), BATCH_SIZE)) {
+            if (!clock.instant().isBefore(deadline)) {
+                break;
+            }
             try {
                 workflow.expire(overdue);
             } catch (RuntimeException failure) {

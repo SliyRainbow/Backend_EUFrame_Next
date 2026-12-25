@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.moderation.application.port.in;
 
-import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.moderation.application.query.ReportView;
+
+import com.eypasoft.euframe.common.model.PageResult;
 
 /** 管理端举报处置。跨域统一队列，按目标类型与状态筛选。 */
 public interface ManageReportsUseCase {
