@@ -62,7 +62,7 @@ class PublicArticleCacheIntegrationTest {
             assertThat(query.getPublicDetail(42L)).isEmpty();
             verify(reader, times(2)).findPublishedSnapshot(42L);
             var redis = new StringRedisTemplate(context.getBean(LettuceConnectionFactory.class));
-            String cacheKey = "euframe:cache:v1:content-article:r" + new org.springframework.jdbc.core.JdbcTemplate(
+            String cacheKey = "euframe:cache:v2:content-article:r" + new org.springframework.jdbc.core.JdbcTemplate(
                     PostgresIntegrationDatabase.dataSource()).queryForObject(
                     "SELECT revision FROM system.cache_revision WHERE cache_name='content-article'", Long.class) + ":42";
             assertThat(redis.hasKey(cacheKey)).isFalse();
