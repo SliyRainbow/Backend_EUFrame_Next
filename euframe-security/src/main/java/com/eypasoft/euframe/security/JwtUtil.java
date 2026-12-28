@@ -2,11 +2,11 @@ package com.eypasoft.euframe.security;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Header;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
@@ -14,9 +14,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.security.Key;
+import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
-import java.util.Date;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
 
 @Component
@@ -24,6 +25,7 @@ public class JwtUtil {
 
     public static final String ACCESS_SCOPE = "access";
     public static final String WEBSOCKET_SCOPE = "ws";
+    private static final ObjectMapper HEADER_MAPPER = new ObjectMapper();
 
     @Value("${jwt.secret}")
     private String secretKey;
@@ -37,7 +39,7 @@ public class JwtUtil {
     @Value("${jwt.audience}")
     private String audience;
 
-    private Key key;
+    private SecretKey key;
     private JwtParser parser;
 
     public JwtUtil() {
@@ -63,15 +65,13 @@ public class JwtUtil {
         if (audience == null || audience.isBlank()) throw new IllegalStateException("jwt.audience must not be blank");
         if (expirationTime <= 0) throw new IllegalStateException("jwt.expiration must be positive");
         this.key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
-        this.parser = Jwts.parserBuilder().setSigningKey(key)
+        this.parser = Jwts.parser()
+                .verifyWith(key)
                 // All EUFrame tickets are uncompressed JWS. Never resolve an input-selected decompressor.
-                .setCompressionCodecResolver(header -> {
-                    if (header.containsKey(Header.COMPRESSION_ALGORITHM) || header.containsKey(Header.DEPRECATED_COMPRESSION_ALGORITHM)) {
-                        throw new UnsupportedJwtException("Compressed tokens are not supported");
-                    }
-                    return null;
-                })
-                .requireIssuer(issuer).requireAudience(audience).build();
+                .zip().clear().and()
+                .requireIssuer(issuer)
+                .requireAudience(audience)
+                .build();
     }
 
     /**
@@ -101,27 +101,29 @@ public class JwtUtil {
     /** A ticket is restricted to one local object, disposition and originating native session. */
     public String generateMediaTicket(AuthenticatedAccount viewer, MediaTicketContext media) {
         if (!viewer.isNativeClient() || viewer.getSessionId() == null) throw new IllegalArgumentException("Native session required");
-        return Jwts.builder().setSubject(Long.toString(viewer.getId())).setIssuer(issuer).setAudience(audience)
-                .setId(UUID.randomUUID().toString()).claim("userId", viewer.getId()).claim("tokenVersion", viewer.getTokenVersion())
+        Instant now = Instant.now();
+        return Jwts.builder().subject(Long.toString(viewer.getId())).issuer(issuer).audience().add(audience).and()
+                .id(UUID.randomUUID().toString()).claim("userId", viewer.getId()).claim("tokenVersion", viewer.getTokenVersion())
                 .claim("sid", viewer.getSessionId()).claim("scope", MEDIA_SCOPE).claim("asset", media.assetId())
                 .claim("disposition", media.disposition()).claim("article", media.articleId())
-                .setIssuedAt(new Date()).setExpiration(new Date(System.currentTimeMillis() + MEDIA_LIFETIME_SECONDS * 1000L))
-                .signWith(key, SignatureAlgorithm.HS256).compact();
+                .issuedAt(toDate(now)).expiration(toDate(now.plusSeconds(MEDIA_LIFETIME_SECONDS)))
+                .signWith(key, Jwts.SIG.HS256).compact();
     }
 
     private String accessToken(Long userId, long tokenVersion, Long sessionId, String scope, long lifetimeMillis) {
+        Instant now = Instant.now();
         return Jwts.builder()
-                .setSubject(String.valueOf(userId))
-                .setIssuer(issuer)
-                .setAudience(audience)
-                .setId(UUID.randomUUID().toString())     // jti
+                .subject(String.valueOf(userId))
+                .issuer(issuer)
+                .audience().add(audience).and()
+                .id(UUID.randomUUID().toString())     // jti
                 .claim("userId", userId)
                 .claim("tokenVersion", tokenVersion)
                 .claim("scope", scope)
                 .claim("sid", sessionId)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + lifetimeMillis))
-                .signWith(key, SignatureAlgorithm.HS256)
+                .issuedAt(toDate(now))
+                .expiration(toDate(now.plusMillis(lifetimeMillis)))
+                .signWith(key, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -137,18 +139,19 @@ public class JwtUtil {
 
     public String generateShortLivedTicket(Long userId, long tokenVersion, Long sessionId) {
         long fiveMinutes = 5L * 60 * 1000;
+        Instant now = Instant.now();
         return Jwts.builder()
-                .setSubject(String.valueOf(userId))
-                .setIssuer(issuer)
-                .setAudience(audience)
-                .setId(UUID.randomUUID().toString())     // jti
+                .subject(String.valueOf(userId))
+                .issuer(issuer)
+                .audience().add(audience).and()
+                .id(UUID.randomUUID().toString())     // jti
                 .claim("userId", userId)
                 .claim("tokenVersion", tokenVersion)
                 .claim("scope", WEBSOCKET_SCOPE)
                 .claim("sid", sessionId)
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + fiveMinutes))
-                .signWith(key, SignatureAlgorithm.HS256)
+                .issuedAt(toDate(now))
+                .expiration(toDate(now.plusMillis(fiveMinutes)))
+                .signWith(key, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -172,8 +175,8 @@ public class JwtUtil {
 
     /** 提取过期时间（毫秒时间戳），用于黑名单条目的 TTL：黑名单只需活到 token 过期。 */
     public long extractExpirationMillis(String token) {
-        Date exp = extractClaims(token).getExpiration();
-        return exp != null ? exp.getTime() : 0;
+        var exp = extractClaims(token).getExpiration();
+        return exp != null ? exp.toInstant().toEpochMilli() : 0;
     }
 
     /**
@@ -182,22 +185,44 @@ public class JwtUtil {
      * 任何 iat &lt; 改密时间 的 token 一律拒绝，无需逐个 token 加黑名单。
      */
     public long extractIssuedAtMillis(String token) {
-        Date iat = extractClaims(token).getIssuedAt();
-        return iat != null ? iat.getTime() : 0;
+        var iat = extractClaims(token).getIssuedAt();
+        return iat != null ? iat.toInstant().toEpochMilli() : 0;
     }
 
     private Claims extractClaims(String token) {
-        return parser.parseClaimsJws(token.startsWith("Bearer ") ? token.substring(7) : token).getBody();
+        String raw = token.startsWith("Bearer ") ? token.substring(7) : token;
+        rejectCompressedHeader(raw);
+        return parser.parseSignedClaims(raw).getPayload();
+    }
+
+    private static void rejectCompressedHeader(String raw) {
+        int dot = raw.indexOf('.');
+        if (dot <= 0) return;
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(raw.substring(0, dot));
+            JsonNode header = HEADER_MAPPER.readTree(decoded);
+            if (header != null && header.isObject() && (header.has("zip") || header.has("calg"))) {
+                throw new UnsupportedJwtException("Compressed tokens are not supported");
+            }
+        } catch (UnsupportedJwtException unsupported) {
+            throw unsupported;
+        } catch (Exception ignored) {
+            // Malformed header; let JJWT parser throw its standard JwtException.
+        }
+    }
+
+    private static java.util.Date toDate(Instant instant) {
+        return java.util.Date.from(instant);
     }
 
     /** Verify the signature and standard claims once for the HTTP authentication path. */
     public VerifiedToken verifyToken(String token) {
         Claims claims = extractClaims(token);
         Number version = claims.get("tokenVersion", Number.class);
-        Date issuedAt = claims.getIssuedAt();
+        var issuedAt = claims.getIssuedAt();
         return new VerifiedToken(claims.get("userId", Long.class),
                 version == null ? -1 : version.longValue(), claims.get("scope", String.class),
-                claims.getId(), issuedAt == null ? 0 : issuedAt.getTime(), claims.get("sid", Long.class),
+                claims.getId(), issuedAt == null ? 0 : issuedAt.toInstant().toEpochMilli(), claims.get("sid", Long.class),
                 mediaContext(claims));
     }
 

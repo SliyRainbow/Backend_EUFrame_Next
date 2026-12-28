@@ -123,8 +123,8 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(tokens.verifyToken(tokens.generateToken(42L, 1L)).userId()).isEqualTo(42L);
         var key = Keys.hmacShaKeyFor("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
         for (String parameter : List.of("zip", "calg")) {
-            String token = Jwts.builder().setHeaderParam(parameter, "DEF").setIssuer("euframe")
-                    .setAudience("euframe-web").claim("userId", 42L).signWith(key).compact();
+            String token = Jwts.builder().header().add(parameter, "DEF").and().issuer("euframe")
+                    .audience().add("euframe-web").and().claim("userId", 42L).signWith(key).compact();
             assertThatThrownBy(() -> tokens.verifyToken(token))
                     .isInstanceOf(UnsupportedJwtException.class).hasMessage("Compressed tokens are not supported");
         }
