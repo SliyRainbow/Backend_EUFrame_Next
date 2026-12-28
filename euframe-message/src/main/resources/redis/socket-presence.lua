@@ -71,6 +71,7 @@ elseif action == 'leave' then
     local room, user = split(old)
     remove(room, ARGV[3], ARGV[4], user)
     redis.call('HDEL', locator, ARGV[4])
+    redis.call('SET', prefix .. 'purged:' .. ARGV[3] .. ':' .. ARGV[4], '1', 'PX', lease * 2)
     return {room}
 elseif action == 'disconnect' then
     local session = ARGV[3]
@@ -92,6 +93,13 @@ elseif action == 'disconnect' then
 elseif action == 'count' then
     trimRoom(ARGV[3])
     return {redis.call('ZCOUNT', roomKey(ARGV[3]), '(' .. now, '+inf')}
+elseif action == 'countBatch' then
+    local counts = {}
+    for i = 3, #ARGV do
+        trimRoom(ARGV[i])
+        counts[#counts + 1] = redis.call('ZCOUNT', roomKey(ARGV[i]), '(' .. now, '+inf')
+    end
+    return counts
 elseif action == 'purge' then
     local room = ARGV[3]
     for _, user in ipairs(redis.call('ZRANGE', roomKey(room), 0, -1)) do

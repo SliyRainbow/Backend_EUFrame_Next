@@ -146,6 +146,46 @@ class SocketStatsRedisIntegrationTest {
         assertThat(stats.getOnlineCount("episode-7")).isZero();
     }
 
+    @Test
+    void leaveSetsPurgedGuardAgainstInFlightRenewWhileLaterJoinSucceeds() {
+        var store = new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofSeconds(90));
+        var subscription = new com.eypasoft.euframe.message.realtime.application.port.out.SocketPresencePort.Subscription(
+                "episode-7", "session-a", "sub-1", "user-1");
+        stats.handleJoin("episode-7", "session-a", "sub-1", "user-1");
+        assertThat(stats.handleLeave("session-a", "sub-1")).isEqualTo("episode-7");
+
+        // An in-flight renew snapshotted before handleLeave must be rejected and not revive the membership.
+        assertThat(store.renew(List.of(subscription))).containsExactly(subscription);
+        assertThat(stats.getOnlineCount("episode-7")).isZero();
+
+        // A subsequent non-renewal join clears the purged guard and restores presence.
+        stats.handleJoin("episode-7", "session-a", "sub-1", "user-1");
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+        stats.renewLeases();
+        assertThat(stats.getOnlineCount("episode-7")).isOne();
+    }
+
+    @Test
+    void getOnlineCountsBatchesRoomsAcrossChunkBoundaryWithApplicationPermissions() {
+        List<String> rooms = new ArrayList<>();
+        for (int i = 0; i < 260; i++) {
+            String room = "episode:" + i;
+            rooms.add(room);
+            stats.handleJoin(room, "session-" + i, "sub-1", "user-" + i);
+            if (i % 2 == 0) {
+                stats.handleJoin(room, "session-extra-" + i, "sub-2", "user-extra-" + i);
+            }
+        }
+        rooms.add("episode:empty");
+
+        var counts = stats.getOnlineCounts(rooms);
+        assertThat(counts).hasSize(261);
+        for (int i = 0; i < 260; i++) {
+            assertThat(counts.get("episode:" + i)).isEqualTo(i % 2 == 0 ? 2 : 1);
+        }
+        assertThat(counts.get("episode:empty")).isZero();
+    }
+
     /** Use the deployed allowlist plus the release's incremental grants, never the test administrator. */
     private static LettuceConnectionFactory applicationConnectionFactory() {
         var rules = new ArrayList<>(List.of("SETUSER", "presence-fixture", "reset", "on", ">presence-fixture-password"));

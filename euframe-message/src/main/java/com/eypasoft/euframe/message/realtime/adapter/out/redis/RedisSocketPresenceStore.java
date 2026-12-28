@@ -12,8 +12,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -75,6 +77,25 @@ public class RedisSocketPresenceStore implements SocketPresencePort {
     public int count(String room) {
         List<?> result = execute("count", List.of(encode(room)));
         return Math.toIntExact(((Number) result.getFirst()).longValue());
+    }
+
+    @Override
+    public Map<String, Integer> countBatch(Collection<String> rooms) {
+        if (rooms.isEmpty()) return Map.of();
+        List<String> batch = List.copyOf(new LinkedHashSet<>(rooms));
+        var arguments = new ArrayList<String>(batch.size());
+        for (String room : batch) {
+            arguments.add(encode(room));
+        }
+        List<?> result = execute("countBatch", arguments);
+        if (result.size() != batch.size()) {
+            throw new IllegalStateException("Presence countBatch returned mismatched result size");
+        }
+        Map<String, Integer> counts = new LinkedHashMap<>(batch.size());
+        for (int i = 0; i < batch.size(); i++) {
+            counts.put(batch.get(i), Math.toIntExact(((Number) result.get(i)).longValue()));
+        }
+        return counts;
     }
 
     @Override

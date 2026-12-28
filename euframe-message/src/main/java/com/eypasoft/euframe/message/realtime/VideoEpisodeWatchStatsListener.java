@@ -14,6 +14,7 @@ import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
 
 import java.security.Principal;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -79,11 +80,24 @@ public class VideoEpisodeWatchStatsListener {
     }
 
     /** Refresh live leases and broadcast expiry corrections to rooms with local subscribers. */
-    @Scheduled(fixedDelayString = "${app.websocket.presence-renew-ms:15000}")
+    @Scheduled(scheduler = "presenceRefreshScheduler", fixedDelayString = "${app.websocket.presence-renew-ms:15000}")
     public void refreshPresence() {
         var rooms = stats.renewLeases();
         lastBroadcast.keySet().retainAll(rooms);
-        rooms.forEach(room -> publish(room, false));
+        if (rooms.isEmpty()) return;
+        List<String> episodeRooms = rooms.stream()
+                .filter(room -> room.startsWith(ROOM_PREFIX))
+                .toList();
+        if (episodeRooms.isEmpty()) return;
+        Map<String, Integer> counts = stats.getOnlineCounts(episodeRooms);
+        for (String room : episodeRooms) {
+            Integer count = counts == null ? null : counts.get(room);
+            if (count == null) {
+                publish(room, false);
+            } else {
+                publishCount(room, count, false);
+            }
+        }
     }
 
     @EventListener
@@ -93,13 +107,19 @@ public class VideoEpisodeWatchStatsListener {
 
     private void publish(String room, boolean membershipChanged) {
         if (!room.startsWith(ROOM_PREFIX)) return;
+        int count = stats.getOnlineCount(room);
+        publishCount(room, count, membershipChanged);
+    }
+
+    private void publishCount(String room, int count, boolean membershipChanged) {
         String episodeId = room.substring(ROOM_PREFIX.length());
+        boolean[] shouldSend = new boolean[1];
         lastBroadcast.compute(room, (key, previous) -> {
-            int count = stats.getOnlineCount(key);
-            if (membershipChanged || previous == null || previous != count) {
-                messaging.convertAndSend("/topic/video-episode.stats." + episodeId, Map.of("watching", count));
-            }
+            shouldSend[0] = membershipChanged || previous == null || previous != count;
             return count == 0 ? null : count;
         });
+        if (shouldSend[0]) {
+            messaging.convertAndSend("/topic/video-episode.stats." + episodeId, Map.of("watching", count));
+        }
     }
 }

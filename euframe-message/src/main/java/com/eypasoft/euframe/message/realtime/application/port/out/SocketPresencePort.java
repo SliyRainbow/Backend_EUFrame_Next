@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.message.realtime.application.port.out;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /** Atomic subscription membership with renewable leases and distinct-viewer counts. */
@@ -17,6 +19,14 @@ public interface SocketPresencePort {
     Collection<Subscription> renew(Collection<Subscription> subscriptions);
 
     int count(String room);
+
+    default Map<String, Integer> countBatch(Collection<String> rooms) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String room : rooms) {
+            counts.put(room, count(room));
+        }
+        return counts;
+    }
 
     void purge(String room);
 }
