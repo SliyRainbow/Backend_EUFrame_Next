@@ -167,12 +167,12 @@
       ]
     },
     {
-      "component": "pkg:maven/io.jsonwebtoken/jjwt-impl@0.11.5?type=jar",
+      "component": "pkg:maven/io.jsonwebtoken/jjwt-impl@0.12.7?type=jar",
       "id": "GHSA-j78m-9g88-c867",
       "status": "not_affected",
-      "reviewedAt": "2026-12-25T00:00:00+08:00",
+      "reviewedAt": "2026-12-28T00:00:00+08:00",
       "reviewBy": "2027-03-24",
-      "reason": "The sole parser accepts signed claims JWS only and has no JWE decryption path. Its codec resolver rejects both zip and legacy calg headers before any decompression.",
+      "reason": "The sole parser accepts signed claims JWS only with compression codecs cleared and has no JWE decryption path. Pre-parse header inspection rejects both zip and legacy calg headers before any decompression.",
       "reference": "https://github.com/advisories/GHSA-j78m-9g88-c867",
       "evidence": [
         { "suite": "com.eypasoft.euframe.architecture.MvcDependencyExposureTest", "test": "onlyJwtUtilConstructsTokenParsers" },
