@@ -9,6 +9,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -56,7 +57,7 @@ public class MerchantOrderController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         return new ApiData<>(orderService.list(
-                requireLogin(user), parseStatus(status), new PageWindow(page - 1, size)));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), parseStatus(status), new PageWindow(page - 1, size)));
     }
 
     /**
@@ -69,7 +70,7 @@ public class MerchantOrderController {
     public ApiData<Map<String, Long>> summary(@AuthenticationPrincipal AuthenticatedUser user) {
         Map<String, Long> byName = new LinkedHashMap<>();
         // 服务端已补齐全部状态，这里只做键名转换，顺序即枚举声明顺序
-        orderService.countByStatus(requireLogin(user))
+        orderService.countByStatus(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"))
                 .forEach((status, count) -> byName.put(status.name(), count));
         return new ApiData<>(byName);
     }
@@ -77,7 +78,7 @@ public class MerchantOrderController {
     @GetMapping(value = "/{orderId}", produces = "application/json")
     public ApiData<MerchantOrderService.MerchantOrderDetail> get(
             @PathVariable long orderId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(orderService.get(requireLogin(user), orderId));
+        return new ApiData<>(orderService.get(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId));
     }
 
     /** 发货：登记承运商与运单号，订单转入已发货。 */
@@ -85,7 +86,7 @@ public class MerchantOrderController {
     public ApiData<OrderView> ship(@PathVariable long orderId,
                                   @Valid @RequestBody ShipRequest request,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shippingService.ship(requireLogin(user), orderId,
+        return new ApiData<>(shippingService.ship(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId,
                 request.carrier(), request.trackingNo(), request.note()));
     }
 
@@ -98,14 +99,6 @@ public class MerchantOrderController {
             throw new BusinessException(400, "commerce.order.invalid_status", "订单状态无效");
         }
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.order.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /**
      * 发货请求的结构与格式校验；发货状态规则由 {@link OrderShipment} 负责。
      */

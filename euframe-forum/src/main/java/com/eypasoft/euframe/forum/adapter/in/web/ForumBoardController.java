@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumBoardUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumBoardUseCase.BoardView;
@@ -43,7 +44,7 @@ public class ForumBoardController {
             @PathVariable String slug,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(boards.follow(slug, ForumTopicController.requireUserId(user)));
+        return new ApiData<>(boards.follow(slug, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     /** 取消关注版块（幂等）。 */
@@ -52,6 +53,6 @@ public class ForumBoardController {
             @PathVariable String slug,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(boards.unfollow(slug, ForumTopicController.requireUserId(user)));
+        return new ApiData<>(boards.unfollow(slug, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 }

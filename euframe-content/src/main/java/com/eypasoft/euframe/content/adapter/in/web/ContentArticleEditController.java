@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.DeleteContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.in.UpdateContentArticleUseCase;
@@ -41,7 +41,7 @@ public class ContentArticleEditController {
             @Valid @RequestBody UpdateContentArticleRequest request
     ) {
         return ResponseEntity.ok(new ApiData<>(useCase.update(
-                articleId, requireUser(user), request.getExpectedVersion(), request.toCommand()
+                articleId, AuthenticatedPrincipals.requireUserId(user, "请先登录"), request.getExpectedVersion(), request.toCommand()
         )));
     }
 
@@ -52,7 +52,7 @@ public class ContentArticleEditController {
             @RequestParam @PositiveOrZero long expectedVersion,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(useCase.discardRevision(articleId, requireUser(user), expectedVersion));
+        return new ApiData<>(useCase.discardRevision(articleId, AuthenticatedPrincipals.requireUserId(user, "请先登录"), expectedVersion));
     }
 
     @DeleteMapping("/{articleId}")
@@ -62,11 +62,6 @@ public class ContentArticleEditController {
             @RequestParam @PositiveOrZero long expectedVersion,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        deletion.delete(articleId, requireUser(user), expectedVersion);
-    }
-
-    private static long requireUser(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return user.getId();
+        deletion.delete(articleId, AuthenticatedPrincipals.requireUserId(user, "请先登录"), expectedVersion);
     }
 }

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.chat.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
@@ -41,12 +41,14 @@ public class MessageController {
     public ApiData<List<ConversationDTO>> getConversations(
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
-        return new ApiData<>(messageService.listConversations(currentUserId(), page, size).stream().map(ConversationDTO::from).toList());
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        return new ApiData<>(messageService.listConversations(viewerId, page, size).stream().map(ConversationDTO::from).toList());
     }
 
     @GetMapping(value = "/unread", produces = "application/json")
     public ApiData<Map<String, Long>> getUnreadTotal() {
-        return new ApiData<>(Map.of("total", messageService.countUnreadTotal(currentUserId())));
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        return new ApiData<>(Map.of("total", messageService.countUnreadTotal(viewerId)));
     }
 
     @GetMapping(value = "/history", produces = "application/json")
@@ -56,7 +58,7 @@ public class MessageController {
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        long viewerId = currentUserId();
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
         PageResult<ChatMessageView> result = messageService.historyWithUser(viewerId, withUserId, page, size, beforeId);
         List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(message -> ChatMessageDTO.from(message, viewerId)).toList());
         Collections.reverse(ordered);
@@ -72,16 +74,17 @@ public class MessageController {
     @PostMapping(value = "/conversations/{otherUserId}/read", produces = "application/json")
     public ApiData<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId,
                                                                @RequestParam @Positive long throughId) {
-        int affected = messageService.markConversationAsRead(currentUserId(), otherUserId, throughId);
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        int affected = messageService.markConversationAsRead(viewerId, otherUserId, throughId);
         return new ApiData<>(Map.of("updated", affected));
     }
 
-    private Long currentUserId() {
+    private static AuthenticatedUser currentPrincipal() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
-            throw new BusinessException(401, "未登录或 Token 无效");
+        if (authentication != null && authentication.isAuthenticated()
+                && authentication.getPrincipal() instanceof AuthenticatedUser user) {
+            return user;
         }
-        return user.getId();
+        return null;
     }
 }

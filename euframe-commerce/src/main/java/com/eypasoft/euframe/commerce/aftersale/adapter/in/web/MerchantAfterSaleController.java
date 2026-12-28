@@ -11,6 +11,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -57,45 +58,47 @@ public class MerchantAfterSaleController {
                                                   @RequestParam(defaultValue = "1") @Min(1) int page,
                                                   @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.list(requireLogin(user), parseStatus(status),
+        return new ApiData<>(afterSales.list(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), parseStatus(status),
                 new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/claims/{afterSaleId}", produces = "application/json")
     public ApiData<AfterSaleDetail> get(@PathVariable long afterSaleId,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.get(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.get(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     @GetMapping(value = "/orders/{orderId}/claims", produces = "application/json")
     public ApiData<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.ofOrder(requireLogin(user), orderId));
+        return new ApiData<>(afterSales.ofOrder(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId));
     }
 
     @PostMapping(value = "/claims/{afterSaleId}/approve", produces = "application/json")
     public ApiData<AfterSaleView> approve(@PathVariable long afterSaleId,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.approve(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.approve(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     @PostMapping(value = "/claims/{afterSaleId}/reject", produces = "application/json")
     public ApiData<AfterSaleView> reject(@PathVariable long afterSaleId,
                                         @Valid @RequestBody RejectRequest request,
                                         @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.reject(requireLogin(user), afterSaleId, request.note()));
+        return new ApiData<>(afterSales.reject(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId, request.note()));
     }
 
     @PostMapping(value = "/claims/{afterSaleId}/receipt", produces = "application/json")
     public ApiData<AfterSaleView> receiveReturn(@PathVariable long afterSaleId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.receiveReturn(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.receiveReturn(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     /** 本店的退货地址；还没设时 data 为 null。 */
     @GetMapping(value = "/returns/address", produces = "application/json")
     public ApiData<ReturnAddressResponse> returnAddress(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(returnAddresses.get(requireLogin(user)).map(ReturnAddressResponse::of).orElse(null));
+        return new ApiData<>(returnAddresses.get(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录")).map(ReturnAddressResponse::of).orElse(null));
     }
 
     /** 整份替换。已经同意了的退货不受影响：售后单里存的是同意那一刻的快照。 */
@@ -103,7 +106,7 @@ public class MerchantAfterSaleController {
     public ApiData<ReturnAddressResponse> saveReturnAddress(@Valid @RequestBody ReturnAddressRequest request,
                                                            @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ReturnAddressResponse.of(
-                returnAddresses.save(requireLogin(user), request.toConsignee())));
+                returnAddresses.save(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), request.toConsignee())));
     }
 
     private static AfterSaleStatus parseStatus(String status) {
@@ -114,14 +117,6 @@ public class MerchantAfterSaleController {
             throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
         }
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.order.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record RejectRequest(@NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String note) { }
 
     /** 字段与收货地址同一套（{@link Consignee}）：格式层只管非空与长度，「怎样算有效地址」在值对象里。 */

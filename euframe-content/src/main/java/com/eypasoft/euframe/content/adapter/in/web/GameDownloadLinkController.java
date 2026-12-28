@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.RevealGameDownloadLinkUseCase;
@@ -51,14 +52,14 @@ public class GameDownloadLinkController {
             @AuthenticationPrincipal AuthenticatedAccount viewer,
             HttpServletRequest request
     ) {
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请登录后获取下载链接");
+        AuthenticatedAccount authenticated = AuthenticatedPrincipals.requireAccount(viewer, "请登录后获取下载链接");
         String clientIp = clientIpResolver.resolve(request);
-        downloadGuard.enforce(viewer.getId(), clientIp);
+        downloadGuard.enforce(authenticated.getId(), clientIp);
 
-        return links.reveal(linkId, viewer.getId(), viewerRatings.viewerRating(viewer))
+        return links.reveal(linkId, authenticated.getId(), viewerRatings.viewerRating(authenticated))
                 .map(link -> {
                     log.info("download link granted linkId={} articleId={} userId={} ip={}",
-                            linkId, link.articleId(), viewer.getId(), clientIp);
+                            linkId, link.articleId(), authenticated.getId(), clientIp);
                     return ResponseEntity.ok()
                             .cacheControl(CacheControl.noStore())
                             .header("Referrer-Policy", "no-referrer")

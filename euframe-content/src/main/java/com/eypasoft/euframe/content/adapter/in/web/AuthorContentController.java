@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
@@ -38,10 +39,8 @@ public class AuthorContentController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        if (user == null || user.getId() == null) {
-            throw new com.eypasoft.euframe.common.exception.BusinessException(401, "请先登录");
-        }
-        return new ApiData<>(content.ownedBy(user.getId(), type, page, size));
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
+        return new ApiData<>(content.ownedBy(userId, type, page, size));
     }
 
     @GetMapping(value = "/{authorId}/articles", produces = "application/json")

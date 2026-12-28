@@ -11,6 +11,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -88,14 +89,15 @@ public class AdminMerchantController {
     public ApiData<MerchantAdminView> suspend(@PathVariable long merchantId,
                                              @Valid @RequestBody ReasonRequest request,
                                              @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(merchants.suspend(merchantId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(merchants.suspend(merchantId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.merchant.login_required", "请先登录"), request.reason()));
     }
 
     @PostMapping(value = "/{merchantId}/reactivate", produces = "application/json")
     public ApiData<MerchantAdminView> reactivate(@PathVariable long merchantId,
                                                 @Valid @RequestBody(required = false) NoteRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(merchants.reactivate(merchantId, requireAdmin(admin),
+        return new ApiData<>(merchants.reactivate(merchantId, AuthenticatedPrincipals.requireUserId(admin, "commerce.merchant.login_required", "请先登录"),
                 request == null ? null : request.reason()));
     }
 
@@ -103,14 +105,16 @@ public class AdminMerchantController {
     public ApiData<MerchantAdminView> close(@PathVariable long merchantId,
                                            @Valid @RequestBody ReasonRequest request,
                                            @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(merchants.close(merchantId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(merchants.close(merchantId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.merchant.login_required", "请先登录"), request.reason()));
     }
 
     @PostMapping(value = "/{merchantId}/tier", produces = "application/json")
     public ApiData<MerchantAdminView> changeTier(@PathVariable long merchantId,
                                                 @Valid @RequestBody TierRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(merchants.changeTier(merchantId, requireAdmin(admin), request.tierCode(),
+        return new ApiData<>(merchants.changeTier(merchantId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.merchant.login_required", "请先登录"), request.tierCode(),
                 request.reason()));
     }
 
@@ -122,14 +126,6 @@ public class AdminMerchantController {
             throw new BusinessException(400, "commerce.merchant.invalid_status", "店铺状态无效");
         }
     }
-
-    private static long requireAdmin(AuthenticatedUser admin) {
-        if (admin == null || admin.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return admin.getId();
-    }
-
     record ReasonRequest(@NotBlank @Size(max = 500) String reason) { }
 
     record NoteRequest(@Size(max = 500) String reason) { }

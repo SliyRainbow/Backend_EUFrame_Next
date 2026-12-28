@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -70,7 +71,7 @@ public class AdminProductController {
     public ApiData<ProductView> approve(@PathVariable long productId,
                                        @Valid @RequestBody(required = false) NoteRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(products.approve(productId, requireAdmin(admin),
+        return new ApiData<>(products.approve(productId, AuthenticatedPrincipals.requireUserId(admin, "commerce.product.login_required", "请先登录"),
                 request == null ? null : request.note()));
     }
 
@@ -78,7 +79,8 @@ public class AdminProductController {
     public ApiData<ProductView> reject(@PathVariable long productId,
                                       @Valid @RequestBody ReasonRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(products.reject(productId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(products.reject(productId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.product.login_required", "请先登录"), request.reason()));
     }
 
     /** 强制下架。与商户自行下架不同，商户不能自行撤销。 */
@@ -86,7 +88,8 @@ public class AdminProductController {
     public ApiData<ProductView> suspend(@PathVariable long productId,
                                        @Valid @RequestBody ReasonRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(products.suspend(productId, requireAdmin(admin), request.reason()));
+        return new ApiData<>(products.suspend(productId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.product.login_required", "请先登录"), request.reason()));
     }
 
     /** 解除强制下架，退回商户草稿，由商户重新提交。 */
@@ -94,7 +97,7 @@ public class AdminProductController {
     public ApiData<ProductView> reinstate(@PathVariable long productId,
                                          @Valid @RequestBody(required = false) NoteRequest request,
                                          @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(products.reinstate(productId, requireAdmin(admin),
+        return new ApiData<>(products.reinstate(productId, AuthenticatedPrincipals.requireUserId(admin, "commerce.product.login_required", "请先登录"),
                 request == null ? null : request.note()));
     }
 
@@ -103,7 +106,8 @@ public class AdminProductController {
     public ApiData<ProductView> edit(@PathVariable long productId,
                                     @Valid @RequestBody EditProductRequest request,
                                     @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(products.edit(productId, requireAdmin(admin), request.title(), request.subtitle(),
+        return new ApiData<>(products.edit(productId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.product.login_required", "请先登录"), request.title(), request.subtitle(),
                 request.description(), request.coverUrl(), request.categoryId()));
     }
 
@@ -120,14 +124,6 @@ public class AdminProductController {
             throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
         }
     }
-
-    private static long requireAdmin(AuthenticatedUser admin) {
-        if (admin == null || admin.getId() == null) {
-            throw new BusinessException(401, "commerce.product.login_required", "请先登录");
-        }
-        return admin.getId();
-    }
-
     record NoteRequest(@Size(max = 500) String note) { }
 
     record ReasonRequest(@NotBlank @Size(max = 500) String reason) { }

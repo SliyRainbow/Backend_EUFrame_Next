@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.interest.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.recommendation.api.ManageInterestOptionsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.port.in.ManageInterestsUseCase;
 import com.eypasoft.euframe.recommendation.interest.application.query.InterestView;
@@ -46,35 +46,30 @@ public class InterestController {
 
     @GetMapping(produces = "application/json")
     public ApiData<InterestView.Overview> overview(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(interests.overview(userIdOf(viewer)));
+        return new ApiData<>(interests.overview(AuthenticatedPrincipals.requireUserId(viewer, "请先登录")));
     }
 
     @PutMapping(produces = "application/json")
     public ApiData<InterestView.Overview> declare(@Valid @RequestBody DeclareRequest request,
                                                  @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(interests.declare(userIdOf(viewer), request.tagIds()));
+        return new ApiData<>(interests.declare(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), request.tagIds()));
     }
 
     @PutMapping("/onboarding")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void skipOnboarding(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        interests.skipOnboarding(userIdOf(viewer));
+        interests.skipOnboarding(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"));
     }
 
     @DeleteMapping("/{tagId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeDeclared(@PathVariable @Positive long tagId,
                                        @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        interests.removeDeclared(userIdOf(viewer), tagId);
+        interests.removeDeclared(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), tagId);
     }
 
     /** 上限放宽到选项上限：超出选的兴趣上限的部分由用例忽略，这里只挡明显异常的请求体。 */
     public record DeclareRequest(
             @NotNull @Size(max = ManageInterestOptionsUseCase.MAX_OPTIONS) List<@NotNull @Positive Long> tagIds
     ) { }
-
-    private static long userIdOf(AuthenticatedAccount viewer) {
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return viewer.getId();
-    }
 }

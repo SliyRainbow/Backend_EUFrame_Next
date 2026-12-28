@@ -3,8 +3,8 @@ package com.eypasoft.euframe.commerce.merchant.adapter.in.web;
 import com.eypasoft.euframe.commerce.merchant.adapter.in.web.dto.MerchantWorkspaceResponse;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import jakarta.validation.Valid;
@@ -43,7 +43,7 @@ public class MerchantWorkspaceController {
     @GetMapping(produces = "application/json")
     public ApiData<MerchantWorkspaceResponse> mine(@AuthenticationPrincipal AuthenticatedUser user) {
         boolean reviewRequired = runtimeSettings.requireProductReview();
-        return new ApiData<>(workspace.findMine(requireLogin(user))
+        return new ApiData<>(workspace.findMine(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录"))
                 .map(found -> MerchantWorkspaceResponse.of(found, reviewRequired))
                 .orElse(null));
     }
@@ -54,17 +54,11 @@ public class MerchantWorkspaceController {
             @Valid @RequestBody UpdateShopProfileRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(MerchantWorkspaceResponse.of(
-                workspace.updateProfile(requireLogin(user), request.displayName(), request.summary(), request.logoUrl()),
+                workspace.updateProfile(
+                        AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录"),
+                        request.displayName(), request.summary(), request.logoUrl()),
                 runtimeSettings.requireProductReview()));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 店铺资料表单。长度校验与 {@link Merchant} 的不变量同口径，超长在两处都会被拒；头像地址的安全口径在应用层判。 */
     record UpdateShopProfileRequest(
             @NotBlank @Size(max = Merchant.DISPLAY_NAME_MAX_LENGTH) String displayName,

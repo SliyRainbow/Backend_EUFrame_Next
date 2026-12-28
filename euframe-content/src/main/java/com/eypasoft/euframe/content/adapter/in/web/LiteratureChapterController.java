@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.application.port.in.ReadLiteratureChapterUseCase;
@@ -53,8 +54,8 @@ public class LiteratureChapterController {
             @PathVariable long chapterId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return chapters.editable(articleId, chapterId, user.getId())
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
+        return chapters.editable(articleId, chapterId, userId)
                 .map(chapter -> ResponseEntity.ok(new ApiData<>(chapter)))
                 .orElseThrow(() -> new BusinessException(404, "章节不存在或无权编辑"));
     }

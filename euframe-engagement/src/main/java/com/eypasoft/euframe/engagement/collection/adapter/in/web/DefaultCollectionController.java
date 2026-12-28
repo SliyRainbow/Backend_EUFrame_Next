@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.engagement.collection.adapter.in.web;
 
 import com.eypasoft.euframe.engagement.collection.application.port.in.DefaultCollectionUseCase;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.engagement.collection.domain.CollectionVisibility;
 import jakarta.validation.Valid;
@@ -30,12 +30,12 @@ public class DefaultCollectionController {
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(collections.getStatus(articleId, requireUserId(user)));
+        return new ApiData<>(collections.getStatus(articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @GetMapping(value = "/default/settings", produces = "application/json")
     public ApiData<DefaultCollectionUseCase.Settings> settings(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(collections.getSettings(requireUserId(user)));
+        return new ApiData<>(collections.getSettings(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @PutMapping(value = "/default/settings", produces = "application/json")
@@ -43,7 +43,7 @@ public class DefaultCollectionController {
             @Valid @RequestBody SettingsRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(collections.updateSettings(requireUserId(user), request.visibility()));
+        return new ApiData<>(collections.updateSettings(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), request.visibility()));
     }
 
     public record SettingsRequest(@NotNull CollectionVisibility visibility) { }
@@ -53,7 +53,7 @@ public class DefaultCollectionController {
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(collections.add(articleId, requireUserId(user)));
+        return new ApiData<>(collections.add(articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @DeleteMapping(value = "/default/articles/{articleId}", produces = "application/json")
@@ -61,13 +61,6 @@ public class DefaultCollectionController {
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(collections.remove(articleId, requireUserId(user)));
-    }
-
-    private static long requireUserId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
+        return new ApiData<>(collections.remove(articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 }

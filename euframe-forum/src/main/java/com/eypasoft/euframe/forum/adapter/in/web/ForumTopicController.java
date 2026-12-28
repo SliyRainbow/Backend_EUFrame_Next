@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.security.ViewerKeyResolver;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
@@ -74,7 +74,7 @@ public class ForumTopicController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(topics.listMine(requireUserId(user), status, cursor, size));
+        return new ApiData<>(topics.listMine(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), status, cursor, size));
     }
 
     /** 我收藏的帖子，按收藏时间倒序。 */
@@ -84,7 +84,8 @@ public class ForumTopicController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal AuthenticatedUser user, Authentication authentication
     ) {
-        return new ApiData<>(topics.listFavorites(requireUserId(user), cursor, size, toViewer(user, authentication)));
+        return new ApiData<>(topics.listFavorites(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), cursor, size, toViewer(user, authentication)));
     }
 
     @GetMapping(value = "/{topicId}", produces = "application/json")
@@ -114,7 +115,7 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        requireUserId(user);
+        AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录");
         var topic = topics.createTopic(toViewer(user, authentication),
                 new ForumTopicUseCase.CreateTopic(
                         request.board(), request.title(), request.content(),
@@ -131,7 +132,7 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        requireUserId(user);
+        AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录");
         return new ApiData<>(topics.updateTopic(toViewer(user, authentication), topicId,
                 new ForumTopicUseCase.UpdateTopic(
                         request.board(), request.title(), request.content(),
@@ -146,7 +147,7 @@ public class ForumTopicController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        requireUserId(user);
+        AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录");
         return new ApiData<>(topics.publishTopic(toViewer(user, authentication), topicId));
     }
 
@@ -155,7 +156,7 @@ public class ForumTopicController {
             @PathVariable long topicId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        topics.deleteOwnTopic(requireUserId(user), topicId);
+        topics.deleteOwnTopic(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), topicId);
         return new ApiData<>(true);
     }
 
@@ -186,7 +187,7 @@ public class ForumTopicController {
             @PathVariable long replyId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        topics.acceptReply(topicId, replyId, requireUserId(user));
+        topics.acceptReply(topicId, replyId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"));
         return new ApiData<>(true);
     }
 
@@ -259,12 +260,5 @@ public class ForumTopicController {
     /** 应用层不接触安全框架，请求方语境在这里解析成 Viewer。 */
     private static ForumTopicUseCase.Viewer toViewer(AuthenticatedUser user, Authentication authentication) {
         return ForumViewerResolver.resolve(user, authentication);
-    }
-
-    static long requireUserId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
     }
 }

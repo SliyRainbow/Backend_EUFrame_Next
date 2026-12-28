@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.engagement.interaction.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.engagement.interaction.application.port.in.ArticleInteractionUseCase;
 import jakarta.validation.Valid;
@@ -52,7 +52,7 @@ public class ArticleInteractionController {
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(interactions.addArticleLike(articleId, requireUserId(user)));
+        return new ApiData<>(interactions.addArticleLike(articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @DeleteMapping(value = "/{articleId}/reactions/like", produces = "application/json")
@@ -60,7 +60,7 @@ public class ArticleInteractionController {
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(interactions.removeArticleLike(articleId, requireUserId(user)));
+        return new ApiData<>(interactions.removeArticleLike(articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @GetMapping(value = "/{articleId}/comments", produces = "application/json")
@@ -102,7 +102,7 @@ public class ArticleInteractionController {
     ) {
         boolean bypassReview = hasModerationAuthority(SecurityContextHolder.getContext().getAuthentication());
         return new ApiData<>(interactions.createComment(
-                articleId, requireUserId(user),
+                articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
                 new ArticleInteractionUseCase.CreateComment(
                         request.content(), request.parentId(), request.replyToUserId(),
                         request.mentionUserIds(), bypassReview)
@@ -116,7 +116,7 @@ public class ArticleInteractionController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return new ApiData<>(java.util.Map.of(
-                "deleted", interactions.deleteOwnComment(articleId, commentId, requireUserId(user))
+                "deleted", interactions.deleteOwnComment(articleId, commentId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"))
         ));
     }
 
@@ -126,7 +126,7 @@ public class ArticleInteractionController {
             @PathVariable @Positive long commentId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(interactions.addCommentLike(articleId, commentId, requireUserId(user)));
+        return new ApiData<>(interactions.addCommentLike(articleId, commentId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @DeleteMapping(value = "/{articleId}/comments/{commentId}/reactions/like", produces = "application/json")
@@ -135,17 +135,11 @@ public class ArticleInteractionController {
             @PathVariable @Positive long commentId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(interactions.removeCommentLike(articleId, commentId, requireUserId(user)));
+        return new ApiData<>(interactions.removeCommentLike(articleId, commentId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     private static Long userId(AuthenticatedUser user) {
         return user == null ? null : user.getId();
-    }
-
-    private static long requireUserId(AuthenticatedUser user) {
-        Long id = userId(user);
-        if (id == null || id <= 0) throw new BusinessException(401, "请先登录");
-        return id;
     }
 
     private static boolean hasModerationAuthority(Authentication authentication) {

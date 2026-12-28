@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.ManageDocumentationUseCase;
 import com.eypasoft.euframe.content.api.query.DocumentationView;
@@ -49,7 +49,7 @@ public class AdminDocumentationController {
     @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<ApiData<DocumentationView.Detail>> create(
             @Valid @RequestBody DocumentationView.Write write, @AuthenticationPrincipal AuthenticatedUser user) {
-        var document = documents.save(null, write, operator(user));
+        var document = documents.save(null, write, AuthenticatedPrincipals.requireUserId(user, "请先登录"));
         return ResponseEntity.created(URI.create("/api/v1/admin/content/documents/" + document.id()))
                 .body(new ApiData<>(document));
     }
@@ -57,7 +57,7 @@ public class AdminDocumentationController {
     @PutMapping(value = "/{id}", produces = "application/json")
     public ApiData<DocumentationView.Detail> update(@PathVariable long id, @Valid @RequestBody DocumentationView.Write write,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(documents.save(id, write, operator(user)));
+        return new ApiData<>(documents.save(id, write, AuthenticatedPrincipals.requireUserId(user, "请先登录")));
     }
 
     @DeleteMapping("/{id}")
@@ -83,10 +83,5 @@ public class AdminDocumentationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteCategory(@PathVariable long id, @RequestParam @Min(0) long version) {
         documents.deleteCategory(id, version);
-    }
-
-    private static long operator(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return user.getId();
     }
 }

@@ -3,10 +3,10 @@ package com.eypasoft.euframe.commerce.settlement.adapter.in.web;
 import com.eypasoft.euframe.commerce.settlement.application.MerchantSettlementService.SettlementSummary;
 import com.eypasoft.euframe.commerce.settlement.application.MerchantSettlementService.SettlementView;
 import com.eypasoft.euframe.commerce.settlement.application.MerchantSettlementService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -38,18 +38,12 @@ public class MerchantSettlementController {
                                                    @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return new ApiData<>(settlements.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return new ApiData<>(settlements.listMine(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/summary", produces = "application/json")
     public ApiData<SettlementSummary> summary(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(settlements.summaryOf(requireLogin(user)));
-    }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.order.login_required", "请先登录");
-        }
-        return user.getId();
+        return new ApiData<>(settlements.summaryOf(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录")));
     }
 }

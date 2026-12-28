@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.ManageMediaAssetsUseCase;
 import jakarta.validation.Valid;
@@ -30,19 +30,14 @@ public class MediaAssetManagementController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void rename(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable @Positive long assetId,
                                @RequestBody @Valid RenameRequest request) {
-        assets.rename(owner(user), assetId, request.filename());
+        assets.rename(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), assetId, request.filename());
     }
 
     @DeleteMapping("/{assetId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable @Positive long assetId) {
-        assets.delete(owner(user), assetId);
+        assets.delete(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), assetId);
     }
 
     public record RenameRequest(@NotBlank @Size(max = 255) String filename) { }
-
-    private static long owner(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) throw new BusinessException(401, "请先登录");
-        return user.getId();
-    }
 }

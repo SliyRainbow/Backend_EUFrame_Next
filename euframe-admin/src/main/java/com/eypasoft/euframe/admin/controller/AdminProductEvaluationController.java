@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -88,7 +89,8 @@ public class AdminProductEvaluationController {
     public ApiData<EvaluationModerationView> hide(@PathVariable long evaluationId,
                                                  @Valid @RequestBody HideRequest request,
                                                  @AuthenticationPrincipal AuthenticatedUser operator) {
-        return new ApiData<>(evaluations.hide(evaluationId, requireOperator(operator), request.reason()));
+        return new ApiData<>(evaluations.hide(evaluationId,
+                AuthenticatedPrincipals.requireUserId(operator, "commerce.evaluation.login_required", "请先登录"), request.reason()));
     }
 
     @PostMapping(value = "/{evaluationId}/unhide", produces = "application/json")
@@ -111,13 +113,5 @@ public class AdminProductEvaluationController {
             throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
         }
     }
-
-    private static long requireOperator(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null) {
-            throw new BusinessException(401, "commerce.evaluation.login_required", "请先登录");
-        }
-        return operator.getId();
-    }
-
     record HideRequest(@NotBlank @Size(max = HIDE_REASON_MAX_LENGTH) String reason) { }
 }

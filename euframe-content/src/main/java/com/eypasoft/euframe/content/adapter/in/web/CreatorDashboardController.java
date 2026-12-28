@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase.WorkSort;
@@ -32,7 +32,7 @@ public class CreatorDashboardController {
     public ApiData<CreatorDashboardView.Dashboard> dashboard(
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(creatorDashboard.dashboard(ownerId(user)));
+        return new ApiData<>(creatorDashboard.dashboard(AuthenticatedPrincipals.requireUserId(user, "请先登录")));
     }
 
     @GetMapping(value = "/works", produces = "application/json")
@@ -44,13 +44,6 @@ public class CreatorDashboardController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return new ApiData<>(creatorDashboard.works(ownerId(user), type, status, sort, page, size));
-    }
-
-    private static long ownerId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
+        return new ApiData<>(creatorDashboard.works(AuthenticatedPrincipals.requireUserId(user, "请先登录"), type, status, sort, page, size));
     }
 }

@@ -12,6 +12,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -64,7 +65,7 @@ public class MerchantProductController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         PageResult<ProductView> result = productService.listMine(
-                requireLogin(user), parseStatus(status), new PageWindow(page - 1, size));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), parseStatus(status), new PageWindow(page - 1, size));
         return new ApiData<>(result.map(ProductResponse::ofMerchant));
     }
 
@@ -72,7 +73,7 @@ public class MerchantProductController {
     public ApiData<ProductResponse> getMine(@PathVariable long productId,
                                            @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.getMine(productId, requireLogin(user))));
+                productService.getMine(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"))));
     }
 
     @PostMapping(produces = "application/json")
@@ -80,7 +81,7 @@ public class MerchantProductController {
     public ResponseEntity<ApiData<ProductResponse>> create(@Valid @RequestBody ProductListingRequest request,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
         var product = ProductResponse.ofMerchant(productService.createDraft(
-                requireLogin(user), request.toListing(), request.toMedia()));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), request.toListing(), request.toMedia()));
         return ResponseEntity.created(URI.create("/api/v1/commerce/merchant/products/" + product.id()))
                 .body(new ApiData<>(product));
     }
@@ -90,7 +91,7 @@ public class MerchantProductController {
                                           @Valid @RequestBody ProductListingRequest request,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(productService.editListing(
-                productId, requireLogin(user), request.toListing(), request.toMedia())));
+                productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), request.toListing(), request.toMedia())));
     }
 
     /** 一体化新建商品（含完整规格集合及可选立即上架）。 */
@@ -99,7 +100,7 @@ public class MerchantProductController {
     public ResponseEntity<ApiData<ProductResponse>> createWorkspace(@Valid @RequestBody ProductWorkspaceRequest request,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
         var product = ProductResponse.ofMerchant(productService.createWorkspace(
-                requireLogin(user),
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"),
                 request.toListing(),
                 request.toMedia(),
                 request.toSkuCommands(),
@@ -115,7 +116,7 @@ public class MerchantProductController {
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(productService.updateWorkspace(
                 productId,
-                requireLogin(user),
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"),
                 request.toListing(),
                 request.toMedia(),
                 request.toSkuCommands(),
@@ -127,7 +128,7 @@ public class MerchantProductController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteMine(@PathVariable long productId,
                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        productService.deleteMine(productId, requireLogin(user));
+        productService.deleteMine(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"));
     }
 
     /** 发起商品上架；进入待审或直接在售由站点审核策略决定。 */
@@ -135,7 +136,7 @@ public class MerchantProductController {
     public ApiData<ProductResponse> submit(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.submitForListing(productId, requireLogin(user))));
+                productService.submitForListing(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"))));
     }
 
     /** 商户主动下架商品。 */
@@ -143,7 +144,7 @@ public class MerchantProductController {
     public ApiData<ProductResponse> delist(@PathVariable long productId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.delist(productId, requireLogin(user))));
+                productService.delist(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"))));
     }
 
     /** 新增或修改单条规格（{@code skuId} 为空表示新增）。 */
@@ -152,7 +153,8 @@ public class MerchantProductController {
                                            @Valid @RequestBody SkuRequest request,
                                            @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.saveSku(productId, requireLogin(user), request.toCommand())));
+                productService.saveSku(productId,
+                        AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), request.toCommand())));
     }
 
     @PostMapping(value = "/{productId}/skus/{skuId}/active", produces = "application/json")
@@ -161,7 +163,8 @@ public class MerchantProductController {
                                                    @RequestParam boolean active,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.changeSkuActive(productId, requireLogin(user), skuId, active)));
+                productService.changeSkuActive(productId,
+                        AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), skuId, active)));
     }
 
     @DeleteMapping(value = "/{productId}/skus/{skuId}", produces = "application/json")
@@ -169,7 +172,7 @@ public class MerchantProductController {
                                              @PathVariable long skuId,
                                              @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ProductResponse.ofMerchant(
-                productService.removeSku(productId, requireLogin(user), skuId)));
+                productService.removeSku(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), skuId)));
     }
 
     private static ProductStatus parseStatus(String status) {
@@ -180,14 +183,6 @@ public class MerchantProductController {
             throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
         }
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.product.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record ProductListingRequest(
             @NotBlank @Size(max = ProductListing.TITLE_MAX_LENGTH) String title,
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,

@@ -9,6 +9,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -54,20 +55,21 @@ public class AfterSaleController {
                                                   @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return new ApiData<>(afterSales.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return new ApiData<>(afterSales.listMine(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/claims/{afterSaleId}", produces = "application/json")
     public ApiData<AfterSaleDetail> get(@PathVariable long afterSaleId,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.get(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.get(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     /** 订单详情页据此显示这张单的售后进度。 */
     @GetMapping(value = "/orders/{orderId}/claims", produces = "application/json")
     public ApiData<List<AfterSaleView>> ofOrder(@PathVariable long orderId,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.ofOrder(requireLogin(user), orderId));
+        return new ApiData<>(afterSales.ofOrder(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId));
     }
 
     /** 申请售后。还没发货的只能仅退款；发了货、或确认收货后七天内，可以仅退款或退货退款。 */
@@ -75,7 +77,8 @@ public class AfterSaleController {
     @ResponseStatus(HttpStatus.CREATED)
     public ResponseEntity<ApiData<AfterSaleView>> request(@Valid @RequestBody ApplyRequest request,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
-        var claim = afterSales.request(requireLogin(user), request.orderId(), parseType(request.type()),
+        var claim = afterSales.request(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), request.orderId(), parseType(request.type()),
                 request.reason());
         return ResponseEntity.created(URI.create("/api/v1/commerce/claims/" + claim.id()))
                 .body(new ApiData<>(claim));
@@ -84,14 +87,14 @@ public class AfterSaleController {
     @PostMapping(value = "/claims/{afterSaleId}/withdraw", produces = "application/json")
     public ApiData<AfterSaleView> withdraw(@PathVariable long afterSaleId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.withdraw(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.withdraw(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     /** 不同意店主的拒绝，申请平台介入。 */
     @PostMapping(value = "/claims/{afterSaleId}/escalate", produces = "application/json")
     public ApiData<AfterSaleView> escalate(@PathVariable long afterSaleId,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.escalate(requireLogin(user), afterSaleId));
+        return new ApiData<>(afterSales.escalate(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
     /** 寄回退货：登记承运商与运单号。 */
@@ -99,7 +102,8 @@ public class AfterSaleController {
     public ApiData<AfterSaleView> shipReturn(@PathVariable long afterSaleId,
                                             @Valid @RequestBody ReturnShipmentRequest request,
                                             @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.shipReturn(requireLogin(user), afterSaleId, request.carrier(),
+        return new ApiData<>(afterSales.shipReturn(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId, request.carrier(),
                 request.trackingNo()));
     }
 
@@ -110,14 +114,6 @@ public class AfterSaleController {
             throw new BusinessException(400, "commerce.after_sale.invalid_type", "售后类型无效");
         }
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.order.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 格式层的校验（非空、长度）；能不能申请、能申请哪一种是 {@link AfterSale} 的规则。 */
     record ApplyRequest(@NotNull Long orderId,
                         @NotBlank @Size(max = 24) String type,

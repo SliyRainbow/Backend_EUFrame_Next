@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -59,7 +60,7 @@ public class AdminRefundController {
     public ApiData<RefundView> resolve(@PathVariable long refundId,
                                       @Valid @RequestBody ResolveRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(afterSales.resolveRefund(refundId, requireAdmin(admin),
+        return new ApiData<>(afterSales.resolveRefund(refundId, AuthenticatedPrincipals.requireUserId(admin, "commerce.refund.login_required", "请先登录"),
                 request.refunded(), request.note()));
     }
 
@@ -67,16 +68,8 @@ public class AdminRefundController {
     @PostMapping(value = "/payments/{payNo}", produces = "application/json")
     public ApiData<RefundView> returnUnapplied(@PathVariable @Size(max = 64) String payNo,
                                               @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(afterSales.refundUnappliedCash(payNo, requireAdmin(admin)));
+        return new ApiData<>(afterSales.refundUnappliedCash(payNo, AuthenticatedPrincipals.requireUserId(admin, "commerce.refund.login_required", "请先登录")));
     }
-
-    private static long requireAdmin(AuthenticatedUser admin) {
-        if (admin == null || admin.getId() == null) {
-            throw new BusinessException(401, "commerce.refund.login_required", "请先登录");
-        }
-        return admin.getId();
-    }
-
     private static RefundStatus parseStatus(String status) {
         try {
             return RefundStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));

@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.GetOwnedMediaAssetsUseCase;
 import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
@@ -39,7 +39,8 @@ public class MediaAssetCatalogController {
             @RequestParam(required = false) @Size(max = 256) String cursor,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        return new ApiData<>(mediaAssets.list(requireOwner(user), kind, status, keyword, cursor, size));
+        return new ApiData<>(mediaAssets.list(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "authentication required"), kind, status, keyword, cursor, size));
     }
 
     @GetMapping(value = "/lookup", produces = "application/json")
@@ -47,13 +48,7 @@ public class MediaAssetCatalogController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam @Size(max = 2000) String ids
     ) {
-        return new ApiData<>(mediaAssets.lookup(requireOwner(user), Arrays.asList(ids.split(",", -1))));
-    }
-
-    private static long requireOwner(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "authentication required");
-        }
-        return user.getId();
+        return new ApiData<>(mediaAssets.lookup(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "authentication required"), Arrays.asList(ids.split(",", -1))));
     }
 }

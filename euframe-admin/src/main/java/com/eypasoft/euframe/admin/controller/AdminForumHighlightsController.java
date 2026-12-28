@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase;
 import jakarta.validation.Valid;
@@ -31,8 +31,7 @@ public class AdminForumHighlightsController {
     @PutMapping(produces = "application/json")
     public ApiData<List<ForumHighlightsUseCase.Slot>> replace(@Valid @RequestBody WriteRequest request,
             @AuthenticationPrincipal AuthenticatedUser editor) {
-        if (editor == null || editor.getId() == null) throw new BusinessException(401, "请先登录");
-        return new ApiData<>(highlights.replace(request.slots(), editor.getId()));
+        return new ApiData<>(highlights.replace(request.slots(), AuthenticatedPrincipals.requireUserId(editor, "请先登录")));
     }
 
     public record WriteRequest(@NotNull @Size(min = 5, max = 5) List<ForumHighlightsUseCase.WriteSlot> slots) { }

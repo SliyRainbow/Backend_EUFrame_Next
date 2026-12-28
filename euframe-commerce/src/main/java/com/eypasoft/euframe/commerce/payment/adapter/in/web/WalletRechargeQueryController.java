@@ -2,10 +2,10 @@ package com.eypasoft.euframe.commerce.payment.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.payment.application.WalletRechargeQueryService;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargeHistoryPort;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -31,7 +31,7 @@ public class WalletRechargeQueryController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "commerce.payment.login_required", "请先登录");
-        return new ApiData<>(queries.listMine(user.getId(), new PageWindow(page - 1, size)));
+        long userId = AuthenticatedPrincipals.requireUserId(user, "commerce.payment.login_required", "请先登录");
+        return new ApiData<>(queries.listMine(userId, new PageWindow(page - 1, size)));
     }
 }

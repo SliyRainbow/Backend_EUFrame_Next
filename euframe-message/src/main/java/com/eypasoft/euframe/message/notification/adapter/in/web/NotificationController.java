@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.notification.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
@@ -36,12 +36,12 @@ public class NotificationController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(notifications.list(requireUserId(user), cursor, size));
+        return new ApiData<>(notifications.list(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), cursor, size));
     }
 
     @GetMapping(value = "/unread", produces = "application/json")
     public ApiData<Map<String, Long>> unreadCount(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(Map.of("total", notifications.unreadCount(requireUserId(user))));
+        return new ApiData<>(Map.of("total", notifications.unreadCount(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"))));
     }
 
     @PostMapping(value = "/{id}/read", produces = "application/json")
@@ -49,18 +49,11 @@ public class NotificationController {
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(Map.of("updated", notifications.markRead(requireUserId(user), id)));
+        return new ApiData<>(Map.of("updated", notifications.markRead(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), id)));
     }
 
     @PostMapping(value = "/read", produces = "application/json")
     public ApiData<Map<String, Integer>> markAllRead(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(Map.of("updated", notifications.markAllRead(requireUserId(user))));
-    }
-
-    private static long requireUserId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
+        return new ApiData<>(Map.of("updated", notifications.markAllRead(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"))));
     }
 }

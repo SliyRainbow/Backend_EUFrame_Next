@@ -3,8 +3,8 @@ package com.eypasoft.euframe.commerce.order.adapter.in.web;
 import com.eypasoft.euframe.commerce.order.adapter.in.web.dto.ShippingAddressResponse;
 import com.eypasoft.euframe.commerce.order.application.ShippingAddressService;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -44,7 +44,7 @@ public class ShippingAddressController {
     /** 我的全部地址：默认地址在前。地址簿是十几条量级，不分页。 */
     @GetMapping(produces = "application/json")
     public ApiData<List<ShippingAddressResponse>> listMine(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(addresses.listMine(requireLogin(user)).stream()
+        return new ApiData<>(addresses.listMine(AuthenticatedPrincipals.requireUserId(user, "commerce.address.login_required", "请先登录")).stream()
                 .map(ShippingAddressResponse::of)
                 .toList());
     }
@@ -54,7 +54,7 @@ public class ShippingAddressController {
     public ResponseEntity<ApiData<ShippingAddressResponse>> create(@Valid @RequestBody AddressRequest request,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
         var address = ShippingAddressResponse.of(addresses.create(
-                requireLogin(user), request.toConsignee(), request.makeDefault()));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.address.login_required", "请先登录"), request.toConsignee(), request.makeDefault()));
         return ResponseEntity.created(URI.create("/api/v1/commerce/addresses/" + address.id()))
                 .body(new ApiData<>(address));
     }
@@ -64,30 +64,23 @@ public class ShippingAddressController {
                                                   @Valid @RequestBody AddressRequest request,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ShippingAddressResponse.of(addresses.update(
-                requireLogin(user), addressId, request.toConsignee(), request.makeDefault())));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.address.login_required", "请先登录"),
+                addressId, request.toConsignee(), request.makeDefault())));
     }
 
     @PostMapping(value = "/{addressId}/default", produces = "application/json")
     public ApiData<ShippingAddressResponse> markDefault(@PathVariable long addressId,
                                                        @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(ShippingAddressResponse.of(
-                addresses.markDefault(requireLogin(user), addressId)));
+                addresses.markDefault(AuthenticatedPrincipals.requireUserId(user, "commerce.address.login_required", "请先登录"), addressId)));
     }
 
     @DeleteMapping("/{addressId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long addressId,
                                @AuthenticationPrincipal AuthenticatedUser user) {
-        addresses.delete(requireLogin(user), addressId);
+        addresses.delete(AuthenticatedPrincipals.requireUserId(user, "commerce.address.login_required", "请先登录"), addressId);
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.address.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /**
      * 收货地址请求的结构与格式校验；地址业务规则由 {@link Consignee} 负责。
      */
