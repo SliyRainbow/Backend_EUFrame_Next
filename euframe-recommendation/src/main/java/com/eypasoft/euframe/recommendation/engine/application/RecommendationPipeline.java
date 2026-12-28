@@ -3,6 +3,7 @@ package com.eypasoft.euframe.recommendation.engine.application;
 import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.api.query.ContentFeatures;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.domain.CandidatePool;
 import com.eypasoft.euframe.recommendation.engine.domain.CandidateRanker;
@@ -14,13 +15,18 @@ import com.eypasoft.euframe.recommendation.engine.domain.RankingWeights;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
 import com.eypasoft.euframe.recommendation.engine.domain.RecentViewPolicy;
 import com.eypasoft.euframe.recommendation.engine.domain.UserSignals;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * 推荐流水线：信号 → 兴趣画像 → 多路召回 → 补特征 → 线性融合排序 → 多样性重排。
@@ -37,13 +43,21 @@ import java.util.Set;
 public class RecommendationPipeline {
     private final ContentFeatureQuery contentFeatures;
     private final CandidateRecall recall;
+    private final Executor executor;
     private final InterestProfileBuilder profiles = new InterestProfileBuilder();
     private final CandidateRanker ranker = new CandidateRanker();
     private final DiversityReranker reranker = new DiversityReranker();
 
     public RecommendationPipeline(ContentFeatureQuery contentFeatures, CandidateRecall recall) {
+        this(contentFeatures, recall, Runnable::run);
+    }
+
+    @Autowired
+    public RecommendationPipeline(ContentFeatureQuery contentFeatures, CandidateRecall recall,
+                                  @Qualifier(RecommendationReadExecutorConfig.BEAN_NAME) Executor executor) {
         this.contentFeatures = contentFeatures;
         this.recall = recall;
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     /**
@@ -84,8 +98,14 @@ public class RecommendationPipeline {
     }
 
     public Candidates candidates(UserSignals signals, ContentRating rating, Instant now, ContentScope scope, long seed) {
-        Map<Long, ContentFeatures> engaged = contentFeatures.features(signals.touchedArticleIds(), rating);
-        InterestProfile profile = profiles.build(signals, engaged, contentFeatures.tagStatistics(), now);
+        CompletableFuture<Map<Long, ContentFeatures>> engagedFuture =
+                ParallelReads.supply(() -> contentFeatures.features(signals.touchedArticleIds(), rating), executor);
+        CompletableFuture<TagStatistics> statisticsFuture =
+                ParallelReads.supply(contentFeatures::tagStatistics, executor);
+        ParallelReads.awaitAll(engagedFuture, statisticsFuture);
+
+        Map<Long, ContentFeatures> engaged = engagedFuture.join();
+        InterestProfile profile = profiles.build(signals, engaged, statisticsFuture.join(), now);
         CandidatePool pool = recall.recall(signals, profile, rating, now, scope, seed);
         if (pool.isEmpty()) return new Candidates(profile, pool, Map.of(), Map.of(), Set.of());
 

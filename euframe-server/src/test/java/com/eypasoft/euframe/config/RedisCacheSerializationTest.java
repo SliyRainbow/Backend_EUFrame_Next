@@ -7,6 +7,7 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.api.query.ContentCreatorView;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.TagStatistics;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import org.junit.jupiter.api.Test;
@@ -196,6 +197,17 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void tagStatisticsSurviveTheRoundTrip() {
+        var empty = new TagStatistics(0, Map.of());
+        var single = new TagStatistics(12, Map.of(7L, 3));
+        var multiple = new TagStatistics(1_000, Map.of(1L, 80, 2L, 40, 3L, 450, 5_000_000_000L, 12));
+
+        assertThat(roundTrip(empty)).isEqualTo(empty);
+        assertThat(roundTrip(single)).isEqualTo(single);
+        assertThat(roundTrip(multiple)).isEqualTo(multiple);
+    }
+
+    @Test
     void cachePrefixUsesVersionTwoNamespace() {
         var manager = config.cacheManager(mock(RedisConnectionFactory.class));
         manager.afterPropertiesSet();
@@ -205,6 +217,7 @@ class RedisCacheSerializationTest {
 
         assertThat(redisCache.getCacheConfiguration().getKeyPrefixFor("content-article"))
                 .isEqualTo("euframe:cache:v2:content-article:");
+        assertThat(manager.getCache("content-tag-statistics")).isNotNull();
     }
 
     private Object roundTrip(Object value) {

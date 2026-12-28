@@ -17,7 +17,6 @@ import com.eypasoft.euframe.recommendation.engine.domain.InterestProfileBuilder;
 import com.eypasoft.euframe.recommendation.engine.domain.UserSignals;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Comparator;
@@ -59,7 +58,6 @@ public class RecommendationExplanationService implements ExplainRecommendationsU
     }
 
     @Override
-    @Transactional(readOnly = true)
     public RecommendationExplanationView.InterestProfile interestProfile(long userId, ContentRating viewerRating) {
         if (!privacy.settingOf(userId).personalizedEnabled()) {
             return new RecommendationExplanationView.InterestProfile(false, List.of());
@@ -90,7 +88,6 @@ public class RecommendationExplanationService implements ExplainRecommendationsU
     }
 
     @Override
-    @Transactional(readOnly = true)
     public RecommendationExplanationView.FeedbackTargets feedbackTargets(long userId, long articleId,
                                                                          ContentRating viewerRating) {
         List<ContentFeedView.Item> cards = contentCards.listVisible(List.of(articleId), viewerRating);

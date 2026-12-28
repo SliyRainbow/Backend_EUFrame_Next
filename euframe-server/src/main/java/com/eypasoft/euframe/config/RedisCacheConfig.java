@@ -56,6 +56,8 @@ public class RedisCacheConfig {
                 .entryTtl(jitteredTtl(Duration.ofSeconds(20), Duration.ofSeconds(45))));
         custom.put("content-creator-ranking", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
+        custom.put("content-tag-statistics", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("recommendation-related", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(10), Duration.ofMinutes(20))));
         custom.put("system-config", baseConfig()
