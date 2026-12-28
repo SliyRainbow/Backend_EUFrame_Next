@@ -11,5 +11,9 @@ public interface MediaAssetVisibilityPort {
     }
 
     /** Playback/cover uses can be public while an attachment download in the body remains restricted. */
-    record Reference(long articleId, long authorId, boolean inlinePublic, String bodyHtml) { }
+    record Reference(long articleId, long authorId, boolean inlinePublic, String bodyHtml, boolean viewerScoped) {
+        public Reference(long articleId, long authorId, boolean inlinePublic, String bodyHtml) {
+            this(articleId, authorId, inlinePublic, bodyHtml, false);
+        }
+    }
 }

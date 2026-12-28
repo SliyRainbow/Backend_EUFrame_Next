@@ -612,6 +612,172 @@ class MediaAssetContentControllerTest {
         assertNotEquals(first, changed.getHeaders().getETag());
     }
 
+    @Test
+    void publiclyReadableGatewayAssetSkipsAccessReaderForBothContentAndGrant() {
+        MediaAsset asset = publicGatewayAsset();
+        when(assets.findById(asset.id())).thenReturn(Optional.of(asset));
+        when(delivery.deliversThroughGateway(asset)).thenReturn(true);
+        when(delivery.gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), eq(MediaDeliveryPort.Exposure.PUBLIC)))
+                .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.example.test/v2/o/pub?e=1", Instant.parse("2026-07-19T01:00:00Z")));
+
+        MockHttpServletRequest contentReq = embedded();
+        contentReq.setCookies(new Cookie("euframe_media", SESSION));
+        var contentResp = controller.content(55, "inline", null, null, contentReq, new MockHttpServletResponse());
+        assertEquals(HttpStatus.TEMPORARY_REDIRECT, contentResp.getStatusCode());
+        assertEquals("max-age=3600, private", contentResp.getHeaders().getCacheControl());
+
+        var grantResp = preview(55);
+        assertEquals(HttpStatus.OK, grantResp.getStatusCode());
+        assertEquals("https://file.example.test/v2/o/pub?e=1", grantResp.getBody().data().url());
+
+        verifyNoInteractions(access);
+    }
+
+    @Test
+    void nonPublicGatewayAssetInvokesAccessReaderOncePerRequestForContentAndGrant() {
+        MediaAsset asset = gatewayAsset();
+        readable(asset);
+        when(delivery.deliversThroughGateway(asset)).thenReturn(true);
+        when(delivery.gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), eq(MediaDeliveryPort.Exposure.PUBLIC)))
+                .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.example.test/v2/o/pub?e=1", Instant.parse("2026-07-19T01:00:00Z")));
+
+        MockHttpServletRequest contentReq = embedded();
+        contentReq.setCookies(new Cookie("euframe_media", SESSION));
+        var contentResp = controller.content(55, "inline", null, null, contentReq, new MockHttpServletResponse());
+        assertEquals(HttpStatus.TEMPORARY_REDIRECT, contentResp.getStatusCode());
+        assertEquals("max-age=3600, private", contentResp.getHeaders().getCacheControl());
+        verify(access, org.mockito.Mockito.times(1)).isReadableAt(eq(55L), any(ContentRating.class));
+
+        org.mockito.Mockito.clearInvocations(access);
+        var grantResp = preview(55);
+        assertEquals(HttpStatus.OK, grantResp.getStatusCode());
+        verify(access, org.mockito.Mockito.times(1)).isReadableAt(eq(55L), any(ContentRating.class));
+    }
+
+    @Test
+    void authenticatedMemberGatewayRequestsComputeExposureInOneVisibilityPass() {
+        MediaAsset asset = gatewayAsset();
+        when(assets.findById(asset.id())).thenReturn(Optional.of(asset));
+        when(delivery.deliversThroughGateway(asset)).thenReturn(true);
+        when(delivery.gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), any()))
+                .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.example.test/v2/o/x?e=1", Instant.parse("2026-07-19T01:00:00Z")));
+
+        var visibility = mock(com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.class);
+        var downloads = mock(com.eypasoft.euframe.content.application.port.out.ContentDownloadReader.class);
+        var bodyPolicy = new com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy();
+        var bodyAccess = new com.eypasoft.euframe.content.application.query.ContentBodyAccessService(
+                bodyPolicy, (articleId, userId) -> false, userId -> Optional.of(ContentRating.ADULT));
+        var articles = mock(com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.class);
+        var accounts = mock(com.eypasoft.euframe.user.api.IdentityAccountDirectory.class);
+        var accountView = mock(com.eypasoft.euframe.user.api.IdentityAccountView.class);
+        when(accountView.id()).thenReturn(100L);
+        when(accountView.role()).thenReturn("USER");
+        when(accountView.active()).thenReturn(true);
+        GetViewerContentRatingUseCase ratingPolicy = viewer -> viewer == null ? ContentRating.TEEN : ContentRating.ADULT;
+        when(accounts.findById(100L)).thenReturn(Optional.of(accountView));
+        var contentPolicy = new com.eypasoft.euframe.content.application.query.ContentAccessPolicy(
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS, accounts, ratingPolicy, articles);
+        var realAccess = new com.eypasoft.euframe.content.application.query.MediaAssetAccessService(
+                visibility, bodyPolicy, bodyAccess, downloads, contentPolicy);
+        var authService = new MediaAssetAuthorizationService(assets, realAccess, ratingPolicy);
+        var realContentController = new MediaAssetContentController(
+                authService, providers, delivery, new MediaSessionCookies(true, Optional::empty),
+                new MediaRequestPolicy(List.of(SITE)), downloadTickets);
+        var realGrantController = new MediaAccessGrantController(
+                authService, delivery, guard, new ClientIpResolver("127.0.0.1,::1"),
+                new MediaSessionCookies(true, Optional::empty), downloadTickets, mock(JwtUtil.class));
+
+        AuthenticatedAccount member = mock(AuthenticatedAccount.class);
+        when(member.getId()).thenReturn(100L);
+        when(member.getRole()).thenReturn("USER");
+        SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(member, null, List.of()));
+
+        // 1. commerce.order_line (viewer-scoped) -> RESTRICTED, 1 visibility query
+        when(visibility.readableReferences(55L, ContentRating.ADULT, 100L)).thenReturn(List.of(
+                new com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.Reference(0, 0, true, null, true)));
+        assertSinglePassGatewayExposure(realContentController, realGrantController, member, visibility, asset,
+                MediaDeliveryPort.Exposure.RESTRICTED, "max-age=600, private");
+
+        // 2. MEMBERS_ONLY article -> RESTRICTED, 1 visibility query
+        when(articles.findPublished(List.of(101L))).thenReturn(Map.of(101L,
+                new com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.Subject(
+                        9L, com.eypasoft.euframe.content.api.model.ArticleType.GALLERY,
+                        com.eypasoft.euframe.content.api.model.ArticleVisibility.MEMBERS_ONLY, ContentRating.GENERAL)));
+        when(visibility.readableReferences(55L, ContentRating.ADULT, 100L)).thenReturn(List.of(
+                new com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.Reference(101L, 9L, true, null, true)));
+        assertSinglePassGatewayExposure(realContentController, realGrantController, member, visibility, asset,
+                MediaDeliveryPort.Exposure.RESTRICTED, "max-age=600, private");
+
+        // 3. ADULT-only PUBLIC article -> RESTRICTED, 1 visibility query
+        when(articles.findPublished(List.of(102L))).thenReturn(Map.of(102L,
+                new com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.Subject(
+                        9L, com.eypasoft.euframe.content.api.model.ArticleType.GALLERY,
+                        com.eypasoft.euframe.content.api.model.ArticleVisibility.PUBLIC, ContentRating.ADULT)));
+        when(visibility.readableReferences(55L, ContentRating.ADULT, 100L)).thenReturn(List.of(
+                new com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.Reference(102L, 9L, true, null, false)));
+        assertSinglePassGatewayExposure(realContentController, realGrantController, member, visibility, asset,
+                MediaDeliveryPort.Exposure.RESTRICTED, "max-age=600, private");
+
+        // 4. Hidden-block (data-hide="signin") on PUBLIC GENERAL article -> RESTRICTED, 1 visibility query
+        when(articles.findPublished(List.of(103L))).thenReturn(Map.of(103L,
+                new com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.Subject(
+                        9L, com.eypasoft.euframe.content.api.model.ArticleType.GALLERY,
+                        com.eypasoft.euframe.content.api.model.ArticleVisibility.PUBLIC, ContentRating.GENERAL)));
+        when(visibility.readableReferences(55L, ContentRating.ADULT, 100L)).thenReturn(List.of(
+                new com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.Reference(
+                        103L, 9L, false, "<div data-hide='signin'><img src='/api/v1/media/55/content'></div>", false)));
+        assertSinglePassGatewayExposure(realContentController, realGrantController, member, visibility, asset,
+                MediaDeliveryPort.Exposure.RESTRICTED, "max-age=600, private");
+
+        // 5. Published PUBLIC GENERAL article -> PUBLIC, 1 visibility query
+        when(articles.findPublished(List.of(104L))).thenReturn(Map.of(104L,
+                new com.eypasoft.euframe.content.application.port.out.ArticleAccessReader.Subject(
+                        9L, com.eypasoft.euframe.content.api.model.ArticleType.GALLERY,
+                        com.eypasoft.euframe.content.api.model.ArticleVisibility.PUBLIC, ContentRating.GENERAL)));
+        when(visibility.readableReferences(55L, ContentRating.ADULT, 100L)).thenReturn(List.of(
+                new com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort.Reference(104L, 9L, true, null, false)));
+        assertSinglePassGatewayExposure(realContentController, realGrantController, member, visibility, asset,
+                MediaDeliveryPort.Exposure.PUBLIC, "max-age=3600, private");
+    }
+
+    private void assertSinglePassGatewayExposure(
+            MediaAssetContentController contentController,
+            MediaAccessGrantController grantController,
+            AuthenticatedAccount member,
+            com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort visibility,
+            MediaAsset asset,
+            MediaDeliveryPort.Exposure expectedExposure,
+            String expectedCacheControl) {
+        long memberId = member.getId();
+        org.mockito.Mockito.clearInvocations(visibility, delivery);
+        MockHttpServletRequest req = embedded();
+        req.setCookies(new Cookie("euframe_media", SESSION));
+        var contentResp = contentController.content(asset.id(), "inline", null, null, req, new MockHttpServletResponse());
+        assertEquals(HttpStatus.TEMPORARY_REDIRECT, contentResp.getStatusCode());
+        assertEquals(expectedCacheControl, contentResp.getHeaders().getCacheControl());
+        verify(delivery).gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE),
+                eq(new BrowserSession(SESSION)), eq(expectedExposure));
+        verify(visibility, org.mockito.Mockito.times(1)).readableReferences(eq(asset.id()), any(), eq(memberId));
+
+        org.mockito.Mockito.clearInvocations(visibility, delivery);
+        var grantResp = grantController.issue(asset.id(),
+                new MediaAccessGrantController.Request(MediaAccessGrantController.Purpose.PREVIEW, null),
+                member, new MockHttpServletRequest(), new MockHttpServletResponse());
+        assertEquals(HttpStatus.OK, grantResp.getStatusCode());
+        verify(delivery).gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), eq(expectedExposure));
+        verify(visibility, org.mockito.Mockito.times(1)).readableReferences(eq(asset.id()), any(), eq(memberId));
+    }
+
+    private MediaAsset publicGatewayAsset() {
+        Instant now = Instant.parse("2026-07-19T00:00:00Z");
+        return new MediaAsset(
+                55, 9, "r2-legacy", "wordpress", "uploads/2023/10/public-avatar.jpg", null, "public-avatar.jpg",
+                MediaKind.IMAGE, "image/jpeg", 0, "0".repeat(64), null, null, null,
+                MediaAssetStatus.READY, Map.of(), now, now, 0, true
+        );
+    }
+
     private MediaAsset missingDigestAsset(long id, long version, Instant updatedAt) {
         return new MediaAsset(id, 9, "local", "", "media/" + id, null,
                 "video.mp4", MediaKind.VIDEO, "video/mp4", 5L * 1024 * 1024 * 1024, null, null, null, null,

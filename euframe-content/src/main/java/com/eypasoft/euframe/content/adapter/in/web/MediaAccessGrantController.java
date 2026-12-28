@@ -91,15 +91,25 @@ public class MediaAccessGrantController {
         } else {
             downloadLimits.enforcePreview(viewerId, clientIp);
         }
-        MediaAsset asset = authorization.readable(assetId, download, input.articleId(), viewer);
-        if (asset == null) throw new BusinessException(404, "media.asset_not_found", "媒体不存在或不可访问");
         var disposition = download ? MediaDeliveryPort.Disposition.ATTACHMENT : MediaDeliveryPort.Disposition.INLINE;
+        AuthorizeMediaAssetUseCase.AuthorizedAsset authorized = authorization.authorize(
+                assetId,
+                download,
+                input.articleId(),
+                viewer,
+                candidate -> !nativeClient
+                        && (download || MediaAssetContentController.inlineSafeMimeType(candidate.mimeType(), disposition))
+                        && delivery.deliversThroughGateway(candidate)
+                        && !requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())
+        );
+        if (authorized == null) throw new BusinessException(404, "media.asset_not_found", "媒体不存在或不可访问");
+        MediaAsset asset = authorized.asset();
         if (!download && !MediaAssetContentController.inlineSafeMimeType(asset.mimeType(), disposition)) {
             throw new BusinessException(403, "media.preview_unsupported", "此文件不支持在线预览");
         }
         Grant grant = nativeClient
                 ? nativeGrant(asset, disposition, input.articleId(), viewer)
-                : browserGrant(asset, disposition, input.articleId(), request, response);
+                : browserGrant(asset, authorized.exposure(), disposition, input.articleId(), request, response);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
                 .varyBy("Cookie", "Authorization", "Origin").body(new ApiData<>(grant));
     }
@@ -118,13 +128,15 @@ public class MediaAccessGrantController {
         return new Grant(url, Instant.now().plusSeconds(JwtUtil.MEDIA_LIFETIME_SECONDS), "GET", Map.of("Authorization", "Bearer " + token), "omit");
     }
 
-    private Grant browserGrant(MediaAsset asset, MediaDeliveryPort.Disposition disposition, Long articleId,
+    private Grant browserGrant(MediaAsset asset, MediaDeliveryPort.Exposure exposure,
+                               MediaDeliveryPort.Disposition disposition, Long articleId,
                                HttpServletRequest request, HttpServletResponse response) {
         if (delivery.deliversThroughGateway(asset)) {
             if (requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())) {
                 return readGrant(delivery.openGatewayLink(asset, disposition), "omit");
             }
-            return readGrant(delivery.gatewayLink(asset, disposition, sessions.ensure(request, response), authorization.exposure(asset)), "include");
+            MediaDeliveryPort.Exposure resolvedExposure = exposure != null ? exposure : authorization.exposure(asset);
+            return readGrant(delivery.gatewayLink(asset, disposition, sessions.ensure(request, response), resolvedExposure), "include");
         }
         var direct = delivery.directRead(asset, disposition);
         if (direct.isPresent()) return readGrant(direct.get(), "omit");

@@ -78,6 +78,24 @@ public class ContentAccessPolicy {
         return java.util.Set.copyOf(result);
     }
 
+    /** 一次读取作品权限元数据，同时判定当前查看者与匿名访客的可读作品集合。 */
+    public ReadableArticleIds readableIdsWithGuest(java.util.Collection<Long> articleIds, Long viewerId,
+                                                   ContentRating guestRating) {
+        if (articleIds.isEmpty()) return new ReadableArticleIds(java.util.Set.of(), java.util.Set.of());
+        Reader viewer = reader(viewerId);
+        Reader guest = new Reader(null, guestRating == null ? ContentRating.GENERAL : guestRating, false);
+        var enabled = RuntimeSettingsProvider.FeatureModules.of(settings);
+        java.util.Set<Long> viewerResult = new java.util.HashSet<>();
+        java.util.Set<Long> guestResult = new java.util.HashSet<>();
+        articles.findPublished(articleIds).forEach((id, subject) -> {
+            if (decision(subject, viewer, enabled) == Access.ALLOWED) viewerResult.add(id);
+            if (decision(subject, guest, enabled) == Access.ALLOWED) guestResult.add(id);
+        });
+        return new ReadableArticleIds(java.util.Set.copyOf(viewerResult), java.util.Set.copyOf(guestResult));
+    }
+
+    public record ReadableArticleIds(java.util.Set<Long> forViewer, java.util.Set<Long> forGuest) { }
+
     private void requireReadable(Subject article, Reader viewer) {
         switch (decision(article, viewer, RuntimeSettingsProvider.FeatureModules.of(settings))) {
             case ALLOWED -> { }
