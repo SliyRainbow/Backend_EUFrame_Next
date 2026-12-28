@@ -40,12 +40,6 @@ public class ForumModeratorAuthority {
         throw new BusinessException(403, "只有该版块的版主或管理员可以" + describe(action));
     }
 
-    /** 仅限全站管理员的动作（全站置顶、版块增改、任命版主）。 */
-    public void requireSiteWide(boolean siteWide, String action) {
-        if (siteWide) return;
-        throw new BusinessException(403, "只有管理员可以" + action);
-    }
-
     /** 版主管理的版块；管理员返回空列表表示「不受版块限制」，由调用方按 siteWide 区分。 */
     public List<Long> moderatedBoards(long actorId) {
         return moderators.boardIdsOf(actorId);

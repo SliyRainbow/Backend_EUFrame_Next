@@ -186,13 +186,6 @@ public class SiteBootstrapService {
         }
     }
 
-    private boolean hasActiveAdmin() {
-        Boolean exists = jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM identity.user_account WHERE role = 'ADMIN' AND status = 1)",
-                Boolean.class);
-        return Boolean.TRUE.equals(exists);
-    }
-
     private boolean isInitialized() {
         Boolean initialized = jdbc.queryForObject(
                 "SELECT initialized_at IS NOT NULL FROM system.installation_state WHERE id = TRUE",

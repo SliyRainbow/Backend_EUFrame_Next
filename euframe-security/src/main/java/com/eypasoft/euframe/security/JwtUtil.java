@@ -155,19 +155,6 @@ public class JwtUtil {
                 .compact();
     }
 
-    public Long extractUserId(String token) {
-        return extractClaims(token).get("userId", Long.class);
-    }
-
-    public long extractTokenVersion(String token) {
-        Number version = extractClaims(token).get("tokenVersion", Number.class);
-        return version == null ? -1L : version.longValue();
-    }
-
-    public String extractScope(String token) {
-        return extractClaims(token).get("scope", String.class);
-    }
-
     /** 提取 jti（JWT 唯一标识），用于黑名单查询 / 写入。 */
     public String extractJti(String token) {
         return extractClaims(token).getId();
@@ -177,16 +164,6 @@ public class JwtUtil {
     public long extractExpirationMillis(String token) {
         var exp = extractClaims(token).getExpiration();
         return exp != null ? exp.toInstant().toEpochMilli() : 0;
-    }
-
-    /**
-     * 提取签发时间（毫秒时间戳）。
-     * 用于"改密码后吊销该用户全部 token"——把改密时间写进 Redis，filter 里把
-     * 任何 iat &lt; 改密时间 的 token 一律拒绝，无需逐个 token 加黑名单。
-     */
-    public long extractIssuedAtMillis(String token) {
-        var iat = extractClaims(token).getIssuedAt();
-        return iat != null ? iat.toInstant().toEpochMilli() : 0;
     }
 
     private Claims extractClaims(String token) {

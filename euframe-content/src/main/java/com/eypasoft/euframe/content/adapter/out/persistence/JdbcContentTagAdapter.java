@@ -50,42 +50,6 @@ public class JdbcContentTagAdapter implements ContentTagPort {
             LIMIT :limit OFFSET :offset
             """;
 
-    private static final String FIND_BY_KEYWORD = """
-            WITH matched_tags AS MATERIALIZED (
-                SELECT t.id, t.name
-                FROM content.tag t
-                WHERE t.name ILIKE :keyword ESCAPE '\\'
-                   OR EXISTS (
-                       SELECT 1 FROM content.tag_alias sub_alias
-                       JOIN content.tag sub_tag ON sub_tag.id = sub_alias.tag_id
-                       WHERE sub_alias.canonical_tag_id = t.id
-                         AND sub_tag.name ILIKE :keyword ESCAPE '\\'
-                   )
-            ),
-            usage AS (
-                SELECT at.tag_id, count(*) AS usage_count
-                FROM content.article_tag at
-                JOIN matched_tags mt ON mt.id = at.tag_id
-                GROUP BY at.tag_id
-            ),
-            alias_count AS (
-                SELECT ta.canonical_tag_id AS tag_id, count(*) AS aliases
-                FROM content.tag_alias ta
-                JOIN matched_tags mt ON mt.id = ta.canonical_tag_id
-                GROUP BY ta.canonical_tag_id
-            )
-            SELECT t.id, t.name, COALESCE(u.usage_count, 0) AS usage_count,
-                   alias.canonical_tag_id, canonical.name AS canonical_name,
-                   COALESCE(ac.aliases, 0) AS alias_count
-            FROM matched_tags t
-            LEFT JOIN usage u ON u.tag_id = t.id
-            LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
-            LEFT JOIN content.tag canonical ON canonical.id = alias.canonical_tag_id
-            LEFT JOIN alias_count ac ON ac.tag_id = t.id
-            ORDER BY usage_count DESC, t.id
-            LIMIT :limit OFFSET :offset
-            """;
-
     private final NamedParameterJdbcTemplate jdbc;
     private final TagSynonymMemoryCache synonymCache;
 

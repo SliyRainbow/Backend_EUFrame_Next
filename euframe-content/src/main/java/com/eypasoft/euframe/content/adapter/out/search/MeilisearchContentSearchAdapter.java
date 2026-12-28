@@ -18,8 +18,10 @@ import com.eypasoft.euframe.meilisearch.MeiliSearchQuery;
 import com.eypasoft.euframe.meilisearch.MeiliSearchResult;
 import com.eypasoft.euframe.meilisearch.MeilisearchClient;
 import com.eypasoft.euframe.meilisearch.MeilisearchException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.eypasoft.euframe.meilisearch.MeilisearchIndexSyncSource;
+import com.eypasoft.euframe.meilisearch.MeilisearchIndexSynchronizer;
+import com.eypasoft.euframe.meilisearch.MeilisearchIndexSynchronizer.ConflictExceptions;
+import com.eypasoft.euframe.meilisearch.MeilisearchIndexSynchronizer.SynonymPayload;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
@@ -35,12 +37,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 /**
@@ -56,7 +54,6 @@ import java.util.stream.Collectors;
 @Component
 @Primary
 public class MeilisearchContentSearchAdapter implements ContentSearchReader, ContentSearchIndexPort {
-    private static final Logger log = LoggerFactory.getLogger(MeilisearchContentSearchAdapter.class);
     private static final int SYNC_BATCH_SIZE = 200;
     private static final List<ArticleType> OVERVIEW_TYPES = List.of(ArticleType.values());
     private static final MeiliIndexSettings INDEX_SETTINGS = new MeiliIndexSettings(
@@ -71,14 +68,9 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     private final JdbcContentSearchIndexLoader indexLoader;
     private final ContentAccessPolicy access;
     private final MeilisearchClient meilisearch;
+    private final MeilisearchIndexSynchronizer<JdbcContentSearchIndexLoader.DirtyEntry> synchronizer;
 
-    private final ReentrantLock syncLock = new ReentrantLock();
-    private final AtomicBoolean fullRebuildInProgress = new AtomicBoolean(false);
-    private final AtomicBoolean settingsApplied = new AtomicBoolean(false);
-    private final AtomicBoolean indexReady = new AtomicBoolean(false);
     private final AtomicBoolean synonymsDirty = new AtomicBoolean(true);
-    private final AtomicLong lastSynonymsRevision = new AtomicLong(-1L);
-    private final AtomicInteger lastSynonymsSignature = new AtomicInteger(0);
     private final AtomicReference<Instant> lastSyncedAt = new AtomicReference<>(null);
 
     public MeilisearchContentSearchAdapter(
@@ -91,10 +83,70 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         this.indexLoader = indexLoader;
         this.access = access;
         this.meilisearch = meilisearch.orElse(null);
+        this.synchronizer = new MeilisearchIndexSynchronizer<>(
+                this.meilisearch,
+                new MeilisearchIndexSynchronizer.Config(
+                        "articles",
+                        "docId",
+                        INDEX_SETTINGS,
+                        SYNC_BATCH_SIZE,
+                        Duration.ofSeconds(25),
+                        Duration.ofSeconds(30),
+                        new ConflictExceptions(
+                                () -> new BusinessException(409, "search.reindex_in_progress", "索引全量重建正在执行中，请稍后再试"),
+                                () -> new BusinessException(409, "search.reindex_in_progress", "索引同步任务繁忙，请稍后再试"),
+                                () -> new BusinessException(409, "search.reindex_in_progress", "索引同步等待已中断，请稍后再试")
+                        )
+                ),
+                new MeilisearchIndexSyncSource<>() {
+                    @Override
+                    public long currentMaxDirtyRevision() {
+                        return indexLoader.currentMaxDirtyRevision();
+                    }
+
+                    @Override
+                    public void purgeDirtyUpTo(long maxRevisionSeq) {
+                        indexLoader.purgeDirtyUpTo(maxRevisionSeq);
+                    }
+
+                    @Override
+                    public FullScanBatch loadFullScanBatch(long cursor, int batchSize) {
+                        JdbcContentSearchIndexLoader.FullScanBatch batch =
+                                indexLoader.loadPublicBatchAfterId(cursor, batchSize);
+                        return new FullScanBatch(batch.documents(), batch.lastArticleId());
+                    }
+
+                    @Override
+                    public List<JdbcContentSearchIndexLoader.DirtyEntry> claimDirtyBatch(int batchSize) {
+                        return indexLoader.claimDirtyBatch(batchSize);
+                    }
+
+                    @Override
+                    public DirtyDocumentBatch loadDirtyDocuments(List<JdbcContentSearchIndexLoader.DirtyEntry> claimed) {
+                        JdbcContentSearchIndexLoader.DirtyArticleBatch batch = indexLoader.loadDirtyArticles(claimed);
+                        return new DirtyDocumentBatch(batch.upserts(), batch.deleteDocIds());
+                    }
+
+                    @Override
+                    public void acknowledgeDirtyBatch(List<JdbcContentSearchIndexLoader.DirtyEntry> claimed) {
+                        indexLoader.acknowledgeDirtyBatch(claimed);
+                    }
+
+                    @Override
+                    public void onSynonymsSynced() {
+                        synonymsDirty.set(false);
+                    }
+
+                    @Override
+                    public void onSyncCompleted() {
+                        lastSyncedAt.set(Instant.now());
+                    }
+                }
+        );
     }
 
     public boolean isMeilisearchActive() {
-        return meilisearch != null && meilisearch.isAvailableForQuery() && indexReady.get();
+        return synchronizer.isAvailableForQuery();
     }
 
     @Override
@@ -252,12 +304,12 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
                 healthy = false;
             }
         }
-        boolean active = configured && healthy && indexReady.get();
+        boolean active = configured && healthy && synchronizer.isIndexReady();
         return new ContentSearchEngineStatusView(
                 active ? "MEILISEARCH" : "POSTGRES_FALLBACK",
                 configured,
                 healthy,
-                indexReady.get(),
+                synchronizer.isIndexReady(),
                 docs,
                 dictionary.groupCount(),
                 lastSyncedAt.get()
@@ -266,189 +318,36 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
 
     @Override
     public ContentSearchEngineStatusView synchronize(boolean fullRebuild) {
-        if (fullRebuild) {
-            if (!fullRebuildInProgress.compareAndSet(false, true)) {
-                throw new BusinessException(409, "search.reindex_in_progress", "索引全量重建正在执行中，请稍后再试");
-            }
-            try {
-                acquireSyncLockWithTimeout();
-                try {
-                    runSynchronizationLocked(true);
-                } finally {
-                    syncLock.unlock();
-                }
-            } finally {
-                fullRebuildInProgress.set(false);
-            }
+        if (!synchronizer.isConfigured()) {
+            indexLoader.loadSynonymSnapshot();
+            lastSyncedAt.set(Instant.now());
             return status();
         }
-        acquireSyncLockWithTimeout();
-        try {
-            runSynchronizationLocked(false);
-        } finally {
-            syncLock.unlock();
-        }
+        synchronizer.synchronize(fullRebuild, this::loadSynonymsForSync);
         return status();
-    }
-
-    private void acquireSyncLockWithTimeout() {
-        try {
-            if (!syncLock.tryLock(30, TimeUnit.SECONDS)) {
-                throw new BusinessException(409, "search.reindex_in_progress", "索引同步任务繁忙，请稍后再试");
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new BusinessException(409, "search.reindex_in_progress", "索引同步等待已中断，请稍后再试");
-        }
     }
 
     @Override
     public void pollIncrementalSync() {
-        if (meilisearch == null || !meilisearch.isConfigured()) return;
-        if (!syncLock.tryLock()) return;
-        try {
-            runSynchronizationLocked(false);
-        } catch (Exception exception) {
-            log.warn("Background Meilisearch incremental sync skipped due to error: {}", exception.getMessage());
-        } finally {
-            syncLock.unlock();
-        }
+        synchronizer.pollIncrementalSync(this::loadSynonymsForSync);
     }
 
     @Override
     public void observeRemoteReadiness() {
-        if (indexReady.get() || meilisearch == null || !meilisearch.isConfigured()) return;
-        try {
-            if (meilisearch.checkHealth() && meilisearch.fetchDocumentCount(articleIndexUid()) > 0L) {
-                indexReady.set(true);
-            }
-        } catch (MeilisearchException ignored) {
-            // 远程尚未初始化完成时维持本地数据库降级
-        }
+        synchronizer.observeRemoteReadiness();
     }
 
     @Override
     public void onTagSynonymsMutated(Collection<Long> affectedCanonicalTagIds) {
         indexLoader.invalidateSynonymCache();
         synonymsDirty.set(true);
-        if (!indexReady.get() || meilisearch == null || !meilisearch.isConfigured()) return;
+        if (!synchronizer.isIndexReady() || !synchronizer.isConfigured()) return;
         Thread.ofVirtual().name("euframe-meili-synonym-sync").start(this::pollIncrementalSync);
     }
 
-    private void runSynchronizationLocked(boolean fullRebuild) {
+    private SynonymPayload loadSynonymsForSync() {
         SynonymSnapshot dictionary = indexLoader.loadSynonymSnapshot();
-        if (meilisearch == null || !meilisearch.isConfigured()) {
-            lastSyncedAt.set(Instant.now());
-            return;
-        }
-        String liveUid = articleIndexUid();
-
-        if (fullRebuild) {
-            rebuildViaAtomicIndexSwap(liveUid, dictionary);
-            return;
-        }
-
-        if (!settingsApplied.get()) {
-            requireTaskSucceeded(meilisearch.ensureIndex(liveUid, "docId"), Duration.ofSeconds(10), "ensureIndex");
-            requireTaskSucceeded(meilisearch.updateSettings(liveUid, INDEX_SETTINGS), Duration.ofSeconds(15), "updateSettings");
-            settingsApplied.set(true);
-        }
-
-        int signature = dictionary.synonyms().hashCode();
-        if (synonymsDirty.get()
-                || dictionary.revisionSeq() != lastSynonymsRevision.get()
-                || signature != lastSynonymsSignature.get()) {
-            requireTaskSucceeded(
-                    meilisearch.updateSynonyms(liveUid, dictionary.synonyms()),
-                    Duration.ofSeconds(10),
-                    "updateSynonyms"
-            );
-            lastSynonymsRevision.set(dictionary.revisionSeq());
-            lastSynonymsSignature.set(signature);
-            synonymsDirty.set(false);
-        }
-
-        boolean needsInitialBootstrap = !indexReady.get() && meilisearch.fetchDocumentCount(liveUid) == 0L;
-        if (needsInitialBootstrap) {
-            long maxDirtyBeforeBootstrap = indexLoader.currentMaxDirtyRevision();
-            populateIndexFromFullScan(liveUid);
-            indexLoader.purgeDirtyUpTo(maxDirtyBeforeBootstrap);
-            indexReady.set(true);
-            lastSyncedAt.set(Instant.now());
-            return;
-        }
-
-        drainDirtyQueue(liveUid);
-        indexReady.set(true);
-        lastSyncedAt.set(Instant.now());
-    }
-
-    private void rebuildViaAtomicIndexSwap(String liveUid, SynonymSnapshot dictionary) {
-        long maxDirtyBeforeScan = indexLoader.currentMaxDirtyRevision();
-        String stagingUid = liveUid + "_rebuild_" + System.currentTimeMillis();
-        try {
-            requireTaskSucceeded(meilisearch.ensureIndex(liveUid, "docId"), Duration.ofSeconds(10), "ensureLiveIndex");
-            requireTaskSucceeded(meilisearch.ensureIndex(stagingUid, "docId"), Duration.ofSeconds(10), "createStagingIndex");
-            requireTaskSucceeded(meilisearch.updateSettings(stagingUid, INDEX_SETTINGS), Duration.ofSeconds(15), "stagingSettings");
-            requireTaskSucceeded(meilisearch.updateSynonyms(stagingUid, dictionary.synonyms()), Duration.ofSeconds(10), "stagingSynonyms");
-            populateIndexFromFullScan(stagingUid);
-            requireTaskSucceeded(meilisearch.swapIndexes(liveUid, stagingUid), Duration.ofSeconds(15), "swapIndexes");
-        } finally {
-            long deleteTask = meilisearch.deleteIndex(stagingUid);
-            if (deleteTask >= 0) {
-                meilisearch.waitForTask(deleteTask, Duration.ofSeconds(10));
-            }
-        }
-        indexLoader.purgeDirtyUpTo(maxDirtyBeforeScan);
-        // 若重建期间有新的并发写写入了脏队列，紧接着消费追平
-        drainDirtyQueue(liveUid);
-        settingsApplied.set(true);
-        lastSynonymsRevision.set(dictionary.revisionSeq());
-        lastSynonymsSignature.set(dictionary.synonyms().hashCode());
-        synonymsDirty.set(false);
-        indexReady.set(true);
-        lastSyncedAt.set(Instant.now());
-    }
-
-    private void populateIndexFromFullScan(String targetIndexUid) {
-        long cursor = 0L;
-        List<Long> tasks = new ArrayList<>();
-        while (true) {
-            JdbcContentSearchIndexLoader.FullScanBatch batch =
-                    indexLoader.loadPublicBatchAfterId(cursor, SYNC_BATCH_SIZE);
-            if (batch.documents().isEmpty()) break;
-            tasks.add(meilisearch.upsertDocuments(targetIndexUid, "docId", batch.documents()));
-            cursor = batch.lastArticleId();
-        }
-        for (long taskUid : tasks) {
-            requireTaskSucceeded(taskUid, Duration.ofSeconds(25), "fullScanUpsert");
-        }
-    }
-
-    private void drainDirtyQueue(String liveUid) {
-        while (true) {
-            List<JdbcContentSearchIndexLoader.DirtyEntry> claimed = indexLoader.claimDirtyBatch(SYNC_BATCH_SIZE);
-            if (claimed.isEmpty()) break;
-            JdbcContentSearchIndexLoader.DirtyArticleBatch batch = indexLoader.loadDirtyArticles(claimed);
-            long upsertTask = -1L;
-            long deleteTask = -1L;
-            if (!batch.upserts().isEmpty()) {
-                upsertTask = meilisearch.upsertDocuments(liveUid, "docId", batch.upserts());
-            }
-            if (!batch.deleteDocIds().isEmpty()) {
-                deleteTask = meilisearch.deleteDocuments(liveUid, batch.deleteDocIds());
-            }
-            requireTaskSucceeded(upsertTask, Duration.ofSeconds(15), "deltaUpsert");
-            requireTaskSucceeded(deleteTask, Duration.ofSeconds(15), "deltaDelete");
-            indexLoader.acknowledgeDirtyBatch(claimed);
-        }
-    }
-
-    private void requireTaskSucceeded(long taskUid, Duration maxWait, String operation) {
-        if (taskUid < 0) return;
-        if (!meilisearch.waitForTask(taskUid, maxWait)) {
-            throw new MeilisearchException("Meilisearch task " + taskUid + " did not succeed during " + operation, 500);
-        }
+        return new SynonymPayload(dictionary.revisionSeq(), dictionary.synonyms(), synonymsDirty.get());
     }
 
     private PageResult<SearchRow> executeMeilisearchPage(
@@ -525,7 +424,7 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     }
 
     private String articleIndexUid() {
-        return meilisearch.config().indexName("articles");
+        return synchronizer.liveIndexUid();
     }
 
     private static Map<Long, SearchRow> indexById(List<SearchRow> rows) {

@@ -149,15 +149,6 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 case GAME -> new Projection(COVER_PLAIN, PREVIEW_GAME, JOIN_GAME);
             };
         }
-
-        String toSql() {
-            return SELECT_HEAD
-                    + "       " + cover + " AS effective_cover_asset_id,\n"
-                    + "       " + previewColumns + "\n"
-                    + FROM_BASE
-                    + joins
-                    + WHERE_PUBLIC;
-        }
     }
 
     @Override

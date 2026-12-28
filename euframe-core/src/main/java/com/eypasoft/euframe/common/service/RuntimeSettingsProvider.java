@@ -334,10 +334,6 @@ public interface RuntimeSettingsProvider {
             };
         }
 
-        public boolean allContentTypesEnabled() {
-            return video && music && gallery && literature && games;
-        }
-
         /** 紧凑状态掩码，用于混合内容流缓存键隔离。 */
         public String contentMask() {
             return (video ? "1" : "0")
