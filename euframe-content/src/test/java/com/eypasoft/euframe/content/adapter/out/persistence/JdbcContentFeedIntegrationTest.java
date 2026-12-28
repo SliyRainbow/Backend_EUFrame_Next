@@ -77,6 +77,7 @@ class JdbcContentFeedIntegrationTest {
         seedUser();
         seedAssets();
         seedArticles();
+        new JdbcArticleTrendingScoreAdapter(named).refreshAll(FeedTestClock.INSTANCE.today());
         search = new com.eypasoft.euframe.content.application.query.ContentSearchQueryService(
                 new JdbcContentSearchReader(named,
                 ContentPolicyTestFixture.allowingReads()), new JdbcMediaAssetReader(named, new ObjectMapper()),

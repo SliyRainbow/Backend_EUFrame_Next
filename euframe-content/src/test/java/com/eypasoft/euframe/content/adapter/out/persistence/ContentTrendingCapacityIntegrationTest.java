@@ -63,9 +63,11 @@ class ContentTrendingCapacityIntegrationTest {
                         FROM generate_series(:first,:last) n CROSS JOIN generate_series(0,29) d
                         WHERE n%10=0
                         """, Map.of("base", FIRST_ARTICLE, "first", previous + 1, "last", size, "day", FeedTestClock.INSTANCE.today()));
+                new JdbcArticleTrendingScoreAdapter(jdbc).refreshAll(FeedTestClock.INSTANCE.today());
                 jdbc.getJdbcTemplate().execute("ANALYZE content.article");
                 jdbc.getJdbcTemplate().execute("ANALYZE content.article_stat");
                 jdbc.getJdbcTemplate().execute("ANALYZE content.article_view_daily");
+                jdbc.getJdbcTemplate().execute("ANALYZE content.article_trending_score");
                 var request = new ContentFeedReader.FeedRequest(null, ContentFeedReader.FeedSort.TRENDING, null,
                         20, ContentRating.GENERAL, List.of(), List.of(), null);
                 var durations = new ArrayList<Long>();

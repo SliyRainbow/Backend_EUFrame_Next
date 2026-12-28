@@ -1,14 +1,18 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
@@ -16,12 +20,21 @@ import java.util.UUID;
 @Repository
 public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort {
 
+    private static final ZoneId DEFAULT_BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+
     private final NamedParameterJdbcTemplate jdbc;
     private final JdbcContentArticleAggregateWriter aggregateWriter;
+    private final BusinessClock clock;
 
-    public JdbcCreateContentArticleAdapter(NamedParameterJdbcTemplate jdbc) {
+    @Autowired
+    public JdbcCreateContentArticleAdapter(NamedParameterJdbcTemplate jdbc, BusinessClock clock) {
         this.jdbc = jdbc;
         this.aggregateWriter = new JdbcContentArticleAggregateWriter(jdbc);
+        this.clock = clock;
+    }
+
+    public JdbcCreateContentArticleAdapter(NamedParameterJdbcTemplate jdbc) {
+        this(jdbc, null);
     }
 
     @Override
@@ -37,6 +50,7 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
         try {
             long articleId = insertArticle(actorId, model);
             jdbc.update("INSERT INTO content.article_stat (article_id) VALUES (:articleId)", Map.of("articleId", articleId));
+            insertInitialTrendingScore(articleId, model);
             aggregateWriter.writeNew(articleId, model);
             jdbc.update("""
                     UPDATE content.article_command
@@ -87,6 +101,27 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 """, parameters, Long.class);
         if (id == null) throw new IllegalStateException("PostgreSQL did not return the created article ID");
         return id;
+    }
+
+    private void insertInitialTrendingScore(long articleId, ContentArticleWriteModel model) {
+        double historicalScore = model.publishedAt() == null
+                ? 0.0
+                : ContentEngagementSql.DECAY_PER_SECOND
+                        * (model.publishedAt().getEpochSecond() + model.publishedAt().getNano() / 1_000_000_000.0);
+        LocalDate rankingDay = clock != null ? clock.today() : LocalDate.now(DEFAULT_BUSINESS_ZONE);
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("historicalScore", historicalScore)
+                .addValue("rankingDay", rankingDay);
+        jdbc.update("""
+                INSERT INTO content.article_trending_score (
+                    article_id, recent_trending_score, historical_trending_score,
+                    has_recent_views, ranking_day, updated_at
+                ) VALUES (
+                    :articleId, 0.0, :historicalScore, FALSE, :rankingDay, CURRENT_TIMESTAMP
+                )
+                ON CONFLICT (article_id) DO NOTHING
+                """, parameters);
     }
 
     private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {

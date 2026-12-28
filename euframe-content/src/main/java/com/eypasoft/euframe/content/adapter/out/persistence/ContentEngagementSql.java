@@ -30,21 +30,32 @@ final class ContentEngagementSql {
     static final String TRENDING_KEY = "(ln((1 + " + ENGAGEMENT + ")::float8)"
             + " + :decayPerSecond * extract(epoch FROM a.published_at)::float8)";
 
-    /** 最近三十个业务日的有效浏览，七天半衰期；只读取聚合行，不扫描浏览者去重明细。 */
-    static final String RECENT_VIEWS_JOIN = """
-             LEFT JOIN (
-                 SELECT article_id, sum(view_count * power(0.5, (:rankingDay - viewed_on)::float8 / 7)) AS views
-                 FROM content.article_view_daily
-                 WHERE viewed_on BETWEEN :rankingDay - 29 AND :rankingDay
-                 GROUP BY article_id
-             ) recent_views ON recent_views.article_id = a.id
-            """;
+    /** 物化表别名 {@code ts} 的近期热度列（有近期浏览时使用）。 */
+    static final String RECENT_SCORE_COLUMN = "ts.recent_trending_score";
 
-    /** 有近期浏览的范围优先使用近期信号；新部署且尚无近期样本时沿用历史热度。 */
-    static final String CURRENT_TRENDING_KEY = "CASE WHEN sum(COALESCE(recent_views.views, 0)) OVER () > 0"
-            + " THEN ln(1 + COALESCE(recent_views.views, 0))"
-            + " + 0.2 * ln((1 + " + ENGAGEMENT + ")::float8) / (1 + ln((1 + " + ENGAGEMENT + ")::float8))"
-            + " ELSE " + TRENDING_KEY + " END";
+    /** 物化表别名 {@code ts} 的历史热度列（范围无近期浏览时回退使用）。 */
+    static final String HISTORICAL_SCORE_COLUMN = "ts.historical_trending_score";
+
+    /**
+     * 近期热度分公式（供批量刷新任务写入 {@code content.article_trending_score.recent_trending_score}）：
+     * {@code rv} 为 30 天 7 天半衰期衰减浏览聚合，{@code s} 为 {@code content.article_stat}。
+     */
+    static final String RECENT_TRENDING_SCORE = "ln(1 + COALESCE(rv.views, 0)::float8)"
+            + " + 0.2 * ln((1 + " + ENGAGEMENT + ")::float8) / (1 + ln((1 + " + ENGAGEMENT + ")::float8))";
+
+    /**
+     * 历史热度分公式（供批量刷新任务写入 {@code content.article_trending_score.historical_trending_score}）：
+     * 草稿阶段 {@code published_at} 可能为空，回退为 0 保证非空约束成立。
+     */
+    static final String HISTORICAL_TRENDING_SCORE = "COALESCE(ln((1 + " + ENGAGEMENT + ")::float8)"
+            + " + :decayPerSecond * extract(epoch FROM b.published_at)::float8, 0::float8)";
+
+    /** 构造给定可见范围与筛选条件下是否存在近期浏览的快速 {@code EXISTS} 查询（走部分索引）。 */
+    static String hasRecentViewsSql(CharSequence whereClause) {
+        return "SELECT EXISTS (SELECT 1 FROM content.article_trending_score ts"
+                + " JOIN content.article a ON a.id = ts.article_id"
+                + " WHERE ts.has_recent_views = TRUE AND " + whereClause + ")";
+    }
 
     private ContentEngagementSql() { }
 }

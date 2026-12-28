@@ -266,52 +266,62 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     }
 
     /**
-     * 热度候选页使用游标固定的业务日期计算近期浏览，第一页使用当前业务日期。
-     * 历史热度作为无近期样本时的回退；互动数据变化后新请求反映新的排序。
+     * 热度候选页优先沿 {@code content.article_trending_score} 索引按 top-N 扫描，避免运行时聚合 30 天浏览明细与全表窗口排序。
+     * 先按当前可见范围与筛选条件执行一次轻量的 {@code EXISTS} 检查（命中部分索引），
+     * 有近期浏览时按 {@code recent_trending_score} 排序，否则回退到 {@code historical_trending_score}。
      *
-     * <p>携带随机种子时在完整可见候选池上执行加权随机轮换，以热度名次的平方根平滑头部偏好强度，
+     * <p>携带随机种子时在物化热度分上执行加权随机轮换，以热度名次的平方根平滑头部偏好强度，
      * 使中长尾作品具备进入首屏的概率。轮换排序键定义为 {@code ln(u) * (sqrt(rank) + SHUFFLE_SMOOTHING)}，
      * 其中 {@code u} 由 {@code (article_id, seed)} 确定性哈希映射生成，保障同一随机种子下跨页顺序严格一致。</p>
-     *
-     * <p>冷路径须为符合筛选的作品计算热度并排序；LIMIT 只限制返回的候选与后续卡片装配。
-     * 第一页缓存减少重复执行，但不保证扫描成本有界。容量复核由
-     * ContentTrendingCapacityIntegrationTest 记录实际 SQL 的执行计划，不能以候选数推断数据库成本。</p>
      */
     private String trendingCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
-        parameters.addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND);
-        parameters.addValue("rankingDay", request.rankingDay() == null ? clock.today() : request.rankingDay());
-        String scored = "SELECT a.id, a.published_at, "
-                + ContentEngagementSql.CURRENT_TRENDING_KEY + " AS rank_key " + FROM_BASE
-                + ContentEngagementSql.RECENT_VIEWS_JOIN + WHERE_PUBLIC + filters;
-        String ranked = scored;
+        String scoreColumn = hasRecentViews(filters, parameters)
+                ? ContentEngagementSql.RECENT_SCORE_COLUMN
+                : ContentEngagementSql.HISTORICAL_SCORE_COLUMN;
         if (request.seed() != null) {
             parameters.addValue("seed", request.seed());
             parameters.addValue("shuffleSmoothing", SHUFFLE_SMOOTHING);
-            ranked = "SELECT pool.id, pool.published_at,"
+            String scored = "SELECT a.id, a.published_at, " + scoreColumn + " AS rank_key "
+                    + "FROM content.article_trending_score ts "
+                    + "JOIN content.article a ON a.id = ts.article_id "
+                    + WHERE_PUBLIC + filters;
+            String ranked = "SELECT pool.id, pool.published_at,"
                     + " ln(greatest((hashtextextended(pool.id::text, :seed) & 9223372036854775807)::float8"
                     + " / 9223372036854775807::float8, 1e-12))"
                     + " * (sqrt(row_number() OVER (ORDER BY pool.rank_key DESC, pool.id DESC)::float8) + :shuffleSmoothing) AS rank_key"
                     + " FROM (" + scored + ") pool";
+            String keyset = "";
+            if (request.cursor() != null) {
+                parameters.addValue("cursorRankKey", request.cursor().rankKey());
+                parameters.addValue("cursorId", request.cursor().id());
+                keyset = " WHERE ranked.rank_key < :cursorRankKey"
+                        + " OR (ranked.rank_key = :cursorRankKey AND ranked.id < :cursorId)";
+            }
+            return "SELECT ranked.id, ranked.published_at, ranked.rank_key FROM (" + ranked + ") ranked"
+                    + keyset + " ORDER BY ranked.rank_key DESC, ranked.id DESC LIMIT :limit";
         }
         String keyset = "";
         if (request.cursor() != null) {
             parameters.addValue("cursorRankKey", request.cursor().rankKey());
             parameters.addValue("cursorId", request.cursor().id());
-            keyset = " WHERE ranked.rank_key < :cursorRankKey"
-                    + " OR (ranked.rank_key = :cursorRankKey AND ranked.id < :cursorId)";
+            keyset = " AND (" + scoreColumn + ", ts.article_id) < (:cursorRankKey, :cursorId)";
         }
-        return "SELECT ranked.id, ranked.published_at, ranked.rank_key FROM (" + ranked + ") ranked"
-                + keyset + " ORDER BY ranked.rank_key DESC, ranked.id DESC LIMIT :limit";
+        return "SELECT a.id, a.published_at, " + scoreColumn + " AS rank_key "
+                + "FROM content.article_trending_score ts "
+                + "JOIN content.article a ON a.id = ts.article_id "
+                + WHERE_PUBLIC + filters + keyset
+                + " ORDER BY " + scoreColumn + " DESC, ts.article_id DESC LIMIT :limit";
     }
 
     /**
      * 分区 Hero 候选：优先按编辑配置的精选顺位（tier = 0）返回对当前查看者可见的作品；
-     * 当可见精选数不足 {@code :limit} 时，自动排除已入选 ID 并按当前热度顺位（tier = 1）补齐剩余席位。
+     * 当可见精选数不足 {@code :limit} 时，自动排除已入选 ID 并沿物化热度索引（tier = 1）补齐剩余席位。
      * 若编辑已配置满额可见精选，补齐分支的 {@code LIMIT 0} 直接短路，不扫描热度池。
      */
     private String curatedCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
-        parameters.addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND);
-        parameters.addValue("rankingDay", request.rankingDay() == null ? clock.today() : request.rankingDay());
+        String scoreColumn = hasRecentViews(filters, parameters)
+                ? ContentEngagementSql.RECENT_SCORE_COLUMN
+                : ContentEngagementSql.HISTORICAL_SCORE_COLUMN;
         String pickTypeFilter = request.type() != null ? " AND hp.article_type = :articleType " : "";
         String pickedCte = "SELECT a.id, a.published_at, 0 AS curated_tier, "
                 + "row_number() OVER (ORDER BY hp.article_type ASC, hp.position ASC)::double precision AS curated_ord "
@@ -319,18 +329,24 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 + "JOIN content.article a ON a.id = hp.article_id AND a.article_type = hp.article_type "
                 + WHERE_PUBLIC + pickTypeFilter + filters
                 + " ORDER BY hp.article_type ASC, hp.position ASC LIMIT :limit";
-        String backfillPool = "SELECT a.id, a.published_at, "
-                + ContentEngagementSql.CURRENT_TRENDING_KEY + " AS rank_key " + FROM_BASE
-                + ContentEngagementSql.RECENT_VIEWS_JOIN + WHERE_PUBLIC + filters
-                + " AND NOT EXISTS (SELECT 1 FROM picked p WHERE p.id = a.id)";
-        String backfillQuery = "SELECT ranked.id, ranked.published_at, 1 AS curated_tier, "
-                + "row_number() OVER (ORDER BY ranked.rank_key DESC, ranked.id DESC)::double precision AS curated_ord "
-                + "FROM (" + backfillPool + ") ranked "
-                + "ORDER BY ranked.rank_key DESC, ranked.id DESC "
+        String backfillQuery = "SELECT a.id, a.published_at, 1 AS curated_tier, "
+                + "(-(" + scoreColumn + "))::double precision AS curated_ord "
+                + "FROM content.article_trending_score ts "
+                + "JOIN content.article a ON a.id = ts.article_id "
+                + WHERE_PUBLIC + filters
+                + " AND NOT EXISTS (SELECT 1 FROM picked p WHERE p.id = a.id) "
+                + "ORDER BY " + scoreColumn + " DESC, ts.article_id DESC "
                 + "LIMIT GREATEST(:limit - (SELECT COUNT(*) FROM picked), 0)";
         return "WITH picked AS MATERIALIZED (" + pickedCte + ") "
                 + "SELECT picked.id, picked.published_at, picked.curated_tier, picked.curated_ord FROM picked "
                 + "UNION ALL (" + backfillQuery + ")";
+    }
+
+    private boolean hasRecentViews(CharSequence filters, MapSqlParameterSource parameters) {
+        Boolean exists = jdbc.queryForObject(
+                ContentEngagementSql.hasRecentViewsSql(ContentVisibilitySql.VISIBLE_TO_VIEWER + filters),
+                parameters, Boolean.class);
+        return Boolean.TRUE.equals(exists);
     }
 
     /**
