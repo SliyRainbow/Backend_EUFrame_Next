@@ -5,6 +5,7 @@ import com.eypasoft.euframe.admin.dto.AdminDTO;
 import com.eypasoft.euframe.admin.service.AdminContentService;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
@@ -112,8 +113,8 @@ public class AdminContentController {
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return adminContentService.getReviewMediaLibrary(id, reviewer.getId(), scope, kind, keyword, cursor, size)
+        return adminContentService.getReviewMediaLibrary(
+                        id, AuthenticatedPrincipals.requireUserId(reviewer, "请先登录"), scope, kind, keyword, cursor, size)
                 .map(ApiData::new)
                 .orElseThrow(() -> new BusinessException(404, "稿件不存在或已删除"));
     }
@@ -124,8 +125,7 @@ public class AdminContentController {
             @Valid @RequestBody AdminDTO.ReviewRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
-        adminContentService.review(id, request, reviewer.getId());
+        adminContentService.review(id, request, AuthenticatedPrincipals.requireUserId(reviewer, "请先登录"));
         return new ApiData<>("内容审核状态更新成功");
     }
 
@@ -135,8 +135,7 @@ public class AdminContentController {
             @Valid @RequestBody AdminDTO.ContentActionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
-        adminContentService.takeDown(id, request, reviewer.getId());
+        adminContentService.takeDown(id, request, AuthenticatedPrincipals.requireUserId(reviewer, "请先登录"));
         return new ApiData<>("作品已下架并退回作者");
     }
 
@@ -146,8 +145,7 @@ public class AdminContentController {
             @Valid @RequestBody AdminDTO.ContentActionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
-        adminContentService.delete(id, request, reviewer.getId());
+        adminContentService.delete(id, request, AuthenticatedPrincipals.requireUserId(reviewer, "请先登录"));
         return new ApiData<>("作品已删除");
     }
 
@@ -157,7 +155,6 @@ public class AdminContentController {
             @Valid @RequestBody AdminDTO.ReviewRevisionRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        if (reviewer == null || reviewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return new ApiData<>(adminContentService.revise(id, request, reviewer.getId()));
+        return new ApiData<>(adminContentService.revise(id, request, AuthenticatedPrincipals.requireUserId(reviewer, "请先登录")));
     }
 }

@@ -5,6 +5,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
 import com.eypasoft.euframe.moderation.application.query.ReportView;
@@ -59,15 +60,13 @@ public class AdminReportController {
             @Valid @RequestBody HandleReportRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        if (operator == null || operator.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
+        long operatorId = AuthenticatedPrincipals.requireUserId(operator, "请先登录");
         ManageReportsUseCase.Resolution resolution = switch (request.action().trim().toLowerCase(Locale.ROOT)) {
             case "resolve" -> ManageReportsUseCase.Resolution.RESOLVED;
             case "dismiss" -> ManageReportsUseCase.Resolution.DISMISSED;
             default -> throw new BusinessException(400, "处置动作无效");
         };
-        reports.handle(id, resolution, request.note(), operator.getId());
+        reports.handle(id, resolution, request.note(), operatorId);
         return new ApiData<>("举报处置成功");
     }
 

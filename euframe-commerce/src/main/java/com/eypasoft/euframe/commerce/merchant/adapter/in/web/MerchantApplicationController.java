@@ -4,8 +4,8 @@ import com.eypasoft.euframe.commerce.application.port.in.MerchantApplicationView
 import com.eypasoft.euframe.commerce.merchant.adapter.in.web.dto.MerchantApplicationResponse;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantOnboardingService;
 import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -44,7 +44,7 @@ public class MerchantApplicationController {
             @Valid @RequestBody SubmitMerchantApplicationRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        long applicantId = requireLogin(user);
+        long applicantId = AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录");
         MerchantApplicationView view = onboarding.submit(applicantId,
                 new ShopProfile(request.shopName(), request.intendedProducts()),
                 Map.of());
@@ -59,7 +59,7 @@ public class MerchantApplicationController {
      */
     @GetMapping(value = "/mine", produces = "application/json")
     public ApiData<MerchantApplicationResponse> mine(@AuthenticationPrincipal AuthenticatedUser user) {
-        long applicantId = requireLogin(user);
+        long applicantId = AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录");
         return new ApiData<>(onboarding.findLatestOf(applicantId)
                 .map(MerchantApplicationResponse::ofOwner)
                 .orElse(null));
@@ -70,19 +70,11 @@ public class MerchantApplicationController {
             @PathVariable long applicationId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        long applicantId = requireLogin(user);
+        long applicantId = AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录");
         // 申请聚合校验撤回操作的所有权。
         return new ApiData<>(MerchantApplicationResponse.ofOwner(
                 onboarding.withdraw(applicationId, applicantId)));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record SubmitMerchantApplicationRequest(
             @NotBlank @Size(max = ShopProfile.SHOP_NAME_MAX_LENGTH) String shopName,
             @NotBlank @Size(max = ShopProfile.INTENDED_PRODUCTS_MAX_LENGTH) String intendedProducts

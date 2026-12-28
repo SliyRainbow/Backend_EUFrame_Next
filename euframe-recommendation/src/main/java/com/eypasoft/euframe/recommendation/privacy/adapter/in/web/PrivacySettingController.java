@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.privacy.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
 import com.eypasoft.euframe.recommendation.privacy.domain.PrivacySetting;
 import jakarta.validation.Valid;
@@ -26,7 +26,7 @@ public class PrivacySettingController {
 
     @GetMapping(produces = "application/json")
     public ApiData<PrivacySetting> get(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(settings.settingOf(userIdOf(viewer)));
+        return new ApiData<>(settings.settingOf(AuthenticatedPrincipals.requireUserId(viewer, "请先登录")));
     }
 
     /**
@@ -35,15 +35,9 @@ public class PrivacySettingController {
     @PutMapping(produces = "application/json")
     public ApiData<PrivacySetting> update(@Valid @RequestBody UpdateRequest request,
                                          @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(settings.update(userIdOf(viewer),
+        return new ApiData<>(settings.update(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"),
                 new PrivacySetting(request.historyEnabled(), request.personalizedEnabled())));
     }
 
     public record UpdateRequest(@NotNull Boolean historyEnabled, @NotNull Boolean personalizedEnabled) { }
-
-    private static long userIdOf(AuthenticatedAccount viewer) {
-        // 路由本身要求登录；这里再挡一次，匹配规则哪天被改松也不会拿空主体去读写别人的设置
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return viewer.getId();
-    }
 }

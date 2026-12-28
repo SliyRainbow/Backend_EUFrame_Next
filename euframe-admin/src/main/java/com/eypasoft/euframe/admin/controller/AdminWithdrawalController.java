@@ -8,6 +8,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -59,7 +60,7 @@ public class AdminWithdrawalController {
     @PostMapping(value = "/{withdrawalId}/payout", produces = "application/json")
     public ApiData<WithdrawalPayout> startPayout(@PathVariable long withdrawalId,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(payouts.startPayout(withdrawalId, requireAdmin(admin)));
+        return new ApiData<>(payouts.startPayout(withdrawalId, AuthenticatedPrincipals.requireUserId(admin, "commerce.withdrawal.login_required", "请先登录")));
     }
 
     /** 已经人工转账：登记打款流水号或备注。只有认领它的管理员能登记。 */
@@ -67,7 +68,7 @@ public class AdminWithdrawalController {
     public ApiData<WithdrawalAdminView> markPaid(@PathVariable long withdrawalId,
                                                 @Valid @RequestBody PaidRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(payouts.markPaid(withdrawalId, requireAdmin(admin),
+        return new ApiData<>(payouts.markPaid(withdrawalId, AuthenticatedPrincipals.requireUserId(admin, "commerce.withdrawal.login_required", "请先登录"),
                 request.paymentReference()));
     }
 
@@ -76,17 +77,9 @@ public class AdminWithdrawalController {
     public ApiData<WithdrawalAdminView> reject(@PathVariable long withdrawalId,
                                               @Valid @RequestBody RejectRequest request,
                                               @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(payouts.reject(withdrawalId, requireAdmin(admin),
+        return new ApiData<>(payouts.reject(withdrawalId, AuthenticatedPrincipals.requireUserId(admin, "commerce.withdrawal.login_required", "请先登录"),
                 request.reason()));
     }
-
-    private static long requireAdmin(AuthenticatedUser admin) {
-        if (admin == null || admin.getId() == null) {
-            throw new BusinessException(401, "commerce.withdrawal.login_required", "请先登录");
-        }
-        return admin.getId();
-    }
-
     private static WithdrawalStatus parseStatus(String status) {
         try {
             return WithdrawalStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));

@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.engagement.api.ModerateCommentsUseCase;
 import jakarta.validation.Valid;
@@ -62,8 +63,7 @@ public class AdminCommentController {
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return new ApiData<>(comments.approve(id, operator.getId()));
+        return new ApiData<>(comments.approve(id, AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     @PostMapping(value = "/{id}/delete", produces = "application/json")
@@ -72,8 +72,7 @@ public class AdminCommentController {
             @Valid @RequestBody DeleteRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return new ApiData<>(comments.delete(id, request.reason(), operator.getId()));
+        return new ApiData<>(comments.delete(id, request.reason(), AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     private static ModerateCommentsUseCase.Status parseStatus(String raw) {

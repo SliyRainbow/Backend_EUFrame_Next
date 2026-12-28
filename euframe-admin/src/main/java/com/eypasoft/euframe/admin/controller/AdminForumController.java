@@ -8,9 +8,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.admin.dto.AdminForumDTO;
 import com.eypasoft.euframe.admin.service.AdminForumService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.ForumImageCatalog;
 import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
@@ -66,7 +66,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.BoardCategoryRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        var categoryId = adminForumService.createCategory(request, requireOperator(operator));
+        var categoryId = adminForumService.createCategory(request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return ResponseEntity.created(URI.create("/api/v1/admin/forum/categories/" + categoryId))
                 .body(new ApiData<>(categoryId));
     }
@@ -77,7 +77,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.BoardCategoryRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.updateCategory(id, request, requireOperator(operator));
+        adminForumService.updateCategory(id, request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("分类已更新");
     }
 
@@ -86,7 +86,7 @@ public class AdminForumController {
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.deleteCategory(id, requireOperator(operator));
+        adminForumService.deleteCategory(id, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("分类已删除，其下版块变为未分类");
     }
 
@@ -96,7 +96,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.BoardUpsertRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        var boardId = adminForumService.createBoard(request, requireOperator(operator));
+        var boardId = adminForumService.createBoard(request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return ResponseEntity.created(URI.create("/api/v1/admin/forum/boards/" + boardId))
                 .body(new ApiData<>(boardId));
     }
@@ -107,7 +107,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.BoardUpsertRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.updateBoard(id, request, requireOperator(operator));
+        adminForumService.updateBoard(id, request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("版块更新成功");
     }
 
@@ -139,7 +139,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.ReviewRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.review(id, request, requireOperator(operator));
+        adminForumService.review(id, request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子审核状态更新成功");
     }
 
@@ -149,7 +149,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.ModerateRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.moderate(id, request, requireOperator(operator));
+        adminForumService.moderate(id, request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子属性更新成功");
     }
 
@@ -159,7 +159,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.TakeDownRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.takeDown(id, request.getReason(), requireOperator(operator));
+        adminForumService.takeDown(id, request.getReason(), AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子已下架退回");
     }
 
@@ -172,7 +172,7 @@ public class AdminForumController {
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(adminForumService.topicMedia(id, requireOperator(operator), scope, keyword, cursor, size));
+        return new ApiData<>(adminForumService.topicMedia(id, AuthenticatedPrincipals.requireUserId(operator, "请先登录"), scope, keyword, cursor, size));
     }
 
     @PostMapping(value = "/topics/{id}/revise", produces = "application/json")
@@ -181,7 +181,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.TopicRevisionRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.revise(id, request, requireOperator(operator));
+        adminForumService.revise(id, request, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子修订已保存");
     }
 
@@ -190,7 +190,7 @@ public class AdminForumController {
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.restore(id, requireOperator(operator));
+        adminForumService.restore(id, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子已恢复");
     }
 
@@ -200,7 +200,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.ReasonRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.delete(id, request.getReason(), requireOperator(operator));
+        adminForumService.delete(id, request.getReason(), AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("帖子已移入回收站");
     }
 
@@ -225,7 +225,7 @@ public class AdminForumController {
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
         boolean highlighted = Boolean.TRUE.equals(request.getHighlighted());
-        adminForumService.highlightReply(id, highlighted, requireOperator(operator));
+        adminForumService.highlightReply(id, highlighted, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>(highlighted ? "已设为精彩回复" : "已取消精彩回复");
     }
 
@@ -235,14 +235,7 @@ public class AdminForumController {
             @Valid @RequestBody AdminForumDTO.ReasonRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        adminForumService.deleteReply(id, request.getReason(), requireOperator(operator));
+        adminForumService.deleteReply(id, request.getReason(), AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
         return new ApiData<>("回复已删除");
-    }
-
-    private static long requireOperator(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return operator.getId();
     }
 }

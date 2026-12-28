@@ -2,8 +2,8 @@ package com.eypasoft.euframe.commerce.product.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -41,29 +41,23 @@ public class MerchantProductDiscountController {
     /** 没设时 data 为 null（含还没开始、已经过期的都会返回）。 */
     @GetMapping(produces = "application/json")
     public ApiData<ProductDiscount> get(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(discounts.mine(requireLogin(user), productId).orElse(null));
+        return new ApiData<>(discounts.mine(AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), productId).orElse(null));
     }
 
     @PutMapping(produces = "application/json")
     public ApiData<ProductDiscount> save(@PathVariable long productId, @Valid @RequestBody ProductDiscountRequest request,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(discounts.save(requireLogin(user), productId, request.name(), request.rate(), request.startsAt(),
+        return new ApiData<>(discounts.save(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"),
+                productId, request.name(), request.rate(), request.startsAt(),
                 request.endsAt()));
     }
 
     @DeleteMapping(produces = "application/json")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void cancel(@PathVariable long productId, @AuthenticationPrincipal AuthenticatedUser user) {
-        discounts.cancel(requireLogin(user), productId);
+        discounts.cancel(AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), productId);
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.product.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 折扣范围、时长上限是 {@link ProductDiscount} 的规则；这里只管格式。 */
     record ProductDiscountRequest(@Size(max = ProductDiscount.NAME_MAX_LENGTH) String name,
                                   @NotNull BigDecimal rate, @NotNull Instant startsAt, Instant endsAt) { }

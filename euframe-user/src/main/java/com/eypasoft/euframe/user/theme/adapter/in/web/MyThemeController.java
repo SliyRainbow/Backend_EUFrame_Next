@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.theme.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.theme.application.ThemeService;
 import com.eypasoft.euframe.user.theme.application.ThemeView;
@@ -38,29 +38,21 @@ public class MyThemeController {
     /** 自己的主题，用没用着都给；还没做过时 data 为空。 */
     @GetMapping(produces = "application/json")
     public ApiData<ThemeView> theme(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(themes.themeOf(requireLogin(user)).orElse(null));
+        return new ApiData<>(themes.themeOf(AuthenticatedPrincipals.requireUserId(user, "theme.login_required", "请先登录")).orElse(null));
     }
 
     /** 整份保存，并决定用不用它。 */
     @PutMapping(produces = "application/json")
     public ApiData<ThemeView> save(@Valid @RequestBody SaveRequest request,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(themes.save(requireLogin(user), request.enabled(), request.settings()));
+        return new ApiData<>(themes.save(AuthenticatedPrincipals.requireUserId(user, "theme.login_required", "请先登录"), request.enabled(), request.settings()));
     }
 
     /** 删掉自己的主题，回到站点默认的样子。 */
     @DeleteMapping(produces = "application/json")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reset(@AuthenticationPrincipal AuthenticatedUser user) {
-        themes.reset(requireLogin(user));
+        themes.reset(AuthenticatedPrincipals.requireUserId(user, "theme.login_required", "请先登录"));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "theme.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record SaveRequest(@NotNull Boolean enabled, @NotNull ThemeSettings settings) { }
 }

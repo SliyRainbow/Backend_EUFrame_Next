@@ -2,10 +2,10 @@ package com.eypasoft.euframe.commerce.product.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.StorefrontProductResponse;
 import com.eypasoft.euframe.commerce.product.application.ProductFavoriteService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -46,7 +46,8 @@ public class ProductFavoriteController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return new ApiData<>(favorites.listMine(requireLogin(user), new PageWindow(page - 1, size))
+        return new ApiData<>(favorites.listMine(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), new PageWindow(page - 1, size))
                 .map(StorefrontProductResponse::of));
     }
 
@@ -62,26 +63,20 @@ public class ProductFavoriteController {
                                        @AuthenticationPrincipal AuthenticatedUser user) {
         // 本段路径要求登录（SecurityConfig 的 /api/v1/commerce/**），所以游客到不了这里——
         // 前端对未登录用户直接渲染空心，根本不发这个请求。
-        return new ApiData<>(List.copyOf(favorites.filterFavorited(requireLogin(user), productIds)));
+        return new ApiData<>(List.copyOf(favorites.filterFavorited(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), productIds)));
     }
 
     /** 收藏。返回收藏后的状态，前端据此渲染心形而不必自己猜。 */
     @PutMapping(value = "/{productId}", produces = "application/json")
     public ApiData<Boolean> add(@PathVariable long productId,
                                @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(favorites.add(requireLogin(user), productId));
+        return new ApiData<>(favorites.add(AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), productId));
     }
 
     @DeleteMapping(value = "/{productId}", produces = "application/json")
     public ApiData<Boolean> remove(@PathVariable long productId,
                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(favorites.remove(requireLogin(user), productId));
-    }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.product.login_required", "请先登录");
-        }
-        return user.getId();
+        return new ApiData<>(favorites.remove(AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), productId));
     }
 }

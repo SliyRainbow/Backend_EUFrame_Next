@@ -3,6 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.ManageContentTagsUseCase;
 import com.eypasoft.euframe.content.api.ManageContentTagsUseCase.TagFilter;
@@ -100,7 +101,7 @@ public class AdminContentTagController {
             @Valid @RequestBody ExcludePairRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        long operatorId = requireOperatorId(operator);
+        long operatorId = AuthenticatedPrincipals.requireUserId(operator, "请先登录");
         tags.excludeCandidatePair(request.firstTagId(), request.secondTagId(), operatorId);
     }
 
@@ -116,7 +117,7 @@ public class AdminContentTagController {
             @Valid @RequestBody CreateAliasByNameRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        long operatorId = requireOperatorId(operator);
+        long operatorId = AuthenticatedPrincipals.requireUserId(operator, "请先登录");
         return new ApiData<>(tags.addAliasByName(tagId, request.aliasName(), operatorId));
     }
 
@@ -127,7 +128,7 @@ public class AdminContentTagController {
             @Valid @RequestBody AliasRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        long operatorId = requireOperatorId(operator);
+        long operatorId = AuthenticatedPrincipals.requireUserId(operator, "请先登录");
         return new ApiData<>(tags.alias(tagId, request.canonicalTagId(), operatorId));
     }
 
@@ -137,12 +138,6 @@ public class AdminContentTagController {
     public void removeAlias(@PathVariable @Positive long tagId) {
         tags.removeAlias(tagId);
     }
-
-    private static long requireOperatorId(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return operator.getId();
-    }
-
     record AliasRequest(@NotNull @Positive Long canonicalTagId) { }
 
     record CreateAliasByNameRequest(@NotBlank @Size(max = 60) String aliasName) { }

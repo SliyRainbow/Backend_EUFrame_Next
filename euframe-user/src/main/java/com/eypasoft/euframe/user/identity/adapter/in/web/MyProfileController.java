@@ -8,6 +8,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserUpdateDTO;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PutMapping;
 import jakarta.validation.constraints.NotBlank;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.application.command.UpdateProfileCommand;
 import com.eypasoft.euframe.user.identity.application.port.in.UserProfileUseCase;
@@ -35,13 +36,13 @@ public class MyProfileController {
 
     @GetMapping(value = "/profile", produces = "application/json")
     public ApiData<UserProfileResponse> get(@AuthenticationPrincipal AuthenticatedUser user) {
-        long userId = requireUser(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "auth.login_required", "请先登录");
         return new ApiData<>(UserProfileResponse.from(profiles.getMyProfile(userId)));
     }
 
     @PatchMapping(value = "/profile", produces = "application/json")
     public ApiData<UserProfileResponse> update(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody UserUpdateDTO change) {
-        long userId = requireUser(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "auth.login_required", "请先登录");
         if (user.isNativeClient() && change.getUsername() != null && !change.getUsername().isBlank()) {
             throw new BusinessException(403, "auth.web_session_required", "修改登录用户名仅限第一方网页会话操作");
         }
@@ -55,18 +56,11 @@ public class MyProfileController {
     @PutMapping("/password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changePassword(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody Password change) {
-        long userId = requireUser(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "auth.login_required", "请先登录");
         if (!rateLimiter.tryAcquire("auth:change-pwd:user:" + userId, 5, 3600)) {
             throw new BusinessException(429, "修改密码过于频繁，请稍后再试");
         }
         profiles.updateProfile(userId, new UpdateProfileCommand(null, null, null, null, null, null, null,
                 null, null, null, null, change.oldPassword(), change.newPassword()));
-    }
-
-    private static long requireUser(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "auth.login_required", "请先登录");
-        }
-        return user.getId();
     }
 }

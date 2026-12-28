@@ -2,8 +2,8 @@ package com.eypasoft.euframe.admin.controller;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUseCase.SanctionRecord;
@@ -54,7 +54,7 @@ public class AdminUserSanctionController {
             @Valid @RequestBody MuteRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(sanctions.mute(id, requireOperator(operator), request.days(), request.reason()));
+        return new ApiData<>(sanctions.mute(id, AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"), request.days(), request.reason()));
     }
 
     @PostMapping(value = "/{id}/unmute", produces = "application/json")
@@ -62,17 +62,9 @@ public class AdminUserSanctionController {
             @PathVariable @Positive long id,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        sanctions.unmute(id, requireOperator(operator));
+        sanctions.unmute(id, AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"));
         return new ApiData<>("已解除禁言");
     }
-
-    private static long requireOperator(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null || operator.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return operator.getId();
-    }
-
     /** @param days 禁言天数；不传或 <= 0 表示永久（需人工解除） */
     record MuteRequest(
             @Max(3650) Integer days,

@@ -2,6 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.identity.application.AccountEmailService;
@@ -35,7 +36,7 @@ public class AccountEmailController {
     @PostMapping("/code")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void sendCode(@Valid @RequestBody CodeRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
-        long userId = requireUser(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
         if (!rateLimiter.tryAcquire("auth:email-change-code:user:" + userId, 10, 3600)) {
             throw new BusinessException(429, "获取验证码过于频繁，请稍后再试");
         }
@@ -45,19 +46,13 @@ public class AccountEmailController {
     /** 这里要核对当前密码：与修改密码同样限流，挡住借会话猜密码 */
     @PostMapping(produces = "application/json")
     public ApiData<Map<String, String>> change(@Valid @RequestBody ChangeRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
-        long userId = requireUser(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
         if (!rateLimiter.tryAcquire("auth:email-change:user:" + userId, 5, 3600)) {
             throw new BusinessException(429, "尝试过于频繁，请稍后再试");
         }
         String email = emails.change(userId, request.email(), request.code(), request.password());
         return new ApiData<>(Map.of("email", email));
     }
-
-    private static long requireUser(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return user.getId();
-    }
-
     public record CodeRequest(
             @NotBlank(message = "邮箱不能为空") @Email(message = "邮箱格式不正确") @Size(max = 100, message = "邮箱过长") String email
     ) { }

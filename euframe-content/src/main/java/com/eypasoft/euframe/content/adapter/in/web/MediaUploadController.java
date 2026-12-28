@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,7 +42,7 @@ public class MediaUploadController {
             @Valid @RequestBody CreateMediaUploadSessionRequest request
     ) {
         MediaUploadUseCase.UploadSession session = useCase.createSession(
-                requireActor(user), idempotencyKey, request.toCommand());
+                AuthenticatedPrincipals.requireUserId(user, "请先登录"), idempotencyKey, request.toCommand());
         ApiData<MediaUploadUseCase.UploadSession> body = new ApiData<>(session);
         if (session.replayed()) return ResponseEntity.ok(body);
         return ResponseEntity.created(URI.create(
@@ -53,7 +54,7 @@ public class MediaUploadController {
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(new ApiData<>(useCase.getSession(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.getSession(sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"))));
     }
 
     @GetMapping(value = "/{sessionId}/parts", produces = "application/json")
@@ -61,7 +62,7 @@ public class MediaUploadController {
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(new ApiData<>(useCase.listParts(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.listParts(sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"))));
     }
 
     @PostMapping(value = "/{sessionId}/parts/{partNumber}/authorization", produces = "application/json")
@@ -71,7 +72,7 @@ public class MediaUploadController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.ok(new ApiData<>(
-                useCase.authorizePart(sessionId, requireActor(user), partNumber)));
+                useCase.authorizePart(sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"), partNumber)));
     }
 
     @PutMapping(value = "/{sessionId}/parts/{partNumber}", produces = "application/json")
@@ -85,7 +86,7 @@ public class MediaUploadController {
     ) throws IOException {
         if (contentLength == null) throw new BusinessException("分片上传必须携带 Content-Length");
         return ResponseEntity.ok(new ApiData<>(useCase.uploadProxyPart(
-                sessionId, requireActor(user), partNumber, contentType, contentLength, request.getInputStream())));
+                sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"), partNumber, contentType, contentLength, request.getInputStream())));
     }
 
     @PostMapping(value = "/{sessionId}/complete", produces = "application/json")
@@ -93,7 +94,7 @@ public class MediaUploadController {
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(new ApiData<>(useCase.complete(sessionId, requireActor(user))));
+        return ResponseEntity.ok(new ApiData<>(useCase.complete(sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"))));
     }
 
     @DeleteMapping(value = "/{sessionId}", produces = "application/json")
@@ -101,11 +102,6 @@ public class MediaUploadController {
             @PathVariable UUID sessionId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return ResponseEntity.ok(new ApiData<>(useCase.abort(sessionId, requireActor(user))));
-    }
-
-    private static long requireActor(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return user.getId();
+        return ResponseEntity.ok(new ApiData<>(useCase.abort(sessionId, AuthenticatedPrincipals.requireUserId(user, "请先登录"))));
     }
 }

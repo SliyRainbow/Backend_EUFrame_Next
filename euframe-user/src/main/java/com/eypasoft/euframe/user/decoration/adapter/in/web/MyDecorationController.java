@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.decoration.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.api.DecorationKind;
 import com.eypasoft.euframe.user.decoration.application.Appearance;
@@ -55,7 +55,7 @@ public class MyDecorationController {
     /** 我拥有的全部装扮，含已到期的。 */
     @GetMapping(produces = "application/json")
     public ApiData<List<WardrobeItemView>> wardrobe(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(wardrobe.wardrobeOf(requireLogin(user)));
+        return new ApiData<>(wardrobe.wardrobeOf(AuthenticatedPrincipals.requireUserId(user, "decoration.login_required", "请先登录")));
     }
 
     @PostMapping(value = "/purchases", produces = "application/json")
@@ -64,7 +64,8 @@ public class MyDecorationController {
             String idempotencyKey,
             @Valid @RequestBody PurchaseRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shop.purchase(requireLogin(user), new DecorationShopService.PurchaseCommand(
+        return new ApiData<>(shop.purchase(
+                AuthenticatedPrincipals.requireUserId(user, "decoration.login_required", "请先登录"), new DecorationShopService.PurchaseCommand(
                 request.itemId(), request.paymentMethod(), request.confirmedPrice(), idempotencyKey)));
     }
 
@@ -72,23 +73,15 @@ public class MyDecorationController {
     @PutMapping(value = "/equipped", produces = "application/json")
     public ApiData<Appearance> equip(@Valid @RequestBody EquipRequest request,
                                     @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(wardrobe.equip(requireLogin(user), request.itemId()));
+        return new ApiData<>(wardrobe.equip(AuthenticatedPrincipals.requireUserId(user, "decoration.login_required", "请先登录"), request.itemId()));
     }
 
     /** 卸下这一种。本来就没穿也算成功。 */
     @DeleteMapping(value = "/equipped/{kind}", produces = "application/json")
     public ApiData<Appearance> unequip(@PathVariable DecorationKind kind,
                                       @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(wardrobe.unequip(requireLogin(user), kind));
+        return new ApiData<>(wardrobe.unequip(AuthenticatedPrincipals.requireUserId(user, "decoration.login_required", "请先登录"), kind));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "decoration.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** @param confirmedPrice 买家看到的价钱：积分付是积分数，余额付是元 */
     record PurchaseRequest(
             @NotNull @Positive Long itemId,

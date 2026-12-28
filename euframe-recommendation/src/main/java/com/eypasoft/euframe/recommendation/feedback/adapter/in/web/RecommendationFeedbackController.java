@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.feedback.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.port.in.ManageRecommendationFeedbackUseCase;
 import com.eypasoft.euframe.recommendation.feedback.application.query.RecommendationFeedbackView;
@@ -46,19 +46,19 @@ public class RecommendationFeedbackController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void dismissArticle(@PathVariable @Positive long articleId,
                                        @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.dismissArticle(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer));
+        feedback.dismissArticle(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), articleId, viewerRatings.viewerRating(viewer));
     }
 
     @DeleteMapping("/articles/{articleId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void restoreArticle(@PathVariable @Positive long articleId,
                                        @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.restoreArticle(userIdOf(viewer), articleId);
+        feedback.restoreArticle(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), articleId);
     }
 
     @DeleteMapping(value = "/articles", produces = "application/json")
     public ApiData<RestoreResponse> restoreAllArticles(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(new RestoreResponse(feedback.restoreAllArticles(userIdOf(viewer))));
+        return new ApiData<>(new RestoreResponse(feedback.restoreAllArticles(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"))));
     }
 
     @GetMapping(value = "/articles", produces = "application/json")
@@ -67,54 +67,48 @@ public class RecommendationFeedbackController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return new ApiData<>(feedback.dismissedArticles(userIdOf(viewer), page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(feedback.dismissedArticles(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), page, size, viewerRatings.viewerRating(viewer)));
     }
 
     @PutMapping("/authors/{authorId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void muteAuthor(@PathVariable @Positive long authorId,
                                    @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.muteAuthor(userIdOf(viewer), authorId);
+        feedback.muteAuthor(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), authorId);
     }
 
     @DeleteMapping("/authors/{authorId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void unmuteAuthor(@PathVariable @Positive long authorId,
                                      @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.unmuteAuthor(userIdOf(viewer), authorId);
+        feedback.unmuteAuthor(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), authorId);
     }
 
     @GetMapping(value = "/authors", produces = "application/json")
     public ApiData<List<RecommendationFeedbackView.MutedAuthor>> mutedAuthors(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(feedback.mutedAuthors(userIdOf(viewer)));
+        return new ApiData<>(feedback.mutedAuthors(AuthenticatedPrincipals.requireUserId(viewer, "请先登录")));
     }
 
     @PutMapping("/tags/{tagId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void muteTag(@PathVariable @Positive long tagId,
                                 @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.muteTag(userIdOf(viewer), tagId);
+        feedback.muteTag(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), tagId);
     }
 
     @DeleteMapping("/tags/{tagId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void unmuteTag(@PathVariable @Positive long tagId,
                                   @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        feedback.unmuteTag(userIdOf(viewer), tagId);
+        feedback.unmuteTag(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), tagId);
     }
 
     @GetMapping(value = "/tags", produces = "application/json")
     public ApiData<List<RecommendationFeedbackView.MutedTag>> mutedTags(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(feedback.mutedTags(userIdOf(viewer)));
+        return new ApiData<>(feedback.mutedTags(AuthenticatedPrincipals.requireUserId(viewer, "请先登录")));
     }
 
     public record RestoreResponse(int restored) { }
-
-    private static long userIdOf(AuthenticatedAccount viewer) {
-        // 路由本身要求登录；这里再挡一次，匹配规则哪天被改松也不会拿空主体去读写
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return viewer.getId();
-    }
 }

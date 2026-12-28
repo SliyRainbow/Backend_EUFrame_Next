@@ -2,8 +2,8 @@ package com.eypasoft.euframe.commerce.merchant.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantShippingService;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -34,22 +34,14 @@ public class MerchantShippingController {
 
     @GetMapping(produces = "application/json")
     public ApiData<ShippingPolicy> mine(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shipping.mine(requireLogin(user)));
+        return new ApiData<>(shipping.mine(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录")));
     }
 
     @PutMapping(produces = "application/json")
     public ApiData<ShippingPolicy> save(@Valid @RequestBody ShippingPolicyRequest request,
                                        @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shipping.save(requireLogin(user), request.toPolicy()));
+        return new ApiData<>(shipping.save(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录"), request.toPolicy()));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 取值范围、小数位是 {@link ShippingPolicy} 的规则；这里只管格式（金额收字符串或数字）。 */
     record ShippingPolicyRequest(@NotNull BigDecimal feeAmount, @NotNull Long feePoints, BigDecimal freeOverAmount,
                                  Long freeOverPoints) {

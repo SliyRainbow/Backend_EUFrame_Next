@@ -2,6 +2,7 @@ package com.eypasoft.euframe.moderation.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
@@ -34,12 +35,10 @@ public class ReportController {
             @Valid @RequestBody SubmitReportRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
         ReportTargetType targetType = ReportTargetType.parse(request.targetType())
                 .orElseThrow(() -> new BusinessException(400, "举报目标类型无效"));
-        reports.submit(user.getId(), targetType, request.targetId(), request.reason(), request.detail());
+        reports.submit(userId, targetType, request.targetId(), request.reason(), request.detail());
         return new ApiData<>(true);
     }
 

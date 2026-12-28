@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 
 import com.eypasoft.euframe.content.api.query.ContentScope;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.GetRecommendationsUseCase;
@@ -74,8 +74,8 @@ public class RecommendationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void exposure(@Valid @RequestBody ExposureRequest request,
                                  @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        exposures.record(RecommendationViewer.member(viewer.getId(), viewerRatings.viewerRating(viewer)),
+        AuthenticatedAccount authenticated = AuthenticatedPrincipals.requireAccount(viewer, "请先登录");
+        exposures.record(RecommendationViewer.member(authenticated.getId(), viewerRatings.viewerRating(authenticated)),
                 request.batchId().toString(), ContentScope.parse(request.type(), request.category()),
                 request.articleIds(), request.clicked());
     }

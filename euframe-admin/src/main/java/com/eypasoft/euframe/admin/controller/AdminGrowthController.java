@@ -5,8 +5,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.eypasoft.euframe.admin.dto.AdminGrowthDTO;
 import com.eypasoft.euframe.admin.service.AdminGrowthService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import jakarta.validation.Valid;
@@ -80,8 +80,7 @@ public class AdminGrowthController {
     public void adjustUser(@PathVariable @Positive Long userId,
                                    @Valid @RequestBody AdminGrowthDTO.AdjustReq request,
                                    @AuthenticationPrincipal AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
         adminGrowthService.adjustUser(userId, request.getAmount(), request.getType(), request.getReason(),
-                request.getIdempotencyKey(), operator.getId());
+                request.getIdempotencyKey(), AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
     }
 }

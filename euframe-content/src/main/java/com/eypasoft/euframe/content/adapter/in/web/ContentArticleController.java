@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.security.ViewerKeyResolver;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
@@ -131,10 +132,8 @@ public class ContentArticleController {
             @PathVariable long articleId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return detailUseCase.getEditableDetail(articleId, user.getId())
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
+        return detailUseCase.getEditableDetail(articleId, userId)
                 .map(detail -> ResponseEntity.ok(new ApiData<>(detail)))
                 .orElseThrow(() -> new BusinessException(404, "文章不存在或无权编辑"));
     }
@@ -145,11 +144,9 @@ public class ContentArticleController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody CreateContentArticleRequest request
     ) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
         CreateContentArticleUseCase.CreatedArticle created = createUseCase.create(
-                requestId, user.getId(), request.toCommand()
+                requestId, userId, request.toCommand()
         );
         ApiData<CreatedArticleResponse> body = new ApiData<>(new CreatedArticleResponse(
                 created.articleId(), created.version(), created.replayed()

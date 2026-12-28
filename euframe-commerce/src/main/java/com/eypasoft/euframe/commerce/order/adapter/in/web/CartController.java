@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.commerce.order.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.order.application.CartService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -42,37 +42,31 @@ public class CartController {
 
     @GetMapping(produces = "application/json")
     public ApiData<List<CartService.CartItemView>> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(cartService.list(requireLogin(user)));
+        return new ApiData<>(cartService.list(AuthenticatedPrincipals.requireUserId(user, "commerce.cart.login_required", "请先登录")));
     }
 
     /** 加购。同一规格已在购物车时数量合并。 */
     @PostMapping(value = "/items", produces = "application/json")
     public ApiData<CartService.CartItemView> add(@Valid @RequestBody AddItemRequest request,
                                                 @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(cartService.add(requireLogin(user), request.skuId(), request.quantity()));
+        return new ApiData<>(cartService.add(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.cart.login_required", "请先登录"), request.skuId(), request.quantity()));
     }
 
     @PutMapping(value = "/items/{itemId}", produces = "application/json")
     public ApiData<CartService.CartItemView> changeQuantity(@PathVariable long itemId,
                                                            @Valid @RequestBody ChangeQuantityRequest request,
                                                            @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(cartService.changeQuantity(requireLogin(user), itemId, request.quantity()));
+        return new ApiData<>(cartService.changeQuantity(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.cart.login_required", "请先登录"), itemId, request.quantity()));
     }
 
     @DeleteMapping("/items")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void remove(@Valid @RequestBody RemoveItemsRequest request,
                                @AuthenticationPrincipal AuthenticatedUser user) {
-        cartService.remove(requireLogin(user), request.itemIds());
+        cartService.remove(AuthenticatedPrincipals.requireUserId(user, "commerce.cart.login_required", "请先登录"), request.itemIds());
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.cart.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record AddItemRequest(@NotNull Long skuId, @Min(1) int quantity) { }
 
     record ChangeQuantityRequest(@Min(1) int quantity) { }

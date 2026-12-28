@@ -16,6 +16,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -81,13 +82,14 @@ public class OrderController {
                                               @RequestParam(required = false) OrderStatus status,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
-        return new ApiData<>(queryService.listMine(requireLogin(user), status, new PageWindow(page - 1, size)));
+        return new ApiData<>(queryService.listMine(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), status, new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/{orderId}", produces = "application/json")
     public ApiData<OrderQueryService.OrderDetail> get(@PathVariable long orderId,
                                                      @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(queryService.getMine(requireLogin(user), orderId));
+        return new ApiData<>(queryService.getMine(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId));
     }
 
     /**
@@ -97,7 +99,8 @@ public class OrderController {
     @PostMapping(value = "/quote", produces = "application/json")
     public ApiData<List<CheckoutService.OrderQuote>> quote(@Valid @RequestBody QuoteRequest request,
                                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(checkoutService.quote(requireLogin(user), CheckoutRequest.toItems(request.items()),
+        return new ApiData<>(checkoutService.quote(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), CheckoutRequest.toItems(request.items()),
                 request.cartItemIds()));
     }
 
@@ -106,7 +109,7 @@ public class OrderController {
     public ResponseEntity<ApiData<PayResponse>> pay(@PathVariable long orderId,
                                    @Valid @RequestBody PayRequest request,
                                    @AuthenticationPrincipal AuthenticatedUser user) {
-        long buyerId = requireLogin(user);
+        long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
         if (!"CASH".equalsIgnoreCase(request.method().trim()) && request.channel() != null) {
             throw new BusinessException(400, "commerce.payment.invalid_channel", "站内付款不接受在线支付渠道");
         }
@@ -130,7 +133,7 @@ public class OrderController {
     @PostMapping(value = "/{orderId}/payment/sync", produces = "application/json")
     public ApiData<OrderView> syncPayment(@PathVariable long orderId,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
-        long buyerId = requireLogin(user);
+        long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
         rateGuard.beforeChannelQuery(buyerId);
         OrderView order = cashPaymentService.syncCashPayment(buyerId, orderId);
         log.info("epay order sync completed orderId={} status={}", order.id(), order.status());
@@ -141,7 +144,7 @@ public class OrderController {
     @PostMapping(value = "/{orderId}/cancel", produces = "application/json")
     public ApiData<OrderView> cancel(@PathVariable long orderId,
                                     @AuthenticationPrincipal AuthenticatedUser user) {
-        long buyerId = requireLogin(user);
+        long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
         return new ApiData<>(lifecycleService.cancelByBuyer(buyerId, orderId));
     }
 
@@ -149,16 +152,9 @@ public class OrderController {
     @PostMapping(value = "/{orderId}/receipt", produces = "application/json")
     public ApiData<OrderView> confirmReceipt(@PathVariable long orderId,
                                             @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shippingService.confirmReceiptByBuyer(requireLogin(user), orderId));
+        return new ApiData<>(shippingService.confirmReceiptByBuyer(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), orderId));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.order.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record QuoteRequest(List<@NotNull @Valid Item> items, List<@NotNull Long> cartItemIds) { }
 
     record PayRequest(@NotNull String method, OnlinePaymentChannel channel) { }

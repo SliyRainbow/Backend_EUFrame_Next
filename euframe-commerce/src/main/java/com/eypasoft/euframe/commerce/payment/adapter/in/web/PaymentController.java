@@ -6,8 +6,8 @@ import com.eypasoft.euframe.commerce.payment.application.PaymentService;
 import com.eypasoft.euframe.commerce.payment.application.WalletRechargeService;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
 import com.eypasoft.euframe.commerce.shared.adapter.in.web.CommerceRateGuard;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -88,7 +88,7 @@ public class PaymentController {
     public ResponseEntity<ApiData<WalletRechargeService.RechargeInitiation>> initiateRecharge(
             @Valid @RequestBody RechargeRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        long userId = requireLogin(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "commerce.payment.login_required", "请先登录");
         rateGuard.beforeRecharge(userId);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
                 .body(new ApiData<>(rechargeService.initiate(userId, request.amount(), request.channel())));
@@ -98,7 +98,7 @@ public class PaymentController {
     @PostMapping(value = "/api/v1/commerce/payments/recharges/{payNo}/sync", produces = "application/json")
     public ApiData<RechargeResponse> syncRecharge(@PathVariable @Size(max = 40) String payNo,
                                                @AuthenticationPrincipal AuthenticatedUser user) {
-        long userId = requireLogin(user);
+        long userId = AuthenticatedPrincipals.requireUserId(user, "commerce.payment.login_required", "请先登录");
         rateGuard.beforeChannelQuery(userId);
         WalletRecharge recharge = rechargeService.syncRecharge(userId, payNo);
         log.info("epay recharge sync completed payNo={} status={}", recharge.payNo(), recharge.status());
@@ -112,13 +112,5 @@ public class PaymentController {
                     recharge.amount().toPlainString(), recharge.paidAt());
         }
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.payment.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     record RechargeRequest(@NotNull BigDecimal amount, @NotNull OnlinePaymentChannel channel) { }
 }

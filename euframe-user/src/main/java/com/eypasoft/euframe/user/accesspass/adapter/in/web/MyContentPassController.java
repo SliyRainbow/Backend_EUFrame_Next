@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.accesspass.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.accesspass.application.ContentPassShopService;
 import com.eypasoft.euframe.user.accesspass.application.PassOverview;
@@ -58,12 +58,13 @@ public class MyContentPassController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(history.listMine(requireLogin(user), new PageWindow(page - 1, size)));
+        return new ApiData<>(history.listMine(
+                AuthenticatedPrincipals.requireUserId(user, "content_pass.login_required", "请先登录"), new PageWindow(page - 1, size)));
     }
 
     @GetMapping(produces = "application/json")
     public ApiData<PassOverview> overview(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shop.overviewOf(requireLogin(user)));
+        return new ApiData<>(shop.overviewOf(AuthenticatedPrincipals.requireUserId(user, "content_pass.login_required", "请先登录")));
     }
 
     @PostMapping(value = "/purchases", produces = "application/json")
@@ -72,18 +73,11 @@ public class MyContentPassController {
             String idempotencyKey,
             @Valid @RequestBody PurchaseRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(shop.purchase(requireLogin(user), new ContentPassShopService.PurchaseCommand(
+        return new ApiData<>(shop.purchase(
+                AuthenticatedPrincipals.requireUserId(user, "content_pass.login_required", "请先登录"), new ContentPassShopService.PurchaseCommand(
                 request.planId(), request.paymentMethod(), request.confirmedPrice(), request.acceptShorterPass(),
                 request.ageAttested(), idempotencyKey)));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "content_pass.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /**
      * @param confirmedPrice    买家看到的价钱：积分付是积分数，余额付是元
      * @param acceptShorterPass 保留原请求协议，当前套餐不会缩短已有权益

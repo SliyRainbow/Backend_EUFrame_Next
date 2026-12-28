@@ -3,6 +3,7 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase;
 import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase.TagListFilter;
@@ -69,7 +70,7 @@ public class AdminForumTagController {
                 request.kind(),
                 request.name(),
                 Boolean.TRUE.equals(request.pinned()),
-                requireOperatorId(operator)
+                AuthenticatedPrincipals.requireUserId(operator, "请先登录")
         ));
     }
 
@@ -79,7 +80,7 @@ public class AdminForumTagController {
             @Valid @RequestBody RenameTagRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(forumTags.renameTag(tagId, request.name(), requireOperatorId(operator)));
+        return new ApiData<>(forumTags.renameTag(tagId, request.name(), AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     @PutMapping(value = "/{tagId}/pin", produces = "application/json")
@@ -88,7 +89,7 @@ public class AdminForumTagController {
             @Valid @RequestBody PinTagRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(forumTags.pinTag(tagId, request.pinned(), requireOperatorId(operator)));
+        return new ApiData<>(forumTags.pinTag(tagId, request.pinned(), AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     @PostMapping(value = "/{tagId}/merge", produces = "application/json")
@@ -97,7 +98,7 @@ public class AdminForumTagController {
             @Valid @RequestBody MergeTagRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(forumTags.mergeTag(tagId, request.targetTagId(), requireOperatorId(operator)));
+        return new ApiData<>(forumTags.mergeTag(tagId, request.targetTagId(), AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     @DeleteMapping("/{tagId}")
@@ -106,14 +107,14 @@ public class AdminForumTagController {
             @PathVariable @Positive long tagId,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        forumTags.deleteTag(tagId, requireOperatorId(operator));
+        forumTags.deleteTag(tagId, AuthenticatedPrincipals.requireUserId(operator, "请先登录"));
     }
 
     @DeleteMapping(value = "/unused", produces = "application/json")
     public ApiData<ForumAdministrationView.TagPurgeResult> purgeUnused(
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        return new ApiData<>(forumTags.purgeUnusedTags(requireOperatorId(operator)));
+        return new ApiData<>(forumTags.purgeUnusedTags(AuthenticatedPrincipals.requireUserId(operator, "请先登录")));
     }
 
     private static TagListFilter parseFilter(String raw) {
@@ -125,12 +126,6 @@ public class AdminForumTagController {
             default -> throw new BusinessException(400, "不支持的话题/标签筛选条件");
         };
     }
-
-    private static long requireOperatorId(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null) throw new BusinessException(401, "请先登录");
-        return operator.getId();
-    }
-
     record CreateTagRequest(
             @Size(max = 8) String kind,
             @NotBlank(message = "请输入名称") @Size(max = 32, message = "话题/标签名称过长") String name,

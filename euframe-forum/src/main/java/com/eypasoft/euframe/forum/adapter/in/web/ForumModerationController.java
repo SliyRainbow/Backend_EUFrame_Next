@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumTopicUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ModerateBoardUseCase;
@@ -61,7 +61,7 @@ public class ForumModerationController {
             Authentication authentication
     ) {
         return new ApiData<>(moderation.pendingQueue(
-                requireUserId(user), isSiteWide(authentication), cursor, size));
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication), cursor, size));
     }
 
     /** 版块版主名单，公开可见（版块页展示"版主：xxx"）。 */
@@ -77,7 +77,7 @@ public class ForumModerationController {
             @Valid @RequestBody ReasonRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        boolean submitted = moderation.applyForModerator(slug, requireUserId(user), request.reason());
+        boolean submitted = moderation.applyForModerator(slug, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), request.reason());
         return new ApiData<>(submitted ? "申请已提交，等待管理员处理" : "你已经提交过申请了，请耐心等待");
     }
 
@@ -89,7 +89,7 @@ public class ForumModerationController {
             Authentication authentication
     ) {
         moderation.reviewTopic(topicId, request.approve(), request.reason(),
-                requireUserId(user), isSiteWide(authentication));
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>(request.approve() ? "已通过" : "已驳回");
     }
 
@@ -100,7 +100,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.pinTopicInBoard(topicId, request.value(), requireUserId(user), isSiteWide(authentication));
+        moderation.pinTopicInBoard(topicId, request.value(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>(request.value() ? "已在版内置顶" : "已取消置顶");
     }
 
@@ -111,7 +111,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.featureTopic(topicId, request.value(), requireUserId(user), isSiteWide(authentication));
+        moderation.featureTopic(topicId, request.value(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>(request.value() ? "已设为精华" : "已取消精华");
     }
 
@@ -122,7 +122,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.lockTopic(topicId, request.value(), requireUserId(user), isSiteWide(authentication));
+        moderation.lockTopic(topicId, request.value(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>(request.value() ? "已锁定" : "已解锁");
     }
 
@@ -133,7 +133,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.takeDownTopic(topicId, request.reason(), requireUserId(user), isSiteWide(authentication));
+        moderation.takeDownTopic(topicId, request.reason(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已下架退回");
     }
 
@@ -143,7 +143,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.restoreTopic(topicId, requireUserId(user), isSiteWide(authentication));
+        moderation.restoreTopic(topicId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已恢复");
     }
 
@@ -154,7 +154,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.deleteTopic(topicId, request.reason(), requireUserId(user), isSiteWide(authentication));
+        moderation.deleteTopic(topicId, request.reason(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已删除");
     }
 
@@ -166,7 +166,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.highlightReply(replyId, request.value(), requireUserId(user), isSiteWide(authentication));
+        moderation.highlightReply(replyId, request.value(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>(request.value() ? "已设为精彩回复" : "已取消精彩");
     }
 
@@ -178,7 +178,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.moveTopic(topicId, request.board(), requireUserId(user), isSiteWide(authentication));
+        moderation.moveTopic(topicId, request.board(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已移动到新版块");
     }
 
@@ -190,7 +190,7 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.acceptAnswer(topicId, replyId, requireUserId(user), isSiteWide(authentication));
+        moderation.acceptAnswer(topicId, replyId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已采纳该回答");
     }
 
@@ -201,17 +201,9 @@ public class ForumModerationController {
             @AuthenticationPrincipal AuthenticatedUser user,
             Authentication authentication
     ) {
-        moderation.deleteReply(replyId, request.reason(), requireUserId(user), isSiteWide(authentication));
+        moderation.deleteReply(replyId, request.reason(), AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), isSiteWide(authentication));
         return new ApiData<>("已删除");
     }
-
-    private static long requireUserId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 全站管理身份不受版块限制；与 ForumTopicController 的角色判定保持一致。 */
     private static boolean isSiteWide(Authentication authentication) {
         if (authentication == null) return false;

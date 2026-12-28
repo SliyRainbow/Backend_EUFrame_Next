@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.history.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.history.application.port.in.ManageViewHistoryUseCase;
 import com.eypasoft.euframe.recommendation.history.application.query.ViewHistoryView;
@@ -43,7 +43,7 @@ public class ViewHistoryController {
     public ApiData<RecordResponse> record(@PathVariable @Positive long articleId,
                                          @AuthenticationPrincipal AuthenticatedAccount viewer) {
         return new ApiData<>(new RecordResponse(
-                history.record(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer))));
+                history.record(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), articleId, viewerRatings.viewerRating(viewer))));
     }
 
     @GetMapping(produces = "application/json")
@@ -52,29 +52,23 @@ public class ViewHistoryController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return new ApiData<>(history.page(userIdOf(viewer), cursor, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(history.page(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), cursor, size, viewerRatings.viewerRating(viewer)));
     }
 
     @DeleteMapping("/{articleId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void remove(@PathVariable @Positive long articleId,
                                @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        history.remove(userIdOf(viewer), articleId);
+        history.remove(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), articleId);
     }
 
     @DeleteMapping(produces = "application/json")
     public ApiData<ClearResponse> clear(@AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(new ClearResponse(history.clear(userIdOf(viewer))));
+        return new ApiData<>(new ClearResponse(history.clear(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"))));
     }
 
     /** @param recorded 关掉了历史记录、或作品看不到时为 false */
     public record RecordResponse(boolean recorded) { }
 
     public record ClearResponse(int removed) { }
-
-    private static long userIdOf(AuthenticatedAccount viewer) {
-        // 路由本身要求登录；这里再挡一次，匹配规则哪天被改松也不会拿空主体去读写历史
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return viewer.getId();
-    }
 }

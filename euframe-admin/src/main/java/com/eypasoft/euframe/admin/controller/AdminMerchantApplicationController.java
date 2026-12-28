@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -68,7 +69,7 @@ public class AdminMerchantApplicationController {
             @Valid @RequestBody(required = false) ApproveRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        return new ApiData<>(review.approve(applicationId, requireReviewer(reviewer),
+        return new ApiData<>(review.approve(applicationId, AuthenticatedPrincipals.requireUserId(reviewer, "commerce.merchant.login_required", "请先登录"),
                 request == null ? null : request.note()));
     }
 
@@ -78,7 +79,8 @@ public class AdminMerchantApplicationController {
             @Valid @RequestBody RejectRequest request,
             @AuthenticationPrincipal AuthenticatedUser reviewer
     ) {
-        return new ApiData<>(review.reject(applicationId, requireReviewer(reviewer), request.reason()));
+        return new ApiData<>(review.reject(applicationId,
+                AuthenticatedPrincipals.requireUserId(reviewer, "commerce.merchant.login_required", "请先登录"), request.reason()));
     }
 
     private static MerchantApplicationStatus parseStatus(String status) {
@@ -88,14 +90,6 @@ public class AdminMerchantApplicationController {
             throw new BusinessException(400, "commerce.merchant.invalid_status", "入驻申请状态无效");
         }
     }
-
-    private static long requireReviewer(AuthenticatedUser reviewer) {
-        if (reviewer == null || reviewer.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return reviewer.getId();
-    }
-
     record ApproveRequest(@Size(max = 500) String note) { }
 
     record RejectRequest(@NotBlank @Size(max = 500) String reason) { }

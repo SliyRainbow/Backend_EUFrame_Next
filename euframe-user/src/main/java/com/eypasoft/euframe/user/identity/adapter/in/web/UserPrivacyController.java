@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserPrivacyUseCase;
 import com.eypasoft.euframe.user.identity.application.privacy.UserPrivacyChange;
@@ -22,16 +22,11 @@ public class UserPrivacyController {
 
     @GetMapping(produces = "application/json")
     public ApiData<UserPrivacySettings> get(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(settings.get(ownerId(user)));
+        return new ApiData<>(settings.get(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @PatchMapping(produces = "application/json")
     public ApiData<UserPrivacySettings> update(@AuthenticationPrincipal AuthenticatedUser user, @RequestBody UserPrivacyChange change) {
-        return new ApiData<>(settings.update(ownerId(user), change));
-    }
-
-    private static long ownerId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) throw new BusinessException(401, "请先登录");
-        return user.getId();
+        return new ApiData<>(settings.update(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), change));
     }
 }

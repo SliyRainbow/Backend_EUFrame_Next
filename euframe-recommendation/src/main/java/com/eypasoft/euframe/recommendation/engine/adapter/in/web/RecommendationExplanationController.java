@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.recommendation.engine.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.port.in.ExplainRecommendationsUseCase;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationExplanationView;
@@ -34,18 +34,14 @@ public class RecommendationExplanationController {
     @GetMapping(value = "/profile", produces = "application/json")
     public ApiData<RecommendationExplanationView.InterestProfile> interestProfile(
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(explanations.interestProfile(userIdOf(viewer), viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(explanations.interestProfile(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), viewerRatings.viewerRating(viewer)));
     }
 
     @GetMapping(value = "/targets/{articleId}", produces = "application/json")
     public ApiData<RecommendationExplanationView.FeedbackTargets> feedbackTargets(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedAccount viewer) {
-        return new ApiData<>(explanations.feedbackTargets(userIdOf(viewer), articleId, viewerRatings.viewerRating(viewer)));
-    }
-
-    private static long userIdOf(AuthenticatedAccount viewer) {
-        if (viewer == null || viewer.getId() == null) throw new BusinessException(401, "请先登录");
-        return viewer.getId();
+        return new ApiData<>(explanations.feedbackTargets(
+                AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), articleId, viewerRatings.viewerRating(viewer)));
     }
 }

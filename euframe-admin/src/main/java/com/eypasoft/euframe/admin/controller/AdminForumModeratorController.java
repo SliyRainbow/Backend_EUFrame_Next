@@ -2,8 +2,8 @@ package com.eypasoft.euframe.admin.controller;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.api.ManageForumModeratorsUseCase;
 import com.eypasoft.euframe.forum.api.ManageForumModeratorsUseCase.ModeratorEntry;
@@ -45,7 +45,7 @@ public class AdminForumModeratorController {
             @Valid @RequestBody ModeratorRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        boolean added = moderators.grant(boardId, request.userId(), requireOperator(operator));
+        boolean added = moderators.grant(boardId, request.userId(), AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"));
         return new ApiData<>(added ? "已任命为版主" : "该用户已是本版块版主");
     }
 
@@ -55,7 +55,7 @@ public class AdminForumModeratorController {
             @Valid @RequestBody ModeratorRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        boolean removed = moderators.revoke(boardId, request.userId(), requireOperator(operator));
+        boolean removed = moderators.revoke(boardId, request.userId(), AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"));
         return new ApiData<>(removed ? "已移出版主" : "该用户本来就不是版主");
     }
 
@@ -72,7 +72,7 @@ public class AdminForumModeratorController {
             @RequestBody(required = false) HandleRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        moderators.approveApplication(id, requireOperator(operator), request == null ? null : request.note());
+        moderators.approveApplication(id, AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"), request == null ? null : request.note());
         return new ApiData<>("已批准并授予版主权限");
     }
 
@@ -82,17 +82,9 @@ public class AdminForumModeratorController {
             @RequestBody(required = false) HandleRequest request,
             @AuthenticationPrincipal AuthenticatedUser operator
     ) {
-        moderators.rejectApplication(id, requireOperator(operator), request == null ? null : request.note());
+        moderators.rejectApplication(id, AuthenticatedPrincipals.requirePositiveUserId(operator, "请先登录"), request == null ? null : request.note());
         return new ApiData<>("已驳回申请");
     }
-
-    private static long requireOperator(AuthenticatedUser operator) {
-        if (operator == null || operator.getId() == null || operator.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return operator.getId();
-    }
-
     record ModeratorRequest(@Positive long userId) { }
 
     record HandleRequest(String note) { }

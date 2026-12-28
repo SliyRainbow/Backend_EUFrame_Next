@@ -2,8 +2,8 @@ package com.eypasoft.euframe.commerce.merchant.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.merchant.application.SpendDiscountService;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -41,28 +41,20 @@ public class MerchantSpendDiscountController {
     /** 没设时 data 为 null。 */
     @GetMapping(produces = "application/json")
     public ApiData<SpendDiscount> mine(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(discounts.mine(requireLogin(user)).orElse(null));
+        return new ApiData<>(discounts.mine(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录")).orElse(null));
     }
 
     @PutMapping(produces = "application/json")
     public ApiData<SpendDiscount> save(@Valid @RequestBody SpendDiscountRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(discounts.save(requireLogin(user), request.toDiscount()));
+        return new ApiData<>(discounts.save(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录"), request.toDiscount()));
     }
 
     @DeleteMapping(produces = "application/json")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void cancel(@AuthenticationPrincipal AuthenticatedUser user) {
-        discounts.cancel(requireLogin(user));
+        discounts.cancel(AuthenticatedPrincipals.requireUserId(user, "commerce.merchant.login_required", "请先登录"));
     }
-
-    private static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.merchant.login_required", "请先登录");
-        }
-        return user.getId();
-    }
-
     /** 档数、金额范围是 {@link SpendDiscount} 的规则；这里只管格式。 */
     record SpendDiscountRequest(@NotNull @Size(max = SpendDiscount.MAX_TIERS) List<@Valid TierRequest> tiers,
                                 Instant startsAt, Instant endsAt) {

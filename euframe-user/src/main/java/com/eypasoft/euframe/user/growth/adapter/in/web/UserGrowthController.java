@@ -3,9 +3,9 @@ package com.eypasoft.euframe.user.growth.adapter.in.web;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
 import jakarta.validation.constraints.Max;
@@ -35,13 +35,12 @@ public class UserGrowthController {
         this.userGrowthService = userGrowthService;
     }
 
-    private Long requireCurrentUserId() {
+    private static AuthenticatedUser currentPrincipal() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof AuthenticatedUser user
-                && user.getId() != null && user.getId() > 0) {
-            return user.getId();
+        if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof AuthenticatedUser user) {
+            return user;
         }
-        throw new BusinessException(401, "api.authentication_required", "未登录");
+        return null;
     }
 
     /**
@@ -52,7 +51,7 @@ public class UserGrowthController {
             @RequestParam(required = false) Integer year,
             @RequestParam(required = false) Integer month
     ) {
-        Long userId = requireCurrentUserId();
+        long userId = AuthenticatedPrincipals.requirePositiveUserId(currentPrincipal(), "api.authentication_required", "未登录");
         return new ApiData<>(userGrowthService.getSignInCalendar(userId, year, month));
     }
 
@@ -61,7 +60,7 @@ public class UserGrowthController {
      */
     @PostMapping(value = "/signin", produces = "application/json")
     public ApiData<GrowthViews.SignInResultVO> signIn() {
-        Long userId = requireCurrentUserId();
+        long userId = AuthenticatedPrincipals.requirePositiveUserId(currentPrincipal(), "api.authentication_required", "未登录");
         return new ApiData<>(userGrowthService.performSignIn(userId));
     }
 
@@ -70,7 +69,7 @@ public class UserGrowthController {
      */
     @GetMapping(value = "/stats", produces = "application/json")
     public ApiData<GrowthViews.UserGrowthStatsVO> getUserGrowthStats() {
-        Long userId = requireCurrentUserId();
+        long userId = AuthenticatedPrincipals.requirePositiveUserId(currentPrincipal(), "api.authentication_required", "未登录");
         return new ApiData<>(userGrowthService.getUserGrowthStats(userId));
     }
 
@@ -82,7 +81,7 @@ public class UserGrowthController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size
     ) {
-        Long userId = requireCurrentUserId();
+        long userId = AuthenticatedPrincipals.requirePositiveUserId(currentPrincipal(), "api.authentication_required", "未登录");
         return new ApiData<>(userGrowthService.getExperienceLogs(userId, new PageWindow(page - 1, size)));
     }
 

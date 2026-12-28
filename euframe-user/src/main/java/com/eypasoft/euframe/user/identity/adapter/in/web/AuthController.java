@@ -8,6 +8,7 @@ import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
@@ -237,9 +238,8 @@ public class AuthController {
         Object principal = SecurityContextHolder.getContext().getAuthentication() != null
                 ? SecurityContextHolder.getContext().getAuthentication().getPrincipal()
                 : null;
-        if (!(principal instanceof AuthenticatedAccount user)) {
-            throw new BusinessException(401, "未登录");
-        }
+        AuthenticatedAccount user = AuthenticatedPrincipals.requireAccount(
+                principal instanceof AuthenticatedAccount account ? account : null, "未登录");
         String ticket = jwtUtil.generateShortLivedTicket(
                 user.getId(), user.getTokenVersion() == null ? 0L : user.getTokenVersion(), user.getSessionId()
         );

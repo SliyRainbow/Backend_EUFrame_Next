@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.discovery.feed.following.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.discovery.feed.following.application.port.in.FollowingTimelineFilter;
 import com.eypasoft.euframe.discovery.feed.following.application.port.in.FollowingViewer;
@@ -67,8 +67,8 @@ public class FollowingFeedController {
 
     private FollowingViewer viewerOf(AuthenticatedAccount account) {
         // 路由本身要求登录；这里再挡一次，匹配规则哪天被改松也不会拿空主体去查别人的关注
-        if (account == null || account.getId() == null) throw new BusinessException(401, "请先登录");
-        return new FollowingViewer(account.getId(), viewerRatings.viewerRating(account),
-                ForumSearchViewer.ofAccount(account.getId(), account.getRole()));
+        AuthenticatedAccount authenticated = AuthenticatedPrincipals.requireAccount(account, "请先登录");
+        return new FollowingViewer(authenticated.getId(), viewerRatings.viewerRating(authenticated),
+                ForumSearchViewer.ofAccount(authenticated.getId(), authenticated.getRole()));
     }
 }

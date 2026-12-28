@@ -4,10 +4,10 @@ import com.eypasoft.euframe.account.application.AccountOrderView;
 import com.eypasoft.euframe.account.application.AccountRecordsService;
 import com.eypasoft.euframe.account.application.WalletRecordView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -33,7 +33,7 @@ public class AccountRecordsController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @RequestParam(required = false) OrderStatus status) {
-        return new ApiData<>(records.orders(owner(user), status, new PageWindow(page - 1, size)));
+        return new ApiData<>(records.orders(AuthenticatedPrincipals.requireUserId(user, "请先登录"), status, new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/wallet/records", produces = "application/json")
@@ -41,11 +41,6 @@ public class AccountRecordsController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
             @RequestParam(defaultValue = "BALANCE") String type) {
-        return new ApiData<>(records.wallet(owner(user), type, new PageWindow(page - 1, size)));
-    }
-
-    private static long owner(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) throw new BusinessException(401, "请先登录");
-        return user.getId();
+        return new ApiData<>(records.wallet(AuthenticatedPrincipals.requireUserId(user, "请先登录"), type, new PageWindow(page - 1, size)));
     }
 }

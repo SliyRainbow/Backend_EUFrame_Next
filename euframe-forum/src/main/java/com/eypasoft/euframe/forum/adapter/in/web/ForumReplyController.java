@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PutMapping;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase.ReplyPage;
@@ -72,7 +73,7 @@ public class ForumReplyController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return new ApiData<>(replies.setReplyReaction(topicId, replyId,
-                ForumTopicController.requireUserId(user), true));
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), true));
     }
 
     @DeleteMapping(value = "/{replyId}/reactions/like", produces = "application/json")
@@ -82,7 +83,7 @@ public class ForumReplyController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return new ApiData<>(replies.setReplyReaction(topicId, replyId,
-                ForumTopicController.requireUserId(user), false));
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), false));
     }
 
     @PostMapping(produces = "application/json")
@@ -92,7 +93,7 @@ public class ForumReplyController {
             @Valid @RequestBody CreateReplyRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        long authorId = ForumTopicController.requireUserId(user);
+        long authorId = AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录");
         var reply = replies.createReply(topicId, authorId,
                 new ForumReplyUseCase.CreateReply(request.content(), request.parentReplyId(), request.replyToUserId()));
         return ResponseEntity.created(URI.create("/api/v1/forum/topics/" + topicId + "/replies/" + reply.id()))
@@ -105,7 +106,7 @@ public class ForumReplyController {
             @PathVariable long replyId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        replies.deleteOwnReply(topicId, replyId, ForumTopicController.requireUserId(user));
+        replies.deleteOwnReply(topicId, replyId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"));
         return new ApiData<>(true);
     }
 

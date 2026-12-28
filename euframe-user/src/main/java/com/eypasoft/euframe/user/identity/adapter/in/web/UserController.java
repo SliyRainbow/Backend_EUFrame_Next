@@ -3,6 +3,7 @@ package com.eypasoft.euframe.user.identity.adapter.in.web;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
@@ -35,13 +36,15 @@ public class UserController {
         this.followRelations = followRelations;
     }
 
-    private Long getCurrentUserId() {
+    private AuthenticatedUser currentPrincipal() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         Object principal = authentication == null ? null : authentication.getPrincipal();
-        if (principal instanceof AuthenticatedUser user) {
-            return user.getId();
-        }
-        return null;
+        return principal instanceof AuthenticatedUser user ? user : null;
+    }
+
+    private Long getCurrentUserId() {
+        AuthenticatedUser user = currentPrincipal();
+        return user == null ? null : user.getId();
     }
 
     @GetMapping(value = "/api/v1/users/{id}", produces = "application/json")
@@ -76,8 +79,7 @@ public class UserController {
      */
     @PutMapping(value = "/api/v1/users/{id}/follow", produces = "application/json")
     public ApiData<Map<String, Boolean>> follow(@PathVariable @Positive Long id) {
-        Long currentUserId = getCurrentUserId();
-        if (currentUserId == null) throw new BusinessException(401, "未登录");
+        long currentUserId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
         followRelations.follow(currentUserId, id);
         return new ApiData<>(Map.of("followed", true));
     }
@@ -85,8 +87,7 @@ public class UserController {
     /** 取消关注（幂等）：本来没关注时照样返回成功。 */
     @DeleteMapping(value = "/api/v1/users/{id}/follow", produces = "application/json")
     public ApiData<Map<String, Boolean>> unfollow(@PathVariable @Positive Long id) {
-        Long currentUserId = getCurrentUserId();
-        if (currentUserId == null) throw new BusinessException(401, "未登录");
+        long currentUserId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
         followRelations.unfollow(currentUserId, id);
         return new ApiData<>(Map.of("followed", false));
     }
@@ -96,8 +97,7 @@ public class UserController {
             @RequestParam(defaultValue = "BALANCE") @Pattern(regexp = "^(BALANCE|POINTS)$") String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        Long userId = getCurrentUserId();
-        if (userId == null) throw new BusinessException(401, "未登录");
+        long userId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
         return new ApiData<>(userService.getWalletHistory(userId, type, page, size).map(WalletEntryDTO::from));
     }
 }

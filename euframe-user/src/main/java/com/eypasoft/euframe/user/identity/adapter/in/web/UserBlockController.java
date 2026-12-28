@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.user.identity.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserBlockUseCase;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserBlockUseCase.BlockedUserView;
@@ -30,7 +30,7 @@ public class UserBlockController {
 
     @GetMapping(produces = "application/json")
     public ApiData<List<BlockedUserView>> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(blocks.listBlocked(ownerId(user)));
+        return new ApiData<>(blocks.listBlocked(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @GetMapping(value = "/{targetUserId}", produces = "application/json")
@@ -38,7 +38,7 @@ public class UserBlockController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable long targetUserId
     ) {
-        return new ApiData<>(new BlockStatus(blocks.isBlocked(ownerId(user), targetUserId)));
+        return new ApiData<>(new BlockStatus(blocks.isBlocked(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), targetUserId)));
     }
 
     @PutMapping("/{targetUserId}")
@@ -47,7 +47,7 @@ public class UserBlockController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable long targetUserId
     ) {
-        blocks.block(ownerId(user), targetUserId);
+        blocks.block(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), targetUserId);
     }
 
     @DeleteMapping("/{targetUserId}")
@@ -56,16 +56,8 @@ public class UserBlockController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable long targetUserId
     ) {
-        blocks.unblock(ownerId(user), targetUserId);
+        blocks.unblock(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), targetUserId);
     }
-
-    private static long ownerId(AuthenticatedUser user) {
-        if (user == null || user.getId() == null || user.getId() <= 0) {
-            throw new BusinessException(401, "请先登录");
-        }
-        return user.getId();
-    }
-
     public record BlockStatus(boolean blocked) {
     }
 }

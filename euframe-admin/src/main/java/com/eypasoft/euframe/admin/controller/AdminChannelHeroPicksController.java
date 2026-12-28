@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.ManageChannelHeroPicksUseCase;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -47,13 +47,11 @@ public class AdminChannelHeroPicksController {
             @Valid @RequestBody WriteRequest request,
             @AuthenticationPrincipal AuthenticatedUser editor
     ) {
-        if (editor == null || editor.getId() == null) {
-            throw new BusinessException(401, "请先登录");
-        }
+        long editorId = AuthenticatedPrincipals.requireUserId(editor, "请先登录");
         List<ManageChannelHeroPicksUseCase.WritePick> picks = request.items().stream()
                 .map(item -> new ManageChannelHeroPicksUseCase.WritePick(item.articleId(), item.recommendation()))
                 .toList();
-        return new ApiData<>(heroPicks.replaceChannelPicks(type, picks, request.version(), editor.getId()));
+        return new ApiData<>(heroPicks.replaceChannelPicks(type, picks, request.version(), editorId));
     }
 
     public record WriteRequest(

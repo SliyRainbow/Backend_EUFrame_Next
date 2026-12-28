@@ -8,6 +8,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -65,7 +66,7 @@ public class AdminAfterSaleController {
     public ApiData<AfterSaleView> uphold(@PathVariable long afterSaleId,
                                         @Valid @RequestBody(required = false) NoteRequest request,
                                         @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(afterSales.uphold(afterSaleId, requireAdmin(admin),
+        return new ApiData<>(afterSales.uphold(afterSaleId, AuthenticatedPrincipals.requireUserId(admin, "commerce.after_sale.login_required", "请先登录"),
                 request == null ? null : request.note()));
     }
 
@@ -74,14 +75,15 @@ public class AdminAfterSaleController {
     public ApiData<AfterSaleView> deny(@PathVariable long afterSaleId,
                                       @Valid @RequestBody ReasonRequest request,
                                       @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(afterSales.deny(afterSaleId, requireAdmin(admin), request.note()));
+        return new ApiData<>(afterSales.deny(afterSaleId,
+                AuthenticatedPrincipals.requireUserId(admin, "commerce.after_sale.login_required", "请先登录"), request.note()));
     }
 
     /** 退款没退成（通道拒绝、未配置）：修好原因后重新发起。 */
     @PostMapping(value = "/{afterSaleId}/refund/retry", produces = "application/json")
     public ApiData<AfterSaleView> retryRefund(@PathVariable long afterSaleId,
                                              @AuthenticationPrincipal AuthenticatedUser admin) {
-        return new ApiData<>(afterSales.retryRefund(afterSaleId, requireAdmin(admin)));
+        return new ApiData<>(afterSales.retryRefund(afterSaleId, AuthenticatedPrincipals.requireUserId(admin, "commerce.after_sale.login_required", "请先登录")));
     }
 
     private static AfterSaleStatus parseStatus(String status) {
@@ -92,14 +94,6 @@ public class AdminAfterSaleController {
             throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
         }
     }
-
-    private static long requireAdmin(AuthenticatedUser admin) {
-        if (admin == null || admin.getId() == null) {
-            throw new BusinessException(401, "commerce.after_sale.login_required", "请先登录");
-        }
-        return admin.getId();
-    }
-
     record NoteRequest(@Size(max = 500) String note) { }
 
     record ReasonRequest(@NotBlank @Size(max = 500) String note) { }
