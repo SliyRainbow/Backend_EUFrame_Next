@@ -50,7 +50,7 @@ class JpaSpendDiscountStorageAdapter implements SpendDiscountPersistencePort {
                 .findByMerchantIdInOrderByMerchantIdAscThresholdAmountAsc(ids).stream()
                 .collect(Collectors.groupingBy(SpendDiscountTierEntity::getMerchantId, Collectors.mapping(
                         tier -> new SpendDiscount.Tier(tier.getThresholdAmount(), tier.getDiscountAmount()),
-                        Collectors.toList())));
+                        Collectors.toUnmodifiableList())));
         Map<Long, SpendDiscount> found = new HashMap<>();
         for (SpendDiscountEntity entity : discounts.findAllById(ids)) {
             List<SpendDiscount.Tier> campaignTiers = tiersByMerchant.get(entity.getMerchantId());

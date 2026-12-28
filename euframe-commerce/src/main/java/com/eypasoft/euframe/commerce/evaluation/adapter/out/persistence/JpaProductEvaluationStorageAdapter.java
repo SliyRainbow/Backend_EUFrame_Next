@@ -221,7 +221,7 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
         Map<Long, List<String>> urlsByEvaluation = images
                 .findByEvaluationIdInOrderByEvaluationIdAscSortOrderAsc(ids).stream()
                 .collect(Collectors.groupingBy(ProductEvaluationImageEntity::getEvaluationId,
-                        Collectors.mapping(ProductEvaluationImageEntity::getImageUrl, Collectors.toList())));
+                        Collectors.mapping(ProductEvaluationImageEntity::getImageUrl, Collectors.toUnmodifiableList())));
         return entities.stream()
                 .map(entity -> toDomain(entity,
                         new EvaluationImages(urlsByEvaluation.getOrDefault(entity.getId(), List.of()))))

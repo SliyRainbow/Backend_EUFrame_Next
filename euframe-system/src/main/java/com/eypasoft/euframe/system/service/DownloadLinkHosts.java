@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.system.service;
 
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -54,7 +53,7 @@ final class DownloadLinkHosts {
     /** 容忍管理员顺手粘贴的协议头、通配前缀与末尾斜杠 */
     private static String normalize(String raw) {
         String host = raw.trim().toLowerCase(Locale.ROOT);
-        for (String prefix : Arrays.asList("https://", "http://", "*.")) {
+        for (String prefix : List.of("https://", "http://", "*.")) {
             if (host.startsWith(prefix)) host = host.substring(prefix.length());
         }
         while (host.endsWith("/") || host.endsWith(".")) host = host.substring(0, host.length() - 1);

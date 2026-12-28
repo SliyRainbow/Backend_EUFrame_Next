@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 /** AES-256-GCM envelope for credentials entered in the admin console, and for other modules through {@link SecretCipher}. */
@@ -95,7 +96,7 @@ final class ConfigurationSecretCipher implements SecretCipher {
 
     private static byte[] loadKey(String configured, Environment environment) {
         if (configured != null && !configured.isBlank()) return decode(configured.trim());
-        boolean development = Arrays.asList(environment.getActiveProfiles()).contains("dev");
+        boolean development = List.of(environment.getActiveProfiles()).contains("dev");
         if (!development) throw new IllegalStateException("非 dev 环境必须配置 app.security.configuration-master-key");
         try {
             Path file = Path.of(System.getProperty("user.home"), ".euframe", "configuration-master.key");
