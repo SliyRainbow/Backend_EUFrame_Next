@@ -1,15 +1,24 @@
 package com.eypasoft.euframe.config;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
+import com.fasterxml.jackson.core.TreeNode;
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
+import com.fasterxml.jackson.databind.jsontype.TypeResolverBuilder;
+import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.cache.RedisCacheWriter;
-import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
@@ -17,10 +26,10 @@ import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 /**
  * Redis 缓存配置，仅在 {@code app.cache.enabled=true} 时启用。
@@ -83,32 +92,86 @@ public class RedisCacheConfig {
                 .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(valueSerializer()))
                 .disableCachingNullValues()
                 // 序列化契约变更时递增版本，避免新代码反序列化旧格式缓存。
-                .computePrefixWith(name -> "euframe:cache:v1:" + name + ":");
+                .computePrefixWith(name -> "euframe:cache:v2:" + name + ":");
     }
 
     private GenericJackson2JsonRedisSerializer valueSerializer() {
         ObjectMapper om = new ObjectMapper();
-        om.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
-        om.registerModule(new com.fasterxml.jackson.datatype.jdk8.Jdk8Module());
-        om.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        om.registerModule(new JavaTimeModule());
+        om.registerModule(new Jdk8Module());
+        om.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         om.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
         // Do not trust Object as a base type. Only concrete project DTOs and the small set of
         // JDK container/value packages used by those DTOs are eligible polymorphic subtypes.
-        om.activateDefaultTyping(
-                BasicPolymorphicTypeValidator.builder()
-                        .allowIfSubType("com.eypasoft.euframe.")
-                        .allowIfSubType("java.util.")
-                        .allowIfSubType("java.time.")
-                        .allowIfSubType("java.math.")
-                        // 显式允许可空数值字段的序列化类型，保持缓存写入与读取兼容。
-                        .allowIfSubType(Long.class)
-                        .allowIfSubType(Short.class)
-                        .allowIfSubType(Byte.class)
-                        .allowIfSubType(Float.class)
-                        .build(),
-                ObjectMapper.DefaultTyping.EVERYTHING
-        );
+        PolymorphicTypeValidator typeValidator = BasicPolymorphicTypeValidator.builder()
+                .allowIfSubType("com.eypasoft.euframe.")
+                .allowIfSubType("java.util.")
+                .allowIfSubType("java.time.")
+                .allowIfSubType("java.math.")
+                // 显式允许可空数值字段的序列化类型，保持缓存写入与读取兼容。
+                .allowIfSubType(Long.class)
+                .allowIfSubType(Short.class)
+                .allowIfSubType(Byte.class)
+                .allowIfSubType(Float.class)
+                .build();
+        TypeResolverBuilder<?> typeResolver = new CacheTypeResolverBuilder(typeValidator)
+                .init(JsonTypeInfo.Id.CLASS, null)
+                .inclusion(JsonTypeInfo.As.WRAPPER_ARRAY);
+        om.setDefaultTyping(typeResolver);
         return new GenericJackson2JsonRedisSerializer(om);
+    }
+
+    /**
+     * 替代已废弃的 {@link ObjectMapper.DefaultTyping#EVERYTHING}：以 {@link ObjectMapper.DefaultTyping#NON_FINAL}
+     * 为基础，额外为项目内的 {@code final} DTO / Java {@code record}，以及 {@code java.time.*}、
+     * {@code java.math.*} 与不可变集合保留类型信息，同时完整保留 {@link BasicPolymorphicTypeValidator} 白名单校验。
+     */
+    private static final class CacheTypeResolverBuilder extends ObjectMapper.DefaultTypeResolverBuilder {
+        private static final long serialVersionUID = 1L;
+
+        CacheTypeResolverBuilder(PolymorphicTypeValidator ptv) {
+            super(ObjectMapper.DefaultTyping.NON_FINAL, ptv);
+        }
+
+        private CacheTypeResolverBuilder(CacheTypeResolverBuilder base, Class<?> defaultImpl) {
+            super(base, defaultImpl);
+        }
+
+        @Override
+        public ObjectMapper.DefaultTypeResolverBuilder withDefaultImpl(Class<?> defaultImpl) {
+            if (_defaultImpl == defaultImpl) {
+                return this;
+            }
+            return new CacheTypeResolverBuilder(this, defaultImpl);
+        }
+
+        @Override
+        public boolean useForType(JavaType t) {
+            if (t.isPrimitive()) {
+                return false;
+            }
+            if (super.useForType(t)) {
+                return true;
+            }
+            JavaType target = t;
+            while (target.isArrayType() || target.isReferenceType()) {
+                target = target.isArrayType() ? target.getContentType() : target.getReferencedType();
+            }
+            Class<?> raw = target.getRawClass();
+            if (TreeNode.class.isAssignableFrom(raw) || target.isEnumType()) {
+                return false;
+            }
+            if (target.isFinal()) {
+                String pkg = raw.getPackageName();
+                return pkg.equals("com.eypasoft.euframe")
+                        || pkg.startsWith("com.eypasoft.euframe.")
+                        || pkg.startsWith("java.time")
+                        || pkg.startsWith("java.math")
+                        || Collection.class.isAssignableFrom(raw)
+                        || Map.class.isAssignableFrom(raw);
+            }
+            return false;
+        }
     }
 
     private RedisCacheWriter.TtlFunction jitteredTtl(Duration minimum, Duration maximum) {

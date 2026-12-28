@@ -1,21 +1,35 @@
 package com.eypasoft.euframe.config;
 
-import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
-import com.eypasoft.euframe.content.api.query.ContentCreatorView;
-import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ArticleVisibility;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.api.query.ContentCreatorView;
+import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
+import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import org.junit.jupiter.api.Test;
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
+import org.springframework.data.redis.cache.RedisCache;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.RedisSerializer;
+import org.springframework.data.redis.serializer.SerializationException;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -26,9 +40,25 @@ import static org.mockito.Mockito.mock;
  */
 class RedisCacheSerializationTest {
 
+    private final RedisCacheConfig config = new RedisCacheConfig();
+
     @SuppressWarnings("unchecked")
-    private final RedisSerializer<Object> values = (RedisSerializer<Object>) new RedisCacheConfig()
+    private final RedisSerializer<Object> values = (RedisSerializer<Object>) config
             .redisTemplate(mock(RedisConnectionFactory.class)).getValueSerializer();
+
+    record NullableNumericsAndOptionalRecord(
+            String id,
+            Long nullableLong,
+            Short nullableShort,
+            Byte nullableByte,
+            Float nullableFloat,
+            Integer nullableInt,
+            Double nullableDouble,
+            BigDecimal amount,
+            Instant recordedAt,
+            Optional<String> note,
+            Optional<ContentCreatorView> featuredCreator
+    ) { }
 
     @Test
     void creatorRankingsSurviveTheRoundTrip() {
@@ -77,6 +107,25 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void recommendationPagesSurviveTheRoundTrip() {
+        var item = new ContentFeedView.Item(
+                "42", "7", ArticleType.VIDEO, "深夜放送", "简介",
+                new ContentFeedView.CoverView("9", "https://cdn.example/c.png", 1280, 720),
+                new ContentFeedView.AuthorView("7", "柚子茶", null),
+                new ContentFeedView.StatisticsView(23_140L, 186L, 3L, 2L),
+                Instant.parse("2026-09-24T09:40:00Z"),
+                List.of("日常"),
+                new ContentFeedView.VideoPreview("VIDEO", 754_000L));
+        var withSeed = new RecommendationPage(
+                List.of(item), "next", true, 20, 123_456_789L, false,
+                List.of(new RecommendationPage.Reason(42L, RecallChannel.SIMILAR, "前作")), "batch-1");
+        var withoutSeed = new RecommendationPage(List.of(), null, false, 20, null, false, List.of());
+
+        assertThat(roundTrip(withSeed)).isEqualTo(withSeed);
+        assertThat(roundTrip(withoutSeed)).isEqualTo(withoutSeed);
+    }
+
+    @Test
     void articleDetailsSurviveTheRoundTrip() {
         var source = new ContentArticleDetailView.MediaSourceView(
                 "3", "https://cdn.example/v.m3u8", "application/x-mpegURL", 1_048_576L, 754_000L, 1920, 1080);
@@ -97,15 +146,65 @@ class RedisCacheSerializationTest {
 
     @Test
     void siteConfigurationsSurviveTheRoundTrip() {
-        var config = new java.util.LinkedHashMap<String, Object>();
-        config.put("enabled", true);
-        config.put("maxUploadBytes", 5_368_709_120L);
-        config.put("ratio", 0.5);
-        config.put("channels", new ArrayList<>(List.of("alipay", "wxpay")));
+        var configMap = new LinkedHashMap<String, Object>();
+        configMap.put("enabled", true);
+        configMap.put("maxUploadBytes", 5_368_709_120L);
+        configMap.put("smallLong", 42L);
+        configMap.put("smallShort", (short) 7);
+        configMap.put("smallByte", (byte) 3);
+        configMap.put("floatWeight", 1.25f);
+        configMap.put("ratio", 0.5);
+        configMap.put("updatedAt", Instant.parse("2026-10-02T12:00:00Z"));
+        configMap.put("releaseDate", LocalDate.of(2026, 10, 2));
+        configMap.put("channels", new ArrayList<>(List.of("alipay", "wxpay")));
 
-        assertThat(roundTrip(config)).isEqualTo(config);
+        assertThat(roundTrip(configMap)).isEqualTo(configMap);
         // 配置不存在时缓存的是空表
-        assertThat(roundTrip(java.util.Collections.emptyMap())).isEqualTo(java.util.Map.of());
+        assertThat(roundTrip(Collections.emptyMap())).isEqualTo(Map.of());
+    }
+
+    @Test
+    void optionalInstantCollectionsAndNullableNumericFieldsSurviveTheRoundTrip() {
+        var creator = new ContentCreatorView(7L, 12, 23_140L, 186L);
+        var populated = new NullableNumericsAndOptionalRecord(
+                "rec-1", 42L, (short) 7, (byte) 3, 1.5f, 99, 2.5,
+                new BigDecimal("19.95"), Instant.parse("2026-09-24T09:40:00Z"),
+                Optional.of("memo"), Optional.of(creator));
+        var allNulls = new NullableNumericsAndOptionalRecord(
+                "rec-2", null, null, null, null, null, null,
+                null, null, Optional.empty(), Optional.empty());
+
+        assertThat(roundTrip(populated)).isEqualTo(populated);
+        assertThat(roundTrip(allNulls)).isEqualTo(allNulls);
+        // Jdk8Module 将顶层 Optional 解包为其内部值或 null（与 Spring Cache 行为一致）
+        assertThat(roundTrip(Optional.of(populated))).isEqualTo(populated);
+        assertThat(roundTrip(Optional.empty())).isNull();
+        assertThat(roundTrip(Instant.parse("2026-09-24T09:40:00Z")))
+                .isEqualTo(Instant.parse("2026-09-24T09:40:00Z"));
+        assertThat(roundTrip(List.of(1L, 2L, 3L))).isEqualTo(List.of(1L, 2L, 3L));
+        assertThat(roundTrip(Set.of("a", "b"))).isEqualTo(Set.of("a", "b"));
+        assertThat(roundTrip(Map.of("k", "v"))).isEqualTo(Map.of("k", "v"));
+    }
+
+    @Test
+    void polymorphicTypeValidatorRejectsDisallowedTypes() {
+        byte[] payload = "[\"java.lang.ProcessBuilder\",{\"command\":[\"echo\",\"pwn\"]}]"
+                .getBytes(StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> values.deserialize(payload))
+                .isInstanceOf(SerializationException.class);
+    }
+
+    @Test
+    void cachePrefixUsesVersionTwoNamespace() {
+        var manager = config.cacheManager(mock(RedisConnectionFactory.class));
+        manager.afterPropertiesSet();
+        var cache = manager.getCache("content-article");
+        assertThat(cache).isInstanceOf(TransactionAwareCacheDecorator.class);
+        var redisCache = (RedisCache) ((TransactionAwareCacheDecorator) cache).getTargetCache();
+
+        assertThat(redisCache.getCacheConfiguration().getKeyPrefixFor("content-article"))
+                .isEqualTo("euframe:cache:v2:content-article:");
     }
 
     private Object roundTrip(Object value) {

@@ -73,7 +73,7 @@ public abstract class ApplicationHttpTestSupport {
         var command = new java.util.ArrayList<>(java.util.List.of(
                 "redis-cli", "ACL", "SETUSER", "euframe_app", "reset", "on", ">integration-redis-password"));
         command.addAll(java.util.List.of("""
-                resetchannels ~euframe:cache:v1:* ~rate-limit:* ~jwt:blacklist:* ~jwt:user-cutoff:*
+                resetchannels ~euframe:cache:v1:* ~euframe:cache:v2:* ~rate-limit:* ~jwt:blacklist:* ~jwt:user-cutoff:*
                 ~video:room:* ~session:loc:*
                 +@read +@write +@keyspace +@string +@set +@hash +@list +@sortedset
                 +@scripting +@transaction +@connection -@dangerous +info
