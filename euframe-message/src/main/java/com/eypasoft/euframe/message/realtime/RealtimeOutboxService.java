@@ -7,15 +7,19 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.time.Instant;
 
 @Service
 public class RealtimeOutboxService {
 
     private static final int MAX_ATTEMPTS = 10;
+    private static final int MAX_ERROR_LENGTH = 500;
+    private static final int MAX_RETRY_DELAY_SECONDS = 300;
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
@@ -74,36 +78,100 @@ public class RealtimeOutboxService {
     }
 
     @Transactional
+    public void settleBatch(List<OutboxRecord> published, List<FailedOutboxRecord> failed) {
+        if (published != null && !published.isEmpty()) {
+            markPublishedBatch(published);
+        }
+        if (failed != null && !failed.isEmpty()) {
+            markFailedBatch(failed);
+        }
+    }
+
+    @Transactional
     public void markPublished(OutboxRecord record) {
-        jdbc.update("""
-                UPDATE message.outbox_event
-                SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP,
-                    locked_at = NULL, last_error = NULL
-                WHERE id = :id AND status = 'PROCESSING' AND attempts = :attempts
-                """, Map.of("id", record.id(), "attempts", record.attempts()));
+        markPublishedBatch(List.of(record));
     }
 
     @Transactional
     public void markFailed(OutboxRecord record, Throwable error) {
-        boolean dead = record.attempts() >= MAX_ATTEMPTS;
-        int delaySeconds = Math.min(300, record.attempts() * record.attempts());
+        markFailedBatch(List.of(new FailedOutboxRecord(record, error)));
+    }
+
+    private void markPublishedBatch(List<OutboxRecord> published) {
+        List<OutboxRecord> sorted = published.stream()
+                .sorted(Comparator.comparing(OutboxRecord::id))
+                .toList();
+        List<UUID> ids = new ArrayList<>(sorted.size());
+        List<Integer> attempts = new ArrayList<>(sorted.size());
+        for (OutboxRecord record : sorted) {
+            ids.add(record.id());
+            attempts.add(record.attempts());
+        }
+        jdbc.update("""
+                UPDATE message.outbox_event event
+                SET status = 'PUBLISHED',
+                    published_at = CURRENT_TIMESTAMP,
+                    locked_at = NULL,
+                    last_error = NULL
+                FROM unnest(
+                    CAST(ARRAY[:ids] AS uuid[]),
+                    CAST(ARRAY[:attempts] AS int4[])
+                ) AS batch(id, attempts)
+                WHERE event.id = batch.id
+                  AND event.status = 'PROCESSING'
+                  AND event.attempts = batch.attempts
+                """, new MapSqlParameterSource()
+                .addValue("ids", ids)
+                .addValue("attempts", attempts));
+    }
+
+    private void markFailedBatch(List<FailedOutboxRecord> failed) {
+        List<FailedOutboxRecord> sorted = failed.stream()
+                .sorted(Comparator.comparing(item -> item.record().id()))
+                .toList();
+        List<UUID> ids = new ArrayList<>(sorted.size());
+        List<Integer> attempts = new ArrayList<>(sorted.size());
+        List<String> statuses = new ArrayList<>(sorted.size());
+        List<Integer> delaySeconds = new ArrayList<>(sorted.size());
+        List<String> lastErrors = new ArrayList<>(sorted.size());
+        for (FailedOutboxRecord item : sorted) {
+            OutboxRecord record = item.record();
+            boolean dead = record.attempts() >= MAX_ATTEMPTS;
+            ids.add(record.id());
+            attempts.add(record.attempts());
+            statuses.add(dead ? "DEAD" : "PENDING");
+            delaySeconds.add(Math.min(MAX_RETRY_DELAY_SECONDS, record.attempts() * record.attempts()));
+            lastErrors.add(formatErrorMessage(item.error()));
+        }
+        jdbc.update("""
+                UPDATE message.outbox_event event
+                SET status = batch.status,
+                    available_at = CURRENT_TIMESTAMP + make_interval(secs => batch.delay_seconds),
+                    locked_at = NULL,
+                    last_error = batch.last_error
+                FROM unnest(
+                    CAST(ARRAY[:ids] AS uuid[]),
+                    CAST(ARRAY[:attempts] AS int4[]),
+                    CAST(ARRAY[:statuses] AS text[]),
+                    CAST(ARRAY[:delaySeconds] AS int4[]),
+                    CAST(ARRAY[:lastErrors] AS text[])
+                ) AS batch(id, attempts, status, delay_seconds, last_error)
+                WHERE event.id = batch.id
+                  AND event.status = 'PROCESSING'
+                  AND event.attempts = batch.attempts
+                """, new MapSqlParameterSource()
+                .addValue("ids", ids)
+                .addValue("attempts", attempts)
+                .addValue("statuses", statuses)
+                .addValue("delaySeconds", delaySeconds)
+                .addValue("lastErrors", lastErrors));
+    }
+
+    private static String formatErrorMessage(Throwable error) {
         String message = error == null || error.getMessage() == null
                 ? "unknown publish failure"
                 : error.getMessage();
-        if (message.length() > 500) message = message.substring(0, 500);
-        jdbc.update("""
-                UPDATE message.outbox_event
-                SET status = :status,
-                    available_at = CURRENT_TIMESTAMP + make_interval(secs => :delaySeconds),
-                    locked_at = NULL,
-                    last_error = :lastError
-                WHERE id = :id AND status = 'PROCESSING' AND attempts = :attempts
-                """, new MapSqlParameterSource()
-                .addValue("status", dead ? "DEAD" : "PENDING")
-                .addValue("delaySeconds", delaySeconds)
-                .addValue("lastError", message)
-                .addValue("id", record.id())
-                .addValue("attempts", record.attempts()));
+        return message.length() > MAX_ERROR_LENGTH ? message.substring(0, MAX_ERROR_LENGTH) : message;
     }
 
     @Transactional
@@ -125,4 +193,6 @@ public class RealtimeOutboxService {
     }
 
     public record OutboxRecord(UUID id, String eventType, String payload, int attempts) { }
+
+    public record FailedOutboxRecord(OutboxRecord record, Throwable error) { }
 }

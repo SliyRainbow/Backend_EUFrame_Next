@@ -48,7 +48,8 @@ public class RealtimeOutboxDispatcher {
             List<RealtimeOutboxService.OutboxRecord> records = outbox.claimBatch(BATCH_SIZE);
             if (records.isEmpty()) return;
             List<PendingPublish> pending = new ArrayList<>(records.size());
-            boolean failed = false;
+            List<RealtimeOutboxService.OutboxRecord> published = new ArrayList<>(records.size());
+            List<RealtimeOutboxService.FailedOutboxRecord> failedRecords = new ArrayList<>();
             for (int index = 0; index < records.size(); index++) {
                 var record = records.get(index);
                 if (Thread.currentThread().isInterrupted()) return; // Database leases recover unfinished claims.
@@ -59,8 +60,9 @@ public class RealtimeOutboxDispatcher {
                     pending.add(new PendingPublish(record, correlation));
                 } catch (Exception exception) {
                     // A connection failure must not cause 100 consecutive connection attempts.
-                    for (var unsent : records.subList(index, records.size())) retry(unsent, exception);
-                    failed = true;
+                    for (var unsent : records.subList(index, records.size())) {
+                        recordFailure(failedRecords, unsent, exception);
+                    }
                     break;
                 }
             }
@@ -72,13 +74,13 @@ public class RealtimeOutboxDispatcher {
                     if (confirm == null) throw new TimeoutException("RabbitMQ batch confirm deadline exceeded");
                     if (!confirm.isAck()) throw new IllegalStateException("RabbitMQ rejected publication");
                     if (correlation.getReturned() != null) throw new IllegalStateException("RabbitMQ returned unroutable publication");
-                    outbox.markPublished(publish.record());
+                    published.add(publish.record());
                 } catch (Exception exception) {
-                    retry(publish.record(), exception);
-                    failed = true;
+                    recordFailure(failedRecords, publish.record(), exception);
                 }
             }
-            busy = !failed;
+            if (!settle(published, failedRecords)) return;
+            busy = failedRecords.isEmpty();
         } catch (RuntimeException exception) {
             log.warn("Outbox dispatch failed; retrying after idle delay ({})", exception.getClass().getSimpleName());
         } finally {
@@ -87,6 +89,7 @@ public class RealtimeOutboxDispatcher {
     }
 
     private boolean awaitConfirms(List<PendingPublish> pending) {
+        if (pending.isEmpty()) return true;
         CompletableFuture<?>[] futures = pending.stream()
                 .map(p -> p.correlation().getFuture()).toArray(CompletableFuture[]::new);
         try {
@@ -100,14 +103,24 @@ public class RealtimeOutboxDispatcher {
         return true;
     }
 
-    private void retry(RealtimeOutboxService.OutboxRecord record, Exception exception) {
+    private void recordFailure(List<RealtimeOutboxService.FailedOutboxRecord> failedRecords,
+                               RealtimeOutboxService.OutboxRecord record, Exception exception) {
         log.warn("Outbox publication failed eventId={} attempt={} cause={}",
                 record.id(), record.attempts(), exception.getClass().getSimpleName());
+        failedRecords.add(new RealtimeOutboxService.FailedOutboxRecord(record, exception));
+    }
+
+    private boolean settle(List<RealtimeOutboxService.OutboxRecord> published,
+                           List<RealtimeOutboxService.FailedOutboxRecord> failedRecords) {
+        if (published.isEmpty() && failedRecords.isEmpty()) return true;
         try {
-            outbox.markFailed(record, exception);
+            outbox.settleBatch(published, failedRecords);
+            return true;
         } catch (RuntimeException persistenceFailure) {
-            // Leave PROCESSING for lease recovery instead of abandoning the rest of the batch.
-            log.error("Cannot record outbox retry eventId={} attempt={}", record.id(), record.attempts());
+            // Leave PROCESSING for lease recovery instead of crashing the scheduler loop.
+            log.error("Cannot settle outbox batch published={} failed={} cause={}",
+                    published.size(), failedRecords.size(), persistenceFailure.getClass().getSimpleName());
+            return false;
         }
     }
 
