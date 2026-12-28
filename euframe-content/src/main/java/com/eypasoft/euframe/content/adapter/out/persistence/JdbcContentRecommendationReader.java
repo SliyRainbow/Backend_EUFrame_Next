@@ -85,11 +85,10 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
 
     private static final String TRENDING = """
             SELECT a.id, %s AS score
-            FROM content.article a
-            LEFT JOIN content.article_stat s ON s.article_id = a.id
-            %s
+            FROM content.article_trending_score ts
+            JOIN content.article a ON a.id = ts.article_id
             WHERE %s
-            ORDER BY score DESC, a.id DESC
+            ORDER BY %s DESC, ts.article_id DESC
             LIMIT :limit
             """;
 
@@ -196,11 +195,14 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     @Override
     public List<ScoredContent> trending(ContentRating viewerRating, int limit, ContentScope scope) {
         MapSqlParameterSource parameters = viewer(viewerRating)
-                .addValue("decayPerSecond", ContentEngagementSql.DECAY_PER_SECOND)
-                .addValue("rankingDay", clock.today())
                 .addValue("limit", limit);
-        return jdbc.query(TRENDING.formatted(ContentEngagementSql.CURRENT_TRENDING_KEY,
-                ContentEngagementSql.RECENT_VIEWS_JOIN, visibility(scope, parameters)), parameters, SCORED);
+        String visibility = visibility(scope, parameters);
+        Boolean hasRecent = jdbc.queryForObject(
+                ContentEngagementSql.hasRecentViewsSql(visibility), parameters, Boolean.class);
+        String scoreColumn = Boolean.TRUE.equals(hasRecent)
+                ? ContentEngagementSql.RECENT_SCORE_COLUMN
+                : ContentEngagementSql.HISTORICAL_SCORE_COLUMN;
+        return jdbc.query(TRENDING.formatted(scoreColumn, visibility, scoreColumn), parameters, SCORED);
     }
 
     @Override

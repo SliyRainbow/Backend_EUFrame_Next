@@ -58,8 +58,11 @@ class ContentQueryCapacityTest {
                     """, base, owner, rows);
             jdbc.update("INSERT INTO content.article_stat(article_id,view_count,like_count) "
                     + "SELECT id,id%1000,id%100 FROM content.article WHERE author_id=?", owner);
+            new JdbcArticleTrendingScoreAdapter(new NamedParameterJdbcTemplate(source))
+                    .refreshAll(FeedTestClock.INSTANCE.today());
             jdbc.execute("ANALYZE content.article");
             jdbc.execute("ANALYZE content.article_stat");
+            jdbc.execute("ANALYZE content.article_trending_score");
             long visible = jdbc.queryForObject(
                     "SELECT count(*) FROM content.article WHERE author_id=? AND status='PUBLISHED' AND content_rating='GENERAL'",
                     Long.class, owner);

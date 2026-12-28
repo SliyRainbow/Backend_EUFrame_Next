@@ -59,6 +59,7 @@ class JdbcChannelHeroPickIntegrationTest {
         insertArticle(GAME_TRENDING_1, "GAME", "GENERAL", "Game Trending Top", "Top summary", 5_000L);
         insertArticle(GAME_TRENDING_2, "GAME", "GENERAL", "Game Trending Second", "Second summary", 1_200L);
         insertArticle(VIDEO_OTHER, "VIDEO", "GENERAL", "Video Work", "Video summary", 100L);
+        new JdbcArticleTrendingScoreAdapter(named).refreshAll(FeedTestClock.INSTANCE.today());
     }
 
     @AfterEach

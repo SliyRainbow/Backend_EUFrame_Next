@@ -91,6 +91,7 @@ class ContentRecommendationSourceIntegrationTest {
         article(DELETED, AUTHOR_A, "GENERAL", "PUBLIC", 1, 0, PONY);
         jdbc.update("UPDATE content.article SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", DELETED);
         article(UNTAGGED, AUTHOR_B, "GENERAL", "PUBLIC", 2, 0);
+        new JdbcArticleTrendingScoreAdapter(named).refreshAll(FeedTestClock.INSTANCE.today());
     }
 
     @AfterEach

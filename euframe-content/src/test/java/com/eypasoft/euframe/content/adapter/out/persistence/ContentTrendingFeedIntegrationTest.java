@@ -50,6 +50,7 @@ class ContentTrendingFeedIntegrationTest {
     private static final List<Long> ALL = List.of(RECENT, OLD_HIT, LAST_YEAR, BRAND_NEW, TEEN_HIT, ADULT_HIT, UNLISTED);
 
     private JdbcTemplate jdbc;
+    private JdbcArticleTrendingScoreAdapter scoreAdapter;
     private ContentFeedQueryService service;
 
     @BeforeEach
@@ -57,6 +58,7 @@ class ContentTrendingFeedIntegrationTest {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(dataSource);
+        scoreAdapter = new JdbcArticleTrendingScoreAdapter(named);
         service = new ContentFeedQueryService(
                 new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
                 ContentPolicyTestFixture.allowingReads()),
@@ -79,6 +81,7 @@ class ContentTrendingFeedIntegrationTest {
         article(TEEN_HIT, "TEEN", "PUBLIC", 1, 50_000);
         article(ADULT_HIT, "ADULT", "PUBLIC", 1, 90_000);
         article(UNLISTED, "GENERAL", "UNLISTED", 1, 90_000);
+        refreshScores();
     }
 
     @AfterEach
@@ -98,6 +101,7 @@ class ContentTrendingFeedIntegrationTest {
                 OLD_HIT, java.sql.Date.valueOf(FeedTestClock.INSTANCE.today()), 50);
         jdbc.update("INSERT INTO content.article_view_daily(article_id, viewed_on, view_count) VALUES (?, ?, ?)",
                 BRAND_NEW, java.sql.Date.valueOf(FeedTestClock.INSTANCE.today().minusDays(31)), 100000);
+        refreshScores();
         assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).startsWith(OLD_HIT);
         assertThat(ids(page("latest", null, 20, ContentRating.GENERAL, null))).startsWith(BRAND_NEW);
     }
@@ -109,6 +113,7 @@ class ContentTrendingFeedIntegrationTest {
                 SELECT 9741000+n, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'Discovery ' || n, '', '', 'GENERAL', ?
                 FROM generate_series(1,400) n
                 """, AUTHOR, Timestamp.from(T0.minusSeconds(800 * 86400L)));
+        refreshScores();
         var seen = new java.util.HashSet<Long>();
         ContentFeedView.Page current = page("trending", null, 50, ContentRating.GENERAL, 42L);
         for (int index = 0; index < 12; index++) {
@@ -198,11 +203,16 @@ class ContentTrendingFeedIntegrationTest {
     @Test
     void visibilityRevocationAndNewEngagementAffectFreshRankedReads() {
         jdbc.update("UPDATE content.article_stat SET view_count = 1000000 WHERE article_id = ?", BRAND_NEW);
+        refreshScores();
         assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).startsWith(BRAND_NEW);
         jdbc.update("UPDATE content.article SET visibility = 'UNLISTED' WHERE id = ?", BRAND_NEW);
         assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).doesNotContain(BRAND_NEW);
         jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", AUTHOR);
         assertThat(ids(page("trending", null, 20, ContentRating.GENERAL, null))).isEmpty();
+    }
+
+    private void refreshScores() {
+        scoreAdapter.refreshAll(FeedTestClock.INSTANCE.today());
     }
 
     private List<Long> walk(Long seed, ContentRating rating) {

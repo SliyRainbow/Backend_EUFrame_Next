@@ -163,6 +163,8 @@ app:
       cleanup-cron: ${APP_MESSAGING_OUTBOX_CLEANUP_CRON:0 15 3 * * *}
       cleanup-max-batches: ${APP_MESSAGING_OUTBOX_CLEANUP_MAX_BATCHES:100}
   content:
+    trending-score-refresh-delay-ms: ${APP_CONTENT_TRENDING_SCORE_REFRESH_DELAY_MS:300000}
+    trending-score-rollover-check-delay-ms: ${APP_CONTENT_TRENDING_SCORE_ROLLOVER_CHECK_DELAY_MS:60000}
     media-upload:
       session-ttl: ${APP_CONTENT_MEDIA_UPLOAD_SESSION_TTL:PT30M}
       max-active-sessions-per-user: ${APP_CONTENT_MEDIA_UPLOAD_MAX_ACTIVE_SESSIONS:3}
