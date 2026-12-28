@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -417,7 +418,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     private static List<String> tags(Array array) throws SQLException {
         if (array == null) return List.of();
         Object raw = array.getArray();
-        return raw instanceof String[] values ? Arrays.asList(values) : List.of();
+        return raw instanceof String[] values ? Arrays.stream(values).filter(Objects::nonNull).toList() : List.of();
     }
 
     private static Long nullableLong(ResultSet rs, String column) throws SQLException {

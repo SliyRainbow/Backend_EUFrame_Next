@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -214,7 +213,7 @@ public class SysConfigService implements ManageSystemConfigUseCase {
     public Map<String, Object> getConfig(String key) {
         return sysConfigRepository.findById(key)
                 .map(SysConfig::getConfigValue)
-                .orElse(Collections.emptyMap());
+                .orElse(Map.of());
     }
 
     /**

@@ -8,7 +8,6 @@ import org.springframework.stereotype.Component;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -30,7 +29,7 @@ public class ClientIpResolver {
     ) {
         List<IpAddressMatcher> matchers = new ArrayList<>();
         if (trustedProxies != null) {
-            for (String token : Arrays.asList(trustedProxies.split(","))) {
+            for (String token : trustedProxies.split(",")) {
                 String trimmed = normalize(token);
                 if (trimmed.isEmpty()) continue;
                 try {

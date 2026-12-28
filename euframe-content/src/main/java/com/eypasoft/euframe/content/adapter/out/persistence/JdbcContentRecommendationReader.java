@@ -27,6 +27,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 推荐的只读查询。可见性一律走 {@link ContentVisibilitySql}：召回的每一路、补特征，都只碰查看者看得到的作品。
@@ -287,6 +288,8 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     }
 
     private static List<Long> longs(Array array) throws SQLException {
-        return array == null ? List.of() : Arrays.asList((Long[]) array.getArray());
+        if (array == null) return List.of();
+        Object raw = array.getArray();
+        return raw instanceof Long[] values ? Arrays.stream(values).filter(Objects::nonNull).toList() : List.of();
     }
 }

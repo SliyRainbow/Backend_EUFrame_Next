@@ -36,7 +36,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -48,7 +47,6 @@ import java.util.Locale;
 
 @Service
 public class ForumTopicService implements ForumTopicUseCase {
-    private static final int MAX_TAGS = 5;
     private static final int MIN_POLL_OPTIONS = 2;
     private static final int MAX_POLL_OPTIONS = 8;
     private static final Set<String> VIEW_ACCESS_VALUES = Set.of("PUBLIC", "SIGNIN", "REPLY", "VIP");
@@ -224,11 +222,11 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         String title = validateTitle(command.title());
         String contentHtml = validateContent(command.content());
-        String coverImage = normalizeCover(command.coverImage());
+        String coverImage = ForumTopicNormalizer.normalizeCover(command.coverImage());
         String viewAccess = normalizeViewAccess(command.viewAccess());
         PollDraft pollDraft = normalizePoll(command.poll(), null);
         checkSensitiveTopicInputs(title, contentHtml, command.topicName(), command.tagNames(), pollDraft);
-        List<Long> tagIds = resolveLabels(authorId, command.topicName(), command.tagNames());
+        List<Long> tagIds = ForumTopicNormalizer.resolveLabels(tags, authorId, command.topicName(), command.tagNames());
 
         String status = command.draft()
                 ? "DRAFT"
@@ -294,7 +292,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
         String title = command.title() == null ? null : validateTitle(command.title());
         String contentHtml = command.content() == null ? null : validateContent(command.content());
-        String coverImage = command.coverImage() == null ? null : normalizeCover(command.coverImage());
+        String coverImage = command.coverImage() == null ? null : ForumTopicNormalizer.normalizeCover(command.coverImage());
         String viewAccess = command.viewAccess() == null ? null : normalizeViewAccess(command.viewAccess());
         String type = draft && command.type() != null
                 ? (command.type() == TopicType.QUESTION ? "QUESTION" : "DISCUSSION")
@@ -321,8 +319,8 @@ public class ForumTopicService implements ForumTopicUseCase {
         }
 
         if (command.topicName() != null || command.tagNames() != null) {
-            List<Long> tagIds = resolveLabels(authorId, command.topicName(),
-                    command.tagNames() == null ? List.of() : command.tagNames());
+            List<Long> tagIds = ForumTopicNormalizer.resolveLabels(tags, authorId, command.topicName(),
+                    command.tagNames());
             tags.unbindAllFromTopic(topicId);
             if (!tagIds.isEmpty()) {
                 tags.bindToTopic(topicId, tagIds);
@@ -759,57 +757,6 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "阅读权限设置无效");
         }
         return normalized;
-    }
-
-    /** 话题至多一个、标签至多五个；名称去空白、去重、限长 24。 */
-    private List<Long> resolveLabels(long authorId, String topicName, List<String> tagNames) {
-        List<Long> ids = new ArrayList<>();
-        String topic = normalizeLabelName(topicName);
-        if (topic != null) {
-            ids.add(tags.upsert("TOPIC", topic, authorId));
-        }
-        Set<String> uniqueTags = new LinkedHashSet<>();
-        for (String raw : tagNames) {
-            String name = normalizeLabelName(raw);
-            if (name != null) uniqueTags.add(name);
-        }
-        if (uniqueTags.size() > MAX_TAGS) {
-            throw new BusinessException(400, "标签最多 " + MAX_TAGS + " 个");
-        }
-        for (String name : uniqueTags) {
-            ids.add(tags.upsert("TAG", name, authorId));
-        }
-        return ids;
-    }
-
-    private static String normalizeLabelName(String name) {
-        if (name == null) return null;
-        String normalized = name.trim();
-        while (normalized.startsWith("#")) {
-            normalized = normalized.substring(1).trim();
-        }
-        if (normalized.isEmpty()) return null;
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.isISOControl(normalized.charAt(i))) {
-                throw new BusinessException(400, "话题/标签包含无效控制字符");
-            }
-        }
-        if (normalized.length() > 24) {
-            throw new BusinessException(400, "话题/标签不能超过 24 字");
-        }
-        return normalized;
-    }
-
-    private static String normalizeCover(String coverImage) {
-        if (coverImage == null || coverImage.isBlank()) return "";
-        String url = coverImage.trim();
-        boolean validScheme = url.startsWith("https://")
-                || url.startsWith("http://")
-                || (url.startsWith("/") && !url.startsWith("//") && !url.contains("\\"));
-        if (url.length() > 512 || !validScheme) {
-            throw new BusinessException(400, "封面图片地址无效");
-        }
-        return url;
     }
 
     private static int clampSize(int size) {

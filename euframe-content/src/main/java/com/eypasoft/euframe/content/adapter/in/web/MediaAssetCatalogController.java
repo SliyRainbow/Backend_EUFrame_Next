@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Arrays;
 import java.util.List;
 
 @RestController
@@ -49,6 +48,6 @@ public class MediaAssetCatalogController {
             @RequestParam @Size(max = 2000) String ids
     ) {
         return new ApiData<>(mediaAssets.lookup(
-                AuthenticatedPrincipals.requirePositiveUserId(user, "authentication required"), Arrays.asList(ids.split(",", -1))));
+                AuthenticatedPrincipals.requirePositiveUserId(user, "authentication required"), List.of(ids.split(",", -1))));
     }
 }

@@ -26,7 +26,6 @@ import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +43,6 @@ public class ForumModerationService implements ManageForumUseCase {
     /** 与 V28 的 CHECK 约束一致 */
     private static final Set<String> BOARD_VIEW_ACCESS = Set.of("PUBLIC", "SIGNIN", "VIP");
     private static final Set<String> BOARD_POST_ACCESS = Set.of("ALL", "SIGNIN", "VIP", "MODERATOR");
-    private static final int MAX_TAGS = 5;
     private static final Set<String> TOPIC_VIEW_ACCESS = Set.of("PUBLIC", "SIGNIN", "REPLY", "VIP");
     private static final Set<String> TOPIC_STATUSES =
             Set.of("PUBLISHED", "PENDING", "REJECTED", "DELETED");
@@ -322,7 +320,7 @@ public class ForumModerationService implements ManageForumUseCase {
         if (contentHtml.length() > 300_000) {
             throw new BusinessException(400, "内容过长");
         }
-        String coverImage = normalizeTopicCover(command.coverImage());
+        String coverImage = ForumTopicNormalizer.normalizeCover(command.coverImage());
         Set<Long> added = new LinkedHashSet<>(sanitizer.siteImageIds(coverImage, contentHtml));
         if (!added.isEmpty()) {
             added.removeAll(sanitizer.siteImageIds(topic.coverImage(), topic.contentHtml()));
@@ -334,7 +332,7 @@ public class ForumModerationService implements ManageForumUseCase {
         topics.updateContent(topicId, new TopicContentPatch(null, null, title, contentHtml, coverImage, viewAccess));
 
         if (command.topicName() != null || command.tagNames() != null) {
-            List<Long> tagIds = resolveTopicLabels(operatorId, command.topicName(), command.tagNames());
+            List<Long> tagIds = ForumTopicNormalizer.resolveLabels(tags, operatorId, command.topicName(), command.tagNames());
             tags.unbindAllFromTopic(topicId);
             if (!tagIds.isEmpty()) {
                 tags.bindToTopic(topicId, tagIds);
@@ -575,58 +573,6 @@ public class ForumModerationService implements ManageForumUseCase {
         if (featured != null) detail.append("featured=").append(featured).append(' ');
         if (locked != null) detail.append("locked=").append(locked);
         return detail.toString().trim();
-    }
-
-    private List<Long> resolveTopicLabels(long actorId, String topicName, List<String> tagNames) {
-        List<Long> ids = new ArrayList<>();
-        String topic = normalizeTopicLabel(topicName);
-        if (topic != null) {
-            ids.add(tags.upsert("TOPIC", topic, actorId));
-        }
-        Set<String> uniqueTags = new LinkedHashSet<>();
-        if (tagNames != null) {
-            for (String raw : tagNames) {
-                String name = normalizeTopicLabel(raw);
-                if (name != null) uniqueTags.add(name);
-            }
-        }
-        if (uniqueTags.size() > MAX_TAGS) {
-            throw new BusinessException(400, "标签最多 " + MAX_TAGS + " 个");
-        }
-        for (String name : uniqueTags) {
-            ids.add(tags.upsert("TAG", name, actorId));
-        }
-        return ids;
-    }
-
-    private static String normalizeTopicLabel(String name) {
-        if (name == null) return null;
-        String normalized = name.trim();
-        while (normalized.startsWith("#")) {
-            normalized = normalized.substring(1).trim();
-        }
-        if (normalized.isEmpty()) return null;
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.isISOControl(normalized.charAt(i))) {
-                throw new BusinessException(400, "话题/标签包含无效控制字符");
-            }
-        }
-        if (normalized.length() > 24) {
-            throw new BusinessException(400, "话题/标签不能超过 24 字");
-        }
-        return normalized;
-    }
-
-    private static String normalizeTopicCover(String coverImage) {
-        if (coverImage == null || coverImage.isBlank()) return "";
-        String url = coverImage.trim();
-        boolean validScheme = url.startsWith("https://")
-                || url.startsWith("http://")
-                || (url.startsWith("/") && !url.startsWith("//") && !url.contains("\\"));
-        if (url.length() > 512 || !validScheme) {
-            throw new BusinessException(400, "封面图片地址无效");
-        }
-        return url;
     }
 
     private static String normalizeDetail(String detail) {

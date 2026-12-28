@@ -9,7 +9,6 @@ import jakarta.persistence.PersistenceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -34,7 +33,7 @@ public class JsonMapConverter implements AttributeConverter<Map<String, Object>,
 
     @Override
     public Map<String, Object> convertToEntityAttribute(String dbData) {
-        if (dbData == null || dbData.isEmpty()) return Collections.emptyMap();
+        if (dbData == null || dbData.isEmpty()) return Map.of();
         try {
             return MAPPER.readValue(dbData, new TypeReference<Map<String, Object>>() { });
         } catch (JsonProcessingException e) {
