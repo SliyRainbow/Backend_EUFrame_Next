@@ -10,6 +10,8 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.engine.domain.AnchoredScore;
 import com.eypasoft.euframe.recommendation.engine.domain.RelatedContentRanker;
 import com.eypasoft.euframe.recommendation.engine.domain.RelatedContentRanker.Source;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 
@@ -21,7 +23,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * 按作品和内容分级缓存相关推荐候选，使用 TTL 管理统计更新延迟。
@@ -45,13 +50,22 @@ public class RelatedContentCandidates {
     private final ContentFeatureQuery contentFeatures;
     private final ContentCandidateQuery content;
     private final CandidateRecall recall;
+    private final Executor executor;
     private final RelatedContentRanker ranker = new RelatedContentRanker();
 
     public RelatedContentCandidates(ContentFeatureQuery contentFeatures, ContentCandidateQuery content,
                                     CandidateRecall recall) {
+        this(contentFeatures, content, recall, Runnable::run);
+    }
+
+    @Autowired
+    public RelatedContentCandidates(ContentFeatureQuery contentFeatures, ContentCandidateQuery content,
+                                    CandidateRecall recall,
+                                    @Qualifier(RecommendationReadExecutorConfig.BEAN_NAME) Executor executor) {
         this.contentFeatures = contentFeatures;
         this.content = content;
         this.recall = recall;
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     /** @return 排好的作品 id，至多 {@value #POOL} 个；这部作品本身看不到时为空 */
@@ -61,16 +75,32 @@ public class RelatedContentCandidates {
         ContentFeatures subject = contentFeatures.features(List.of(articleId), rating).get(articleId);
         if (subject == null) return new ArrayList<>();
 
+        CompletableFuture<Map<Long, AnchoredScore>> similarFuture =
+                recall.similarToAsync(Map.of(articleId, 1.0), NO_VIEWER);
+        CompletableFuture<Map<Long, Double>> tagsFuture = ParallelReads.supply(() -> {
+            Map<Long, Double> tagWeights = distinctiveness(subject, contentFeatures.tagStatistics());
+            return tagWeights.isEmpty() ? null
+                    : scores(content.matchingTags(tagWeights, rating, List.of(articleId), TAG_LIMIT));
+        }, executor);
+        CompletableFuture<List<TitleMatch>> titleFuture = ParallelReads.supply(
+                () -> content.similarTitles(List.of(articleId), rating, List.of(), TITLE_LIMIT), executor);
+        CompletableFuture<List<ScoredContent>> authorFuture = ParallelReads.supply(
+                () -> content.publishedByAuthorsSince(List.of(subject.authorId()), Instant.EPOCH, rating, AUTHOR_LIMIT),
+                executor);
+        CompletableFuture<List<ScoredContent>> trendingFuture = ParallelReads.supply(
+                () -> content.trending(rating, TRENDING_LIMIT), executor);
+
+        ParallelReads.awaitAll(similarFuture, tagsFuture, titleFuture, authorFuture, trendingFuture);
+
         Map<Source, Map<Long, Double>> sources = new EnumMap<>(Source.class);
-        sources.put(Source.SIMILAR, scoresOf(recall.similarTo(Map.of(articleId, 1.0), NO_VIEWER)));
-        Map<Long, Double> tagWeights = distinctiveness(subject, contentFeatures.tagStatistics());
-        if (!tagWeights.isEmpty()) {
-            sources.put(Source.TAGS, scores(content.matchingTags(tagWeights, rating, List.of(articleId), TAG_LIMIT)));
+        sources.put(Source.SIMILAR, scoresOf(similarFuture.join()));
+        Map<Long, Double> tagScores = tagsFuture.join();
+        if (tagScores != null) {
+            sources.put(Source.TAGS, tagScores);
         }
-        sources.put(Source.TITLE, titleScores(content.similarTitles(List.of(articleId), rating, List.of(), TITLE_LIMIT)));
-        sources.put(Source.SAME_AUTHOR, scores(content.publishedByAuthorsSince(
-                List.of(subject.authorId()), Instant.EPOCH, rating, AUTHOR_LIMIT)));
-        sources.put(Source.TRENDING, scores(content.trending(rating, TRENDING_LIMIT)));
+        sources.put(Source.TITLE, titleScores(titleFuture.join()));
+        sources.put(Source.SAME_AUTHOR, scores(authorFuture.join()));
+        sources.put(Source.TRENDING, scores(trendingFuture.join()));
 
         Set<Long> candidateIds = new HashSet<>();
         sources.values().forEach(scores -> candidateIds.addAll(scores.keySet()));

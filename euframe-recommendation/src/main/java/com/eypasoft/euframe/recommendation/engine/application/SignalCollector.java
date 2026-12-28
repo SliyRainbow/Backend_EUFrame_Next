@@ -10,11 +10,15 @@ import com.eypasoft.euframe.recommendation.feedback.application.port.in.Negative
 import com.eypasoft.euframe.recommendation.history.application.port.in.RecentViewsQuery;
 import com.eypasoft.euframe.recommendation.interest.application.port.in.DeclaredInterestQuery;
 import com.eypasoft.euframe.user.api.FollowDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.Executor;
 
 /**
  * 把一个人散在各处的信号收拢成 {@link UserSignals}：浏览（本模块）、点赞与评论（互动模块）、
@@ -34,29 +38,49 @@ public class SignalCollector {
     private final FollowDirectory follows;
     private final DeclaredInterestQuery declaredInterests;
     private final NegativeFeedbackQuery feedback;
+    private final Executor executor;
 
     public SignalCollector(RecentViewsQuery views, ArticleEngagementQuery engagements,
                            CollectedArticleQuery collections, FollowDirectory follows,
                            DeclaredInterestQuery declaredInterests, NegativeFeedbackQuery feedback) {
+        this(views, engagements, collections, follows, declaredInterests, feedback, Runnable::run);
+    }
+
+    @Autowired
+    public SignalCollector(RecentViewsQuery views, ArticleEngagementQuery engagements,
+                           CollectedArticleQuery collections, FollowDirectory follows,
+                           DeclaredInterestQuery declaredInterests, NegativeFeedbackQuery feedback,
+                           @Qualifier(RecommendationReadExecutorConfig.BEAN_NAME) Executor executor) {
         this.views = views;
         this.engagements = engagements;
         this.collections = collections;
         this.follows = follows;
         this.declaredInterests = declaredInterests;
         this.feedback = feedback;
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     public UserSignals collect(long userId) {
+        var viewsFuture = ParallelReads.supply(() -> views.recentViews(userId, VIEW_LIMIT), executor);
+        var engagementsFuture = ParallelReads.supply(() -> engagements.recentEngagements(userId, ENGAGEMENT_LIMIT), executor);
+        var collectionsFuture = ParallelReads.supply(() -> collections.recentlyCollected(userId, COLLECTION_LIMIT), executor);
+        var followsFuture = ParallelReads.supply(() -> follows.followedAccountIds(userId, FOLLOW_LIMIT), executor);
+        var declaredFuture = ParallelReads.supply(() -> declaredInterests.declaredTagIds(userId), executor);
+        var feedbackFuture = ParallelReads.supply(() -> feedback.feedbackOf(userId), executor);
+
+        ParallelReads.awaitAll(viewsFuture, engagementsFuture, collectionsFuture,
+                followsFuture, declaredFuture, feedbackFuture);
+
         List<Interaction> interactions = new ArrayList<>();
-        views.recentViews(userId, VIEW_LIMIT).forEach(view -> interactions.add(
+        viewsFuture.join().forEach(view -> interactions.add(
                 new Interaction(view.articleId(), InteractionKind.VIEW, view.lastViewedAt(), view.viewDays())));
-        engagements.recentEngagements(userId, ENGAGEMENT_LIMIT).forEach(engagement -> interactions.add(
+        engagementsFuture.join().forEach(engagement -> interactions.add(
                 Interaction.of(engagement.articleId(),
                         engagement.kind() == EngagementKind.LIKE ? InteractionKind.LIKE : InteractionKind.COMMENT,
                         engagement.at())));
-        collections.recentlyCollected(userId, COLLECTION_LIMIT).forEach(collected -> interactions.add(
+        collectionsFuture.join().forEach(collected -> interactions.add(
                 Interaction.of(collected.articleId(), InteractionKind.FAVORITE, collected.collectedAt())));
-        return new UserSignals(userId, interactions, new HashSet<>(follows.followedAccountIds(userId, FOLLOW_LIMIT)),
-                declaredInterests.declaredTagIds(userId), feedback.feedbackOf(userId));
+        return new UserSignals(userId, interactions, new HashSet<>(followsFuture.join()),
+                declaredFuture.join(), feedbackFuture.join());
     }
 }

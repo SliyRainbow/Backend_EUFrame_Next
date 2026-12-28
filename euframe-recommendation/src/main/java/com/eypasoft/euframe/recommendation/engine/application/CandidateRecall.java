@@ -15,6 +15,8 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.SeedContributions;
 import com.eypasoft.euframe.recommendation.engine.domain.UserSignals;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -23,7 +25,10 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * 汇总各推荐通道的有界候选集，并记录用于推荐理由的种子贡献。
@@ -49,11 +54,19 @@ public class CandidateRecall {
     private final ContentCandidateQuery content;
     private final ArticleEngagementQuery engagements;
     private final CoViewQuery coViews;
+    private final Executor executor;
 
     public CandidateRecall(ContentCandidateQuery content, ArticleEngagementQuery engagements, CoViewQuery coViews) {
+        this(content, engagements, coViews, Runnable::run);
+    }
+
+    @Autowired
+    public CandidateRecall(ContentCandidateQuery content, ArticleEngagementQuery engagements, CoViewQuery coViews,
+                           @Qualifier(RecommendationReadExecutorConfig.BEAN_NAME) Executor executor) {
         this.content = content;
         this.engagements = engagements;
         this.coViews = coViews;
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now) {
@@ -66,34 +79,89 @@ public class CandidateRecall {
 
     public CandidatePool recall(UserSignals signals, InterestProfile profile, ContentRating rating, Instant now,
                                  ContentScope scope, long seed) {
-        CandidatePool pool = new CandidatePool();
         Set<Long> excluded = signals.excludedArticleIds();
-        if (!profile.tagWeights().isEmpty()) {
-            addAll(pool, RecallChannel.INTEREST,
-                    content.matchingTags(profile.tagWeights(), rating, excluded, INTEREST_LIMIT, scope));
+        boolean hasTags = !profile.tagWeights().isEmpty();
+        boolean hasSeeds = !profile.seedWeights().isEmpty();
+        boolean hasFollows = !signals.followedAuthorIds().isEmpty();
+
+        CompletableFuture<List<ScoredContent>> interestFuture = hasTags
+                ? ParallelReads.supply(() -> content.matchingTags(profile.tagWeights(), rating, excluded, INTEREST_LIMIT, scope), executor)
+                : CompletableFuture.completedFuture(List.of());
+        CompletableFuture<List<CoOccurrence>> coEngagedFuture = hasSeeds
+                ? ParallelReads.supply(() -> coEngaged(profile.seedWeights().keySet(), signals.userId()), executor)
+                : CompletableFuture.completedFuture(List.of());
+        CompletableFuture<List<CoOccurrence>> coViewedFuture = hasSeeds
+                ? ParallelReads.supply(() -> coViewed(profile.seedWeights().keySet(), signals.userId()), executor)
+                : CompletableFuture.completedFuture(List.of());
+        CompletableFuture<Map<Long, AnchoredScore>> titleFuture = hasSeeds
+                ? ParallelReads.supply(() -> titleRelated(profile.seedWeights(), rating, excluded, scope), executor)
+                : CompletableFuture.completedFuture(Map.of());
+        CompletableFuture<List<ScoredContent>> followingFuture = hasFollows
+                ? ParallelReads.supply(() -> content.publishedByAuthorsSince(
+                        signals.followedAuthorIds(), now.minus(FOLLOWING_WINDOW), rating, FOLLOWING_LIMIT, scope), executor)
+                : CompletableFuture.completedFuture(List.of());
+        CompletableFuture<List<ScoredContent>> trendingFuture =
+                ParallelReads.supply(() -> content.trending(rating, TRENDING_LIMIT, scope), executor);
+        CompletableFuture<List<ScoredContent>> freshFuture =
+                ParallelReads.supply(() -> content.publishedSince(now.minus(FRESH_WINDOW), rating, FRESH_LIMIT, scope), executor);
+        CompletableFuture<List<ScoredContent>> discoveryFuture =
+                ParallelReads.supply(() -> content.discover(rating, excluded, seed, DISCOVERY_LIMIT, scope), executor);
+
+        ParallelReads.awaitAll(interestFuture, coEngagedFuture, coViewedFuture, titleFuture,
+                followingFuture, trendingFuture, freshFuture, discoveryFuture);
+
+        CandidatePool pool = new CandidatePool();
+        if (hasTags) {
+            addAll(pool, RecallChannel.INTEREST, interestFuture.join());
         }
-        if (!profile.seedWeights().isEmpty()) {
-            addStrongest(pool, RecallChannel.SIMILAR, similarTo(profile.seedWeights(), signals.userId()),
+        if (hasSeeds) {
+            addStrongest(pool, RecallChannel.SIMILAR,
+                    combineSimilar(profile.seedWeights(), coEngagedFuture.join(), coViewedFuture.join()),
                     excluded, SIMILAR_LIMIT);
-            addStrongest(pool, RecallChannel.TITLE, titleRelated(profile.seedWeights(), rating, excluded, scope),
-                    excluded, TITLE_LIMIT);
+            addStrongest(pool, RecallChannel.TITLE, titleFuture.join(), excluded, TITLE_LIMIT);
         }
-        if (!signals.followedAuthorIds().isEmpty()) {
-            addAll(pool, RecallChannel.FOLLOWING, content.publishedByAuthorsSince(
-                    signals.followedAuthorIds(), now.minus(FOLLOWING_WINDOW), rating, FOLLOWING_LIMIT, scope));
+        if (hasFollows) {
+            addAll(pool, RecallChannel.FOLLOWING, followingFuture.join());
         }
-        addAll(pool, RecallChannel.TRENDING, content.trending(rating, TRENDING_LIMIT, scope));
-        addAll(pool, RecallChannel.FRESH, content.publishedSince(now.minus(FRESH_WINDOW), rating, FRESH_LIMIT, scope));
-        addAll(pool, RecallChannel.DISCOVERY, content.discover(rating, excluded, seed, DISCOVERY_LIMIT, scope));
+        addAll(pool, RecallChannel.TRENDING, trendingFuture.join());
+        addAll(pool, RecallChannel.FRESH, freshFuture.join());
+        addAll(pool, RecallChannel.DISCOVERY, discoveryFuture.join());
         pool.removeAll(excluded);
         return pool;
     }
 
     /** 和种子作品相似的作品：共同互动一份，共同浏览打折后加上。viewerId 本人的记录不算。 */
     Map<Long, AnchoredScore> similarTo(Map<Long, Double> seedWeights, long viewerId) {
+        CompletableFuture<List<CoOccurrence>> coEngagedFuture =
+                ParallelReads.supply(() -> coEngaged(seedWeights.keySet(), viewerId), executor);
+        CompletableFuture<List<CoOccurrence>> coViewedFuture =
+                ParallelReads.supply(() -> coViewed(seedWeights.keySet(), viewerId), executor);
+        ParallelReads.awaitAll(coEngagedFuture, coViewedFuture);
+        return combineSimilar(seedWeights, coEngagedFuture.join(), coViewedFuture.join());
+    }
+
+    CompletableFuture<Map<Long, AnchoredScore>> similarToAsync(Map<Long, Double> seedWeights, long viewerId) {
+        CompletableFuture<List<CoOccurrence>> coEngagedFuture =
+                ParallelReads.supply(() -> coEngaged(seedWeights.keySet(), viewerId), executor);
+        CompletableFuture<List<CoOccurrence>> coViewedFuture =
+                ParallelReads.supply(() -> coViewed(seedWeights.keySet(), viewerId), executor);
+        CompletableFuture<Map<Long, AnchoredScore>> combined = coEngagedFuture.thenCombine(coViewedFuture,
+                (engaged, viewed) -> combineSimilar(seedWeights, engaged, viewed));
+        combined.whenComplete((ignored, error) -> {
+            if (error != null) {
+                coEngagedFuture.cancel(true);
+                coViewedFuture.cancel(true);
+            }
+        });
+        return combined;
+    }
+
+    private static Map<Long, AnchoredScore> combineSimilar(Map<Long, Double> seedWeights,
+                                                           List<CoOccurrence> engaged,
+                                                           List<CoOccurrence> viewed) {
         SeedContributions contributions = new SeedContributions();
-        ItemSimilarity.accumulate(coEngaged(seedWeights.keySet(), viewerId), seedWeights, 1, contributions);
-        ItemSimilarity.accumulate(coViewed(seedWeights.keySet(), viewerId), seedWeights, CO_VIEW_WEIGHT, contributions);
+        ItemSimilarity.accumulate(engaged, seedWeights, 1, contributions);
+        ItemSimilarity.accumulate(viewed, seedWeights, CO_VIEW_WEIGHT, contributions);
         return contributions.scores();
     }
 

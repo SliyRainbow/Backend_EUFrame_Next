@@ -14,6 +14,7 @@ import com.eypasoft.euframe.content.api.ContentCandidateQuery;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,8 +28,8 @@ import java.util.Objects;
 /**
  * 推荐引擎的内容侧原料：作品特征、标签分布、各路候选。只做参数校验与截断，查询口径在读取适配器里。
  *
- * <p>不进缓存：每次输入（某人的画像、排除集合）都不同；标签分布是全站同一份，
- * 但只在建推荐会话时读一次，千部作品的聚合是毫秒级，到十万级再给它加 TTL 缓存。</p>
+ * <p>各路候选与特征按查看者画像或排除集合变化，不进缓存；全站公开作品的标签分布（{@link #tagStatistics()}）
+ * 与查看者无关，按 5-10 分钟 TTL 缓存在 {@code content-tag-statistics} 中供各推荐入口复用。</p>
  */
 @Service
 public class ContentRecommendationQueryService implements ContentFeatureQuery, ContentCandidateQuery {
@@ -53,6 +54,7 @@ public class ContentRecommendationQueryService implements ContentFeatureQuery, C
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(cacheNames = "content-tag-statistics", key = "'global'", sync = true)
     public TagStatistics tagStatistics() {
         return reader.tagStatistics();
     }

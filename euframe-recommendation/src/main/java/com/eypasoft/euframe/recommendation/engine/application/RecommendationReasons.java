@@ -8,12 +8,17 @@ import com.eypasoft.euframe.recommendation.engine.application.query.Recommendati
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * 把推荐理由写成给人看的样子：佐证 id 换成名字——兴趣一路换成标签名，相似、标题相近两路换成那部作品的标题
@@ -26,10 +31,18 @@ import java.util.Set;
 public class RecommendationReasons {
     private final ContentFeatureQuery contentFeatures;
     private final ContentTagQuery contentTags;
+    private final Executor executor;
 
     public RecommendationReasons(ContentFeatureQuery contentFeatures, ContentTagQuery contentTags) {
+        this(contentFeatures, contentTags, Runnable::run);
+    }
+
+    @Autowired
+    public RecommendationReasons(ContentFeatureQuery contentFeatures, ContentTagQuery contentTags,
+                                 @Qualifier(RecommendationReadExecutorConfig.BEAN_NAME) Executor executor) {
         this.contentFeatures = contentFeatures;
         this.contentTags = contentTags;
+        this.executor = Objects.requireNonNull(executor, "executor");
     }
 
     /** @return 与 articles 一一对应、同序 */
@@ -41,8 +54,20 @@ public class RecommendationReasons {
             if (reason.evidenceId() == null) continue;
             (reason.channel() == RecallChannel.INTEREST ? tagIds : workIds).add(reason.evidenceId());
         }
-        Map<Long, ContentTagView.TagRef> tags = tagIds.isEmpty() ? Map.of() : contentTags.canonicalTags(tagIds);
-        Map<Long, String> titles = workIds.isEmpty() ? Map.of() : contentFeatures.bareTitles(workIds, rating);
+        Map<Long, ContentTagView.TagRef> tags;
+        Map<Long, String> titles;
+        if (!tagIds.isEmpty() && !workIds.isEmpty()) {
+            CompletableFuture<Map<Long, ContentTagView.TagRef>> tagsFuture =
+                    ParallelReads.supply(() -> contentTags.canonicalTags(tagIds), executor);
+            CompletableFuture<Map<Long, String>> titlesFuture =
+                    ParallelReads.supply(() -> contentFeatures.bareTitles(workIds, rating), executor);
+            ParallelReads.awaitAll(tagsFuture, titlesFuture);
+            tags = tagsFuture.join();
+            titles = titlesFuture.join();
+        } else {
+            tags = tagIds.isEmpty() ? Map.of() : contentTags.canonicalTags(tagIds);
+            titles = workIds.isEmpty() ? Map.of() : contentFeatures.bareTitles(workIds, rating);
+        }
         return articles.stream()
                 .map(article -> new RecommendationPage.Reason(article.articleId(), article.reason().channel(),
                         subject(article.reason(), tags, titles)))
