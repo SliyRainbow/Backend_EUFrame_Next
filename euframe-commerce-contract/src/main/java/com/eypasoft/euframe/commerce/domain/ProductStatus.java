@@ -59,9 +59,4 @@ public enum ProductStatus {
     public boolean merchantMayDelete() {
         return this == DRAFT || this == REJECTED || this == DELISTED;
     }
-
-    /** 该状态是否由管理员处置产生：这类状态必须留下审核人、时间与理由。 */
-    public boolean isPlatformDecision() {
-        return this == REJECTED || this == SUSPENDED;
-    }
 }

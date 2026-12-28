@@ -18,19 +18,21 @@ class JwtUtilTokenScopeTest {
     @Test
     void accessTokenCarriesStableUserIdVersionAndScope() {
         String token = jwtUtil.generateToken(42L, 7L);
+        JwtUtil.VerifiedToken verified = jwtUtil.verifyToken(token);
 
-        assertThat(jwtUtil.extractUserId(token)).isEqualTo(42L);
-        assertThat(jwtUtil.extractTokenVersion(token)).isEqualTo(7L);
-        assertThat(jwtUtil.extractScope(token)).isEqualTo(JwtUtil.ACCESS_SCOPE);
+        assertThat(verified.userId()).isEqualTo(42L);
+        assertThat(verified.tokenVersion()).isEqualTo(7L);
+        assertThat(verified.scope()).isEqualTo(JwtUtil.ACCESS_SCOPE);
     }
 
     @Test
     void websocketTicketCannotBeConfusedWithAccessToken() {
         String token = jwtUtil.generateShortLivedTicket(42L, 7L);
+        JwtUtil.VerifiedToken verified = jwtUtil.verifyToken(token);
 
-        assertThat(jwtUtil.extractUserId(token)).isEqualTo(42L);
-        assertThat(jwtUtil.extractTokenVersion(token)).isEqualTo(7L);
-        assertThat(jwtUtil.extractScope(token)).isEqualTo(JwtUtil.WEBSOCKET_SCOPE);
+        assertThat(verified.userId()).isEqualTo(42L);
+        assertThat(verified.tokenVersion()).isEqualTo(7L);
+        assertThat(verified.scope()).isEqualTo(JwtUtil.WEBSOCKET_SCOPE);
     }
 
     @Test
@@ -38,7 +40,7 @@ class JwtUtilTokenScopeTest {
         JwtUtil foreign = configured("other-issuer", "other-audience");
         String token = foreign.generateToken(42L, 7L);
 
-        assertThatThrownBy(() -> jwtUtil.extractUserId(token)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> jwtUtil.verifyToken(token)).isInstanceOf(RuntimeException.class);
     }
 
     private JwtUtil configured(String issuer, String audience) {

@@ -34,11 +34,6 @@ public record MerchantApplicationResponse(
         return from(view, null);
     }
 
-    /** 审核台视角：保留审核人，便于追责与交接。 */
-    public static MerchantApplicationResponse ofReviewer(MerchantApplicationView view) {
-        return from(view, view.reviewerUserId());
-    }
-
     private static MerchantApplicationResponse from(MerchantApplicationView view, Long reviewerUserId) {
         return new MerchantApplicationResponse(
                 view.id(),

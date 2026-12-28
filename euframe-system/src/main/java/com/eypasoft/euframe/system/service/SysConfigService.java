@@ -84,10 +84,6 @@ public class SysConfigService implements ManageSystemConfigUseCase {
             Map.entry(UploadPolicySettings.CONFIG_KEY, UploadPolicySettings.fields())
     );
 
-    public static Set<String> allowedFields(String key) {
-        return ALLOWED_FIELDS.getOrDefault(key, Set.of());
-    }
-
     private static final Set<String> BOOLEAN_FIELDS = Set.of(
             "video", "music", "gallery", "literature", "games", "community", "market", "search",
             "mascot", "checkin", "contentPass", "decorations", "userTheme", "messages",
