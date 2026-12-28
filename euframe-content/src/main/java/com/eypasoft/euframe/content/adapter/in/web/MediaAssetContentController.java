@@ -104,9 +104,20 @@ public class MediaAssetContentController {
         if (!nativeTicket && !requestPolicy.allows(request, requestedDisposition)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
-        MediaAsset asset = authorization.readable(assetId, requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT,
-                requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT ? downloadArticleId(request) : null, account);
-        if (asset == null) return ResponseEntity.notFound().build();
+        boolean download = requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT;
+        AuthorizeMediaAssetUseCase.AuthorizedAsset authorizedAsset = authorization.authorize(
+                assetId,
+                download,
+                download ? downloadArticleId(request) : null,
+                account,
+                candidate -> !nativeTicket
+                        && !download
+                        && inlineSafeMimeType(candidate.mimeType(), requestedDisposition)
+                        && delivery.deliversThroughGateway(candidate)
+                        && !requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())
+        );
+        if (authorizedAsset == null) return ResponseEntity.notFound().build();
+        MediaAsset asset = authorizedAsset.asset();
 
         if (requestedDisposition == MediaDeliveryPort.Disposition.INLINE
                 && !inlineSafeMimeType(asset.mimeType(), requestedDisposition)) {
@@ -133,7 +144,8 @@ public class MediaAssetContentController {
             // starting a session of its own, and only the cookie it keeps last matches: such a redirect is not cached.
             Optional<MediaDeliveryPort.BrowserSession> existing = sessions.read(request);
             existing.ifPresent(session -> sessions.shareWithGateway(session, servletResponse));
-            MediaDeliveryPort.Exposure exposure = authorization.exposure(asset);
+            MediaDeliveryPort.Exposure exposure = authorizedAsset.exposure() != null
+                    ? authorizedAsset.exposure() : authorization.exposure(asset);
             MediaDeliveryPort.AccessGrant link = delivery.gatewayLink(asset, MediaDeliveryPort.Disposition.INLINE,
                     existing.orElseGet(() -> sessions.issue(servletResponse)), exposure);
             CacheControl redirectCache = existing.isEmpty() ? CacheControl.noStore()

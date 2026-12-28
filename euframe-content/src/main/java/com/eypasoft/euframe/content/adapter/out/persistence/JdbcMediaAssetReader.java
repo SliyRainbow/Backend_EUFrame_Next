@@ -26,7 +26,7 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
     private static final String SELECT_COLUMNS = """
             SELECT id, owner_id, storage_location_code, bucket_name, storage_key, provider_object_id, original_filename,
                    media_kind, mime_type, byte_size, sha256, width, height, duration_ms, status,
-                   metadata, created_at, updated_at, version
+                   metadata, created_at, updated_at, version, publicly_readable
             FROM content.media_asset
             """;
 
@@ -79,7 +79,8 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
                 readMetadata(rs.getString("metadata")),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
-                rs.getLong("version")
+                rs.getLong("version"),
+                rs.getBoolean("publicly_readable")
         );
     }
 

@@ -22,4 +22,16 @@ public interface MediaAssetAccessReader {
     default boolean isDownloadableBy(long assetId, ContentRating viewerRating, Long viewerId, Long articleId) {
         return isDownloadableBy(assetId, viewerRating, viewerId);
     }
+
+    /** Single-pass inline read decision carrying both viewer readability and guest (public) exposure. */
+    default AccessDecision evaluateReadAccess(long assetId, ContentRating viewerRating, Long viewerId,
+                                              ContentRating guestRating) {
+        boolean readable = isReadableBy(assetId, viewerRating, viewerId);
+        if (!readable) return new AccessDecision(false, false);
+        boolean publiclyReadable = (viewerId == null && viewerRating == guestRating)
+                || isReadableAt(assetId, guestRating);
+        return new AccessDecision(true, publiclyReadable);
+    }
+
+    record AccessDecision(boolean readable, boolean publiclyReadable) { }
 }

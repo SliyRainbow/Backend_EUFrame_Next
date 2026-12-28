@@ -15,6 +15,10 @@ public final class ContentPolicyTestFixture {
             case "enabledTypes" -> Arrays.stream(ArticleType.values()).map(Enum::name).toList();
             case "canRead" -> true;
             case "readableIds" -> java.util.Set.copyOf(call.<java.util.Collection<Long>>getArgument(0));
+            case "readableIdsWithGuest" -> {
+                var ids = java.util.Set.copyOf(call.<java.util.Collection<Long>>getArgument(0));
+                yield new ContentAccessPolicy.ReadableArticleIds(ids, ids);
+            }
             default -> Mockito.RETURNS_DEFAULTS.answer(call);
         });
     }

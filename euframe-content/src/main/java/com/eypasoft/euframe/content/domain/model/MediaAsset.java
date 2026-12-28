@@ -34,7 +34,8 @@ public record MediaAsset(
         Map<String, Object> technicalMetadata,
         Instant createdAt,
         Instant updatedAt,
-        long version
+        long version,
+        boolean publiclyReadable
 ) {
     /**
      * Not a storage location: the asset is a link to a file on another site, kept as {@code storageKey}. Nothing here
@@ -43,6 +44,32 @@ public record MediaAsset(
     public static final String EXTERNAL_LINK_LOCATION = "legacy-remote";
 
     private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
+
+    public MediaAsset(
+            long id,
+            long ownerId,
+            String storageLocationCode,
+            String bucketName,
+            String storageKey,
+            String providerObjectId,
+            String originalFilename,
+            MediaKind kind,
+            String mimeType,
+            long byteSize,
+            String sha256,
+            Integer width,
+            Integer height,
+            Long durationMs,
+            MediaAssetStatus status,
+            Map<String, Object> technicalMetadata,
+            Instant createdAt,
+            Instant updatedAt,
+            long version
+    ) {
+        this(id, ownerId, storageLocationCode, bucketName, storageKey, providerObjectId, originalFilename,
+                kind, mimeType, byteSize, sha256, width, height, durationMs, status, technicalMetadata,
+                createdAt, updatedAt, version, false);
+    }
 
     public MediaAsset {
         if (id <= 0 || ownerId <= 0) throw new IllegalArgumentException("asset and owner IDs must be positive");
