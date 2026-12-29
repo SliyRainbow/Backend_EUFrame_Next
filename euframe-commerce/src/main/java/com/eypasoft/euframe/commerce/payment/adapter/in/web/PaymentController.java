@@ -177,7 +177,7 @@ public class PaymentController {
     }
 
     /** 合并支付补单：买家点「我已支付」或从网关返回时向渠道查单并原子更新组内所有订单状态。 */
-    @PostMapping(value = "/api/v1/commerce/payment-groups/{groupId}/sync", produces = "application/json")
+    @PostMapping(value = "/api/v1/commerce/payments/groups/{groupId}/sync", produces = "application/json")
     public ApiData<PaymentGroupSyncResponse> syncPaymentGroup(@PathVariable long groupId,
                                                               @AuthenticationPrincipal AuthenticatedUser user) {
         long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");

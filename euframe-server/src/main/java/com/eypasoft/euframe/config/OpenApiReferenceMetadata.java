@@ -269,6 +269,7 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/commerce/orders", "分页查询买家实物商品订单列表"),
             Map.entry("GET /api/v1/commerce/orders/{orderId}", "获取买家订单完整详情与物流轨迹"),
             Map.entry("POST /api/v1/commerce/orders/{orderId}/pay", "发起订单在线支付请求"),
+            Map.entry("POST /api/v1/commerce/orders/pay/batch", "为多笔待支付现金订单发起合并在线支付"),
             Map.entry("POST /api/v1/commerce/orders/{orderId}/payment/sync", "主动同步订单支付网关确认状态"),
             Map.entry("POST /api/v1/commerce/orders/{orderId}/cancel", "取消尚未支付或未发货的买家订单"),
             Map.entry("POST /api/v1/commerce/orders/{orderId}/receipt", "买家确认收货并触发结算周期"),
@@ -286,6 +287,7 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/commerce/payments/recharges", "分页查询个人钱包在线充值订单记录"),
             Map.entry("POST /api/v1/commerce/payments/recharges", "发起个人钱包余额充值支付单"),
             Map.entry("POST /api/v1/commerce/payments/recharges/{payNo}/sync", "主动同步钱包充值单支付到账状态"),
+            Map.entry("POST /api/v1/commerce/payments/groups/{groupId}/sync", "主动同步合并支付组网关确认状态并更新组内订单"),
 
             // 10. 商户入驻与店铺履约
             Map.entry("POST /api/v1/commerce/merchants/applications", "提交周边商城商户入驻开店申请"),
