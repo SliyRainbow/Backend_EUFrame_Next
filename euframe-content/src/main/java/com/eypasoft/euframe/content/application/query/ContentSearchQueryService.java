@@ -65,6 +65,17 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<ContentSearchView.TrendingTag> trendingTags(int limit, ContentRating viewerRating) {
+        if (limit <= 0) return List.of();
+        int bounded = Math.min(limit, 20);
+        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        return reader.trendingTags(bounded, effective).stream()
+                .map(row -> new ContentSearchView.TrendingTag(row.tagId(), row.name(), row.articleCount(), row.score()))
+                .toList();
+    }
+
+    @Override
     public Map<ArticleType, PageResult<ContentSearchView.Item>> overview(String keyword, int size, ContentRating viewerRating) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         if (keyword == null || keyword.isBlank()) return Map.of();

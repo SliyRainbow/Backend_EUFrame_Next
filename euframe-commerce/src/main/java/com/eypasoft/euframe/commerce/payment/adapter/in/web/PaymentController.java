@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.payment.adapter.in.web;
 
 import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 
+import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.payment.application.PaymentForm;
 import com.eypasoft.euframe.commerce.payment.application.PaymentLaunchService;
 import com.eypasoft.euframe.commerce.payment.application.PaymentService;
@@ -35,6 +36,7 @@ import org.slf4j.LoggerFactory;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * 支付通道通知及买家余额充值入口。
@@ -174,11 +176,42 @@ public class PaymentController {
         return new ApiData<>(RechargeResponse.of(recharge));
     }
 
+    /** 合并支付补单：买家点「我已支付」或从网关返回时向渠道查单并原子更新组内所有订单状态。 */
+    @PostMapping(value = "/api/v1/commerce/payment-groups/{groupId}/sync", produces = "application/json")
+    public ApiData<PaymentGroupSyncResponse> syncPaymentGroup(@PathVariable long groupId,
+                                                              @AuthenticationPrincipal AuthenticatedUser user) {
+        long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
+        rateGuard.beforeChannelQuery(buyerId);
+        PaymentService.PaymentGroupSyncResult result = paymentService.syncPaymentGroup(buyerId, groupId);
+        log.info("epay payment group sync completed groupId={} status={}", result.groupId(), result.status());
+        return new ApiData<>(PaymentGroupSyncResponse.of(result));
+    }
+
     /** 仅暴露买家确认所需字段；领域方法不是 JavaBean getter，不能直接用作 JSON 合同。 */
     public record RechargeResponse(String payNo, String status, String amount, Instant paidAt) {
         static RechargeResponse of(WalletRecharge recharge) {
             return new RechargeResponse(recharge.payNo(), recharge.status().name(),
                     recharge.amount().toPlainString(), recharge.paidAt());
+        }
+    }
+
+    /** Combined cash payment group sync response. */
+    public record PaymentGroupSyncResponse(long groupId,
+                                           String outTradeNo,
+                                           String status,
+                                           BigDecimal totalAmount,
+                                           Instant paidAt,
+                                           List<Long> orderIds,
+                                           List<OrderView> orders) {
+        static PaymentGroupSyncResponse of(PaymentService.PaymentGroupSyncResult result) {
+            return new PaymentGroupSyncResponse(
+                    result.groupId(),
+                    result.outTradeNo(),
+                    result.status().name(),
+                    result.totalAmount(),
+                    result.paidAt(),
+                    result.orderIds(),
+                    result.orders());
         }
     }
     record RechargeRequest(@NotNull BigDecimal amount, @NotNull OnlinePaymentChannel channel, String returnTarget) { }

@@ -15,10 +15,16 @@ import com.eypasoft.euframe.forum.api.SearchForumUseCase;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
+import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Instant;
@@ -37,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -552,6 +559,97 @@ class SearchServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, ex ->
                         assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
         verifyNoInteractions(content, forum, accounts);
+    }
+
+    @Test
+    void trendingTermsEnforcesLimitBoundsRatingFallbackAndModuleSwitches() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true));
+        var service = new SearchService(content, forum, accounts, settings);
+
+        when(content.trendingTags(10, ContentRating.GENERAL)).thenReturn(List.of(
+                new ContentSearchView.TrendingTag(1L, " 动画 ", 15, 9.5),
+                new ContentSearchView.TrendingTag(2L, "   ", 10, 8.0),
+                new ContentSearchView.TrendingTag(3L, "音乐", 8, 6.2)
+        ));
+        List<TrendingTermView> clampedHigh = service.getTrendingTerms(99, null);
+        assertThat(clampedHigh).containsExactly(
+                new TrendingTermView("动画", 1L, 15, 9.5),
+                new TrendingTermView("音乐", 3L, 8, 6.2)
+        );
+        verify(content).trendingTags(10, ContentRating.GENERAL);
+
+        when(content.trendingTags(1, ContentRating.TEEN)).thenReturn(List.of(
+                new ContentSearchView.TrendingTag(1L, "动画", 15, 9.5),
+                new ContentSearchView.TrendingTag(4L, "额外", 5, 3.0)
+        ));
+        List<TrendingTermView> clampedLow = service.getTrendingTerms(0, ContentRating.TEEN);
+        assertThat(clampedLow).containsExactly(new TrendingTermView("动画", 1L, 15, 9.5));
+        verify(content).trendingTags(1, ContentRating.TEEN);
+
+        // Disabled content modules -> empty without calling content
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                false, false, false, false, false, true, true, true));
+        assertThat(service.getTrendingTerms(10, ContentRating.GENERAL)).isEmpty();
+
+        // Disabled search module -> MODULE_DISABLED
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, false));
+        assertThatThrownBy(() -> service.getTrendingTerms(10, ContentRating.GENERAL))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
+    }
+
+    @Test
+    void trendingTermsCachesSeparatelyPerViewerRatingSoAdultTagsNeverLeak() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        when(content.trendingTags(10, ContentRating.ADULT)).thenReturn(List.of(
+                new ContentSearchView.TrendingTag(1L, "公开标签", 10, 5.0),
+                new ContentSearchView.TrendingTag(2L, "成人专属", 8, 9.0)
+        ));
+        when(content.trendingTags(10, ContentRating.GENERAL)).thenReturn(List.of(
+                new ContentSearchView.TrendingTag(1L, "公开标签", 10, 5.0)
+        ));
+
+        new ApplicationContextRunner()
+                .withUserConfiguration(TrendingCacheTestConfig.class, SearchReadExecutorConfig.class, SearchService.class)
+                .withBean(SearchContentUseCase.class, () -> content)
+                .withBean(SearchForumUseCase.class, () -> forum)
+                .withBean(IdentityAccountDirectory.class, () -> accounts)
+                .withBean(RuntimeSettingsProvider.class, () -> RuntimeSettingsProvider.DEFAULTS)
+                .run(context -> {
+                    SearchService wired = context.getBean(SearchService.class);
+
+                    // Warm cache with ADULT viewer first
+                    List<TrendingTermView> adultFirst = wired.getTrendingTerms(10, ContentRating.ADULT);
+                    List<TrendingTermView> adultSecond = wired.getTrendingTerms(10, ContentRating.ADULT);
+                    assertThat(adultFirst).extracting(TrendingTermView::term).containsExactly("公开标签", "成人专属");
+                    assertThat(adultSecond).isEqualTo(adultFirst);
+
+                    // Guest / GENERAL viewer must NOT receive cached ADULT terms
+                    List<TrendingTermView> generalFirst = wired.getTrendingTerms(10, ContentRating.GENERAL);
+                    List<TrendingTermView> generalSecond = wired.getTrendingTerms(10, null);
+                    assertThat(generalFirst).extracting(TrendingTermView::term).containsExactly("公开标签");
+                    assertThat(generalSecond).isEqualTo(generalFirst);
+
+                    verify(content, times(1)).trendingTags(10, ContentRating.ADULT);
+                    verify(content, times(1)).trendingTags(10, ContentRating.GENERAL);
+                });
+    }
+
+    @Configuration
+    @EnableCaching
+    static class TrendingCacheTestConfig {
+        @Bean
+        CacheManager cacheManager() {
+            return new ConcurrentMapCacheManager("search-trending");
+        }
     }
 
     private static void awaitBarrier(CountDownLatch barrier, Set<String> threads) {

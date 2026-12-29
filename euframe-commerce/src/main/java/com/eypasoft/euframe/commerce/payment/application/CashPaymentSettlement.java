@@ -9,7 +9,10 @@ import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentGroupPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
@@ -25,6 +28,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -44,6 +50,7 @@ class CashPaymentSettlement implements CashPaymentPort {
 
     private final OrderPersistencePort orders;
     private final PaymentAttemptPersistencePort attempts;
+    private final PaymentGroupPersistencePort paymentGroups;
     private final EpayClient epayClient;
     private final RuntimeSettingsProvider runtimeSettings;
     private final OrderNotifier notifier;
@@ -51,23 +58,33 @@ class CashPaymentSettlement implements CashPaymentPort {
     private final Clock clock;
 
     @Autowired
-    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts, EpayClient epayClient,
+    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
+                          PaymentGroupPersistencePort paymentGroups, EpayClient epayClient,
                           RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                           PlatformTransactionManager transactionManager) {
-        this(orders, attempts, epayClient, runtimeSettings, notifier, new TransactionTemplate(transactionManager),
-                Clock.systemUTC());
+        this(orders, attempts, paymentGroups, epayClient, runtimeSettings, notifier,
+                new TransactionTemplate(transactionManager), Clock.systemUTC());
     }
 
-    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts, EpayClient epayClient,
+    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
+                          PaymentGroupPersistencePort paymentGroups, EpayClient epayClient,
                           RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
                           TransactionOperations transactions, Clock clock) {
         this.orders = orders;
         this.attempts = attempts;
+        this.paymentGroups = Objects.requireNonNull(paymentGroups, "paymentGroups");
         this.epayClient = epayClient;
         this.runtimeSettings = runtimeSettings;
         this.notifier = notifier;
         this.transactions = transactions;
         this.clock = clock;
+    }
+
+    CashPaymentSettlement(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts, EpayClient epayClient,
+                          RuntimeSettingsProvider runtimeSettings, OrderNotifier notifier,
+                          TransactionOperations transactions, Clock clock) {
+        this(orders, attempts, PaymentGroupPersistencePort.noop(), epayClient, runtimeSettings, notifier,
+                transactions, clock);
     }
 
     // ------------------------------------------------------------------
@@ -79,6 +96,9 @@ class CashPaymentSettlement implements CashPaymentPort {
         // 从没发起过现金支付就没有进行中的链接：钱不可能在路上
         for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
             if (syncWithChannel(open)) return false;
+        }
+        for (PaymentGroup openGroup : paymentGroups.findOpenByOrder(orderId)) {
+            if (syncGroupWithChannel(openGroup)) return false;
         }
         return true;
     }
@@ -190,10 +210,138 @@ class CashPaymentSettlement implements CashPaymentPort {
         notifier.paymentUnapplied(order, attempt.amount(), tradeNo);
     }
 
+    /**
+     * Queries the gateway for a combined payment group and atomically settles all member orders if paid.
+     * Must be invoked outside a database transaction.
+     */
+    boolean syncGroupWithChannel(PaymentGroup group) {
+        requireSupportedGroupChannel(group);
+        EpaySettings settings = runtimeSettings.epay();
+        if (!settings.configured()) {
+            throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
+        }
+        EpayClient.EpayOrderQueryResult result = epayClient.queryOrder(settings, group.outTradeNo());
+        if (!result.paid()) return false;
+        if (!EpayPaymentForms.amountMatches(group.totalAmount(), Objects.toString(result.raw().get("money"), null))) {
+            log.warn("epay group sync rejected outTradeNo={} reason=amount_mismatch", group.outTradeNo());
+            throw new BusinessException(502, "commerce.payment.query_failed", "支付金额校验失败，请联系客服核实");
+        }
+        recordGroupReceived(group, result.tradeNo(), result.raw());
+        return true;
+    }
+
+    /**
+     * Atomically settles every order in a payment group inside a single database transaction.
+     *
+     * <p>Locks all member orders in ascending {@code orderId} order to avoid deadlocks.
+     * Records each order's individual {@code PAID} {@link PaymentAttempt} with its exact cash share
+     * so independent per-order refunds/after-sales continue working cleanly.</p>
+     */
+    void recordGroupReceived(PaymentGroup snapshot, String tradeNo, Map<String, Object> raw) {
+        transactions.executeWithoutResult(status -> {
+            Map<Long, ShopOrder> lockedOrders = lockOrdersInOrder(snapshot.orderIds());
+            PaymentGroup group = reloadGroup(snapshot);
+            requireSupportedGroupChannel(group);
+            if (group.hasRecordedTrade(tradeNo)) return;
+            if (group.hasReceivedMoney()) {
+                log.error("epay group payment received twice outTradeNo={} recordedTradeNo={} tradeNo={}",
+                        group.outTradeNo(), group.channelTradeNo(), tradeNo);
+                for (ShopOrder order : lockedOrders.values()) {
+                    orders.appendEvent(order.id(), order.status(), order.status(), OrderActor.SYSTEM, null,
+                            "合并支付单 " + group.outTradeNo() + " 重复收到现金支付（渠道流水号 " + tradeNo + "），款项未入账，需退款");
+                }
+                return;
+            }
+            Instant now = clock.instant();
+            boolean allPending = group.isOpen() && lockedOrders.values().stream()
+                    .allMatch(order -> order.isPendingPayment() && order.paidAt() == null);
+            if (allPending) {
+                group.settle(tradeNo, raw, now);
+                paymentGroups.save(group);
+                for (PaymentGroupOrder member : group.orders()) {
+                    ShopOrder order = lockedOrders.get(member.orderId());
+                    PaymentAttempt shareAttempt = PaymentAttempt.create(
+                            sharePayNo(group, order.id()), order.id(), member.shareAmount());
+                    shareAttempt.settle(tradeNo, raw, now);
+                    attempts.save(shareAttempt);
+                    order.markPaid(PaymentMethod.CASH, now);
+                    orders.save(order);
+                    closeOpenAttempts(order.id());
+                    cancelOpenGroups(order.id(), group.id(), now);
+                    orders.appendEvent(order.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.PAID,
+                            OrderActor.SYSTEM, null,
+                            "渠道 " + group.channel() + " 合并支付单 " + group.outTradeNo() + " 流水号 " + tradeNo);
+                    notifier.paid(order);
+                }
+                return;
+            }
+            group.recordUnapplied(tradeNo, raw, now);
+            paymentGroups.save(group);
+            log.warn("epay group payment unapplied outTradeNo={} groupStatus={}", group.outTradeNo(), snapshot.status());
+            for (ShopOrder order : lockedOrders.values()) {
+                orders.appendEvent(order.id(), order.status(), order.status(), OrderActor.SYSTEM, null,
+                        "合并支付单 " + group.outTradeNo() + " 收到现金支付 " + group.totalAmount().toPlainString()
+                                + " 元（渠道流水号 " + tradeNo + "），因支付单已失效或包含非待支付订单，款项未入账，需退款");
+                notifier.paymentUnapplied(order, group.totalAmount(), tradeNo);
+            }
+        });
+    }
+
+    /** Records an unsettled callback (amount mismatch or non-success status) for a payment group under locks. */
+    void noteGroupUnsettled(PaymentGroup snapshot, Map<String, Object> raw) {
+        transactions.executeWithoutResult(status -> {
+            lockOrdersInOrder(snapshot.orderIds());
+            PaymentGroup group = reloadGroup(snapshot);
+            group.recordNotify(raw);
+            paymentGroups.save(group);
+        });
+    }
+
+    private static void requireSupportedGroupChannel(PaymentGroup group) {
+        if (!"EPAY".equals(group.channel())) {
+            throw new BusinessException(409, "commerce.payment.channel_unavailable", "该笔收款的支付通道尚未接入查单");
+        }
+    }
+
+    private Map<Long, ShopOrder> lockOrdersInOrder(List<Long> orderIds) {
+        List<Long> sorted = orderIds.stream().distinct().sorted(Comparator.naturalOrder()).toList();
+        Map<Long, ShopOrder> locked = new LinkedHashMap<>(sorted.size());
+        for (Long orderId : sorted) {
+            ShopOrder order = orders.findByIdForUpdate(orderId).orElseThrow(() ->
+                    new IllegalStateException("order disappeared for payment group: " + orderId));
+            locked.put(orderId, order);
+        }
+        return locked;
+    }
+
+    private PaymentGroup reloadGroup(PaymentGroup snapshot) {
+        return paymentGroups.findByOutTradeNo(snapshot.outTradeNo()).orElseThrow(() ->
+                new IllegalStateException("payment group disappeared: " + snapshot.id()));
+    }
+
+    static String sharePayNo(PaymentGroup group, long orderId) {
+        return group.outTradeNo() + "-" + orderId;
+    }
+
     private void closeOpen(long orderId) {
+        closeOpenAttempts(orderId);
+        cancelOpenGroups(orderId, null, clock.instant());
+    }
+
+    private void closeOpenAttempts(long orderId) {
         for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
             open.close();
             attempts.save(open);
+        }
+    }
+
+    private void cancelOpenGroups(long orderId, Long excludeGroupId, Instant now) {
+        for (PaymentGroup open : paymentGroups.findOpenByOrder(orderId)) {
+            if (excludeGroupId != null && open.id() == excludeGroupId) {
+                continue;
+            }
+            open.cancel(now);
+            paymentGroups.save(open);
         }
     }
 

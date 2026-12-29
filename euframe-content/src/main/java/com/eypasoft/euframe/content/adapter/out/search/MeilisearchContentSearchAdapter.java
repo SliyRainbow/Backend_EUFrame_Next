@@ -159,6 +159,11 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     }
 
     @Override
+    public List<TrendingTagRow> trendingTags(int limit, ContentRating viewerRating) {
+        return fallback.trendingTags(limit, viewerRating);
+    }
+
+    @Override
     public Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating) {
         if (!isMeilisearchActive()) {
             return fallback.overview(keyword, size, viewerRating);

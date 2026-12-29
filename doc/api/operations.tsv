@@ -463,6 +463,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/search/overview	GET	open-api	PUBLIC	-	com.eypasoft.euframe.discovery.search.controller.SearchController#overview	200	data
 /api/v1/search/result	GET	open-api	PUBLIC	-	com.eypasoft.euframe.discovery.search.controller.SearchController#searchResult	200	data
 /api/v1/search/suggest	GET	open-api	PUBLIC	-	com.eypasoft.euframe.discovery.search.controller.SearchController#suggest	200	data
+/api/v1/search/trending	GET	open-api	PUBLIC	-	com.eypasoft.euframe.discovery.search.controller.SearchController#trending	200	data
 /api/v1/system/bootstrap	GET	operations	PUBLIC	-	com.eypasoft.euframe.bootstrap.SiteBootstrapController#status	200	data
 /api/v1/system/bootstrap	POST	operations	PUBLIC	-	com.eypasoft.euframe.bootstrap.SiteBootstrapController#initialize	200	data
 /api/v1/system/settings	GET	open-api	PUBLIC	-	com.eypasoft.euframe.system.controller.SystemSettingsController#settings	200	data

@@ -243,6 +243,42 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     @Override
+    public List<TrendingTagRow> trendingTags(int limit, ContentRating viewerRating) {
+        if (limit <= 0) return List.of();
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("viewerRatings", ratingNames(viewerRating))
+                .addValue("limit", Math.min(limit, 20));
+        String visibility = ContentVisibilitySql.VISIBLE_TO_VIEWER
+                + ContentVisibilitySql.enabledTypes(access, parameters);
+        String sql = """
+                SELECT t.id AS tag_id,
+                       t.name AS tag_name,
+                       COUNT(DISTINCT a.id) AS article_count,
+                       COALESCE(SUM(
+                           CASE
+                               WHEN ts.has_recent_views THEN GREATEST(ts.recent_trending_score, 0::float8) + 1.0
+                               ELSE 1.0 + ln((1 + %s)::float8) * 0.25
+                           END
+                       ), 0::float8) AS trend_score
+                FROM content.article_tag at
+                JOIN content.tag t ON t.id = at.tag_id
+                JOIN content.article a ON a.id = at.article_id
+                LEFT JOIN content.article_trending_score ts ON ts.article_id = a.id
+                LEFT JOIN content.article_stat s ON s.article_id = a.id
+                WHERE %s
+                GROUP BY t.id, t.name
+                ORDER BY trend_score DESC, article_count DESC, t.id ASC
+                LIMIT :limit
+                """.formatted(ContentEngagementSql.ENGAGEMENT, visibility);
+        return jdbc.query(sql, parameters, (rs, rowNum) -> new TrendingTagRow(
+                rs.getLong("tag_id"),
+                rs.getString("tag_name"),
+                rs.getLong("article_count"),
+                rs.getDouble("trend_score")
+        ));
+    }
+
+    @Override
     public PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating) {
         ContentSearchCriteria criteria = new ContentSearchCriteria(
                 keyword,

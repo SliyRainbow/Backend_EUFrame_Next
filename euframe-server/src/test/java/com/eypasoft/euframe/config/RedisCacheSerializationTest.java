@@ -8,6 +8,7 @@ import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.api.query.ContentCreatorView;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import com.eypasoft.euframe.content.api.query.TagStatistics;
+import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import org.junit.jupiter.api.Test;
@@ -208,6 +209,16 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void trendingTermsSurviveTheRoundTrip() {
+        var terms = List.of(
+                new TrendingTermView("动画", 101L, 12L, 8.75),
+                new TrendingTermView("音乐", 202L, 7L, 5.25)
+        );
+        assertThat(roundTrip(terms)).isEqualTo(terms);
+        assertThat(roundTrip(List.of())).isEqualTo(List.of());
+    }
+
+    @Test
     void cachePrefixUsesVersionTwoNamespace() {
         var manager = config.cacheManager(mock(RedisConnectionFactory.class));
         manager.afterPropertiesSet();
@@ -218,6 +229,7 @@ class RedisCacheSerializationTest {
         assertThat(redisCache.getCacheConfiguration().getKeyPrefixFor("content-article"))
                 .isEqualTo("euframe:cache:v2:content-article:");
         assertThat(manager.getCache("content-tag-statistics")).isNotNull();
+        assertThat(manager.getCache("search-trending")).isNotNull();
     }
 
     private Object roundTrip(Object value) {

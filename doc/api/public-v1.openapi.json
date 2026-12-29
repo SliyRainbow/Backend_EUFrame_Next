@@ -13954,6 +13954,52 @@
         "x-domain" : "discovery"
       }
     },
+    "/api/v1/search/trending" : {
+      "get" : {
+        "tags" : [ "推荐流、动态与搜索" ],
+        "summary" : "获取当前分级可见的热门搜索词列表",
+        "operationId" : "Search_trending",
+        "parameters" : [ {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 10,
+            "maximum" : 10,
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListTrendingTermView"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "x-audience" : "open-api",
+        "x-url-access" : "PUBLIC",
+        "x-api-contract" : "v1",
+        "x-domain" : "discovery"
+      }
+    },
     "/api/v1/system/settings" : {
       "get" : {
         "tags" : [ "站点配置、文档与治理" ],
@@ -15174,6 +15220,17 @@
             "type" : "array",
             "items" : {
               "$ref" : "#/components/schemas/TopicSummary"
+            }
+          }
+        }
+      },
+      "ApiDataListTrendingTermView" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/TrendingTermView"
             }
           }
         }
@@ -23058,6 +23115,26 @@
           "totalWorks" : {
             "type" : "integer",
             "format" : "int64"
+          }
+        }
+      },
+      "TrendingTermView" : {
+        "type" : "object",
+        "properties" : {
+          "term" : {
+            "type" : "string"
+          },
+          "tagId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "score" : {
+            "type" : "number",
+            "format" : "double"
           }
         }
       },

@@ -30,6 +30,14 @@ final class PaymentReturnTargets {
         return stripTrailingSlash(siteUrl) + "/market/pay/result?orderId=" + orderId;
     }
 
+    static String resolvePaymentGroupReturnUrl(String siteUrl, long groupId, String returnTarget) {
+        String customBase = normalizeMobileReturnTarget(returnTarget);
+        if (customBase != null) {
+            return customBase + "?groupId=" + groupId;
+        }
+        return stripTrailingSlash(siteUrl) + "/market/pay/result?groupId=" + groupId;
+    }
+
     static String resolveRechargeReturnUrl(String siteUrl, String payNo, String returnTarget) {
         String customBase = normalizeMobileReturnTarget(returnTarget);
         if (customBase != null) {
