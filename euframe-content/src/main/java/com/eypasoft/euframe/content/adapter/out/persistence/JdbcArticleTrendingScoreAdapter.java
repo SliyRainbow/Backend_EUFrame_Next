@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.application.port.out.ArticleTrendingScorePort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -70,6 +71,7 @@ public class JdbcArticleTrendingScoreAdapter implements ArticleTrendingScorePort
     private final NamedParameterJdbcTemplate jdbc;
     private final int batchSize;
 
+    @Autowired
     public JdbcArticleTrendingScoreAdapter(NamedParameterJdbcTemplate jdbc) {
         this(jdbc, DEFAULT_BATCH_SIZE);
     }

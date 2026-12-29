@@ -80,12 +80,20 @@ final class OpenApiReferenceMetadata {
             Map.entry("PUT /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like", "为作品评论点赞"),
             Map.entry("DELETE /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like", "取消对作品评论的点赞"),
             Map.entry("GET /api/v1/interaction/users/{userId}/comments", "分页查询用户公开发表的历史评论"),
+            Map.entry("GET /api/v1/collections", "查询当前用户的全部收藏夹列表"),
+            Map.entry("POST /api/v1/collections", "创建个人自定义收藏夹"),
+            Map.entry("PATCH /api/v1/collections/{collectionId}", "更新个人收藏夹名称、简介或可见范围"),
+            Map.entry("DELETE /api/v1/collections/{collectionId}", "删除个人自定义收藏夹"),
+            Map.entry("PUT /api/v1/collections/{collectionId}/articles/{articleId}", "将作品加入指定个人收藏夹"),
+            Map.entry("DELETE /api/v1/collections/{collectionId}/articles/{articleId}", "将作品移出指定个人收藏夹"),
+            Map.entry("GET /api/v1/collections/articles/{articleId}", "查询作品在当前用户各收藏夹中的归属列表"),
             Map.entry("GET /api/v1/collections/articles/{articleId}/status", "查询作品在当前用户默认收藏夹中的收藏状态"),
             Map.entry("PUT /api/v1/collections/default/articles/{articleId}", "将作品加入个人默认收藏夹"),
             Map.entry("DELETE /api/v1/collections/default/articles/{articleId}", "将作品移出个人默认收藏夹"),
             Map.entry("GET /api/v1/collections/default/settings", "获取个人默认收藏夹公开性设置"),
             Map.entry("PUT /api/v1/collections/default/settings", "更新个人默认收藏夹公开性设置"),
             Map.entry("GET /api/v1/collections/users/{ownerId}/articles", "分页查询指定用户的公开收藏作品列表"),
+            Map.entry("GET /api/v1/users/{userId}/collections", "查询指定用户的公开收藏夹列表（本人可查看全部收藏夹）"),
 
             // 4. 推荐流、动态与搜索
             Map.entry("GET /api/v1/recommendations", "获取首页个性化推荐或热度精选内容流"),
@@ -342,7 +350,10 @@ final class OpenApiReferenceMetadata {
         if (path.startsWith("/api/v1/content/documents")) return DOMAIN_BY_KEY.get("system");
         if (path.startsWith("/api/v1/system/") || path.startsWith("/api/v1/moderation/")) return DOMAIN_BY_KEY.get("system");
         if (path.startsWith("/api/v1/content/")) return DOMAIN_BY_KEY.get("content");
-        if (path.startsWith("/api/v1/interaction/") || path.startsWith("/api/v1/collections/")) return DOMAIN_BY_KEY.get("interaction");
+        if (path.startsWith("/api/v1/interaction/") || path.equals("/api/v1/collections")
+                || path.startsWith("/api/v1/collections/") || path.equals("/api/v1/users/{userId}/collections")) {
+            return DOMAIN_BY_KEY.get("interaction");
+        }
         if (path.startsWith("/api/v1/recommendations") || path.startsWith("/api/v1/feed/") || path.startsWith("/api/v1/search/")) {
             return DOMAIN_BY_KEY.get("discovery");
         }
