@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -21,6 +22,24 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
     List<ProductSkuEntity> findByProductIdOrderByPositionAscIdAsc(Long productId);
 
     List<ProductSkuEntity> findByProductIdInOrderByPositionAscIdAsc(Collection<Long> productIds);
+
+    /** 仅投影在售规格的定价与库存列，供店面卡片列表批量装配。 */
+    @Query("SELECT s.productId AS productId, s.priceAmount AS priceAmount, s.pricePoints AS pricePoints,"
+            + " s.originalAmount AS originalAmount, s.stockQuantity AS stockQuantity"
+            + " FROM ProductSkuEntity s WHERE s.productId IN :productIds AND s.active = true")
+    List<ActiveSkuPricingRow> findActivePricingByProductIdIn(@Param("productIds") Collection<Long> productIds);
+
+    interface ActiveSkuPricingRow {
+        Long getProductId();
+
+        BigDecimal getPriceAmount();
+
+        Long getPricePoints();
+
+        BigDecimal getOriginalAmount();
+
+        Integer getStockQuantity();
+    }
 
     /** 在事务内按实体删除商品规格，保留 JPA 生命周期与数据库引用约束。 */
     @Transactional

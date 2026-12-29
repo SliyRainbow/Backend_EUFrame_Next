@@ -13,6 +13,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,12 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -57,17 +63,24 @@ class StorefrontQueryIntegrationTest {
 
     private EntityManagerFactory entityManagerFactory;
     private ProductPersistencePort storage;
+    private List<String> executedSql;
     private long merchantId;
     private long childCategoryId;
     private long otherCategoryId;
 
     @BeforeEach
     void setUp() {
+        executedSql = Collections.synchronizedList(new ArrayList<>());
+        StatementInspector inspector = sql -> {
+            executedSql.add(sql);
+            return sql;
+        };
         DataSource source = PostgresIntegrationDatabase.dataSource();
         LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(source);
         factory.setPackagesToScan(ProductPersistenceUnit.PACKAGES);
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setJpaPropertyMap(Map.of("hibernate.session_factory.statement_inspector", inspector));
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
@@ -92,7 +105,11 @@ class StorefrontQueryIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        // 顺序即依赖方向：规格引用商品、商品引用商户与分类、子分类引用父分类、商户引用账号。
+        // 顺序即依赖方向：图册、参数、规格引用商品、商品引用商户与分类、子分类引用父分类、商户引用账号。
+        executeSql("DELETE FROM commerce.product_image WHERE product_id IN"
+                + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
+        executeSql("DELETE FROM commerce.product_attribute WHERE product_id IN"
+                + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
         executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
                 + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
         executeSql("DELETE FROM commerce.product WHERE merchant_id = " + merchantId);
@@ -283,7 +300,100 @@ class StorefrontQueryIntegrationTest {
                 assertThat(preview.categoryId()).isEqualTo(otherCategoryId));
         executeSql("UPDATE commerce.merchant SET status='SUSPENDED' WHERE id=" + merchantId);
         assertThat(storage.findAvailableLatest(3)).isEmpty();
+        assertThat(storage.findAvailableLatestIds(3)).isEmpty();
         assertThat(storage.findCategoryPreviews(4, 2)).isEmpty();
+    }
+
+    @Test
+    void cardProjectionsSkipImagesAttributesAndDescriptionOnSixtyProductPage() {
+        String longDescription = "超长商品详情说明".repeat(500);
+        for (int i = 0; i < 60; i++) {
+            long cat = i % 3 == 0 ? rootCategoryId : (i % 3 == 1 ? childCategoryId : otherCategoryId);
+            Product product = Product.draft(merchantId,
+                    new ProductListing("卡片商品-" + i, "副标题-" + i, longDescription,
+                            "https://cdn.example.com/cover-" + i + ".png", cat),
+                    new ProductMedia("https://cdn.example.com/video-" + i + ".mp4",
+                            List.of("https://cdn.example.com/img1-" + i + ".png",
+                                    "https://cdn.example.com/img2-" + i + ".png"),
+                            List.of(new ProductMedia.ProductAttribute("材质", "亚克力"),
+                                    new ProductMedia.ProductAttribute("尺寸", "15cm"))));
+            product.addSku(ProductSku.create(null, "在售款",
+                    new SkuPricing(new BigDecimal(10 + i).setScale(2), null, new BigDecimal(20 + i).setScale(2)),
+                    10, 0, null));
+            ProductSku disabled = ProductSku.create(null, "停用款",
+                    new SkuPricing(new BigDecimal("1.00"), null, null), 10, 1, null);
+            product.addSku(disabled);
+            product.submitForListing(false, FIXED_NOW.plusSeconds(i));
+            Product saved = storage.save(product);
+            executeSql("UPDATE commerce.product_sku SET is_active = false WHERE product_id = " + saved.id()
+                    + " AND display_name = '停用款'");
+        }
+
+        // 1. 对比完整聚合分页与轻量卡片分页的 SQL 次数、投影列与延迟
+        executedSql.clear();
+        long fullStart = System.nanoTime();
+        PageResult<Product> fullPage = storage.findListed(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 60));
+        long fullDurationMs = (System.nanoTime() - fullStart) / 1_000_000L;
+        List<String> fullSql = List.copyOf(executedSql);
+
+        executedSql.clear();
+        long cardStart = System.nanoTime();
+        PageResult<ProductPersistencePort.ProductCard> cardPage =
+                storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 60));
+        long cardDurationMs = (System.nanoTime() - cardStart) / 1_000_000L;
+        List<String> cardSql = List.copyOf(executedSql);
+
+        System.out.printf(Locale.ROOT,
+                "Storefront 60-product listing: full=%d queries (%d ms), cards=%d queries (%d ms)%n",
+                fullSql.size(), fullDurationMs, cardSql.size(), cardDurationMs);
+
+        assertThat(cardPage.totalElements()).isEqualTo(60);
+        assertThat(cardPage.content()).hasSize(60);
+        assertThat(cardPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                .isEqualTo(fullPage.content().stream().map(Product::id).toList());
+        assertThat(cardPage.content()).allSatisfy(card -> assertThat(card.activeSkus()).hasSize(1));
+        assertThat(cardSql.size()).isLessThan(fullSql.size());
+        assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_image"));
+        assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_attribute"));
+        assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
+        assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("video_url"));
+
+        // 2. 对比价格排序口径与完整查询一致
+        for (StorefrontSort sort : List.of(StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC)) {
+            var expectedIds = storage.findListed(merchantId, null, null, sort, new PageWindow(0, 20))
+                    .content().stream().map(Product::id).toList();
+            var actualIds = storage.findListedCards(merchantId, null, null, sort, new PageWindow(0, 20))
+                    .content().stream().map(ProductPersistencePort.ProductCard::id).toList();
+            assertThat(actualIds).isEqualTo(expectedIds);
+        }
+
+        // 3. 对比导购合并加载（findAvailableLatestIds + findCategoryPreviews + findListedCardsByIds）
+        executedSql.clear();
+        var oldArrivals = storage.findAvailableLatest(3);
+        var oldPreviews = storage.findCategoryPreviews(4, 2);
+        var oldExtraIds = oldPreviews.stream().flatMap(p -> p.productIds().stream())
+                .filter(id -> oldArrivals.stream().noneMatch(p -> p.id() == id)).distinct().toList();
+        storage.findListedByIds(oldExtraIds);
+        List<String> oldDiscoverySql = List.copyOf(executedSql);
+
+        executedSql.clear();
+        var arrivalIds = storage.findAvailableLatestIds(3);
+        var previews = storage.findCategoryPreviews(4, 2);
+        var mergedIds = Stream.concat(arrivalIds.stream(), previews.stream().flatMap(p -> p.productIds().stream()))
+                .distinct().toList();
+        var discoveryCards = storage.findListedCardsByIds(mergedIds);
+        List<String> newDiscoverySql = List.copyOf(executedSql);
+
+        System.out.printf(Locale.ROOT,
+                "Storefront discovery: full=%d queries, merged-cards=%d queries%n",
+                oldDiscoverySql.size(), newDiscoverySql.size());
+
+        assertThat(arrivalIds).isEqualTo(oldArrivals.stream().map(Product::id).toList());
+        assertThat(discoveryCards).hasSize(mergedIds.size());
+        assertThat(newDiscoverySql.size()).isLessThan(oldDiscoverySql.size());
+        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_image"));
+        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_attribute"));
+        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
     }
 
     private PageResult<Product> storefrontPage(List<Long> categoryIds, String keyword,

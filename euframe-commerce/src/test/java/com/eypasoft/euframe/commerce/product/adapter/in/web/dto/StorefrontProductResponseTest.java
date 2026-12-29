@@ -4,7 +4,9 @@ import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
+import com.eypasoft.euframe.commerce.product.application.StorefrontProductCardView;
 import com.eypasoft.euframe.commerce.product.application.StorefrontProductView;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import org.junit.jupiter.api.Test;
 
@@ -163,5 +165,84 @@ class StorefrontProductResponseTest {
 
         assertThat(response.originalAmount()).isEqualByComparingTo("30.00");
         assertThat(response.minPricePoints()).isEqualTo(500L);
+    }
+
+    // ------------------------------------------------------------------
+    // 轻量卡片投影直出响应（StorefrontProductCardView）
+    // ------------------------------------------------------------------
+
+    private static StorefrontProductResponse cardResponseOf(
+            MerchantSummary seller,
+            ProductDiscount discount,
+            ProductPersistencePort.ActiveSkuPricing... activeSkus) {
+        var card = new ProductPersistencePort.ProductCard(
+                1L, 11L, 2L, "抱枕", "副标题", "https://cdn.example.com/cover.png", NOW, List.of(activeSkus));
+        return StorefrontProductResponse.of(new StorefrontProductCardView(card, seller, discount));
+    }
+
+    @Test
+    void cardFactoryBreaksDiscountRoundingTiesByHighestOriginalForBothCashAndPoints() {
+        // 10.01 * 0.50 = 5.005 -> 5.01；10.02 * 0.50 = 5.010 -> 5.01，两者折后同价，原价应取更高的 10.02
+        // 101 * 0.50 = 50.5 -> 51；102 * 0.50 = 51.0 -> 51，两者折后同积分，原积分应取更高的 102
+        var sale = new ProductDiscount(1L, "半价", new BigDecimal("0.50"), NOW, NOW.plusSeconds(3600));
+        var seller = new MerchantSummary(11L, "夜流的小铺", "https://cdn.example.com/shop.png", true);
+        var response = cardResponseOf(seller, sale,
+                new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("10.01"), 101L, null, 5),
+                new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("10.02"), 102L, null, 5),
+                new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("20.00"), 300L, new BigDecimal("50.00"), 5));
+
+        assertThat(response.minPriceAmount()).isEqualByComparingTo("5.01");
+        assertThat(response.originalAmount()).isEqualByComparingTo("10.02");
+        assertThat(response.minPricePoints()).isEqualTo(51L);
+        assertThat(response.originalPoints()).isEqualTo(102L);
+        assertThat(response.skuCount()).isEqualTo(3);
+        assertThat(response.soldOut()).isFalse();
+        assertThat(response.description()).isNull();
+        assertThat(response.videoUrl()).isNull();
+        assertThat(response.skus()).isEmpty();
+        assertThat(response.imageUrls()).isEmpty();
+        assertThat(response.attributes()).isEmpty();
+        assertThat(response.productDiscount().name()).isEqualTo("半价");
+    }
+
+    @Test
+    void cardFactoryHandlesPurePointsSkusWithAndWithoutDiscount() {
+        var seller = new MerchantSummary(11L, "夜流的小铺", null, true);
+        var pointsSku = new ProductPersistencePort.ActiveSkuPricing(null, 998L, null, 10);
+
+        var regular = cardResponseOf(seller, null, pointsSku);
+        assertThat(regular.minPriceAmount()).isNull();
+        assertThat(regular.originalAmount()).isNull();
+        assertThat(regular.minPricePoints()).isEqualTo(998L);
+        assertThat(regular.originalPoints()).isNull();
+
+        var sale = new ProductDiscount(1L, "积分特惠", new BigDecimal("0.50"), NOW, null);
+        var discounted = cardResponseOf(seller, sale, pointsSku);
+        assertThat(discounted.minPriceAmount()).isNull();
+        assertThat(discounted.minPricePoints()).isEqualTo(499L);
+        assertThat(discounted.originalPoints()).isEqualTo(998L);
+    }
+
+    @Test
+    void cardFactoryHandlesZeroActiveSkusAndStockRulesAndMissingMerchant() {
+        var noSkus = cardResponseOf(null, null);
+        assertThat(noSkus.skuCount()).isZero();
+        assertThat(noSkus.soldOut()).isTrue();
+        assertThat(noSkus.minPriceAmount()).isNull();
+        assertThat(noSkus.minPricePoints()).isNull();
+        assertThat(noSkus.originalAmount()).isNull();
+        assertThat(noSkus.originalPoints()).isNull();
+        assertThat(noSkus.merchantName()).isNull();
+        assertThat(noSkus.merchantAvatarUrl()).isNull();
+
+        var unlimitedStock = cardResponseOf(null, null,
+                new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("19.90"), null, null, null));
+        assertThat(unlimitedStock.skuCount()).isEqualTo(1);
+        assertThat(unlimitedStock.soldOut()).isFalse();
+
+        var outOfStock = cardResponseOf(null, null,
+                new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("19.90"), null, null, 0));
+        assertThat(outOfStock.skuCount()).isEqualTo(1);
+        assertThat(outOfStock.soldOut()).isTrue();
     }
 }

@@ -6,6 +6,8 @@ import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +64,14 @@ public interface ProductPersistencePort {
     /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺。 */
     PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
 
+    /** 店面列表卡片投影：仅加载卡片列与在售规格定价，不查详情正文、图册与参数。 */
+    default PageResult<ProductCard> findListedCards(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
+        return findListedCards(null, categoryIds, keyword, sort, window);
+    }
+
+    /** merchantId 为空时查询全站卡片目录，否则仅查询指定营业店铺的卡片目录。 */
+    PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
+
     /**
      * 顶栏搜索的联想词：在售商品里标题命中关键词的那些，最多 {@code limit} 条。
      *
@@ -82,11 +92,36 @@ public interface ProductPersistencePort {
     /** 最近上架且至少有一个可购买规格的商品；在数据库内应用数量上限。 */
     List<Product> findAvailableLatest(int limit);
 
+    /** 最近上架且至少有一个可购买规格的商品 ID；供导购合并批量加载卡片。 */
+    List<Long> findAvailableLatestIds(int limit);
+
+    /** 按 id 批量取在售商品卡片投影（含在售规格定价，不含图册与参数）；不保证与入参同序。 */
+    List<ProductCard> findListedCardsByIds(Collection<Long> productIds);
+
     /** 按类目顺序选择有可购买商品的顶层分类，每类取最近上架的有限条商品 ID。 */
     List<CategoryPreview> findCategoryPreviews(int categoryLimit, int productsPerCategory);
 
     record CategoryPreview(long categoryId, List<Long> productIds) {
         public CategoryPreview { productIds = List.copyOf(productIds); }
+    }
+
+    /** 在售规格的卡片定价摘要，仅含计算起售价、划线价与售罄状态所需的列。 */
+    record ActiveSkuPricing(BigDecimal priceAmount, Long pricePoints, BigDecimal originalAmount, Integer stockQuantity) { }
+
+    /** 店面商品卡片投影，省略详情正文、视频、图册、参数及停用规格。 */
+    record ProductCard(
+            long id,
+            long merchantId,
+            Long categoryId,
+            String title,
+            String subtitle,
+            String coverUrl,
+            Instant listedAt,
+            List<ActiveSkuPricing> activeSkus
+    ) {
+        public ProductCard {
+            activeSkus = activeSkus == null ? List.of() : List.copyOf(activeSkus);
+        }
     }
 
     /**
