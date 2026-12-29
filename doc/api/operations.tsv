@@ -290,6 +290,8 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/content/articles/{articleId}/chapters/{chapterId}/edit	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.LiteratureChapterController#editable	200	data
 /api/v1/content/articles/{articleId}/edit	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.ContentArticleController#getEditableDetail	200	data
 /api/v1/content/articles/{articleId}/export	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.LiteratureExportController#download	200	file
+/api/v1/content/articles/{articleId}/reading/progress	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.LiteratureReadingProgressController#get	200	data
+/api/v1/content/articles/{articleId}/reading/progress	PUT	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.LiteratureReadingProgressController#upsert	200	data
 /api/v1/content/articles/{articleId}/revision	DELETE	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.ContentArticleEditController#discardRevision	200	data
 /api/v1/content/authors/me/articles	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.AuthorContentController#myArticles	200	data
 /api/v1/content/authors/{authorId}/articles	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.AuthorContentController#articles	200	data

@@ -36,6 +36,8 @@ final class BusinessApiAccess {
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/articles/*/edit"),
             // 小说章节：读一章公开（走下方的 GET /api/v1/content/articles/**），作者编辑时按章加载正文要登录
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/articles/*/chapters/*/edit"),
+            // 小说阅读进度为登录用户私有状态，必须排在公开 GET /api/v1/content/articles/** 之前
+            new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/articles/*/reading/progress"),
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/authors/me/articles"),
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/creator/**"),
             // The catalog root and lookup endpoint expose an owner's private media inventory.
@@ -122,7 +124,7 @@ final class BusinessApiAccess {
             // 而是看这家店的店主（commerce.merchant.owner_user_id）是不是当前用户——角色隔离不了商户 A 与 B 的数据。
             new Rule(null, Access.USER, "/api/v1/commerce/**"),
             new Rule(HttpMethod.POST, Access.USER, "/api/v1/content/articles"),
-            new Rule(HttpMethod.PUT, Access.USER, "/api/v1/content/articles/*"),
+            new Rule(HttpMethod.PUT, Access.USER, "/api/v1/content/articles/*", "/api/v1/content/articles/*/reading/progress"),
             // 作者删除作品、放弃修订稿
             new Rule(HttpMethod.DELETE, Access.USER, "/api/v1/content/articles/*", "/api/v1/content/articles/*/revision"),
             new Rule(null, Access.USER, "/api/v1/interaction/**"),

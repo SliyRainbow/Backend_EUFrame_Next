@@ -5868,6 +5868,108 @@
         "x-domain" : "content"
       }
     },
+    "/api/v1/content/articles/{articleId}/reading/progress" : {
+      "get" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "获取当前用户对文学作品的阅读进度",
+        "operationId" : "LiteratureReadingProgress_get",
+        "parameters" : [ {
+          "name" : "articleId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataLiteratureReadingProgressView"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      },
+      "put" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "保存当前用户对文学作品的阅读进度",
+        "operationId" : "LiteratureReadingProgress_upsert",
+        "parameters" : [ {
+          "name" : "articleId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpsertLiteratureReadingProgressRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataLiteratureReadingProgressView"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      }
+    },
     "/api/v1/content/articles/{articleId}/revision" : {
       "delete" : {
         "tags" : [ "内容作品与创作" ],
@@ -14834,6 +14936,14 @@
           }
         }
       },
+      "ApiDataLiteratureReadingProgressView" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/LiteratureReadingProgressView"
+          }
+        }
+      },
       "ApiDataLong" : {
         "type" : "object",
         "properties" : {
@@ -17904,6 +18014,25 @@
             }
           }
         } ]
+      },
+      "LiteratureReadingProgressView" : {
+        "type" : "object",
+        "properties" : {
+          "articleId" : {
+            "type" : "string"
+          },
+          "chapterId" : {
+            "type" : "string"
+          },
+          "scrollRatio" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
       },
       "MediaSourceView" : {
         "type" : "object",
@@ -22690,6 +22819,24 @@
             "format" : "date-time"
           }
         }
+      },
+      "UpsertLiteratureReadingProgressRequest" : {
+        "type" : "object",
+        "properties" : {
+          "chapterId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "scrollRatio" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "chapterId" ]
       },
       "UserCommentPage" : {
         "type" : "object",
