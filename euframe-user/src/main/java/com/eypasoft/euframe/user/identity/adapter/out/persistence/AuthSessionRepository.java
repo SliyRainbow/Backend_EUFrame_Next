@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,6 +17,44 @@ import java.util.UUID;
 public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> {
 
     boolean existsByIdAndUserIdAndRevokedAtIsNullAndExpiresAtAfter(Long id, Long userId, Instant at);
+
+    @Query(value = """
+            SELECT s.*
+            FROM identity.auth_session s
+            WHERE s.user_id = :userId
+              AND s.revoked_at IS NULL
+              AND s.rotated_at IS NULL
+              AND s.expires_at > :at
+              AND NOT EXISTS (
+                  SELECT 1 FROM identity.personal_access_token t
+                  WHERE t.session_id = s.id
+              )
+            ORDER BY s.issued_at DESC, s.id DESC
+            """, nativeQuery = true)
+    List<AuthSession> findActiveInteractiveSessions(Long userId, Instant at);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM identity.personal_access_token t
+                WHERE t.session_id = :sessionId
+            )
+            """, nativeQuery = true)
+    boolean isPersonalAccessTokenSession(Long sessionId);
+
+    @Modifying
+    @Query(value = """
+            UPDATE identity.auth_session s
+            SET revoked_at = :at
+            WHERE s.user_id = :userId
+              AND s.family_id <> :excludedFamilyId
+              AND s.revoked_at IS NULL
+              AND s.expires_at > :at
+              AND NOT EXISTS (
+                  SELECT 1 FROM identity.personal_access_token t
+                  WHERE t.session_id = s.id
+              )
+            """, nativeQuery = true)
+    int revokeOtherInteractiveSessions(Long userId, Long excludedFamilyId, Instant at);
 
     @Query("select s.userId from AuthSession s where s.refreshSelector = :selector")
     Optional<Long> findOwnerIdBySelector(String selector);

@@ -10,6 +10,7 @@ import com.eypasoft.euframe.user.identity.adapter.out.persistence.JdbcAccessSess
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.JpaRefreshSessionAdapter;
 import com.eypasoft.euframe.user.identity.adapter.out.persistence.JpaIdentityAccountAdapter;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,8 +88,9 @@ class RefreshSessionPersistenceIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        executeSql("DELETE FROM identity.auth_session WHERE user_id = " + PROBE_USER_ID);
-        executeSql("DELETE FROM identity.user_account WHERE id = " + PROBE_USER_ID);
+        executeSql("DELETE FROM identity.personal_access_token WHERE user_id IN (" + PROBE_USER_ID + ", " + (PROBE_USER_ID + 1) + ")");
+        executeSql("DELETE FROM identity.auth_session WHERE user_id IN (" + PROBE_USER_ID + ", " + (PROBE_USER_ID + 1) + ")");
+        executeSql("DELETE FROM identity.user_account WHERE id IN (" + PROBE_USER_ID + ", " + (PROBE_USER_ID + 1) + ")");
         entityManagerFactory.close();
     }
 
@@ -244,6 +246,58 @@ class RefreshSessionPersistenceIntegrationTest {
         }
         assertThat(executeQuery("SELECT count(*) FROM identity.auth_session WHERE user_id = " + PROBE_USER_ID
                 + " AND revoked_at IS NULL")).isZero();
+    }
+
+    @Test
+    void activeSessionListingExcludesPatRotatedRevokedExpiredAndSupportsRemoteRevocation() {
+        long otherUserId = PROBE_USER_ID + 1;
+        executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
+                + " updated_at, username, version, token_version)"
+                + " VALUES (" + otherUserId + ", 'x', 'USER', 1, now(), now(),"
+                + " 'refresh_probe_" + otherUserId + "', 0, 2)");
+
+        var webInitial = service.openSession(PROBE_USER_ID, 2L, SessionChannel.WEB);
+        var webCurrent = service.rotate(webInitial.cookieValue()).next();
+        var nativeSession = service.openSession(PROBE_USER_ID, 2L, SessionChannel.NATIVE);
+        var secondWeb = service.openSession(PROBE_USER_ID, 2L, SessionChannel.WEB);
+        var expiredSession = service.openSession(PROBE_USER_ID, 2L, SessionChannel.WEB);
+        executeSql("UPDATE identity.auth_session SET expires_at = now() - interval '1 minute' WHERE id = " + expiredSession.sessionId());
+        var revokedSession = service.openSession(PROBE_USER_ID, 2L, SessionChannel.WEB);
+        service.revokeByAccessSession(PROBE_USER_ID, revokedSession.sessionId());
+        var patSession = service.openFixedLifetimeSession(PROBE_USER_ID, 2L, SessionChannel.NATIVE, Instant.now().plusSeconds(3600));
+        executeSql("INSERT INTO identity.personal_access_token (user_id, session_id, name, token_prefix, token_hash, expires_at)"
+                + " VALUES (" + PROBE_USER_ID + ", " + patSession.sessionId()
+                + ", 'ci-token', 'efp_test1234', decode('" + "ab".repeat(32) + "', 'hex'), now() + interval '1 hour')");
+        var foreignSession = service.openSession(otherUserId, 2L, SessionChannel.WEB);
+
+        var listed = service.listActiveSessions(PROBE_USER_ID, webCurrent.sessionId());
+        assertThat(listed).extracting(RefreshSessionUseCase.ActiveSession::id)
+                .containsExactlyInAnyOrder(webCurrent.sessionId(), nativeSession.sessionId(), secondWeb.sessionId());
+        assertThat(listed).filteredOn(RefreshSessionUseCase.ActiveSession::current)
+                .singleElement().extracting(RefreshSessionUseCase.ActiveSession::id).isEqualTo(webCurrent.sessionId());
+
+        // Cross-user and PAT session revocations are rejected with 404.
+        assertThatThrownBy(() -> service.revokeUserSession(PROBE_USER_ID, foreignSession.sessionId()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
+        assertThatThrownBy(() -> service.revokeUserSession(PROBE_USER_ID, patSession.sessionId()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(404));
+
+        var verifier = new JdbcAccessSessionVerifier(repository,
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()));
+
+        // Single-session revocation immediately invalidates that session via JdbcAccessSessionVerifier.
+        service.revokeUserSession(PROBE_USER_ID, secondWeb.sessionId());
+        assertThat(verifier.authenticate(PROBE_USER_ID, secondWeb.sessionId(), 2L)).isEmpty();
+        assertThat(verifier.isActive(PROBE_USER_ID, secondWeb.sessionId())).isFalse();
+        assertThat(verifier.isActive(PROBE_USER_ID, webCurrent.sessionId())).isTrue();
+        assertThat(verifier.isActive(PROBE_USER_ID, nativeSession.sessionId())).isTrue();
+
+        // Revoking other sessions invalidates remaining other interactive sessions while preserving current and PAT.
+        service.revokeOtherSessions(PROBE_USER_ID, webCurrent.sessionId());
+        assertThat(verifier.authenticate(PROBE_USER_ID, nativeSession.sessionId(), 2L)).isEmpty();
+        assertThat(verifier.authenticate(PROBE_USER_ID, webCurrent.sessionId(), 2L)).isPresent();
+        assertThat(verifier.isActive(PROBE_USER_ID, patSession.sessionId())).isTrue();
+        assertThat(verifier.isActive(otherUserId, foreignSession.sessionId())).isTrue();
     }
 
     private static void executeSql(String sql) {

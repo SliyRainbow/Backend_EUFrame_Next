@@ -4,10 +4,13 @@ import com.eypasoft.euframe.common.exception.FailureReason;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.security.AuthenticatedSession;
 import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.security.ClientIpResolver;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.identity.adapter.in.web.dto.ActiveSessionResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.QqBindRequest;
@@ -15,15 +18,20 @@ import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.LoginResult;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
 import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
+import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Instant;
 import java.util.List;
@@ -266,5 +274,61 @@ class AuthControllerSecurityTest {
                 c.startsWith(AuthController.AUTH_COOKIE_NAME + "=fresh-access-jwt")));
         assertTrue(setCookies.stream().anyMatch(c ->
                 c.startsWith(AuthController.REFRESH_COOKIE_NAME + "=selector-value.verifier-value")));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void sessionEndpointsRequireAuthenticationAndDelegateToRefreshSessionUseCase() throws Exception {
+        RefreshSessionUseCase refreshSessions = mock(RefreshSessionUseCase.class);
+        AuthController controller = new AuthController(
+                mock(AuthService.class),
+                mock(JwtUtil.class),
+                mock(TokenBlacklistService.class),
+                mock(RateLimiter.class),
+                mock(QqOAuthService.class),
+                mock(ClientIpResolver.class),
+                refreshSessions,
+                false
+        );
+
+        assertEquals(401, assertThrows(BusinessException.class, controller::listSessions).getStatus());
+        assertEquals(401, assertThrows(BusinessException.class, () -> controller.revokeSession(10L)).getStatus());
+        assertEquals(401, assertThrows(BusinessException.class, controller::revokeOtherSessions).getStatus());
+
+        var principal = new AuthenticatedSession(
+                new IdentityAccountView(42L, "demo", "Demo", null, null, "USER", 1, 2L, null),
+                100L,
+                false
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, List.of())
+        );
+
+        Instant issued = Instant.parse("2026-12-29T01:00:00Z");
+        Instant expires = Instant.parse("2027-01-28T01:00:00Z");
+        when(refreshSessions.listActiveSessions(42L, 100L)).thenReturn(List.of(
+                new RefreshSessionUseCase.ActiveSession(100L, 90L, SessionChannel.WEB, issued, expires, true),
+                new RefreshSessionUseCase.ActiveSession(200L, 91L, SessionChannel.NATIVE, issued, expires, false)
+        ));
+
+        ApiData<List<ActiveSessionResponse>> response = controller.listSessions();
+        assertEquals(2, response.data().size());
+        assertTrue(response.data().get(0).current());
+        assertFalse(response.data().get(1).current());
+
+        String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(response);
+        assertTrue(json.contains("\"id\":\"100\""));
+        assertTrue(json.contains("\"familyId\":\"90\""));
+        assertTrue(json.contains("\"clientChannel\":\"NATIVE\""));
+
+        controller.revokeSession(200L);
+        verify(refreshSessions).revokeUserSession(42L, 200L);
+
+        controller.revokeOtherSessions();
+        verify(refreshSessions).revokeOtherSessions(42L, 100L);
     }
 }
