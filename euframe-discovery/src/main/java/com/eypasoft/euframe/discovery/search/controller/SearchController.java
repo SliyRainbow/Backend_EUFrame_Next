@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
+import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.discovery.search.service.SearchService;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import jakarta.validation.constraints.Max;
@@ -41,6 +42,14 @@ public class SearchController {
     ) {
         if (keyword == null || keyword.trim().isEmpty()) return new ApiData<>(List.of());
         return new ApiData<>(searchService.getSuggestions(keyword, viewerRatings.viewerRating(viewer)));
+    }
+
+    @GetMapping(value = "/trending", produces = "application/json")
+    public ApiData<List<TrendingTermView>> trending(
+            @RequestParam(defaultValue = "10") @Min(1) @Max(10) int limit,
+            @AuthenticationPrincipal AuthenticatedAccount viewer
+    ) {
+        return new ApiData<>(searchService.getTrendingTerms(limit, viewerRatings.viewerRating(viewer)));
     }
 
     // 按品类概览；综合文章流使用 /result?type=ALL 的统一分页。

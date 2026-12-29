@@ -60,6 +60,8 @@ public class RedisCacheConfig {
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("recommendation-related", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(10), Duration.ofMinutes(20))));
+        custom.put("search-trending", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("system-config", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
 
