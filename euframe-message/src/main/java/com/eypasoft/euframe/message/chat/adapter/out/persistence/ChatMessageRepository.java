@@ -35,24 +35,20 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     );
 
     /**
-     * 会话分页：每个对话方仅返回最近一条消息，应用服务限制单页最多 100。
-     * 先分组再分页；SQL 聚合成本仍随历史消息增长，需要容量基线。
+     * 会话分页：先在 message.chat_conversation_summary 索引上按最近消息 ID 倒序分页，
+     * 再按本页 ID 回表关联 message.chat_message，避免对历史消息全量 GROUP BY 聚合。
      */
     @Query(value = """
-        SELECT m.* FROM message.chat_message m
-        INNER JOIN (
-            SELECT
-                MAX(id) as max_id
-            FROM message.chat_message
-            WHERE sender_id = :userId OR receiver_id = :userId
-            GROUP BY
-                CASE
-                    WHEN sender_id = :userId THEN receiver_id
-                    ELSE sender_id
-                END
-        ) latest ON m.id = latest.max_id
-        ORDER BY m.id DESC
-        LIMIT :limit OFFSET :offset
+        SELECT m.*
+        FROM (
+            SELECT s.last_message_id
+            FROM message.chat_conversation_summary s
+            WHERE s.user_id = :userId
+            ORDER BY s.last_message_id DESC
+            LIMIT :limit OFFSET :offset
+        ) recent
+        INNER JOIN message.chat_message m ON m.id = recent.last_message_id
+        ORDER BY recent.last_message_id DESC
         """, nativeQuery = true)
     List<ChatMessage> findRecentConversations(@Param("userId") Long userId,
                                             @Param("offset") long offset, @Param("limit") int limit);

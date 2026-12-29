@@ -3,6 +3,7 @@ package com.eypasoft.euframe.message.chat;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessageRepository;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageRequest;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +54,7 @@ class ChatQueryCapacityIntegrationTest {
                     FROM generate_series(1,?) n
                     """, owner, owner, peers, owner, peers, owner, rows);
             jdbc.execute("ANALYZE message.chat_message");
+            jdbc.execute("VACUUM ANALYZE message.chat_conversation_summary");
             var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory.getObject()))
                     .getRepository(ChatMessageRepository.class);
             var report = new LinkedHashMap<String, Object>();
@@ -84,9 +87,19 @@ class ChatQueryCapacityIntegrationTest {
             String plan = new NamedParameterJdbcTemplate(source).queryForObject(
                     "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
                     Map.of("userId", owner, "offset", 0, "limit", 20), String.class);
+            JsonNode planTree = new ObjectMapper().readTree(plan);
+            List<JsonNode> nodes = new ArrayList<>();
+            collectPlanNodes(planTree.get(0).path("Plan"), nodes);
+            assertThat(nodes)
+                    .anyMatch(node -> "idx_chat_conversation_summary_user_recent".equals(node.path("Index Name").asText()));
+            assertThat(nodes)
+                    .noneMatch(node -> "Aggregate".equals(node.path("Node Type").asText()));
+            assertThat(nodes)
+                    .noneMatch(node -> "Seq Scan".equals(node.path("Node Type").asText())
+                            && "chat_message".equals(node.path("Relation Name").asText()));
             report.put("conversationMs", conversationMs);
             report.put("twoHistoryPagesIncludingCountsMs", historyMs);
-            report.put("conversationPlan", new ObjectMapper().readTree(plan));
+            report.put("conversationPlan", planTree);
             Files.createDirectories(Path.of("target"));
             new ObjectMapper().writerWithDefaultPrettyPrinter()
                     .writeValue(Path.of("target", "chat-capacity-sql.json").toFile(), report);
@@ -94,6 +107,14 @@ class ChatQueryCapacityIntegrationTest {
             jdbc.update("DELETE FROM message.chat_message WHERE sender_id=? OR receiver_id=?", owner, owner);
             jdbc.update("DELETE FROM identity.user_account WHERE id BETWEEN ? AND ?", owner, owner + peers);
             factory.destroy();
+        }
+    }
+
+    private static void collectPlanNodes(JsonNode node, List<JsonNode> out) {
+        if (node == null || node.isMissingNode()) return;
+        out.add(node);
+        for (JsonNode child : node.path("Plans")) {
+            collectPlanNodes(child, out);
         }
     }
 }

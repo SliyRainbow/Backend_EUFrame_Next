@@ -36,6 +36,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -105,6 +106,47 @@ class ChatMessageTransactionIntegrationTest {
         assertThrows(IllegalStateException.class, () -> service.sendPrivateMessage(SENDER, message("rollback")));
         assertThat(messageCount()).isZero();
         assertThat(outboxCount()).isZero();
+        assertThat(summaryCount(SENDER)).isZero();
+        assertThat(summaryCount(READER)).isZero();
+    }
+
+    @Test
+    void bidirectionalSendsUpdateConversationSummaryAndInboxOrderingForBothParticipants() {
+        when(accounts.isActive(SENDER)).thenReturn(true);
+        when(accounts.isActive(OUTSIDER)).thenReturn(true);
+
+        service.sendPrivateMessage(SENDER, message("first"));
+        long firstId = service.historyWithUser(SENDER, READER, 0, 10, null).content().getFirst().id();
+        assertThat(summaryLastMessageId(SENDER, READER)).isEqualTo(firstId);
+        assertThat(summaryLastMessageId(READER, SENDER)).isEqualTo(firstId);
+        assertThat(service.listConversations(SENDER, 0, 10))
+                .extracting(c -> c.otherUserId(), c -> c.lastMessageId())
+                .containsExactly(tuple(READER, firstId));
+        assertThat(service.listConversations(READER, 0, 10))
+                .extracting(c -> c.otherUserId(), c -> c.lastMessageId())
+                .containsExactly(tuple(SENDER, firstId));
+
+        service.sendPrivateMessage(OUTSIDER, new SendPrivateMessage(READER, "second", null));
+        long secondId = service.historyWithUser(OUTSIDER, READER, 0, 10, null).content().getFirst().id();
+        assertThat(service.listConversations(READER, 0, 10))
+                .extracting(c -> c.otherUserId(), c -> c.lastMessageId())
+                .containsExactly(
+                        tuple(OUTSIDER, secondId),
+                        tuple(SENDER, firstId));
+
+        service.sendPrivateMessage(READER, new SendPrivateMessage(SENDER, "reply", null));
+        long replyId = service.historyWithUser(READER, SENDER, 0, 10, null).content().getFirst().id();
+        assertThat(replyId).isGreaterThan(secondId);
+        assertThat(summaryLastMessageId(SENDER, READER)).isEqualTo(replyId);
+        assertThat(summaryLastMessageId(READER, SENDER)).isEqualTo(replyId);
+        assertThat(service.listConversations(READER, 0, 10))
+                .extracting(c -> c.otherUserId(), c -> c.lastMessageId(), c -> c.lastMessage())
+                .containsExactly(
+                        tuple(SENDER, replyId, "reply"),
+                        tuple(OUTSIDER, secondId, "second"));
+        assertThat(service.listConversations(SENDER, 0, 10))
+                .extracting(c -> c.otherUserId(), c -> c.lastMessageId(), c -> c.lastMessage())
+                .containsExactly(tuple(READER, replyId, "reply"));
     }
 
     @Test
@@ -211,9 +253,18 @@ class ChatMessageTransactionIntegrationTest {
     private long outboxCount() {
         return jdbc.queryForObject("SELECT count(*) FROM message.outbox_event WHERE payload->>'senderId'=?", Long.class, Long.toString(SENDER));
     }
+    private long summaryCount(long userId) {
+        return jdbc.queryForObject("SELECT count(*) FROM message.chat_conversation_summary WHERE user_id=?", Long.class, userId);
+    }
+    private Long summaryLastMessageId(long userId, long peerId) {
+        return jdbc.queryForObject(
+                "SELECT last_message_id FROM message.chat_conversation_summary WHERE user_id=? AND peer_id=?",
+                Long.class, userId, peerId);
+    }
     private void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM message.outbox_event WHERE payload->>'senderId' IN (?,?)", Long.toString(SENDER), Long.toString(OUTSIDER));
+        jdbc.update("DELETE FROM message.outbox_event WHERE payload->>'senderId' IN (?,?,?)",
+                Long.toString(SENDER), Long.toString(READER), Long.toString(OUTSIDER));
         jdbc.update("DELETE FROM message.chat_message WHERE sender_id IN (?,?,?) OR receiver_id IN (?,?,?)",
                 SENDER, READER, OUTSIDER, SENDER, READER, OUTSIDER);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?,?,?)", SENDER, READER, OUTSIDER);
