@@ -4264,6 +4264,54 @@
         "x-domain" : "commerce"
       }
     },
+    "/api/v1/commerce/orders/pay/batch" : {
+      "post" : {
+        "tags" : [ "周边商城与买家订单" ],
+        "summary" : "为多笔待支付现金订单发起合并在线支付",
+        "operationId" : "Order_payBatch",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PayBatchRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataPayBatchResponse"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "commerce"
+      }
+    },
     "/api/v1/commerce/orders/quote" : {
       "post" : {
         "tags" : [ "周边商城与买家订单" ],
@@ -4728,6 +4776,53 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataListOnlinePaymentChannel"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "commerce"
+      }
+    },
+    "/api/v1/commerce/payments/groups/{groupId}/sync" : {
+      "post" : {
+        "tags" : [ "周边商城与买家订单" ],
+        "summary" : "主动同步合并支付组网关确认状态并更新组内订单",
+        "operationId" : "Payment_syncPaymentGroup",
+        "parameters" : [ {
+          "name" : "groupId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataPaymentGroupSyncResponse"
                 }
               }
             }
@@ -15628,11 +15723,27 @@
           }
         }
       },
+      "ApiDataPayBatchResponse" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/PayBatchResponse"
+          }
+        }
+      },
       "ApiDataPayResponse" : {
         "type" : "object",
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/PayResponse"
+          }
+        }
+      },
+      "ApiDataPaymentGroupSyncResponse" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/PaymentGroupSyncResponse"
           }
         }
       },
@@ -20436,6 +20547,65 @@
           }
         }
       },
+      "PayBatchRequest" : {
+        "type" : "object",
+        "properties" : {
+          "orderIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          },
+          "method" : {
+            "type" : "string"
+          },
+          "channel" : {
+            "type" : "string",
+            "enum" : [ "ALIPAY", "WECHAT" ]
+          },
+          "returnTarget" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "channel", "orderIds" ]
+      },
+      "PayBatchResponse" : {
+        "type" : "object",
+        "properties" : {
+          "groupId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "outTradeNo" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "number"
+          },
+          "orderIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          },
+          "orders" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderView"
+            }
+          },
+          "payment" : {
+            "$ref" : "#/components/schemas/PaymentForm"
+          },
+          "launchUrl" : {
+            "type" : "string"
+          }
+        }
+      },
       "PayRequest" : {
         "type" : "object",
         "properties" : {
@@ -20479,6 +20649,41 @@
             "type" : "object",
             "additionalProperties" : {
               "type" : "string"
+            }
+          }
+        }
+      },
+      "PaymentGroupSyncResponse" : {
+        "type" : "object",
+        "properties" : {
+          "groupId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "outTradeNo" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "number"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "orderIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          },
+          "orders" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderView"
             }
           }
         }

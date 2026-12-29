@@ -155,7 +155,7 @@ public class OrderController {
      * 合并在线现金支付：为同一买家的多笔待付款现金商城订单生成单个易支付表单与移动端一次性跳转链接。
      * 仅允许 CASH 支付方式，不适用于积分商品、内容通行证或装扮商城。
      */
-    @PostMapping(value = "/pay-batch", produces = "application/json")
+    @PostMapping(value = "/pay/batch", produces = "application/json")
     public ResponseEntity<ApiData<PayBatchResponse>> payBatch(@Valid @RequestBody PayBatchRequest request,
                                                               @AuthenticationPrincipal AuthenticatedUser user) {
         long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");

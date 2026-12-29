@@ -206,7 +206,7 @@ class PaymentLaunchControllerTest {
                         901L, "PG261001080000abcdef", new BigDecimal("99.80"),
                         List.of(12L, 13L), List.of(sampleOrder(12L), sampleOrder(13L)), form));
 
-        String responseBody = mvc.perform(post("/api/v1/commerce/orders/pay-batch")
+        String responseBody = mvc.perform(post("/api/v1/commerce/orders/pay/batch")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"orderIds\":[12,13],\"channel\":\"ALIPAY\",\"returnTarget\":\"eypa://payment/return\"}"))
                 .andExpect(status().isOk())
@@ -237,7 +237,7 @@ class PaymentLaunchControllerTest {
                         new BigDecimal("99.80"), Instant.parse("2026-10-01T08:05:00Z"),
                         List.of(12L, 13L), List.of(sampleOrder(12L), sampleOrder(13L))));
 
-        mvc.perform(post("/api/v1/commerce/payment-groups/901/sync"))
+        mvc.perform(post("/api/v1/commerce/payments/groups/901/sync"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.groupId").value(901))
                 .andExpect(jsonPath("$.data.outTradeNo").value("PG261001080000abcdef"))

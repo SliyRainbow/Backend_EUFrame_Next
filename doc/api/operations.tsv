@@ -260,6 +260,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/commerce/merchants/applications/mine	GET	merchant	USER	-	com.eypasoft.euframe.commerce.merchant.adapter.in.web.MerchantApplicationController#mine	200	data
 /api/v1/commerce/merchants/applications/{applicationId}/withdraw	POST	merchant	USER	-	com.eypasoft.euframe.commerce.merchant.adapter.in.web.MerchantApplicationController#withdraw	200	data
 /api/v1/commerce/orders	GET	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#list	200	data
+/api/v1/commerce/orders/pay/batch	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#payBatch	200	data
 /api/v1/commerce/orders/quote	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#quote	200	data
 /api/v1/commerce/orders/{orderId}	GET	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#get	200	data
 /api/v1/commerce/orders/{orderId}/cancel	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#cancel	200	data
@@ -270,6 +271,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/commerce/orders/{orderId}/payment/sync	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#syncPayment	200	data
 /api/v1/commerce/orders/{orderId}/receipt	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.OrderController#confirmReceipt	200	data
 /api/v1/commerce/payments/channels	GET	open-api	USER	-	com.eypasoft.euframe.commerce.payment.adapter.in.web.PaymentController#channels	200	data
+/api/v1/commerce/payments/groups/{groupId}/sync	POST	open-api	USER	-	com.eypasoft.euframe.commerce.payment.adapter.in.web.PaymentController#syncPaymentGroup	200	data
 /api/v1/commerce/payments/launch/{ticket}	GET	open-api	PUBLIC	-	com.eypasoft.euframe.commerce.payment.adapter.in.web.PaymentController#launchPayment	200	html
 /api/v1/commerce/payments/recharges	GET	open-api	USER	-	com.eypasoft.euframe.commerce.payment.adapter.in.web.WalletRechargeQueryController#list	200	data
 /api/v1/commerce/payments/recharges	POST	open-api	USER	-	com.eypasoft.euframe.commerce.payment.adapter.in.web.PaymentController#initiateRecharge	201	data
