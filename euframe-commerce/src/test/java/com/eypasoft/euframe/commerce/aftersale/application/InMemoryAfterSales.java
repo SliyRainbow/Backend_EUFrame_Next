@@ -101,9 +101,9 @@ public final class InMemoryAfterSales implements AfterSalePersistencePort {
 
     @Override
     public void appendEvent(long afterSaleId, AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId,
-                            String note) {
+                            String note, List<Long> evidenceAssetIds) {
         events.computeIfAbsent(afterSaleId, id -> new ArrayList<>())
-                .add(new AfterSaleEventRecord(from, to, actor, actorId, note, null, Instant.EPOCH));
+                .add(new AfterSaleEventRecord(from, to, actor, actorId, note, null, Instant.EPOCH, evidenceAssetIds));
     }
 
     @Override

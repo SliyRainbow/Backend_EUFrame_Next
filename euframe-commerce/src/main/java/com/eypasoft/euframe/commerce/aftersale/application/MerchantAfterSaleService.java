@@ -91,10 +91,15 @@ public class MerchantAfterSaleService {
 
     /** 拒绝：原因写给买家，买家可以在期限内申请平台介入。 */
     public AfterSaleView reject(long userId, long afterSaleId, String note) {
+        return reject(userId, afterSaleId, note, List.of());
+    }
+
+    /** 拒绝：原因写给买家，可选附带商户反证图片。 */
+    public AfterSaleView reject(long userId, long afterSaleId, String note, List<Long> evidenceAssetIds) {
         return advance(userId, afterSaleId, (sale, order, now) -> {
             sale.reject(note, now);
             return sale.resolutionNote();
-        });
+        }, evidenceAssetIds);
     }
 
     /** 确认收到退货：随即原路退款。 */
@@ -106,9 +111,13 @@ public class MerchantAfterSaleService {
     }
 
     private AfterSaleView advance(long userId, long afterSaleId, Step step) {
+        return advance(userId, afterSaleId, step, List.of());
+    }
+
+    private AfterSaleView advance(long userId, long afterSaleId, Step step, List<Long> evidenceAssetIds) {
         long merchantId = workspace.requireFulfillingMerchant(userId).id();
         Advanced done = workflow.advance(afterSaleId, order -> order.merchantId() == merchantId,
-                OrderActor.MERCHANT, userId, step);
+                OrderActor.MERCHANT, userId, step, evidenceAssetIds);
         return views.view(done.afterSale(), done.order());
     }
 }

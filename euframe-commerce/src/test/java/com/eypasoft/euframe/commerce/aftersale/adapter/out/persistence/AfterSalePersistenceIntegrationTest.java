@@ -94,6 +94,7 @@ class AfterSalePersistenceIntegrationTest {
         afterSales = new JpaAfterSaleStorageAdapter(
                 transactional(repositories.getRepository(AfterSaleRepository.class), transactions),
                 transactional(repositories.getRepository(AfterSaleEventRepository.class), transactions),
+                transactional(repositories.getRepository(AfterSaleEventEvidenceRepository.class), transactions),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         refunds = new JpaRefundStorageAdapter(
                 transactional(repositories.getRepository(RefundRepository.class), transactions));
@@ -420,7 +421,51 @@ class AfterSalePersistenceIntegrationTest {
                 .hasMessageContaining("ck_shop_order_paid");
     }
 
+    @Test
+    void persistsOrderedEventEvidencesAndBlocksDeletionOfReferencedMediaAssets() {
+        long assetA = insertPrivateImageAsset(BUYER_ID, "a.jpg");
+        long assetB = insertPrivateImageAsset(BUYER_ID, "b.png");
+        long assetC = insertPrivateImageAsset(OWNER_ID, "c.webp");
+        try {
+            AfterSale sale = afterSales.save(AfterSale.request(orderId, OrderStatus.SHIPPED, null,
+                    RETURN_AND_REFUND, "外盒破损", NOW));
+            afterSales.appendEvent(sale.id(), null, AfterSaleStatus.REQUESTED, OrderActor.BUYER, BUYER_ID, null,
+                    java.util.List.of(assetB, assetA));
+            afterSales.appendEvent(sale.id(), AfterSaleStatus.REQUESTED, AfterSaleStatus.REJECTED,
+                    OrderActor.MERCHANT, OWNER_ID, "发货完好", java.util.List.of(assetC));
+
+            var events = afterSales.findEvents(sale.id());
+            assertThat(events).hasSize(2);
+            assertThat(events.get(0).evidenceAssetIds()).containsExactly(assetB, assetA);
+            assertThat(events.get(1).evidenceAssetIds()).containsExactly(assetC);
+
+            // sort_order >= 6 触发数据库 CHECK 约束
+            long firstEventId = queryLong("SELECT id FROM commerce.after_sale_event WHERE after_sale_id = "
+                    + sale.id() + " ORDER BY id ASC LIMIT 1");
+            assertThatThrownBy(() -> executeSql(
+                    "INSERT INTO commerce.after_sale_event_evidence (event_id, media_asset_id, sort_order)"
+                            + " VALUES (" + firstEventId + ", " + assetC + ", 6)"))
+                    .hasMessageContaining("ck_after_sale_event_evidence_sort_order");
+
+            // 已被售后凭证引用的媒体资产不允许软删除
+            assertThatThrownBy(() -> executeSql(
+                    "UPDATE content.media_asset SET status = 'DELETED' WHERE id = " + assetA))
+                    .hasMessageContaining("Referenced files cannot be deleted");
+        } finally {
+            executeSql("DELETE FROM commerce.after_sale WHERE order_id = " + orderId);
+            executeSql("DELETE FROM content.media_asset WHERE id IN (" + assetA + ", " + assetB + ", " + assetC + ")");
+        }
+    }
+
     // ------------------------------------------------------------------
+
+    private long insertPrivateImageAsset(long ownerId, String filename) {
+        return queryLong("INSERT INTO content.media_asset (owner_id, storage_location_code, bucket_name, storage_key,"
+                + " original_filename, media_kind, mime_type, byte_size, sha256, status, metadata, publicly_readable)"
+                + " VALUES (" + ownerId + ", 'local-default', '', 'test/after-sale/" + ownerId + "/" + filename + "',"
+                + " '" + filename + "', 'IMAGE', 'image/jpeg', 12345, repeat('a', 64), 'READY', '{}'::jsonb, false)"
+                + " RETURNING id");
+    }
 
     private long insertPaidOrder(String orderNo, long buyerId) {
         return queryLong("INSERT INTO commerce.shop_order (order_no, buyer_user_id, merchant_id, total_amount, status,"

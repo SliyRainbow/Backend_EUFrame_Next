@@ -16,7 +16,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** 售后单存储端口的 JPA 实现。职责只有实体与领域互转。 */
@@ -34,16 +37,20 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
 
     private final AfterSaleRepository afterSales;
     private final AfterSaleEventRepository events;
+    private final AfterSaleEventEvidenceRepository evidences;
     private final Clock clock;
 
     @Autowired
-    JpaAfterSaleStorageAdapter(AfterSaleRepository afterSales, AfterSaleEventRepository events) {
-        this(afterSales, events, Clock.systemUTC());
+    JpaAfterSaleStorageAdapter(AfterSaleRepository afterSales, AfterSaleEventRepository events,
+                               AfterSaleEventEvidenceRepository evidences) {
+        this(afterSales, events, evidences, Clock.systemUTC());
     }
 
-    JpaAfterSaleStorageAdapter(AfterSaleRepository afterSales, AfterSaleEventRepository events, Clock clock) {
+    JpaAfterSaleStorageAdapter(AfterSaleRepository afterSales, AfterSaleEventRepository events,
+                               AfterSaleEventEvidenceRepository evidences, Clock clock) {
         this.afterSales = afterSales;
         this.events = events;
+        this.evidences = evidences;
         this.clock = clock;
     }
 
@@ -107,9 +114,16 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
 
     @Override
     public void appendEvent(long afterSaleId, AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId,
-                            String note) {
-        events.save(new AfterSaleEventEntity(afterSaleId, from == null ? null : from.name(), to.name(), actor.name(),
-                actorId, note, null));
+                            String note, List<Long> evidenceAssetIds) {
+        AfterSaleEventEntity savedEvent = events.save(new AfterSaleEventEntity(
+                afterSaleId, from == null ? null : from.name(), to.name(), actor.name(), actorId, note, null));
+        if (evidenceAssetIds != null && !evidenceAssetIds.isEmpty()) {
+            List<AfterSaleEventEvidenceEntity> rows = new ArrayList<>(evidenceAssetIds.size());
+            for (int i = 0; i < evidenceAssetIds.size(); i++) {
+                rows.add(new AfterSaleEventEvidenceEntity(savedEvent.getId(), evidenceAssetIds.get(i), (short) i));
+            }
+            evidences.saveAll(rows);
+        }
     }
 
     @Override
@@ -122,13 +136,24 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
 
     @Override
     public List<AfterSaleEventRecord> findEvents(long afterSaleId) {
-        return events.findByAfterSaleIdOrderByIdAsc(afterSaleId).stream()
+        List<AfterSaleEventEntity> eventEntities = events.findByAfterSaleIdOrderByIdAsc(afterSaleId);
+        if (eventEntities.isEmpty()) {
+            return List.of();
+        }
+        List<Long> eventIds = eventEntities.stream().map(AfterSaleEventEntity::getId).toList();
+        Map<Long, List<Long>> evidenceByEvent = new LinkedHashMap<>();
+        for (AfterSaleEventEvidenceEntity row : evidences.findByEventIdInOrderByEventIdAscSortOrderAsc(eventIds)) {
+            evidenceByEvent.computeIfAbsent(row.getEventId(), ignored -> new ArrayList<>())
+                    .add(row.getMediaAssetId());
+        }
+        return eventEntities.stream()
                 .map(entity -> new AfterSaleEventRecord(
                         entity.getFromStatus() == null ? null : AfterSaleStatus.valueOf(entity.getFromStatus()),
                         AfterSaleStatus.valueOf(entity.getToStatus()), OrderActor.valueOf(entity.getActorType()),
                         entity.getActorId(), entity.getNote(),
                         entity.getRefundProgress() == null ? null : RefundProgress.valueOf(entity.getRefundProgress()),
-                        entity.getCreatedAt()))
+                        entity.getCreatedAt(),
+                        evidenceByEvent.getOrDefault(entity.getId(), List.of())))
                 .toList();
     }
 

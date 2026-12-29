@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.aftersale.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.aftersale.application.BuyerAfterSaleService;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
@@ -78,8 +79,11 @@ public class AfterSaleController {
     public ResponseEntity<ApiData<AfterSaleView>> request(@Valid @RequestBody ApplyRequest request,
                                          @AuthenticationPrincipal AuthenticatedUser user) {
         var claim = afterSales.request(
-                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), request.orderId(), parseType(request.type()),
-                request.reason());
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                request.orderId(),
+                parseType(request.type()),
+                request.reason(),
+                request.evidenceAssetIds());
         return ResponseEntity.created(URI.create("/api/v1/commerce/claims/" + claim.id()))
                 .body(new ApiData<>(claim));
     }
@@ -90,11 +94,16 @@ public class AfterSaleController {
         return new ApiData<>(afterSales.withdraw(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
     }
 
-    /** 不同意店主的拒绝，申请平台介入。 */
+    /** 不同意店主的拒绝，申请平台介入；请求体可选，兼容旧版空请求体。 */
     @PostMapping(value = "/claims/{afterSaleId}/escalate", produces = "application/json")
     public ApiData<AfterSaleView> escalate(@PathVariable long afterSaleId,
+                                          @Valid @RequestBody(required = false) EscalateRequest request,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.escalate(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId));
+        return new ApiData<>(afterSales.escalate(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                afterSaleId,
+                request == null ? null : request.effectiveNote(),
+                request == null ? null : request.evidenceAssetIds()));
     }
 
     /** 寄回退货：登记承运商与运单号。 */
@@ -114,10 +123,29 @@ public class AfterSaleController {
             throw new BusinessException(400, "commerce.after_sale.invalid_type", "售后类型无效");
         }
     }
-    /** 格式层的校验（非空、长度）；能不能申请、能申请哪一种是 {@link AfterSale} 的规则。 */
+    /** 格式层的校验（非空、长度、最多 6 张凭证）；能不能申请、能申请哪一种是 {@link AfterSale} 的规则。 */
     record ApplyRequest(@NotNull Long orderId,
                         @NotBlank @Size(max = 24) String type,
-                        @NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String reason) { }
+                        @NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String reason,
+                        @Size(max = AfterSaleEvidenceMediaPort.MAX_EVIDENCE_PER_EVENT)
+                        List<@NotNull @Min(1) Long> evidenceAssetIds) {
+        ApplyRequest(Long orderId, String type, String reason) {
+            this(orderId, type, reason, null);
+        }
+    }
+
+    /** 申请平台介入时的可选申诉说明与补充凭证（支持 rebuttalNote 或 reason 字段，且整段请求体可省略）。 */
+    record EscalateRequest(@Size(max = AfterSale.TEXT_MAX_LENGTH) String rebuttalNote,
+                           @Size(max = AfterSale.TEXT_MAX_LENGTH) String reason,
+                           @Size(max = AfterSaleEvidenceMediaPort.MAX_EVIDENCE_PER_EVENT)
+                           List<@NotNull @Min(1) Long> evidenceAssetIds) {
+        String effectiveNote() {
+            if (rebuttalNote != null && !rebuttalNote.isBlank()) {
+                return rebuttalNote;
+            }
+            return reason;
+        }
+    }
 
     record ReturnShipmentRequest(@NotBlank @Size(max = 40) String carrier,
                                  @NotBlank @Size(max = 60) String trackingNo) { }
