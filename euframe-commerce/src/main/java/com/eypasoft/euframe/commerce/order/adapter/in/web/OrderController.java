@@ -22,7 +22,9 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 
@@ -148,6 +151,34 @@ public class OrderController {
                 .header("Referrer-Policy", "no-referrer").body(result);
     }
 
+    /**
+     * 合并在线现金支付：为同一买家的多笔待付款现金商城订单生成单个易支付表单与移动端一次性跳转链接。
+     * 仅允许 CASH 支付方式，不适用于积分商品、内容通行证或装扮商城。
+     */
+    @PostMapping(value = "/pay-batch", produces = "application/json")
+    public ResponseEntity<ApiData<PayBatchResponse>> payBatch(@Valid @RequestBody PayBatchRequest request,
+                                                              @AuthenticationPrincipal AuthenticatedUser user) {
+        long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
+        if (request.method() != null && !request.method().isBlank()
+                && !"CASH".equalsIgnoreCase(request.method().trim())) {
+            throw new BusinessException(400, "commerce.payment.group_cash_only", "合并在线支付仅支持现金支付");
+        }
+        rateGuard.beforeCashPayment(buyerId);
+        var initiation = cashPaymentService.initiateBatchCash(
+                buyerId, request.orderIds(), request.channel(), request.returnTarget());
+        String launchUrl = paymentLaunchService == null ? null : paymentLaunchService.issueLaunchUrl(initiation.payment());
+        PayBatchResponse response = new PayBatchResponse(
+                initiation.groupId(),
+                initiation.outTradeNo(),
+                initiation.totalAmount(),
+                initiation.orderIds(),
+                initiation.orders(),
+                initiation.payment(),
+                launchUrl);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("Referrer-Policy", "no-referrer").body(new ApiData<>(response));
+    }
+
     /** 主动补单：买家点「我已支付」时向渠道查单结算。通知丢失/本地开发的兜底。 */
     @PostMapping(value = "/{orderId}/payment/sync", produces = "application/json")
     public ApiData<OrderView> syncPayment(@PathVariable long orderId,
@@ -178,9 +209,23 @@ public class OrderController {
 
     record PayRequest(@NotNull String method, OnlinePaymentChannel channel, String returnTarget) { }
 
+    record PayBatchRequest(@NotEmpty @Size(max = 50) List<@NotNull Long> orderIds,
+                           String method,
+                           @NotNull OnlinePaymentChannel channel,
+                           String returnTarget) { }
+
     /**
      * 支付响应。{@code payment} 与 {@code launchUrl} 仅现金支付有值（易支付 POST 表单与移动端系统浏览器一次性跳转地址）；
      * 积分与余额支付在站内即时结算，均为 null。
      */
     record PayResponse(OrderView order, com.eypasoft.euframe.commerce.payment.application.PaymentForm payment, String launchUrl) { }
+
+    /** Combined cash payment group initiation response. */
+    record PayBatchResponse(long groupId,
+                            String outTradeNo,
+                            BigDecimal totalAmount,
+                            List<Long> orderIds,
+                            List<OrderView> orders,
+                            com.eypasoft.euframe.commerce.payment.application.PaymentForm payment,
+                            String launchUrl) { }
 }

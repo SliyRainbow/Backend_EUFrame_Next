@@ -193,6 +193,59 @@ class PaymentLaunchControllerTest {
                 .andExpect(header().string("Referrer-Policy", "no-referrer"));
     }
 
+    @Test
+    void batchCashPayReturnsGroupMetadataPaymentFormAndLaunchUrl() throws Exception {
+        PaymentForm form = new PaymentForm("https://pay.example.com/api/pay/submit", "POST", Map.of(
+                "pid", "1001",
+                "out_trade_no", "PG261001080000abcdef",
+                "money", "99.80",
+                "sign", "signed-group"
+        ));
+        when(paymentService.initiateBatchCash(BUYER_ID, List.of(12L, 13L), OnlinePaymentChannel.ALIPAY, "eypa://payment/return"))
+                .thenReturn(new PaymentService.BatchCashPaymentInitiation(
+                        901L, "PG261001080000abcdef", new BigDecimal("99.80"),
+                        List.of(12L, 13L), List.of(sampleOrder(12L), sampleOrder(13L)), form));
+
+        String responseBody = mvc.perform(post("/api/v1/commerce/orders/pay-batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderIds\":[12,13],\"channel\":\"ALIPAY\",\"returnTarget\":\"eypa://payment/return\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(jsonPath("$.data.groupId").value(901))
+                .andExpect(jsonPath("$.data.outTradeNo").value("PG261001080000abcdef"))
+                .andExpect(jsonPath("$.data.totalAmount").value(99.8))
+                .andExpect(jsonPath("$.data.orderIds[0]").value(12))
+                .andExpect(jsonPath("$.data.orderIds[1]").value(13))
+                .andExpect(jsonPath("$.data.payment.action").value("https://pay.example.com/api/pay/submit"))
+                .andExpect(jsonPath("$.data.launchUrl").value(containsString("https://eqmemory.cn/api/v1/commerce/payments/launch/")))
+                .andReturn().getResponse().getContentAsString();
+
+        String launchUrl = JSON.readTree(responseBody).path("data").path("launchUrl").asText();
+        String ticket = launchUrl.substring(launchUrl.lastIndexOf('/') + 1);
+        mvc.perform(get("/api/v1/commerce/payments/launch/" + ticket))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("value=\"PG261001080000abcdef\"")));
+    }
+
+    @Test
+    void paymentGroupSyncReturnsGroupStatusAndRefreshedOrders() throws Exception {
+        when(paymentService.syncPaymentGroup(BUYER_ID, 901L))
+                .thenReturn(new PaymentService.PaymentGroupSyncResult(
+                        901L, "PG261001080000abcdef",
+                        com.eypasoft.euframe.commerce.payment.domain.PaymentGroupStatus.PAID,
+                        new BigDecimal("99.80"), Instant.parse("2026-10-01T08:05:00Z"),
+                        List.of(12L, 13L), List.of(sampleOrder(12L), sampleOrder(13L))));
+
+        mvc.perform(post("/api/v1/commerce/payment-groups/901/sync"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.groupId").value(901))
+                .andExpect(jsonPath("$.data.outTradeNo").value("PG261001080000abcdef"))
+                .andExpect(jsonPath("$.data.status").value("PAID"))
+                .andExpect(jsonPath("$.data.orderIds[0]").value(12))
+                .andExpect(jsonPath("$.data.orderIds[1]").value(13));
+    }
+
     private static OrderView sampleOrder(long orderId) {
         return new OrderView(
                 orderId, "202610010001", BUYER_ID, null, null, 11L, "Test Shop", null,
