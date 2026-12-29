@@ -17,6 +17,11 @@ public interface ReportPersistencePort {
 
     long count(String status, String targetType);
 
+    /** 分页查询指定举报人提交的举报记录；status 为 null 表示不过滤。 */
+    List<ReportRecord> pageByReporter(long reporterId, String status, long offset, int limit);
+
+    long countByReporter(long reporterId, String status);
+
     /** 目标类型 → 未处置数；无未处置举报的类型不出现。 */
     Map<String, Long> countOpenByTargetType();
 

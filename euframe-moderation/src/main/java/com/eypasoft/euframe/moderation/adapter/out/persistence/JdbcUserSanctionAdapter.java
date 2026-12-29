@@ -55,6 +55,28 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
     }
 
     @Override
+    public Optional<SanctionRow> findById(long sanctionId) {
+        return jdbc.query("""
+                SELECT %s FROM moderation.user_sanction
+                WHERE id = :id
+                """.formatted(COLUMNS),
+                Map.of("id", sanctionId), ROW_MAPPER).stream().findFirst();
+    }
+
+    @Override
+    public Map<Long, SanctionRow> findByIds(java.util.Collection<Long> sanctionIds) {
+        if (sanctionIds.isEmpty()) return Map.of();
+        var result = new java.util.HashMap<Long, SanctionRow>();
+        for (SanctionRow row : jdbc.query("""
+                SELECT %s FROM moderation.user_sanction
+                WHERE id IN (:ids)
+                """.formatted(COLUMNS), Map.of("ids", sanctionIds), ROW_MAPPER)) {
+            result.put(row.id(), row);
+        }
+        return Map.copyOf(result);
+    }
+
+    @Override
     public java.util.Set<Long> findActiveUserIds(java.util.Collection<Long> userIds) {
         if (userIds.isEmpty()) return java.util.Set.of();
         return java.util.Set.copyOf(jdbc.queryForList("SELECT DISTINCT user_id FROM moderation.user_sanction WHERE user_id IN (:ids) AND "
@@ -101,6 +123,16 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
                 WHERE user_id = :userId AND %s
                 """.formatted(ACTIVE_PREDICATE),
                 Map.of("userId", userId, "revokedBy", revokedBy));
+    }
+
+    @Override
+    public int revokeByIdIfActive(long sanctionId, long revokedBy) {
+        return jdbc.update("""
+                UPDATE moderation.user_sanction
+                SET revoked_at = CURRENT_TIMESTAMP, revoked_by = :revokedBy
+                WHERE id = :id AND %s
+                """.formatted(ACTIVE_PREDICATE),
+                Map.of("id", sanctionId, "revokedBy", revokedBy));
     }
 
     @Override

@@ -3,6 +3,9 @@ package com.eypasoft.euframe.moderation.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.SanctionMutedNotice;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.SanctionUnmutedNotice;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort.SanctionRow;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -38,13 +41,15 @@ class UserSanctionServiceTest {
 
     private UserSanctionPersistencePort sanctions;
     private IdentityAccountDirectory accounts;
+    private ModerationNotificationPort notifications;
     private UserSanctionService service;
 
     @BeforeEach
     void setUp() {
         sanctions = mock(UserSanctionPersistencePort.class);
         accounts = mock(IdentityAccountDirectory.class);
-        service = new UserSanctionService(sanctions, accounts);
+        notifications = mock(ModerationNotificationPort.class);
+        service = new UserSanctionService(sanctions, accounts, notifications);
         when(sanctions.lockSubjects(TARGET, OPERATOR)).thenReturn(java.util.Map.of(
                 TARGET, new UserSanctionPersistencePort.Subject("USER", true),
                 OPERATOR, new UserSanctionPersistencePort.Subject("EDITOR", true)));
@@ -63,6 +68,12 @@ class UserSanctionServiceTest {
         // 续期语义：先撤旧再下新，否则同一个人挂多条生效记录，撤销时说不清撤哪条
         verify(sanctions).revokeActive(TARGET, OPERATOR);
         verify(sanctions).insertMute(eq(TARGET), eq(OPERATOR), any(Instant.class), eq("刷屏"));
+        ArgumentCaptor<SanctionMutedNotice> captor = ArgumentCaptor.forClass(SanctionMutedNotice.class);
+        verify(notifications).publishSanctionMuted(captor.capture());
+        assertEquals(TARGET, captor.getValue().userId());
+        assertEquals("MUTE", captor.getValue().sanctionType());
+        assertEquals("刷屏", captor.getValue().reason());
+        assertTrue(captor.getValue().expiresAt() != null);
     }
 
     @Test
@@ -101,9 +112,12 @@ class UserSanctionServiceTest {
     void unmuteFailsLoudlyWhenNothingIsActive() {
         when(sanctions.revokeActive(TARGET, OPERATOR)).thenReturn(0);
         assertThrows(BusinessException.class, () -> service.unmute(TARGET, OPERATOR));
+        verify(notifications, never()).publishSanctionUnmuted(any());
 
+        when(sanctions.findActive(TARGET)).thenReturn(Optional.of(row(null, "刷屏", null)));
         when(sanctions.revokeActive(TARGET, OPERATOR)).thenReturn(1);
         service.unmute(TARGET, OPERATOR);
+        verify(notifications).publishSanctionUnmuted(new SanctionUnmutedNotice(TARGET, 1L, "MUTE", "刷屏"));
     }
 
     @Test

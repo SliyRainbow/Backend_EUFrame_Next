@@ -3,6 +3,8 @@ package com.eypasoft.euframe.moderation.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase.Resolution;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.ReportHandledNotice;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort.ReportRecord;
 import com.eypasoft.euframe.moderation.spi.ReportTargetResolver;
@@ -41,6 +43,7 @@ class ReportServiceTest {
 
     private final ReportPersistencePort reports = mock(ReportPersistencePort.class);
     private final IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
+    private final ModerationNotificationPort notifications = mock(ModerationNotificationPort.class);
 
     /** 只认领 TOPIC 的解析器，用来验证"未被认领的类型"走拒绝分支。 */
     private static ReportTargetResolver topicResolver(Map<Long, ReportTarget> data) {
@@ -66,7 +69,7 @@ class ReportServiceTest {
 
     private ReportService service(ReportTargetResolver... resolvers) {
         when(accounts.findByIds(any())).thenReturn(Map.of());
-        return new ReportService(reports, new ReportTargetRegistry(List.of(resolvers)), accounts, noSanctions());
+        return new ReportService(reports, new ReportTargetRegistry(List.of(resolvers)), accounts, noSanctions(), notifications);
     }
 
     // ---------- 提交 ----------
@@ -176,7 +179,8 @@ class ReportServiceTest {
                 new ReportTargetRegistry(List.of(topicResolver(
                         Map.of(42L, new ReportTarget(42L, AUTHOR, "标题", ""))))),
                 accounts,
-                noSanctions());
+                noSanctions(),
+                notifications);
 
         var item = service.list(null, null, 1, 20).content().getFirst();
 
@@ -203,6 +207,43 @@ class ReportServiceTest {
         service.handle(5L, Resolution.RESOLVED, "已删帖", OPERATOR);
 
         verify(reports).markHandled(5L, "RESOLVED", "已删帖", OPERATOR);
+        verify(notifications).publishReportHandled(new ReportHandledNotice(
+                REPORTER, 5L, "TOPIC", 42L, "SPAM", "RESOLVED", "已删帖"));
+    }
+
+    @Test
+    void listsMyReportsWithoutExposingModeratorIdentity() {
+        Instant createdAt = Instant.parse("2026-12-01T10:00:00Z");
+        Instant handledAt = Instant.parse("2026-12-01T12:00:00Z");
+        when(reports.countByReporter(REPORTER, "RESOLVED")).thenReturn(1L);
+        when(reports.pageByReporter(REPORTER, "RESOLVED", 0L, 20)).thenReturn(List.of(
+                new ReportRecord(11L, "TOPIC", 42L, REPORTER, "SPAM", "广告",
+                        "RESOLVED", OPERATOR, "已处理违规内容", handledAt, createdAt)));
+        ReportService service = service(topicResolver(
+                Map.of(42L, new ReportTarget(42L, AUTHOR, "被举报的标题", "/community/topic/42"))));
+
+        var page = service.listMine(REPORTER, "resolved", 1, 20);
+
+        assertEquals(1L, page.totalElements());
+        var item = page.content().getFirst();
+        assertEquals(11L, item.id());
+        assertEquals("TOPIC", item.targetType());
+        assertEquals(42L, item.targetId());
+        assertEquals("被举报的标题", item.targetExcerpt());
+        assertEquals("/community/topic/42", item.targetLink());
+        assertFalse(item.targetMissing());
+        assertEquals("SPAM", item.reason());
+        assertEquals("RESOLVED", item.status());
+        assertEquals("已处理违规内容", item.handleNote());
+        assertEquals(createdAt, item.createdAt());
+        assertEquals(handledAt, item.handledAt());
+    }
+
+    @Test
+    void listMineRejectsUnknownStatusFilter() {
+        ReportService service = service(topicResolver(Map.of()));
+        assertThrows(BusinessException.class, () -> service.listMine(REPORTER, "INVALID", 1, 20));
+        verify(reports, never()).pageByReporter(anyLong(), any(), anyLong(), anyInt());
     }
 
     @Test
@@ -215,6 +256,7 @@ class ReportServiceTest {
 
         assertEquals(400, error.getStatus());
         verify(reports, never()).markHandled(anyLong(), anyString(), anyString(), anyLong());
+        verify(notifications, never()).publishReportHandled(any());
     }
 
     @Test

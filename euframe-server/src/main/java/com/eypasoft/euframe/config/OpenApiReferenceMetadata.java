@@ -343,7 +343,10 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/content/documents", "分页检索或按分类列出已发布用户文档"),
             Map.entry("GET /api/v1/content/documents/resolve", "按旧版或关联路由解析对应的帮助文档标识"),
             Map.entry("GET /api/v1/content/documents/{slug}", "获取单篇已发布用户文档完整正文"),
-            Map.entry("POST /api/v1/moderation/reports", "对违规作品、评论、帖子或回帖提交社区举报")
+            Map.entry("POST /api/v1/moderation/reports", "对违规作品、评论、帖子或回帖提交社区举报"),
+            Map.entry("GET /api/v1/moderation/reports/mine", "分页查询当前用户提交的举报记录与处理进度"),
+            Map.entry("GET /api/v1/moderation/sanctions/mine", "查询当前用户的处罚记录与申诉状态"),
+            Map.entry("POST /api/v1/moderation/sanctions/{sanctionId}/appeal", "对本人受到的处罚提交申诉申请")
     );
 
     private OpenApiReferenceMetadata() {}
