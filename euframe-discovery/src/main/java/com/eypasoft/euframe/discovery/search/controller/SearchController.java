@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
 import com.eypasoft.euframe.discovery.search.service.SearchService;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
@@ -52,6 +53,17 @@ public class SearchController {
         return new ApiData<>(searchService.searchOverview(keyword, viewerRatings.viewerRating(viewer), forumViewer(viewer)));
     }
 
+    public ApiData<PageResult<?>> searchResult(
+            String keyword,
+            String type,
+            int page,
+            int size,
+            AuthenticatedAccount viewer,
+            String tag
+    ) {
+        return searchResult(keyword, type, page, size, viewer, tag, null, null, null, null);
+    }
+
     @GetMapping(value = "/result", produces = "application/json")
     public ApiData<PageResult<?>> searchResult(
             @RequestParam(defaultValue = "") @Size(max = 200) String keyword,
@@ -59,13 +71,45 @@ public class SearchController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer,
-            @RequestParam(required = false) @Size(max = 60) String tag
+            @RequestParam(required = false) @Size(max = 60) String tag,
+            @RequestParam(required = false) List<String> tags,
+            @RequestParam(required = false) List<String> excludeTags,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String publishedWithin
     ) {
-        if ((keyword == null || keyword.isBlank()) && (tag == null || tag.isBlank())) {
+        boolean hasExtendedParams = hasText(sort) || hasText(publishedWithin)
+                || (tags != null && !tags.isEmpty())
+                || (excludeTags != null && !excludeTags.isEmpty());
+        if (hasExtendedParams) {
+            ContentSearchCriteria.of(keyword, null, sort, publishedWithin, tag, tags, excludeTags);
+        }
+        boolean hasKeyword = hasText(keyword);
+        boolean hasIncludedTags = hasText(tag) || hasAnyNonBlankTag(tags);
+        if (!hasKeyword && !hasIncludedTags) {
             var window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
             return new ApiData<>(PageResult.empty(window.number(), window.size()));
         }
-        return new ApiData<>(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
+        if (!hasExtendedParams) {
+            return new ApiData<>(searchService.searchByType(keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer), tag));
+        }
+        return new ApiData<>(searchService.searchByType(
+                keyword, type, page, size, viewerRatings.viewerRating(viewer), forumViewer(viewer),
+                tag, tags, excludeTags, sort, publishedWithin));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static boolean hasAnyNonBlankTag(List<String> rawTags) {
+        if (rawTags == null || rawTags.isEmpty()) return false;
+        for (String entry : rawTags) {
+            if (entry == null || entry.isBlank()) continue;
+            for (String piece : entry.split(",")) {
+                if (!piece.isBlank()) return true;
+            }
+        }
+        return false;
     }
 
     private static ForumSearchViewer forumViewer(AuthenticatedAccount viewer) {
