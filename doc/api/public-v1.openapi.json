@@ -4279,6 +4279,50 @@
         "x-domain" : "commerce"
       }
     },
+    "/api/v1/commerce/payments/launch/{ticket}" : {
+      "get" : {
+        "tags" : [ "周边商城与买家订单" ],
+        "summary" : "通过一次性支付票据渲染并自动提交在线支付表单",
+        "operationId" : "Payment_launchPayment",
+        "parameters" : [ {
+          "name" : "ticket",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/html" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "x-audience" : "open-api",
+        "x-url-access" : "PUBLIC",
+        "x-api-contract" : "v1",
+        "x-domain" : "commerce"
+      }
+    },
     "/api/v1/commerce/payments/recharges" : {
       "get" : {
         "tags" : [ "周边商城与买家订单" ],
@@ -19078,6 +19122,9 @@
           "channel" : {
             "type" : "string",
             "enum" : [ "ALIPAY", "WECHAT" ]
+          },
+          "returnTarget" : {
+            "type" : "string"
           }
         },
         "required" : [ "method" ]
@@ -19090,6 +19137,9 @@
           },
           "payment" : {
             "$ref" : "#/components/schemas/PaymentForm"
+          },
+          "launchUrl" : {
+            "type" : "string"
           }
         }
       },
@@ -19194,11 +19244,11 @@
             "type" : "string",
             "enum" : [ "GRANT", "EXTEND", "UPGRADE" ]
           },
-          "resultingExpiresAt" : {
+          "currentExpiresAt" : {
             "type" : "string",
             "format" : "date-time"
           },
-          "currentExpiresAt" : {
+          "resultingExpiresAt" : {
             "type" : "string",
             "format" : "date-time"
           },
@@ -19960,6 +20010,9 @@
           },
           "amount" : {
             "type" : "number"
+          },
+          "launchUrl" : {
+            "type" : "string"
           }
         }
       },
@@ -19972,6 +20025,9 @@
           "channel" : {
             "type" : "string",
             "enum" : [ "ALIPAY", "WECHAT" ]
+          },
+          "returnTarget" : {
+            "type" : "string"
           }
         },
         "required" : [ "amount", "channel" ]
@@ -20230,10 +20286,6 @@
           },
           "contentMasked" : {
             "type" : "boolean"
-          },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
           }
         }
       },
@@ -21593,6 +21645,10 @@
           },
           "contentMasked" : {
             "type" : "boolean"
+          },
+          "version" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },

@@ -10,6 +10,7 @@ import com.eypasoft.euframe.commerce.order.application.OrderLifecycleService;
 import com.eypasoft.euframe.commerce.order.application.OrderPaymentService;
 import com.eypasoft.euframe.commerce.order.application.OrderQueryService;
 import com.eypasoft.euframe.commerce.order.application.OrderShippingService;
+import com.eypasoft.euframe.commerce.payment.application.PaymentLaunchService;
 import com.eypasoft.euframe.commerce.payment.application.PaymentService;
 import com.eypasoft.euframe.commerce.shared.adapter.in.web.CommerceRateGuard;
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -24,6 +25,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -62,11 +64,13 @@ public class OrderController {
     private final OrderShippingService shippingService;
     private final OrderQueryService queryService;
     private final CommerceRateGuard rateGuard;
+    private final PaymentLaunchService paymentLaunchService;
 
+    @Autowired
     public OrderController(CheckoutService checkoutService, OrderPaymentService paymentService,
                            PaymentService cashPaymentService, OrderLifecycleService lifecycleService,
                            OrderShippingService shippingService, OrderQueryService queryService,
-                           CommerceRateGuard rateGuard) {
+                           CommerceRateGuard rateGuard, PaymentLaunchService paymentLaunchService) {
         this.checkoutService = checkoutService;
         this.paymentService = paymentService;
         this.cashPaymentService = cashPaymentService;
@@ -74,6 +78,15 @@ public class OrderController {
         this.shippingService = shippingService;
         this.queryService = queryService;
         this.rateGuard = rateGuard;
+        this.paymentLaunchService = paymentLaunchService;
+    }
+
+    public OrderController(CheckoutService checkoutService, OrderPaymentService paymentService,
+                           PaymentService cashPaymentService, OrderLifecycleService lifecycleService,
+                           OrderShippingService shippingService, OrderQueryService queryService,
+                           CommerceRateGuard rateGuard) {
+        this(checkoutService, paymentService, cashPaymentService, lifecycleService, shippingService,
+                queryService, rateGuard, null);
     }
 
     @GetMapping(produces = "application/json")
@@ -110,18 +123,24 @@ public class OrderController {
                                    @Valid @RequestBody PayRequest request,
                                    @AuthenticationPrincipal AuthenticatedUser user) {
         long buyerId = AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录");
-        if (!"CASH".equalsIgnoreCase(request.method().trim()) && request.channel() != null) {
-            throw new BusinessException(400, "commerce.payment.invalid_channel", "站内付款不接受在线支付渠道");
+        if (!"CASH".equalsIgnoreCase(request.method().trim())) {
+            if (request.channel() != null) {
+                throw new BusinessException(400, "commerce.payment.invalid_channel", "站内付款不接受在线支付渠道");
+            }
+            if (request.returnTarget() != null && !request.returnTarget().isBlank()) {
+                throw new BusinessException(400, "commerce.payment.invalid_return_target", "站内付款不接受支付回跳地址");
+            }
         }
         ApiData<PayResponse> result = switch (request.method().trim().toUpperCase(Locale.ROOT)) {
             // 积分与余额支付没有外部支付表单：扣款在站内即时完成
-            case "POINTS" -> new ApiData<>(new PayResponse(paymentService.payWithPoints(buyerId, orderId), null));
-            case "BALANCE" -> new ApiData<>(new PayResponse(paymentService.payWithBalance(buyerId, orderId), null));
+            case "POINTS" -> new ApiData<>(new PayResponse(paymentService.payWithPoints(buyerId, orderId), null, null));
+            case "BALANCE" -> new ApiData<>(new PayResponse(paymentService.payWithBalance(buyerId, orderId), null, null));
             case "CASH" -> {
                 // 每次都开一个新的支付链接，开之前还要向通道核实旧链接：与查单一样要限频
                 rateGuard.beforeCashPayment(buyerId);
-                var initiation = cashPaymentService.initiateCash(buyerId, orderId, request.channel());
-                yield new ApiData<>(new PayResponse(initiation.order(), initiation.payment()));
+                var initiation = cashPaymentService.initiateCash(buyerId, orderId, request.channel(), request.returnTarget());
+                String launchUrl = paymentLaunchService == null ? null : paymentLaunchService.issueLaunchUrl(initiation.payment());
+                yield new ApiData<>(new PayResponse(initiation.order(), initiation.payment(), launchUrl));
             }
             default -> throw new BusinessException(400, "commerce.order.invalid_pay_method", "支付方式无效");
         };
@@ -157,11 +176,11 @@ public class OrderController {
     }
     record QuoteRequest(List<@NotNull @Valid Item> items, List<@NotNull Long> cartItemIds) { }
 
-    record PayRequest(@NotNull String method, OnlinePaymentChannel channel) { }
+    record PayRequest(@NotNull String method, OnlinePaymentChannel channel, String returnTarget) { }
 
     /**
-     * 支付响应。{@code payment} 仅现金支付有值（易支付 POST 表单）；
-     * 积分支付在站内即时结算，为 null。
+     * 支付响应。{@code payment} 与 {@code launchUrl} 仅现金支付有值（易支付 POST 表单与移动端系统浏览器一次性跳转地址）；
+     * 积分与余额支付在站内即时结算，均为 null。
      */
-    record PayResponse(OrderView order, com.eypasoft.euframe.commerce.payment.application.PaymentForm payment) { }
+    record PayResponse(OrderView order, com.eypasoft.euframe.commerce.payment.application.PaymentForm payment, String launchUrl) { }
 }

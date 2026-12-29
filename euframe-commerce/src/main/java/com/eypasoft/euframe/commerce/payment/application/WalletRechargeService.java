@@ -73,6 +73,12 @@ public class WalletRechargeService {
     /** 发起充值：建充值单，返回签名表单。 */
     @Transactional
     public RechargeInitiation initiate(long userId, BigDecimal amount, OnlinePaymentChannel channel) {
+        return initiate(userId, amount, channel, null);
+    }
+
+    /** 发起充值：建充值单，返回签名表单（支持移动端白名单回跳地址）。 */
+    @Transactional
+    public RechargeInitiation initiate(long userId, BigDecimal amount, OnlinePaymentChannel channel, String returnTarget) {
         if (!WalletRechargeAmount.isPositiveCentAmount(amount)) {
             throw new BusinessException(400, "commerce.payment.invalid_amount", "充值金额必须是大于 0 的两位小数金额");
         }
@@ -88,13 +94,14 @@ public class WalletRechargeService {
         }
 
         EpayPaymentForms.requireChannel(settings, channel);
+        PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
         WalletRecharge recharge = createRecharge(userId, amount.setScale(2, RoundingMode.UNNECESSARY));
         PaymentForm payment = EpayPaymentForms.build(settings,
                 siteUrl + "/api/commerce/payments/epay/notify",
                 // 单个参数即可定位充值；避免网关对嵌套回跳 URL 中的 & 再做 HTML 转义。
-                siteUrl + "/account/wallet?payNo=" + recharge.payNo(),
+                PaymentReturnTargets.resolveRechargeReturnUrl(siteUrl, recharge.payNo(), returnTarget),
                 recharge.payNo(), "账户充值", recharge.amount(), channel);
-        return new RechargeInitiation(recharge.payNo(), payment, recharge.amount());
+        return new RechargeInitiation(recharge.payNo(), payment, recharge.amount(), null);
     }
 
     /**
@@ -199,5 +206,13 @@ public class WalletRechargeService {
     }
 
     /** 充值的发起结果。 */
-    public record RechargeInitiation(String payNo, PaymentForm payment, BigDecimal amount) { }
+    public record RechargeInitiation(String payNo, PaymentForm payment, BigDecimal amount, String launchUrl) {
+        public RechargeInitiation(String payNo, PaymentForm payment, BigDecimal amount) {
+            this(payNo, payment, amount, null);
+        }
+
+        public RechargeInitiation withLaunchUrl(String launchUrl) {
+            return new RechargeInitiation(payNo, payment, amount, launchUrl);
+        }
+    }
 }

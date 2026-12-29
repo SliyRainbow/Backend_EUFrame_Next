@@ -429,6 +429,77 @@ class PaymentHttpIntegrationTest {
         return notify(paidNotification(payNo, amount), "GET");
     }
 
+    @Test
+    void mobileLaunchTicketServesSingleUseEscapedAutoSubmitFormAndValidatesReturnTarget() throws Exception {
+        Session buyer = login("mobilelaunchprobe");
+        settings.saveConfig("mall_payment", "Payment launch test", Map.of(
+                "epayEnabled", true, "epayAlipayEnabled", true, "epayWechatEnabled", true,
+                "epayGateway", "https://pay.example.com", "epayPid", "1000",
+                "epayMerchantPrivateKey", PaymentTestKeys.MERCHANT_PRIVATE,
+                "epayPlatformPublicKey", PaymentTestKeys.PLATFORM_PUBLIC), null);
+        settings.saveConfig("site_basic", "Site", Map.of("siteUrl", "http://127.0.0.1:" + port), null);
+
+        try {
+            // Invalid returnTarget schemes are strictly rejected
+            assertThat(post("/api/v1/commerce/payments/recharges", buyer.cookie(),
+                    "{\"amount\":\"1.00\",\"channel\":\"ALIPAY\",\"returnTarget\":\"https://evil.example.com/steal\"}").statusCode())
+                    .isEqualTo(400);
+
+            // Wallet recharge with allowlisted mobile returnTarget
+            JsonNode recharge = createdData(post("/api/v1/commerce/payments/recharges", buyer.cookie(),
+                    "{\"amount\":\"1.00\",\"channel\":\"ALIPAY\",\"returnTarget\":\"eypa://payment/return\"}"));
+            String rechargePayNo = recharge.path("payNo").asText();
+            assertThat(recharge.path("payment").path("fields").path("return_url").asText())
+                    .isEqualTo("eypa://payment/return?payNo=" + rechargePayNo);
+            String rechargeLaunchUrl = recharge.path("launchUrl").asText();
+            assertThat(rechargeLaunchUrl).startsWith("http://127.0.0.1:" + port + "/api/v1/commerce/payments/launch/");
+
+            // Unauthenticated system browser GET redeems ticket once
+            var launchHtml = http.send(HttpRequest.newBuilder(URI.create(rechargeLaunchUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(launchHtml.statusCode()).isEqualTo(200);
+            assertThat(launchHtml.headers().firstValue("Cache-Control")).hasValue("no-store");
+            assertThat(launchHtml.headers().firstValue("Referrer-Policy")).hasValue("no-referrer");
+            assertThat(launchHtml.headers().firstValue("Content-Type").orElse("")).contains("text/html");
+            assertThat(launchHtml.body())
+                    .contains("action=\"https://pay.example.com/api/pay/submit\"")
+                    .contains("value=\"" + rechargePayNo + "\"")
+                    .contains("value=\"eypa://payment/return?payNo=" + rechargePayNo + "\"")
+                    .contains("document.getElementById('epay-launch-form').submit();");
+
+            // Replay of the same ticket returns 410 Gone
+            var replay = http.send(HttpRequest.newBuilder(URI.create(rechargeLaunchUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(replay.statusCode()).isEqualTo(410);
+            assertThat(replay.headers().firstValue("Cache-Control")).hasValue("no-store");
+            assertThat(replay.headers().firstValue("Referrer-Policy")).hasValue("no-referrer");
+
+            // CASH mall order with allowlisted dev returnTarget
+            Long merchantId = jdbc.queryForObject("INSERT INTO commerce.merchant(owner_user_id, display_name)"
+                    + " VALUES (?, 'Mobile launch shop') RETURNING id", Long.class, buyer.id());
+            Long orderId = jdbc.queryForObject("INSERT INTO commerce.shop_order(order_no, buyer_user_id, merchant_id, total_amount)"
+                    + " VALUES ('mobile-launch-order', ?, ?, 2.50) RETURNING id", Long.class, buyer.id(), merchantId);
+            jdbc.update("INSERT INTO commerce.order_line(order_id, product_title, sku_name, unit_price_amount, quantity, line_total_amount)"
+                    + " VALUES (?, 'Badge <A&B>', 'Default', 2.50, 1, 2.50)", orderId);
+
+            JsonNode orderPay = data(post("/api/v1/commerce/orders/" + orderId + "/pay", buyer.cookie(),
+                    "{\"method\":\"CASH\",\"channel\":\"WECHAT\",\"returnTarget\":\"eypa-dev://payment/return\"}"));
+            assertThat(orderPay.path("payment").path("fields").path("return_url").asText())
+                    .isEqualTo("eypa-dev://payment/return?orderId=" + orderId);
+            String orderLaunchUrl = orderPay.path("launchUrl").asText();
+            assertThat(orderLaunchUrl).startsWith("http://127.0.0.1:" + port + "/api/v1/commerce/payments/launch/");
+
+            var orderHtml = http.send(HttpRequest.newBuilder(URI.create(orderLaunchUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(orderHtml.statusCode()).isEqualTo(200);
+            assertThat(orderHtml.body()).contains("value=\"Badge &lt;A&amp;B&gt;\"");
+            assertThat(http.send(HttpRequest.newBuilder(URI.create(orderLaunchUrl)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(410);
+        } finally {
+            configureGateway();
+        }
+    }
+
     private static Map<String, String> paidNotification(String payNo, String amount) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("pid", "1000");

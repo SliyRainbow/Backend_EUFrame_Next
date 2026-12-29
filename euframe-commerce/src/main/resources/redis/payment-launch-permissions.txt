@@ -1,0 +1,3 @@
+# Append these key patterns to the application's existing Redis ACL.
+# Payment launch tickets use SET with TTL and atomic GETDEL for single-use redemption.
+~commerce:payment:launch:* +get +set +del +getdel

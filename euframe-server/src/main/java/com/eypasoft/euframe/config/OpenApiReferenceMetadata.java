@@ -268,6 +268,7 @@ final class OpenApiReferenceMetadata {
             Map.entry("POST /api/v1/commerce/claims/{afterSaleId}/escalate", "买家申请平台客服介入裁决争议售后"),
             Map.entry("POST /api/v1/commerce/claims/{afterSaleId}/withdraw", "买家主动撤回售后维权申请"),
             Map.entry("GET /api/v1/commerce/payments/channels", "查询站点当前可用的在线支付渠道"),
+            Map.entry("GET /api/v1/commerce/payments/launch/{ticket}", "通过一次性支付票据渲染并自动提交在线支付表单"),
             Map.entry("GET /api/v1/commerce/payments/recharges", "分页查询个人钱包在线充值订单记录"),
             Map.entry("POST /api/v1/commerce/payments/recharges", "发起个人钱包余额充值支付单"),
             Map.entry("POST /api/v1/commerce/payments/recharges/{payNo}/sync", "主动同步钱包充值单支付到账状态"),

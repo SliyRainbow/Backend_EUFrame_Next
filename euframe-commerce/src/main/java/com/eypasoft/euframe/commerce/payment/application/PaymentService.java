@@ -89,6 +89,10 @@ public class PaymentService {
      * 通道查询在事务外执行，新尝试在锁定订单的独立事务内保存。</p>
      */
     public CashPaymentInitiation initiateCash(long buyerId, long orderId, OnlinePaymentChannel channel) {
+        return initiateCash(buyerId, orderId, channel, null);
+    }
+
+    public CashPaymentInitiation initiateCash(long buyerId, long orderId, OnlinePaymentChannel channel, String returnTarget) {
         requireCashPayable(findOwned(buyerId, orderId));
         EpaySettings settings = runtimeSettings.epay();
         String siteUrl = runtimeSettings.siteUrl();
@@ -97,13 +101,14 @@ public class PaymentService {
             throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
         }
         EpayPaymentForms.requireChannel(settings, channel);
+        PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
         for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
             settlement.syncWithChannel(open);
         }
 
         OpenedAttempt opened = Objects.requireNonNull(transactions.execute(status -> openAttempt(buyerId, orderId)));
         return new CashPaymentInitiation(toView(opened.order()),
-                buildPaymentForm(settings, siteUrl, opened.order(), opened.attempt(), channel), opened.attempt().payNo());
+                buildPaymentForm(settings, siteUrl, opened.order(), opened.attempt(), channel, returnTarget), opened.attempt().payNo());
     }
 
     /** Returns only enabled channel identifiers; provider credentials are never part of this view. */
@@ -221,10 +226,10 @@ public class PaymentService {
 
     /** 支付表单：订单名取第一行标题（订单可能多行，支付页只需要一个可读的名称）。 */
     private PaymentForm buildPaymentForm(EpaySettings settings, String siteUrl, ShopOrder order,
-                               PaymentAttempt attempt, OnlinePaymentChannel channel) {
+                               PaymentAttempt attempt, OnlinePaymentChannel channel, String returnTarget) {
         return EpayPaymentForms.build(settings,
                 siteUrl + "/api/commerce/payments/epay/notify",
-                siteUrl + "/market/pay/result?orderId=" + order.id(),
+                PaymentReturnTargets.resolveOrderReturnUrl(siteUrl, order.id(), returnTarget),
                 attempt.payNo(), truncate(order.lines().getFirst().productTitle(), 100),
                 attempt.amount(), channel);
     }
