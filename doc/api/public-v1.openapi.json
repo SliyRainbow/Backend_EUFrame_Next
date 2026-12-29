@@ -132,6 +132,115 @@
         "x-domain" : "oauth"
       }
     },
+    "/api/v1/auth/sessions" : {
+      "get" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "查询当前用户所有活跃的交互式登录会话",
+        "operationId" : "Auth_listSessions",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListActiveSessionResponse"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
+    "/api/v1/auth/sessions/others" : {
+      "delete" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "注销除当前设备外的所有其他活跃登录会话",
+        "operationId" : "Auth_revokeOtherSessions",
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
+    "/api/v1/auth/sessions/{sessionId}" : {
+      "delete" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "注销并撤销当前用户指定的单个活跃登录会话",
+        "operationId" : "Auth_revokeSession",
+        "parameters" : [ {
+          "name" : "sessionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
     "/api/v1/auth/socket/ticket" : {
       "post" : {
         "tags" : [ "认证与授权协议" ],
@@ -13950,6 +14059,34 @@
           }
         }
       },
+      "ActiveSessionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "familyId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "clientChannel" : {
+            "type" : "string",
+            "enum" : [ "WEB", "NATIVE" ]
+          },
+          "issuedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "current" : {
+            "type" : "boolean"
+          }
+        }
+      },
       "ActiveTheme" : {
         "type" : "object",
         "properties" : {
@@ -14384,6 +14521,17 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/InterestProfile"
+          }
+        }
+      },
+      "ApiDataListActiveSessionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ActiveSessionResponse"
+            }
           }
         }
       },

@@ -456,6 +456,103 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         }
     }
 
+    @Test
+    void activeSessionsEndpointListsSessionsRevokesSingleAndOtherDevicesAndPreservesPat(
+            @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
+        var mapper = new ObjectMapper();
+        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+        // Unauthenticated requests are rejected with 401.
+        assertThat(request(client, "/api/v1/auth/sessions", null).statusCode()).isEqualTo(401);
+
+        assertThat(post(client, "/api/v1/auth/register", "",
+                "{\"username\":\"sessmgmt1\",\"email\":\"sessmgmt1@example.test\",\"password\":\"Password1234\"}").statusCode()).isEqualTo(201);
+        assertThat(post(client, "/api/v1/auth/register", "",
+                "{\"username\":\"sessmgmt2\",\"email\":\"sessmgmt2@example.test\",\"password\":\"Password1234\"}").statusCode()).isEqualTo(201);
+
+        var deviceA = cookies(post(client, "/api/v1/auth/login", "",
+                "{\"account\":\"sessmgmt1\",\"password\":\"Password1234\"}"));
+        var deviceB = cookies(post(client, "/api/v1/auth/login", "",
+                "{\"account\":\"sessmgmt1\",\"password\":\"Password1234\"}"));
+        var deviceC = cookies(post(client, "/api/v1/auth/login", "",
+                "{\"account\":\"sessmgmt1\",\"password\":\"Password1234\"}"));
+        var otherUser = cookies(post(client, "/api/v1/auth/login", "",
+                "{\"account\":\"sessmgmt2\",\"password\":\"Password1234\"}"));
+
+        // Issue a personal access token for user 1; it must NOT appear in /api/v1/auth/sessions or be revoked by /others.
+        var patResponse = post(client, "/api/v1/me/tokens", "euframe_token=" + deviceA.get("euframe_token"),
+                "{\"name\":\"cli-bot\",\"expiresInDays\":30}");
+        assertThat(patResponse.statusCode()).as(patResponse.body()).isEqualTo(201);
+        String rawPat = mapper.readTree(patResponse.body()).path("data").path("token").asText();
+
+        var listResponse = request(client, "/api/v1/auth/sessions", "euframe_token=" + deviceA.get("euframe_token"));
+        assertThat(listResponse.statusCode()).as(listResponse.body()).isEqualTo(200);
+        var items = mapper.readTree(listResponse.body()).path("data");
+        assertThat(items.size()).isEqualTo(3);
+
+        var currentItems = new java.util.ArrayList<String>();
+        var otherItems = new java.util.ArrayList<String>();
+        for (var item : items) {
+            assertThat(item.path("id").isTextual()).isTrue();
+            assertThat(item.path("familyId").isTextual()).isTrue();
+            assertThat(item.path("clientChannel").asText()).isEqualTo("WEB");
+            assertThat(item.path("issuedAt").asText()).isNotBlank();
+            assertThat(item.path("expiresAt").asText()).isNotBlank();
+            if (item.path("current").asBoolean()) {
+                currentItems.add(item.path("id").asText());
+            } else {
+                otherItems.add(item.path("id").asText());
+            }
+        }
+        assertThat(currentItems).hasSize(1);
+        assertThat(otherItems).hasSize(2);
+
+        // User 2 cannot revoke user 1's session.
+        var crossUserDelete = delete(client, "/api/v1/auth/sessions/" + otherItems.getFirst(),
+                "euframe_token=" + otherUser.get("euframe_token"));
+        assertThat(crossUserDelete.statusCode()).as(crossUserDelete.body()).isEqualTo(404);
+
+        // Revoking one of user 1's other sessions immediately invalidates its access token.
+        var singleDelete = delete(client, "/api/v1/auth/sessions/" + otherItems.getFirst(),
+                "euframe_token=" + deviceA.get("euframe_token"));
+        assertThat(singleDelete.statusCode()).as(singleDelete.body()).isEqualTo(204);
+
+        int bStatus = get(client, deviceB.get("euframe_token")).statusCode();
+        int cStatus = get(client, deviceC.get("euframe_token")).statusCode();
+        assertThat(List.of(bStatus, cStatus)).containsExactlyInAnyOrder(200, 401);
+
+        // Revoking all other sessions invalidates the remaining other device while keeping deviceA and PAT alive.
+        var othersDelete = delete(client, "/api/v1/auth/sessions/others",
+                "euframe_token=" + deviceA.get("euframe_token"));
+        assertThat(othersDelete.statusCode()).as(othersDelete.body()).isEqualTo(204);
+
+        assertThat(get(client, deviceA.get("euframe_token")).statusCode()).isEqualTo(200);
+        assertThat(get(client, deviceB.get("euframe_token")).statusCode()).isEqualTo(401);
+        assertThat(get(client, deviceC.get("euframe_token")).statusCode()).isEqualTo(401);
+
+        var patCheck = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/me/profile"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + rawPat)
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(patCheck.statusCode()).as(patCheck.body()).isEqualTo(200);
+
+        var remaining = mapper.readTree(
+                request(client, "/api/v1/auth/sessions", "euframe_token=" + deviceA.get("euframe_token")).body()
+        ).path("data");
+        assertThat(remaining.size()).isEqualTo(1);
+        assertThat(remaining.get(0).path("id").asText()).isEqualTo(currentItems.getFirst());
+        assertThat(remaining.get(0).path("current").asBoolean()).isTrue();
+    }
+
+    private HttpResponse<String> delete(HttpClient client, String path, String cookie) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15))
+                .header("X-EUFrame-CSRF", "1")
+                .DELETE();
+        if (cookie != null && !cookie.isEmpty()) builder.header("Cookie", cookie);
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> request(HttpClient client, String path, String cookie) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(15)).GET();

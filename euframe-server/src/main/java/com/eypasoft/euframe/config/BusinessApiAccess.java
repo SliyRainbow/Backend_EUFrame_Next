@@ -25,7 +25,7 @@ final class BusinessApiAccess {
             // ws-ticket 必须已登录（短期票据换取）。
             // logout 匿名可达：access 过期时请求没有认证态，撤销会话 family
             // 依赖刷新 cookie 而非认证——否则过期会话无法真正登出（family 残活 30 天）。
-            new Rule(null, Access.USER, "/api/v1/auth/socket/ticket"),
+            new Rule(null, Access.USER, "/api/v1/auth/socket/ticket", "/api/v1/auth/sessions", "/api/v1/auth/sessions/**"),
             // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie
             new Rule(null, Access.PUBLIC, "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout",
                     "/api/v1/auth/qq/start", "/oauth/qq/callback", "/api/v1/auth/qq/bind", "/api/v1/auth/qq/complete"),

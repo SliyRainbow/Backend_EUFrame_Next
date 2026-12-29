@@ -47,6 +47,9 @@ final class OpenApiReferenceMetadata {
             Map.entry("POST /api/oauth/token", "签发或轮换刷新 OAuth 2.0 访问令牌"),
             Map.entry("POST /api/oauth/revoke", "吊销 OAuth 2.0 刷新令牌并终止授权会话"),
             Map.entry("POST /api/v1/auth/socket/ticket", "签发 WebSocket / STOMP 一次性实时连接握手票据"),
+            Map.entry("GET /api/v1/auth/sessions", "查询当前用户所有活跃的交互式登录会话"),
+            Map.entry("DELETE /api/v1/auth/sessions/{sessionId}", "注销并撤销当前用户指定的单个活跃登录会话"),
+            Map.entry("DELETE /api/v1/auth/sessions/others", "注销除当前设备外的所有其他活跃登录会话"),
 
             // 2. 内容作品与创作
             Map.entry("GET /api/v1/content/feed", "分页查询分区作品内容流"),

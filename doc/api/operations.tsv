@@ -173,6 +173,9 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/auth/refresh	POST	authorization	PUBLIC	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#refresh	200	data
 /api/v1/auth/register	POST	authorization	PUBLIC	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#register	201	data
 /api/v1/auth/register/code	POST	authorization	PUBLIC	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#sendRegistrationCode	204	empty
+/api/v1/auth/sessions	GET	authorization	USER	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#listSessions	200	data
+/api/v1/auth/sessions/others	DELETE	authorization	USER	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#revokeOtherSessions	204	empty
+/api/v1/auth/sessions/{sessionId}	DELETE	authorization	USER	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#revokeSession	204	empty
 /api/v1/auth/socket/ticket	POST	authorization	USER	-	com.eypasoft.euframe.user.identity.adapter.in.web.AuthController#issueWebSocketTicket	200	data
 /api/v1/checkouts	POST	open-api	USER	-	com.eypasoft.euframe.commerce.order.adapter.in.web.CheckoutController#create	200	data
 /api/v1/collections	GET	open-api	USER	-	com.eypasoft.euframe.engagement.collection.adapter.in.web.CollectionFolderController#listMine	200	data
