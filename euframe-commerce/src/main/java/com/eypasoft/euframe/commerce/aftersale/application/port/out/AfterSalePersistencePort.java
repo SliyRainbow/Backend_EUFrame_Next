@@ -43,9 +43,15 @@ public interface AfterSalePersistencePort {
     /** 当前这一步已过期限、等系统推进的，先到期的在前。走 {@code idx_after_sale_due}。 */
     List<AfterSale> findOverdue(Instant now, int limit);
 
-    /** 换了状态的一步。 */
+    /** 换了状态的一步（无凭证附件）。 */
+    default void appendEvent(long afterSaleId, AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId,
+                             String note) {
+        appendEvent(afterSaleId, from, to, actor, actorId, note, List.of());
+    }
+
+    /** 换了状态的一步，并按顺序绑定私有凭证图片。 */
     void appendEvent(long afterSaleId, AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId,
-                     String note);
+                     String note, List<Long> evidenceAssetIds);
 
     /** 退款中途的一步：状态不变（退款中 → 退款中），记下是哪种进展。 */
     void appendRefundProgress(long afterSaleId, RefundProgress progress, OrderActor actor, Long actorId, String note);
@@ -56,8 +62,18 @@ public interface AfterSalePersistencePort {
     /**
      * 留痕的只读形态。from 为 null 是申请本身。
      *
-     * @param refundProgress 退款中途的进展；换了状态的记录为 null
+     * @param refundProgress   退款中途的进展；换了状态的记录为 null
+     * @param evidenceAssetIds 本步附带的凭证图片资产编号（按 sort_order 排序）
      */
     record AfterSaleEventRecord(AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId, String note,
-                                RefundProgress refundProgress, Instant createdAt) { }
+                                RefundProgress refundProgress, Instant createdAt, List<Long> evidenceAssetIds) {
+        public AfterSaleEventRecord {
+            evidenceAssetIds = evidenceAssetIds == null ? List.of() : List.copyOf(evidenceAssetIds);
+        }
+
+        public AfterSaleEventRecord(AfterSaleStatus from, AfterSaleStatus to, OrderActor actor, Long actorId,
+                                    String note, RefundProgress refundProgress, Instant createdAt) {
+            this(from, to, actor, actorId, note, refundProgress, createdAt, List.of());
+        }
+    }
 }

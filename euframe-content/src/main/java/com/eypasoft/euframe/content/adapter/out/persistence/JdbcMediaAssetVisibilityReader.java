@@ -74,14 +74,25 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                 SELECT 0::bigint, 0::bigint, true, NULL::text, true
                 WHERE NOT EXISTS (SELECT 1 FROM public_match)
                   AND :viewerId > 0
-                  AND EXISTS (
-                      SELECT 1 FROM content.site_media_reference ref
-                      JOIN commerce.order_line line
-                          ON ref.source_kind = 'commerce.order_line' AND line.id = ref.source_id::bigint
-                      JOIN commerce.shop_order ord ON ord.id = line.order_id
-                      LEFT JOIN commerce.merchant merchant ON merchant.id = ord.merchant_id
-                      WHERE ref.asset_id = :assetId
-                        AND (ord.buyer_user_id = :viewerId OR merchant.owner_user_id = :viewerId)
+                  AND (
+                      EXISTS (
+                          SELECT 1 FROM content.site_media_reference ref
+                          JOIN commerce.order_line line
+                              ON ref.source_kind = 'commerce.order_line' AND line.id = ref.source_id::bigint
+                          JOIN commerce.shop_order ord ON ord.id = line.order_id
+                          LEFT JOIN commerce.merchant merchant ON merchant.id = ord.merchant_id
+                          WHERE ref.asset_id = :assetId
+                            AND (ord.buyer_user_id = :viewerId OR merchant.owner_user_id = :viewerId)
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM commerce.after_sale_event_evidence ev
+                          JOIN commerce.after_sale_event evt ON evt.id = ev.event_id
+                          JOIN commerce.after_sale sale ON sale.id = evt.after_sale_id
+                          JOIN commerce.shop_order ord ON ord.id = sale.order_id
+                          LEFT JOIN commerce.merchant merchant ON merchant.id = ord.merchant_id
+                          WHERE ev.media_asset_id = :assetId
+                            AND (ord.buyer_user_id = :viewerId OR merchant.owner_user_id = :viewerId)
+                      )
                   )
                 UNION ALL
                 SELECT a.id, a.author_id,

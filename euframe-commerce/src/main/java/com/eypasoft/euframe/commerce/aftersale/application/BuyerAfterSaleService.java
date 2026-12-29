@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Advanced;
 import com.eypasoft.euframe.commerce.aftersale.application.AfterSaleWorkflow.Step;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort;
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
@@ -38,22 +39,39 @@ public class BuyerAfterSaleService {
     private final AfterSaleWorkflow workflow;
     private final AfterSaleViewAssembler views;
     private final OrderNotifier notifier;
+    private final AfterSaleEvidenceMediaPort evidenceMedia;
     private final Clock clock;
 
     @Autowired
     BuyerAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders, AfterSaleWorkflow workflow,
-                          AfterSaleViewAssembler views, OrderNotifier notifier) {
-        this(afterSales, orders, workflow, views, notifier, Clock.systemUTC());
+                          AfterSaleViewAssembler views, OrderNotifier notifier,
+                          AfterSaleEvidenceMediaPort evidenceMedia) {
+        this(afterSales, orders, workflow, views, notifier, evidenceMedia, Clock.systemUTC());
     }
 
     BuyerAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders, AfterSaleWorkflow workflow,
                           AfterSaleViewAssembler views, OrderNotifier notifier, Clock clock) {
+        this(afterSales, orders, workflow, views, notifier, null, clock);
+    }
+
+    BuyerAfterSaleService(AfterSalePersistencePort afterSales, OrderPersistencePort orders, AfterSaleWorkflow workflow,
+                          AfterSaleViewAssembler views, OrderNotifier notifier,
+                          AfterSaleEvidenceMediaPort evidenceMedia, Clock clock) {
         this.afterSales = afterSales;
         this.orders = orders;
         this.workflow = workflow;
         this.views = views;
         this.notifier = notifier;
+        this.evidenceMedia = evidenceMedia;
         this.clock = clock;
+    }
+
+    /**
+     * 申请售后（无凭证图片的重载）。
+     */
+    @Transactional
+    public AfterSaleView request(long buyerId, long orderId, AfterSaleType type, String reason) {
+        return request(buyerId, orderId, type, reason, List.of());
     }
 
     /**
@@ -61,7 +79,9 @@ public class BuyerAfterSaleService {
      * 也不会同时开出两张售后单（{@code uk_after_sale_order_open} 是兜底）。
      */
     @Transactional
-    public AfterSaleView request(long buyerId, long orderId, AfterSaleType type, String reason) {
+    public AfterSaleView request(long buyerId, long orderId, AfterSaleType type, String reason,
+                                 List<Long> evidenceAssetIds) {
+        List<Long> normalizedEvidence = AfterSaleEvidenceMediaPort.normalizeAssetIds(evidenceAssetIds);
         ShopOrder order = orders.findByIdForUpdate(orderId)
                 .filter(candidate -> candidate.buyerUserId() == buyerId)
                 .orElseThrow(() -> new BusinessException(404, "commerce.order.not_found", "订单不存在"));
@@ -79,13 +99,19 @@ public class BuyerAfterSaleService {
         }
         AfterSale requested = AfterSale.request(orderId, order.status(),
                 order.shipment() == null ? null : order.shipment().confirmedAt(), type, reason, clock.instant());
+        if (!normalizedEvidence.isEmpty()) {
+            if (evidenceMedia == null) {
+                throw new BusinessException(400, "commerce.after_sale.evidence_invalid", "当前环境未启用凭证图片校验");
+            }
+            evidenceMedia.requireUsablePrivateImages(buyerId, normalizedEvidence);
+        }
         boolean merchantClosed = workflow.isMerchantClosed(order);
         if (merchantClosed) {
             requested.escalateForClosedMerchant();
         }
         AfterSale sale = afterSales.save(requested);
         afterSales.appendEvent(sale.id(), null, sale.status(), OrderActor.BUYER, buyerId,
-                merchantClosed ? "所属店铺已关停，自动转交平台介入处理" : null);
+                merchantClosed ? "所属店铺已关停，自动转交平台介入处理" : null, normalizedEvidence);
         if (!merchantClosed) {
             notifier.afterSaleRequested(order, sale.id());
         }
@@ -100,12 +126,18 @@ public class BuyerAfterSaleService {
         });
     }
 
-    /** 不同意店主的拒绝，申请平台介入。 */
+    /** 不同意店主的拒绝，申请平台介入（无附加说明与凭证的兼容重载）。 */
     public AfterSaleView escalate(long buyerId, long afterSaleId) {
+        return escalate(buyerId, afterSaleId, null, List.of());
+    }
+
+    /** 不同意店主的拒绝，申请平台介入；可选提交申诉说明与补充凭证图片。 */
+    public AfterSaleView escalate(long buyerId, long afterSaleId, String rebuttalNote, List<Long> evidenceAssetIds) {
+        String normalizedNote = normalizeOptionalNote(rebuttalNote);
         return advance(buyerId, afterSaleId, (sale, order, now) -> {
             sale.escalate(now);
-            return null;
-        });
+            return normalizedNote;
+        }, evidenceAssetIds);
     }
 
     /** 寄回退货：登记承运商与运单号，等店主确认收到。 */
@@ -141,8 +173,27 @@ public class BuyerAfterSaleService {
     }
 
     private AfterSaleView advance(long buyerId, long afterSaleId, Step step) {
+        return advance(buyerId, afterSaleId, step, List.of());
+    }
+
+    private AfterSaleView advance(long buyerId, long afterSaleId, Step step, List<Long> evidenceAssetIds) {
         Advanced done = workflow.advance(afterSaleId, order -> order.buyerUserId() == buyerId, OrderActor.BUYER,
-                buyerId, step);
+                buyerId, step, evidenceAssetIds);
         return views.view(done.afterSale(), done.order());
+    }
+
+    private static String normalizeOptionalNote(String note) {
+        if (note == null) {
+            return null;
+        }
+        String trimmed = note.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > AfterSale.TEXT_MAX_LENGTH) {
+            throw new BusinessException(400, "commerce.after_sale.note_too_long",
+                    "申诉说明最多 " + AfterSale.TEXT_MAX_LENGTH + " 字");
+        }
+        return trimmed;
     }
 }

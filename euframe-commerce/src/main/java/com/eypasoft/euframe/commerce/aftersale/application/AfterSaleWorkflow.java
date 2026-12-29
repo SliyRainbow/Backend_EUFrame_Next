@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
 import com.eypasoft.euframe.commerce.aftersale.application.RefundExecutor.ChannelRefund;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort;
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.ReturnAddressPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
@@ -21,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.function.Predicate;
 
 /**
@@ -55,31 +57,40 @@ class AfterSaleWorkflow {
     private final TransactionOperations transactions;
     private final Clock clock;
     private final MerchantDirectory merchants;
+    private final AfterSaleEvidenceMediaPort evidenceMedia;
 
     @Autowired
     AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
                       ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
-                      PlatformTransactionManager transactionManager, MerchantDirectory merchants) {
+                      PlatformTransactionManager transactionManager, MerchantDirectory merchants,
+                      AfterSaleEvidenceMediaPort evidenceMedia) {
         this(afterSales, orders, returnAddresses, refunds, notifier, new TransactionTemplate(transactionManager),
-                Clock.systemUTC(), merchants);
+                Clock.systemUTC(), merchants, evidenceMedia);
     }
 
     AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
                       ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
                       PlatformTransactionManager transactionManager) {
         this(afterSales, orders, returnAddresses, refunds, notifier, new TransactionTemplate(transactionManager),
-                Clock.systemUTC(), null);
+                Clock.systemUTC(), null, null);
     }
 
     AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
                       ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
                       TransactionOperations transactions, Clock clock) {
-        this(afterSales, orders, returnAddresses, refunds, notifier, transactions, clock, null);
+        this(afterSales, orders, returnAddresses, refunds, notifier, transactions, clock, null, null);
     }
 
     AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
                       ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
                       TransactionOperations transactions, Clock clock, MerchantDirectory merchants) {
+        this(afterSales, orders, returnAddresses, refunds, notifier, transactions, clock, merchants, null);
+    }
+
+    AfterSaleWorkflow(AfterSalePersistencePort afterSales, OrderPersistencePort orders,
+                      ReturnAddressPersistencePort returnAddresses, RefundExecutor refunds, OrderNotifier notifier,
+                      TransactionOperations transactions, Clock clock, MerchantDirectory merchants,
+                      AfterSaleEvidenceMediaPort evidenceMedia) {
         this.afterSales = afterSales;
         this.orders = orders;
         this.returnAddresses = returnAddresses;
@@ -88,6 +99,7 @@ class AfterSaleWorkflow {
         this.transactions = transactions;
         this.clock = clock;
         this.merchants = merchants;
+        this.evidenceMedia = evidenceMedia;
     }
 
     /**
@@ -96,13 +108,25 @@ class AfterSaleWorkflow {
      * @param visibleTo 这张单归不归操作的人；不归他的与不存在的一样是 404
      */
     Advanced advance(long afterSaleId, Predicate<ShopOrder> visibleTo, OrderActor actor, Long actorId, Step step) {
+        return advance(afterSaleId, visibleTo, actor, actorId, step, List.of());
+    }
+
+    /**
+     * 买家、店主或平台的一个动作，可附带该步骤的私有凭证图片。
+     *
+     * @param visibleTo        这张单归不归操作的人；不归他的与不存在的一样是 404
+     * @param evidenceAssetIds 本步附带的私有凭证图片资产编号（可为空）
+     */
+    Advanced advance(long afterSaleId, Predicate<ShopOrder> visibleTo, OrderActor actor, Long actorId, Step step,
+                     List<Long> evidenceAssetIds) {
+        List<Long> normalizedEvidence = AfterSaleEvidenceMediaPort.normalizeAssetIds(evidenceAssetIds);
         // 只用来知道该锁哪张订单：订单号不会变，状态在锁住订单之后重新读
         AfterSale snapshot = afterSales.findById(afterSaleId).orElseThrow(AfterSaleWorkflow::notFound);
         Applied applied = transactions.execute(status -> {
             ShopOrder order = orders.findByIdForUpdate(snapshot.orderId()).filter(visibleTo)
                     .orElseThrow(AfterSaleWorkflow::notFound);
             AfterSale sale = afterSales.findByIdForUpdate(afterSaleId).orElseThrow(AfterSaleWorkflow::notFound);
-            return apply(sale, order, actor, actorId, step);
+            return apply(sale, order, actor, actorId, step, normalizedEvidence);
         });
         if (applied.pendingRefund() != null) refunds.callChannel(applied.pendingRefund());
         // 现金退款当场退回的话，售后已经办结：返回落库后的样子
@@ -121,7 +145,7 @@ class AfterSaleWorkflow {
             return apply(sale, order, OrderActor.SYSTEM, null, (current, shopOrder, now) -> {
                 String note = expiryNote(current.status());
                 return current.expire(now, returnDestinationOf(shopOrder)) ? grantNote(current, note) : null;
-            });
+            }, List.of());
         });
         if (applied.pendingRefund() != null) refunds.callChannel(applied.pendingRefund());
     }
@@ -165,12 +189,19 @@ class AfterSaleWorkflow {
     }
 
     /** 在已锁住订单与售后单的事务里走一步。状态没变（到期推进时已被人处理掉）就什么也不写。 */
-    private Applied apply(AfterSale sale, ShopOrder order, OrderActor actor, Long actorId, Step step) {
+    private Applied apply(AfterSale sale, ShopOrder order, OrderActor actor, Long actorId, Step step,
+                          List<Long> evidenceAssetIds) {
         AfterSaleStatus from = sale.status();
         String note = step.apply(sale, order, clock.instant());
         if (sale.status() == from) return new Applied(order, null);
+        if (!evidenceAssetIds.isEmpty()) {
+            if (actorId == null || evidenceMedia == null) {
+                throw new BusinessException(400, "commerce.after_sale.evidence_invalid", "当前操作不支持上传凭证图片");
+            }
+            evidenceMedia.requireUsablePrivateImages(actorId, evidenceAssetIds);
+        }
         AfterSale saved = afterSales.save(sale);
-        afterSales.appendEvent(saved.id(), from, saved.status(), actor, actorId, note);
+        afterSales.appendEvent(saved.id(), from, saved.status(), actor, actorId, note, evidenceAssetIds);
         announce(order, saved, note);
         ChannelRefund pending = saved.status() == AfterSaleStatus.REFUNDING ? refunds.start(saved, order) : null;
         return new Applied(order, pending);

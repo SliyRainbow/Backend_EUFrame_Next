@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.aftersale.adapter.in.web;
 
 import com.eypasoft.euframe.commerce.aftersale.application.MerchantAfterSaleService;
 import com.eypasoft.euframe.commerce.aftersale.application.MerchantReturnAddressService;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
@@ -17,6 +18,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -85,7 +87,8 @@ public class MerchantAfterSaleController {
                                         @Valid @RequestBody RejectRequest request,
                                         @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(afterSales.reject(
-                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), afterSaleId, request.note()));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                afterSaleId, request.note(), request.evidenceAssetIds()));
     }
 
     @PostMapping(value = "/claims/{afterSaleId}/receipt", produces = "application/json")
@@ -117,7 +120,13 @@ public class MerchantAfterSaleController {
             throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
         }
     }
-    record RejectRequest(@NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String note) { }
+    record RejectRequest(@NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String note,
+                         @Size(max = AfterSaleEvidenceMediaPort.MAX_EVIDENCE_PER_EVENT)
+                         List<@NotNull @Min(1) Long> evidenceAssetIds) {
+        RejectRequest(String note) {
+            this(note, null);
+        }
+    }
 
     /** 字段与收货地址同一套（{@link Consignee}）：格式层只管非空与长度，「怎样算有效地址」在值对象里。 */
     record ReturnAddressRequest(

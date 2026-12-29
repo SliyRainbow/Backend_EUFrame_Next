@@ -65,6 +65,7 @@ final class AfterSaleTestBed {
     final FakeEpayClient epay = new FakeEpayClient();
     final RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
     final RecordingOrderNotifications notifications = new RecordingOrderNotifications();
+    final InMemoryAfterSaleEvidenceMedia evidenceMedia = new InMemoryAfterSaleEvidenceMedia();
     final MerchantStorageStub merchants;
     final RefundExecutor executor;
     final AfterSaleWorkflow workflow;
@@ -90,10 +91,10 @@ final class AfterSaleTestBed {
         executor = new RefundExecutor(afterSales, refunds, orders, attempts, stock, wallet, epay, settings, notifier,
                 transactions, clock);
         workflow = new AfterSaleWorkflow(afterSales, orders, returnAddresses, executor, notifier, transactions,
-                clock);
+                clock, merchants.directory(), evidenceMedia);
         AfterSaleViewAssembler views = new AfterSaleViewAssembler(afterSales, refunds, orders, attempts,
-                merchants.directory());
-        buyer = new BuyerAfterSaleService(afterSales, orders, workflow, views, notifier, clock);
+                merchants.directory(), evidenceMedia);
+        buyer = new BuyerAfterSaleService(afterSales, orders, workflow, views, notifier, evidenceMedia, clock);
         merchant = new MerchantAfterSaleService(afterSales, orders, merchants.workspace(), workflow, views);
         returnAddressSettings = new MerchantReturnAddressService(returnAddresses, merchants.workspace());
         platform = new AfterSaleArbitrationService(afterSales, refunds, orders, workflow, executor, views);
