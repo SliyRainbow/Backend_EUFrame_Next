@@ -59,6 +59,8 @@ final class OpenApiReferenceMetadata {
             Map.entry("DELETE /api/v1/content/articles/{articleId}/revision", "放弃作品尚未发布的修订草稿"),
             Map.entry("GET /api/v1/content/articles/{articleId}/chapters/{chapterId}", "读取文学作品单章正文内容"),
             Map.entry("GET /api/v1/content/articles/{articleId}/chapters/{chapterId}/edit", "获取创作者编辑态文学单章详情"),
+            Map.entry("GET /api/v1/content/articles/{articleId}/reading/progress", "获取当前用户对文学作品的阅读进度"),
+            Map.entry("PUT /api/v1/content/articles/{articleId}/reading/progress", "保存当前用户对文学作品的阅读进度"),
             Map.entry("GET /api/v1/content/articles/{articleId}/export", "导出并下载文学作品电子书文件"),
             Map.entry("GET /api/v1/content/authors/{authorId}/articles", "分页查询指定创作者的公开作品列表"),
             Map.entry("GET /api/v1/content/authors/me/articles", "分页查询当前登录用户的投稿作品列表"),
