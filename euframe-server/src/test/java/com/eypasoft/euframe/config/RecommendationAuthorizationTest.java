@@ -55,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -162,9 +163,28 @@ class RecommendationAuthorizationTest {
         mvc.perform(as("USER", delete("/api/v1/me/history"))).andExpect(status().isOk());
 
         verify(history).record(42L, 5L, ContentRating.TEEN);
-        verify(history).page(eq(42L), any(), anyInt(), eq(ContentRating.TEEN));
+        verify(history).page(eq(42L), any(), anyInt(), eq(ContentRating.TEEN), isNull(), isNull());
         verify(history).remove(42L, 5L);
         verify(history).clear(42L);
+    }
+
+    @Test
+    void historyFiltersAreValidatedAndPassedToTheUseCase() throws Exception {
+        ManageViewHistoryUseCase history = context.getBean(ManageViewHistoryUseCase.class);
+
+        mvc.perform(as("USER", get("/api/v1/me/history").param("type", "video").param("keyword", "Starlight")))
+                .andExpect(status().isOk());
+        verify(history).page(eq(42L), isNull(), eq(20), eq(ContentRating.TEEN),
+                eq(com.eypasoft.euframe.content.api.model.ArticleType.VIDEO), eq("Starlight"));
+
+        mvc.perform(as("USER", get("/api/v1/me/history").param("type", "ALL").param("keyword", "  ")))
+                .andExpect(status().isOk());
+        verify(history).page(eq(42L), isNull(), eq(20), eq(ContentRating.TEEN), isNull(), eq("  "));
+
+        mvc.perform(as("USER", get("/api/v1/me/history").param("type", "unknown")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(as("USER", get("/api/v1/me/history").param("keyword", "a".repeat(101))))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -293,7 +313,8 @@ class RecommendationAuthorizationTest {
         @Bean RecordRecommendationExposureUseCase exposures() { return mock(RecordRecommendationExposureUseCase.class); }
         @Bean ManageViewHistoryUseCase history() {
             var useCase = mock(ManageViewHistoryUseCase.class);
-            when(useCase.page(anyLong(), any(), anyInt(), any())).thenReturn(new ViewHistoryView.Page(List.of(), null, false, false));
+            when(useCase.page(anyLong(), any(), anyInt(), any(), any(), any()))
+                    .thenReturn(new ViewHistoryView.Page(List.of(), null, false, false));
             return useCase;
         }
         @Bean ManageRecommendationFeedbackUseCase feedback() { return mock(ManageRecommendationFeedbackUseCase.class); }

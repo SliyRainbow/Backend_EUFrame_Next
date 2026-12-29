@@ -1,9 +1,11 @@
 package com.eypasoft.euframe.recommendation.history.adapter.in.web;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.ManageViewHistoryUseCase;
 import com.eypasoft.euframe.recommendation.history.application.query.ViewHistoryView;
 import jakarta.validation.constraints.Max;
@@ -21,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Locale;
 
 /**
  * 自己的浏览历史。只有「我的」，路径里没有用户 id：别人的历史没有任何读法。
@@ -50,9 +54,28 @@ public class ViewHistoryController {
     public ApiData<ViewHistoryView.Page> page(
             @RequestParam(required = false) @Size(max = 128) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
+            @RequestParam(required = false) @Size(max = 32) String type,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return new ApiData<>(history.page(AuthenticatedPrincipals.requireUserId(viewer, "请先登录"), cursor, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(history.page(
+                AuthenticatedPrincipals.requireUserId(viewer, "请先登录"),
+                cursor,
+                size,
+                viewerRatings.viewerRating(viewer),
+                parseType(type),
+                keyword));
+    }
+
+    private static ArticleType parseType(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if ("ALL".equals(normalized)) return null;
+        try {
+            return ArticleType.valueOf(normalized);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(400, "不支持的内容类型");
+        }
     }
 
     @DeleteMapping("/{articleId}")

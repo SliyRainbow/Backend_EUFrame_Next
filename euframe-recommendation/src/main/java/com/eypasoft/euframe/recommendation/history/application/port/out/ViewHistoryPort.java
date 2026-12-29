@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.application.port.out;
 
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
 import com.eypasoft.euframe.recommendation.history.domain.HistoryPosition;
 import com.eypasoft.euframe.recommendation.history.domain.ViewedArticle;
@@ -16,7 +17,12 @@ public interface ViewHistoryPort {
     void upsert(long userId, long articleId, Instant viewedAt, Instant startOfToday);
 
     /** after 之后（更早）的 limit 条，按 (最近浏览时间, 作品 id) 倒序；after 为 null 从最新一条开始。 */
-    List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit);
+    default List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit) {
+        return findRecent(userId, after, limit, null, null);
+    }
+
+    /** after 之后（更早）的 limit 条，按 (最近浏览时间, 作品 id) 倒序，可选按作品类型与标题关键字过滤。 */
+    List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit, ArticleType type, String keyword);
 
     boolean delete(long userId, long articleId);
 

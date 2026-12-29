@@ -6,6 +6,7 @@ import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery;
 import com.eypasoft.euframe.recommendation.history.application.port.in.ManageViewHistoryUseCase;
@@ -83,10 +84,12 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
 
     @Override
     @Transactional(readOnly = true)
-    public ViewHistoryView.Page page(long userId, String cursor, int size, ContentRating viewerRating) {
+    public ViewHistoryView.Page page(long userId, String cursor, int size, ContentRating viewerRating,
+                                     ArticleType type, String keyword) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         HistoryPosition after = cursor == null || cursor.isBlank() ? null : HistoryPosition.fromCursor(cursor);
-        List<ViewedArticle> rows = history.findRecent(userId, after, pageSize + 1);
+        String normalizedKeyword = normalizeKeyword(keyword);
+        List<ViewedArticle> rows = history.findRecent(userId, after, pageSize + 1, type, normalizedKeyword);
         boolean hasMore = rows.size() > pageSize;
         List<ViewedArticle> page = hasMore ? rows.subList(0, pageSize) : rows;
 
@@ -99,6 +102,12 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
                 .toList();
         // 游标取这一页最后一行（不是最后一张可见的卡）：看不到的行也要被翻过去
         return new ViewHistoryView.Page(entries, hasMore ? page.getLast().position().toCursor() : null, hasMore, !page.isEmpty());
+    }
+
+    private static String normalizeKeyword(String keyword) {
+        if (keyword == null) return null;
+        String trimmed = keyword.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override

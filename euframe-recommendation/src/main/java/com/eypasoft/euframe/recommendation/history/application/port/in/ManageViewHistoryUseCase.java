@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.application.port.in;
 
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.recommendation.history.application.query.ViewHistoryView;
 
@@ -17,7 +18,15 @@ public interface ManageViewHistoryUseCase {
      * 按最近浏览时间倒序翻页。现在看不到的作品（下架、超出当前分级）不出现在结果里，
      * 但仍占着自己的位置：翻页照常往后走，恢复可见后它回到原处。
      */
-    ViewHistoryView.Page page(long userId, String cursor, int size, ContentRating viewerRating);
+    default ViewHistoryView.Page page(long userId, String cursor, int size, ContentRating viewerRating) {
+        return page(userId, cursor, size, viewerRating, null, null);
+    }
+
+    /**
+     * 按最近浏览时间倒序翻页，可选按内容类型与标题关键字过滤。
+     */
+    ViewHistoryView.Page page(long userId, String cursor, int size, ContentRating viewerRating,
+                              ArticleType type, String keyword);
 
     void remove(long userId, long articleId);
 
