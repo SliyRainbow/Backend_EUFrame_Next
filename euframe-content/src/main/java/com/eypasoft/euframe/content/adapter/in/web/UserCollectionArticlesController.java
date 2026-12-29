@@ -32,11 +32,12 @@ public class UserCollectionArticlesController {
     @GetMapping(value = "/{ownerId}/articles", produces = "application/json")
     public ApiData<PageResult<ContentSearchView.Item>> articles(
             @PathVariable @Positive long ownerId,
+            @RequestParam(required = false) @Positive Long collectionId,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
         Long viewerId = viewer == null ? null : viewer.getId();
-        return new ApiData<>(content.favorites(ownerId, viewerId, page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(content.favorites(ownerId, viewerId, collectionId, page, size, viewerRatings.viewerRating(viewer)));
     }
 }

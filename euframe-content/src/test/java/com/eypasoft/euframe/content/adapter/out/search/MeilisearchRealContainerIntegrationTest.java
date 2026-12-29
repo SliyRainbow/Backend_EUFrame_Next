@@ -11,6 +11,9 @@ import com.eypasoft.euframe.content.application.command.ContentTagAdministration
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader.SearchRow;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
+import com.eypasoft.euframe.content.api.query.ContentSearchPublishedWithin;
+import com.eypasoft.euframe.content.api.query.ContentSearchSort;
 import com.eypasoft.euframe.meilisearch.MeilisearchClient;
 import com.eypasoft.euframe.meilisearch.MeilisearchConfig;
 import com.eypasoft.euframe.testsupport.MeilisearchIntegrationServer;
@@ -22,6 +25,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +53,7 @@ class MeilisearchRealContainerIntegrationTest {
     private JdbcTemplate jdbc;
     private MeilisearchClient client;
     private String indexPrefix;
+    private JdbcContentSearchReader fallback;
     private MeilisearchContentSearchAdapter adapter;
     private ContentTagAdministrationService tagAdmin;
 
@@ -108,7 +115,7 @@ class MeilisearchRealContainerIntegrationTest {
         ));
 
         var synonymCache = new TagSynonymMemoryCache();
-        var fallback = new JdbcContentSearchReader(named, ContentPolicyTestFixture.allowingReads(), synonymCache);
+        fallback = new JdbcContentSearchReader(named, ContentPolicyTestFixture.allowingReads(), synonymCache);
         var loader = new JdbcContentSearchIndexLoader(named, synonymCache);
         adapter = new MeilisearchContentSearchAdapter(
                 fallback, loader, ContentPolicyTestFixture.allowingReads(), Optional.of(client));
@@ -178,6 +185,140 @@ class MeilisearchRealContainerIntegrationTest {
         PageResult<SearchRow> afterTakeDown = adapter.search("PrinceWhateverer", ArticleType.MUSIC, new PageWindow(0, 20), false, ContentRating.GENERAL);
         assertThat(afterTakeDown.content()).isEmpty();
         assertThat(afterTakeDown.totalElements()).isZero();
+    }
+
+    @Test
+    void meilisearchAndPostgresFallbackMaintainParityForSortTimeWindowAndMultiTagFilters() {
+        long tagExtra = 9_785_110L;
+        long tagExtraAlias = 9_785_111L;
+        long tagShip = 9_785_112L;
+        long tagShipAlias = 9_785_113L;
+        long workRecentHighLikes = 9_785_211L;
+        long workWeekTieLikesOlder = 9_785_212L;
+        long workMonthExcludedShip = 9_785_213L;
+        long workOldTopLikes = 9_785_214L;
+        long workAdultHidden = 9_785_215L;
+        try {
+            insertTag(tagExtra, "奇幻");
+            insertTag(tagExtraAlias, "fantasy_alias");
+            insertTag(tagShip, "禁忌CP");
+            insertTag(tagShipAlias, "ship_alias");
+            tagAdmin.alias(tagExtraAlias, tagExtra, OPERATOR_ID);
+            tagAdmin.alias(tagShipAlias, tagShip, OPERATOR_ID);
+
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+            // 1. 2 hours ago, likes=50, tags=[暮光闪闪, 奇幻], GENERAL
+            insertArticleWithPublishedAt(workRecentHighLikes, "LITERATURE", "GENERAL",
+                    "奇幻编年史 第一卷", "奇幻故事", "奇幻编年史 第一卷\n奇幻故事", now.minusHours(2), 50);
+            attachTag(workRecentHighLikes, TAG_CANONICAL, 0);
+            attachTag(workRecentHighLikes, tagExtra, 1);
+
+            // 2. 3 days ago, likes=50 (tie with #1 -> publishedAt breaks tie), tags=[暮光闪闪, 奇幻], GENERAL
+            insertArticleWithPublishedAt(workWeekTieLikesOlder, "LITERATURE", "GENERAL",
+                    "奇幻编年史 第二卷", "奇幻故事", "奇幻编年史 第二卷\n奇幻故事", now.minusDays(3), 50);
+            attachTag(workWeekTieLikesOlder, TAG_CANONICAL, 0);
+            attachTag(workWeekTieLikesOlder, tagExtra, 1);
+
+            // 3. 15 days ago, likes=80, tags=[暮光闪闪, 奇幻, 禁忌CP], GENERAL
+            insertArticleWithPublishedAt(workMonthExcludedShip, "LITERATURE", "GENERAL",
+                    "奇幻编年史 外传", "奇幻故事", "奇幻编年史 外传\n奇幻故事", now.minusDays(15), 80);
+            attachTag(workMonthExcludedShip, TAG_CANONICAL, 0);
+            attachTag(workMonthExcludedShip, tagExtra, 1);
+            attachTag(workMonthExcludedShip, tagShip, 2);
+
+            // 4. 400 days ago, likes=200, tags=[暮光闪闪, 奇幻], GENERAL
+            insertArticleWithPublishedAt(workOldTopLikes, "LITERATURE", "GENERAL",
+                    "奇幻编年史 远古序章", "奇幻故事", "奇幻编年史 远古序章\n奇幻故事", now.minusDays(400), 200);
+            attachTag(workOldTopLikes, TAG_CANONICAL, 0);
+            attachTag(workOldTopLikes, tagExtra, 1);
+
+            // 5. 1 hour ago, likes=500, tags=[暮光闪闪, 奇幻], ADULT (hidden from GENERAL)
+            insertArticleWithPublishedAt(workAdultHidden, "LITERATURE", "ADULT",
+                    "奇幻编年史 限制篇", "奇幻故事", "奇幻编年史 限制篇\n奇幻故事", now.minusHours(1), 500);
+            attachTag(workAdultHidden, TAG_CANONICAL, 0);
+            attachTag(workAdultHidden, tagExtra, 1);
+
+            adapter.synchronize(true);
+
+            PageWindow window = new PageWindow(0, 20);
+
+            // Multi-tag AND via aliases + NOT exclude via alias + POPULAR sort across ALL time
+            ContentSearchCriteria popularMultiTag = new ContentSearchCriteria(
+                    "", ArticleType.LITERATURE, ContentSearchSort.POPULAR, ContentSearchPublishedWithin.ALL,
+                    List.of("紫悦", "fantasy_alias"), List.of("ship_alias", "nonexistent_exclude"));
+            assertParity(popularMultiTag, window, ContentRating.GENERAL,
+                    List.of(workOldTopLikes, workRecentHighLikes, workWeekTieLikesOlder));
+
+            // Same query with MONTH window excludes 400-day-old work and still excludes ship_alias
+            ContentSearchCriteria monthPopular = new ContentSearchCriteria(
+                    "", ArticleType.LITERATURE, ContentSearchSort.POPULAR, ContentSearchPublishedWithin.MONTH,
+                    List.of("紫悦", "fantasy_alias"), List.of("ship_alias"));
+            assertParity(monthPopular, window, ContentRating.GENERAL,
+                    List.of(workRecentHighLikes, workWeekTieLikesOlder));
+
+            // WEEK window with NEWEST sort and keyword
+            ContentSearchCriteria weekNewest = new ContentSearchCriteria(
+                    "奇幻编年史", ArticleType.LITERATURE, ContentSearchSort.NEWEST, ContentSearchPublishedWithin.WEEK,
+                    List.of("紫悦"), List.of());
+            assertParity(weekNewest, window, ContentRating.GENERAL,
+                    List.of(workRecentHighLikes, workWeekTieLikesOlder));
+
+            // DAY window with ADULT rating includes workAdultHidden and workRecentHighLikes ordered by POPULAR
+            ContentSearchCriteria dayAdultPopular = new ContentSearchCriteria(
+                    "", ArticleType.LITERATURE, ContentSearchSort.POPULAR, ContentSearchPublishedWithin.DAY,
+                    List.of("暮光闪闪", "奇幻"), List.of());
+            assertParity(dayAdultPopular, window, ContentRating.ADULT,
+                    List.of(workAdultHidden, workRecentHighLikes));
+
+            // Contradictory canonical include + exclude via synonyms returns empty in both engines
+            ContentSearchCriteria contradictory = new ContentSearchCriteria(
+                    "", ArticleType.LITERATURE, ContentSearchSort.NEWEST, ContentSearchPublishedWithin.ALL,
+                    List.of("紫悦"), List.of("Twilight Sparkle"));
+            assertParity(contradictory, window, ContentRating.GENERAL, List.of());
+        } finally {
+            jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?, ?, ?)",
+                    workRecentHighLikes, workWeekTieLikesOlder, workMonthExcludedShip, workOldTopLikes, workAdultHidden);
+            jdbc.update("DELETE FROM content.tag_alias WHERE tag_id IN (?, ?) OR canonical_tag_id IN (?, ?)",
+                    tagExtraAlias, tagShipAlias, tagExtra, tagShip);
+            jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?, ?, ?)",
+                    tagExtra, tagExtraAlias, tagShip, tagShipAlias);
+        }
+    }
+
+    private void assertParity(
+            ContentSearchCriteria criteria,
+            PageWindow window,
+            ContentRating viewerRating,
+            List<Long> expectedIds
+    ) {
+        PageResult<SearchRow> meiliResult = adapter.search(criteria, window, viewerRating);
+        PageResult<SearchRow> pgResult = fallback.search(criteria, window, viewerRating);
+        assertThat(meiliResult.content()).extracting(SearchRow::id).containsExactlyElementsOf(expectedIds);
+        assertThat(pgResult.content()).extracting(SearchRow::id).containsExactlyElementsOf(expectedIds);
+        assertThat(meiliResult.totalElements()).isEqualTo(expectedIds.size());
+        assertThat(pgResult.totalElements()).isEqualTo(expectedIds.size());
+    }
+
+    private void insertArticleWithPublishedAt(
+            long id,
+            String type,
+            String rating,
+            String title,
+            String summary,
+            String searchText,
+            OffsetDateTime publishedAt,
+            long likeCount
+    ) {
+        jdbc.update("""
+                INSERT INTO content.article (id, author_id, article_type, status, visibility, content_rating,
+                                             title, summary, body_html, search_text, published_at, created_at, updated_at)
+                VALUES (?, ?, ?, 'PUBLISHED', 'PUBLIC', ?, ?, ?, '', ?, ?, ?, ?)
+                """, id, AUTHOR_ID, type, rating, title, summary, searchText, publishedAt, publishedAt, publishedAt);
+        jdbc.update("""
+                INSERT INTO content.article_stat (article_id, view_count, like_count, comment_count, favorite_count)
+                VALUES (?, 0, ?, 0, 0)
+                ON CONFLICT (article_id) DO UPDATE SET like_count = EXCLUDED.like_count
+                """, id, likeCount);
     }
 
     private void insertUser(long id, String username) {

@@ -1,12 +1,16 @@
 package com.eypasoft.euframe.commerce.aftersale.application;
 
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSaleEvidenceMediaPort.EvidenceAssetMetadata;
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort;
+import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePersistencePort.AfterSaleEventRecord;
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.aftersale.domain.ReturnDestination;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleEventView;
+import com.eypasoft.euframe.commerce.application.port.in.AfterSaleEvidenceView;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.application.port.in.RefundView;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
@@ -17,6 +21,7 @@ import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.common.model.PageResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -39,14 +44,23 @@ class AfterSaleViewAssembler {
     private final OrderPersistencePort orders;
     private final PaymentAttemptPersistencePort attempts;
     private final MerchantDirectory merchants;
+    private final AfterSaleEvidenceMediaPort evidenceMedia;
 
+    @Autowired
     AfterSaleViewAssembler(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
-                           PaymentAttemptPersistencePort attempts, MerchantDirectory merchants) {
+                           PaymentAttemptPersistencePort attempts, MerchantDirectory merchants,
+                           AfterSaleEvidenceMediaPort evidenceMedia) {
         this.afterSales = afterSales;
         this.refunds = refunds;
         this.orders = orders;
         this.attempts = attempts;
         this.merchants = merchants;
+        this.evidenceMedia = evidenceMedia;
+    }
+
+    AfterSaleViewAssembler(AfterSalePersistencePort afterSales, RefundPersistencePort refunds, OrderPersistencePort orders,
+                           PaymentAttemptPersistencePort attempts, MerchantDirectory merchants) {
+        this(afterSales, refunds, orders, attempts, merchants, null);
     }
 
     AfterSaleView view(AfterSale sale, ShopOrder order) {
@@ -69,13 +83,38 @@ class AfterSaleViewAssembler {
         return page.map(sale -> byId.get(sale.id()));
     }
 
-    /** 详情：售后本身、每一步的留痕（先发生的在前）、发起过的退款（新的在前）。 */
+    /** 详情：售后本身、每一步的留痕（先发生的在前，含各自附带的有序私有凭证）、发起过的退款（新的在前）。 */
     AfterSaleDetail detail(AfterSale sale, ShopOrder order) {
-        List<AfterSaleEventView> timeline = afterSales.findEvents(sale.id()).stream()
-                .map(event -> new AfterSaleEventView(event.from(), event.to(), event.actor().name(), event.actorId(),
-                        event.note(), event.refundProgress(), event.createdAt()))
+        List<AfterSaleEventRecord> records = afterSales.findEvents(sale.id());
+        List<Long> allAssetIds = records.stream()
+                .flatMap(event -> event.evidenceAssetIds().stream())
+                .distinct()
+                .toList();
+        Map<Long, EvidenceAssetMetadata> metadataById = allAssetIds.isEmpty() || evidenceMedia == null
+                ? Map.of()
+                : evidenceMedia.findMetadataByIds(allAssetIds);
+        List<AfterSaleEventView> timeline = records.stream()
+                .map(event -> new AfterSaleEventView(
+                        event.from(),
+                        event.to(),
+                        event.actor().name(),
+                        event.actorId(),
+                        event.note(),
+                        event.refundProgress(),
+                        event.createdAt(),
+                        event.evidenceAssetIds().stream()
+                                .map(assetId -> toEvidenceView(assetId, metadataById.get(assetId)))
+                                .toList()))
                 .toList();
         return new AfterSaleDetail(view(sale, order), timeline, refundViews(refunds.findByAfterSale(sale.id())));
+    }
+
+    private static AfterSaleEvidenceView toEvidenceView(long assetId, EvidenceAssetMetadata meta) {
+        if (meta == null) {
+            return new AfterSaleEvidenceView(assetId, EvidenceAssetMetadata.contentUrl(assetId), null, 0L, null, null);
+        }
+        return new AfterSaleEvidenceView(meta.assetId(), meta.url(), meta.mimeType(), meta.byteSize(),
+                meta.width(), meta.height());
     }
 
     List<RefundView> refundViews(List<Refund> list) {

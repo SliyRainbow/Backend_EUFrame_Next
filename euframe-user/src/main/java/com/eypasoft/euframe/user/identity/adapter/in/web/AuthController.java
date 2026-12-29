@@ -9,6 +9,7 @@ import com.eypasoft.euframe.security.TokenBlacklistService;
 import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
+import com.eypasoft.euframe.user.identity.adapter.in.web.dto.ActiveSessionResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginRequest;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.LoginResponse;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
@@ -35,13 +36,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 import jakarta.validation.constraints.Pattern;
 import java.util.Locale;
@@ -223,6 +227,37 @@ public class AuthController {
         response.addHeader(HttpHeaders.SET_COOKIE, buildHintCookie(0).toString());
     }
 
+    /** 列出当前用户所有活跃的交互式登录会话（不含个人访问令牌）。 */
+    @GetMapping(value = "/api/v1/auth/sessions", produces = "application/json")
+    public ApiData<List<ActiveSessionResponse>> listSessions() {
+        AuthenticatedAccount user = requireAuthenticatedAccount();
+        List<ActiveSessionResponse> items = refreshSessions
+                .listActiveSessions(user.getId(), user.getSessionId())
+                .stream()
+                .map(ActiveSessionResponse::from)
+                .toList();
+        return new ApiData<>(items);
+    }
+
+    /** 撤销当前用户指定的单个活跃会话族。 */
+    @DeleteMapping("/api/v1/auth/sessions/{sessionId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeSession(@PathVariable long sessionId) {
+        AuthenticatedAccount user = requireAuthenticatedAccount();
+        refreshSessions.revokeUserSession(user.getId(), sessionId);
+    }
+
+    /** 撤销当前用户除本设备当前会话族以外的所有活跃登录会话（保留个人访问令牌）。 */
+    @DeleteMapping("/api/v1/auth/sessions/others")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeOtherSessions() {
+        AuthenticatedAccount user = requireAuthenticatedAccount();
+        if (user.getSessionId() == null) {
+            throw new BusinessException(401, "未登录");
+        }
+        refreshSessions.revokeOtherSessions(user.getId(), user.getSessionId());
+    }
+
     /**
      * 颁发短期 WebSocket 鉴权 ticket。
      *
@@ -235,15 +270,19 @@ public class AuthController {
      */
     @PostMapping(value = "/api/v1/auth/socket/ticket", produces = "application/json")
     public ApiData<Map<String, String>> issueWebSocketTicket() {
-        Object principal = SecurityContextHolder.getContext().getAuthentication() != null
-                ? SecurityContextHolder.getContext().getAuthentication().getPrincipal()
-                : null;
-        AuthenticatedAccount user = AuthenticatedPrincipals.requireAccount(
-                principal instanceof AuthenticatedAccount account ? account : null, "未登录");
+        AuthenticatedAccount user = requireAuthenticatedAccount();
         String ticket = jwtUtil.generateShortLivedTicket(
                 user.getId(), user.getTokenVersion() == null ? 0L : user.getTokenVersion(), user.getSessionId()
         );
         return new ApiData<>(Map.of("ticket", ticket));
+    }
+
+    private AuthenticatedAccount requireAuthenticatedAccount() {
+        Object principal = SecurityContextHolder.getContext().getAuthentication() != null
+                ? SecurityContextHolder.getContext().getAuthentication().getPrincipal()
+                : null;
+        return AuthenticatedPrincipals.requireAccount(
+                principal instanceof AuthenticatedAccount account ? account : null, "未登录");
     }
 
     @GetMapping("/api/v1/auth/qq/start")

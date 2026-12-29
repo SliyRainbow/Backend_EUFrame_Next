@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -161,6 +162,57 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         session.setReplacedById(next.sessionId());
         sessions.save(session);
         return new RotatedSession(session.getUserId(), currentTokenVersion, next);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ActiveSession> listActiveSessions(long userId, Long currentSessionId) {
+        Instant now = Instant.now();
+        Long currentFamilyId = currentSessionId == null ? null
+                : sessions.findById(currentSessionId)
+                .filter(session -> Long.valueOf(userId).equals(session.getUserId()))
+                .map(RefreshSession::getFamilyId)
+                .orElse(null);
+        return sessions.findActiveInteractiveSessions(userId, now).stream()
+                .map(session -> new ActiveSession(
+                        session.getId(),
+                        session.getFamilyId(),
+                        session.getClientChannel(),
+                        session.getIssuedAt(),
+                        session.getExpiresAt(),
+                        currentFamilyId != null && currentFamilyId.equals(session.getFamilyId())
+                ))
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void revokeUserSession(long userId, long sessionId) {
+        if (sessionId <= 0) {
+            throw new BusinessException(404, "auth.session_not_found", "会话不存在或已失效");
+        }
+        if (users.lockById(userId).isEmpty()) {
+            throw new BusinessException(404, "auth.session_not_found", "会话不存在或已失效");
+        }
+        Instant now = Instant.now();
+        RefreshSession session = sessions.findById(sessionId)
+                .filter(candidate -> Long.valueOf(userId).equals(candidate.getUserId()))
+                .filter(candidate -> candidate.getRevokedAt() == null && candidate.getExpiresAt().isAfter(now))
+                .filter(candidate -> !sessions.isPersonalAccessTokenSession(candidate.getId()))
+                .orElseThrow(() -> new BusinessException(404, "auth.session_not_found", "会话不存在或已失效"));
+        sessions.revokeFamily(userId, session.getFamilyId(), now);
+    }
+
+    @Override
+    @Transactional
+    public void revokeOtherSessions(long userId, long currentSessionId) {
+        if (currentSessionId <= 0 || users.lockById(userId).isEmpty()) {
+            throw new BusinessException(401, "未登录");
+        }
+        RefreshSession current = sessions.findById(currentSessionId)
+                .filter(candidate -> Long.valueOf(userId).equals(candidate.getUserId()))
+                .orElseThrow(() -> new BusinessException(401, "未登录"));
+        sessions.revokeOtherInteractiveSessions(userId, current.getFamilyId(), Instant.now());
     }
 
     /** logout：撤销整个 family（不是单条 jti），多端同族会话一并失效。 */

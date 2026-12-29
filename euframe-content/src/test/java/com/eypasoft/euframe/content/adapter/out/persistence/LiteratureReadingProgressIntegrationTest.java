@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 文学阅读进度 PostgreSQL 集成测试：验证 V173 建表约束、last-write-wins 时间戳冲突解决、
+ * 文学阅读进度 PostgreSQL 集成测试：验证 V175 建表约束、last-write-wins 时间戳冲突解决、
  * 章节删除后的级联清理与读侧优雅回退。
  */
 class LiteratureReadingProgressIntegrationTest {

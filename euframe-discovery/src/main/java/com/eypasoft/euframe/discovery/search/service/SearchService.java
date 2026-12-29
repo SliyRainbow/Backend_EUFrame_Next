@@ -8,6 +8,7 @@ import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.forum.api.SearchForumUseCase;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
@@ -177,6 +178,63 @@ public class SearchService {
             return PageResult.empty(window.number(), window.size());
         }
         return toContentViews(content.search(keyword, parsed, page, size, false, viewerRating));
+    }
+
+    public PageResult<?> searchByType(
+            String keyword,
+            String type,
+            int page,
+            int size,
+            ContentRating viewerRating,
+            ForumSearchViewer viewer,
+            String tag,
+            List<String> tags,
+            List<String> excludeTags,
+            String sort,
+            String publishedWithin
+    ) {
+        RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
+        var window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
+        boolean hasExtendedParams = (sort != null && !sort.isBlank())
+                || (publishedWithin != null && !publishedWithin.isBlank())
+                || (tags != null && !tags.isEmpty())
+                || (excludeTags != null && !excludeTags.isEmpty());
+        if (!hasExtendedParams) {
+            return searchByType(keyword, type, page, size, viewerRating, viewer, tag);
+        }
+        ContentSearchCriteria validated = ContentSearchCriteria.of(
+                keyword, null, sort, publishedWithin, tag, tags, excludeTags);
+        if (validated.isEmpty()) {
+            return PageResult.empty(window.number(), window.size());
+        }
+        if (validated.tags().isEmpty() && validated.excludeTags().isEmpty()) {
+            if ("USER".equalsIgnoreCase(type)) {
+                return toSearchUserViews(accounts.searchPublic(keyword, window.number(), window.size()));
+            }
+            if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
+                if (!modules.community()) {
+                    throw new BusinessException(FailureReason.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
+                }
+                if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
+                    throw new BusinessException(401, "api.authentication_required", "请先登录");
+                }
+                return forum.search(keyword, page, size, viewer);
+            }
+        }
+        ArticleType parsed = parseType(type);
+        requireContentTypeAllowed(modules, parsed);
+        if (parsed == null && "00000".equals(modules.contentMask())) {
+            return PageResult.empty(window.number(), window.size());
+        }
+        ContentSearchCriteria criteria = new ContentSearchCriteria(
+                validated.keyword(),
+                parsed,
+                validated.sort(),
+                validated.publishedWithin(),
+                validated.tags(),
+                validated.excludeTags()
+        );
+        return toContentViews(content.search(criteria, page, size, viewerRating));
     }
 
     private RuntimeSettingsProvider.FeatureModules requireSearchEnabled() {

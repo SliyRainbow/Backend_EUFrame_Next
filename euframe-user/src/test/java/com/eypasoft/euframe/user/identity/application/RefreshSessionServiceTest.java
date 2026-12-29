@@ -5,14 +5,17 @@ import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import com.eypasoft.euframe.user.identity.domain.RefreshSession;
+import com.eypasoft.euframe.user.identity.domain.SessionChannel;
 import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -170,6 +173,78 @@ class RefreshSessionServiceTest {
             assertEquals(FailureReason.REFRESH_REJECTED, error.getReason());
         }
         verify(sessions, never()).findBySelectorForUpdate(any());
+    }
+
+    @Test
+    void listActiveSessionsMarksCurrentFamilyEvenAfterRotation() {
+        RefreshSession currentHead = openRow("sel-1", sha256("ver-1"), 42L, 9L);
+        currentHead.setId(101L);
+        currentHead.setClientChannel(SessionChannel.WEB);
+        RefreshSession rotatedCaller = openRow("sel-0", sha256("ver-0"), 42L, 9L);
+        rotatedCaller.setId(100L);
+        rotatedCaller.setRotatedAt(Instant.now().minusSeconds(10));
+        RefreshSession mobile = openRow("sel-2", sha256("ver-2"), 42L, 12L);
+        mobile.setId(200L);
+        mobile.setClientChannel(SessionChannel.NATIVE);
+
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
+        when(sessions.findById(100L)).thenReturn(Optional.of(rotatedCaller));
+        when(sessions.findActiveInteractiveSessions(eq(42L), any(Instant.class)))
+                .thenReturn(List.of(currentHead, mobile));
+
+        var listed = service(sessions).listActiveSessions(42L, 100L);
+
+        assertEquals(2, listed.size());
+        assertEquals(101L, listed.get(0).id());
+        assertEquals(9L, listed.get(0).familyId());
+        assertEquals(SessionChannel.WEB, listed.get(0).clientChannel());
+        assertTrue(listed.get(0).current());
+        assertEquals(200L, listed.get(1).id());
+        assertEquals(12L, listed.get(1).familyId());
+        assertEquals(SessionChannel.NATIVE, listed.get(1).clientChannel());
+        assertFalse(listed.get(1).current());
+    }
+
+    @Test
+    void revokeUserSessionRevokesOwnedInteractiveFamilyAndRejectsForeignOrPatSessions() {
+        RefreshSession owned = openRow("sel-1", sha256("ver-1"), 42L, 9L);
+        owned.setId(101L);
+        RefreshSession foreign = openRow("sel-2", sha256("ver-2"), 99L, 15L);
+        foreign.setId(202L);
+        RefreshSession pat = openRow("sel-3", sha256("ver-3"), 42L, 16L);
+        pat.setId(303L);
+
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
+        when(sessions.findById(101L)).thenReturn(Optional.of(owned));
+        when(sessions.findById(202L)).thenReturn(Optional.of(foreign));
+        when(sessions.findById(303L)).thenReturn(Optional.of(pat));
+        when(sessions.isPersonalAccessTokenSession(101L)).thenReturn(false);
+        when(sessions.isPersonalAccessTokenSession(303L)).thenReturn(true);
+
+        var svc = service(sessions);
+        svc.revokeUserSession(42L, 101L);
+        verify(sessions).revokeFamily(eq(42L), eq(9L), any(Instant.class));
+
+        BusinessException foreignErr = assertThrows(BusinessException.class, () -> svc.revokeUserSession(42L, 202L));
+        assertEquals(404, foreignErr.getStatus());
+
+        BusinessException patErr = assertThrows(BusinessException.class, () -> svc.revokeUserSession(42L, 303L));
+        assertEquals(404, patErr.getStatus());
+
+        BusinessException missingErr = assertThrows(BusinessException.class, () -> svc.revokeUserSession(42L, 999L));
+        assertEquals(404, missingErr.getStatus());
+    }
+
+    @Test
+    void revokeOtherSessionsPreservesCurrentSessionFamily() {
+        RefreshSession current = openRow("sel-1", sha256("ver-1"), 42L, 9L);
+        current.setId(101L);
+        RefreshSessionPersistencePort sessions = mock(RefreshSessionPersistencePort.class);
+        when(sessions.findById(101L)).thenReturn(Optional.of(current));
+
+        service(sessions).revokeOtherSessions(42L, 101L);
+
+        verify(sessions).revokeOtherInteractiveSessions(eq(42L), eq(9L), any(Instant.class));
     }
 
     private static void assertNotNull(Object value) {

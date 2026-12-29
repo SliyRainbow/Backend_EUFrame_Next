@@ -132,6 +132,115 @@
         "x-domain" : "oauth"
       }
     },
+    "/api/v1/auth/sessions" : {
+      "get" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "查询当前用户所有活跃的交互式登录会话",
+        "operationId" : "Auth_listSessions",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListActiveSessionResponse"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
+    "/api/v1/auth/sessions/others" : {
+      "delete" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "注销除当前设备外的所有其他活跃登录会话",
+        "operationId" : "Auth_revokeOtherSessions",
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
+    "/api/v1/auth/sessions/{sessionId}" : {
+      "delete" : {
+        "tags" : [ "认证与授权协议" ],
+        "summary" : "注销并撤销当前用户指定的单个活跃登录会话",
+        "operationId" : "Auth_revokeSession",
+        "parameters" : [ {
+          "name" : "sessionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "authorization",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "oauth"
+      }
+    },
     "/api/v1/auth/socket/ticket" : {
       "post" : {
         "tags" : [ "认证与授权协议" ],
@@ -226,6 +335,138 @@
         "x-url-access" : "USER",
         "x-api-contract" : "v1",
         "x-domain" : "commerce"
+      }
+    },
+    "/api/v1/collections" : {
+      "get" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "查询当前用户的全部收藏夹列表",
+        "operationId" : "CollectionFolder_listMine",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListCollectionFolder"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      },
+      "post" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "创建个人自定义收藏夹",
+        "operationId" : "CollectionFolder_create",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateFolderRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "description" : "Created",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataCollectionFolder"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      }
+    },
+    "/api/v1/collections/articles/{articleId}" : {
+      "get" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "查询作品在当前用户各收藏夹中的归属列表",
+        "operationId" : "CollectionFolder_membership",
+        "parameters" : [ {
+          "name" : "articleId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataArticleMembership"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
       }
     },
     "/api/v1/collections/articles/{articleId}/status" : {
@@ -466,6 +707,15 @@
             "exclusiveMinimum" : 0
           }
         }, {
+          "name" : "collectionId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        }, {
           "name" : "page",
           "in" : "query",
           "required" : false,
@@ -512,6 +762,222 @@
         "security" : [ ],
         "x-audience" : "open-api",
         "x-url-access" : "PUBLIC",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      }
+    },
+    "/api/v1/collections/{collectionId}" : {
+      "delete" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "删除个人自定义收藏夹",
+        "operationId" : "CollectionFolder_delete",
+        "parameters" : [ {
+          "name" : "collectionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBoolean"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      },
+      "patch" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "更新个人收藏夹名称、简介或可见范围",
+        "operationId" : "CollectionFolder_update",
+        "parameters" : [ {
+          "name" : "collectionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdateFolderRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataCollectionFolder"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      }
+    },
+    "/api/v1/collections/{collectionId}/articles/{articleId}" : {
+      "delete" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "将作品移出指定个人收藏夹",
+        "operationId" : "CollectionFolder_removeArticle",
+        "parameters" : [ {
+          "name" : "collectionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        }, {
+          "name" : "articleId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBoolean"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      },
+      "put" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "将作品加入指定个人收藏夹",
+        "operationId" : "CollectionFolder_addArticle",
+        "parameters" : [ {
+          "name" : "collectionId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        }, {
+          "name" : "articleId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBoolean"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
         "x-api-contract" : "v1",
         "x-domain" : "interaction"
       }
@@ -4275,6 +4741,50 @@
         } ],
         "x-audience" : "open-api",
         "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "commerce"
+      }
+    },
+    "/api/v1/commerce/payments/launch/{ticket}" : {
+      "get" : {
+        "tags" : [ "周边商城与买家订单" ],
+        "summary" : "通过一次性支付票据渲染并自动提交在线支付表单",
+        "operationId" : "Payment_launchPayment",
+        "parameters" : [ {
+          "name" : "ticket",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/html" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "x-audience" : "open-api",
+        "x-url-access" : "PUBLIC",
         "x-api-contract" : "v1",
         "x-domain" : "commerce"
       }
@@ -13559,6 +14069,50 @@
         "x-api-contract" : "v1",
         "x-domain" : "account"
       }
+    },
+    "/api/v1/users/{userId}/collections" : {
+      "get" : {
+        "tags" : [ "互动评论与收藏" ],
+        "summary" : "查询指定用户的公开收藏夹列表（本人可查看全部收藏夹）",
+        "operationId" : "UserCollections_listByUser",
+        "parameters" : [ {
+          "name" : "userId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListCollectionFolder"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "x-audience" : "open-api",
+        "x-url-access" : "PUBLIC",
+        "x-api-contract" : "v1",
+        "x-domain" : "interaction"
+      }
     }
   },
   "components" : {
@@ -13604,6 +14158,34 @@
           },
           "pass" : {
             "$ref" : "#/components/schemas/PassOrder"
+          }
+        }
+      },
+      "ActiveSessionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "familyId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "clientChannel" : {
+            "type" : "string",
+            "enum" : [ "WEB", "NATIVE" ]
+          },
+          "issuedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "current" : {
+            "type" : "boolean"
           }
         }
       },
@@ -13836,6 +14418,14 @@
           }
         }
       },
+      "ApiDataArticleMembership" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/ArticleMembership"
+          }
+        }
+      },
       "ApiDataArticleStatus" : {
         "type" : "object",
         "properties" : {
@@ -13913,6 +14503,14 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/ClearResponse"
+          }
+        }
+      },
+      "ApiDataCollectionFolder" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/CollectionFolder"
           }
         }
       },
@@ -14028,6 +14626,17 @@
           }
         }
       },
+      "ApiDataListActiveSessionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ActiveSessionResponse"
+            }
+          }
+        }
+      },
       "ApiDataListAfterSaleView" : {
         "type" : "object",
         "properties" : {
@@ -14079,6 +14688,17 @@
             "type" : "array",
             "items" : {
               "$ref" : "#/components/schemas/Category"
+            }
+          }
+        }
+      },
+      "ApiDataListCollectionFolder" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CollectionFolder"
             }
           }
         }
@@ -15120,6 +15740,21 @@
         },
         "required" : [ "orderId", "reason", "type" ]
       },
+      "ArticleMembership" : {
+        "type" : "object",
+        "properties" : {
+          "collected" : {
+            "type" : "boolean"
+          },
+          "collectionIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          }
+        }
+      },
       "ArticleStatus" : {
         "type" : "object",
         "properties" : {
@@ -15509,6 +16144,40 @@
           "removed" : {
             "type" : "integer",
             "format" : "int32"
+          }
+        }
+      },
+      "CollectionFolder" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "visibility" : {
+            "type" : "string",
+            "enum" : [ "PRIVATE", "PUBLIC" ]
+          },
+          "isDefault" : {
+            "type" : "boolean"
+          },
+          "itemCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -16000,6 +16669,26 @@
           }
         },
         "required" : [ "title", "type" ]
+      },
+      "CreateFolderRequest" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
+          },
+          "description" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          },
+          "visibility" : {
+            "type" : "string",
+            "enum" : [ "PRIVATE", "PUBLIC" ]
+          }
+        },
+        "required" : [ "name" ]
       },
       "CreateMediaUploadSessionRequest" : {
         "type" : "object",
@@ -19207,6 +19896,9 @@
           "channel" : {
             "type" : "string",
             "enum" : [ "ALIPAY", "WECHAT" ]
+          },
+          "returnTarget" : {
+            "type" : "string"
           }
         },
         "required" : [ "method" ]
@@ -19219,6 +19911,9 @@
           },
           "payment" : {
             "$ref" : "#/components/schemas/PaymentForm"
+          },
+          "launchUrl" : {
+            "type" : "string"
           }
         }
       },
@@ -20089,6 +20784,9 @@
           },
           "amount" : {
             "type" : "number"
+          },
+          "launchUrl" : {
+            "type" : "string"
           }
         }
       },
@@ -20101,6 +20799,9 @@
           "channel" : {
             "type" : "string",
             "enum" : [ "ALIPAY", "WECHAT" ]
+          },
+          "returnTarget" : {
+            "type" : "string"
           }
         },
         "required" : [ "amount", "channel" ]
@@ -21929,6 +22630,25 @@
           }
         },
         "required" : [ "title", "type" ]
+      },
+      "UpdateFolderRequest" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
+          },
+          "description" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          },
+          "visibility" : {
+            "type" : "string",
+            "enum" : [ "PRIVATE", "PUBLIC" ]
+          }
+        }
       },
       "UpdateRequest" : {
         "type" : "object",

@@ -47,6 +47,9 @@ final class OpenApiReferenceMetadata {
             Map.entry("POST /api/oauth/token", "签发或轮换刷新 OAuth 2.0 访问令牌"),
             Map.entry("POST /api/oauth/revoke", "吊销 OAuth 2.0 刷新令牌并终止授权会话"),
             Map.entry("POST /api/v1/auth/socket/ticket", "签发 WebSocket / STOMP 一次性实时连接握手票据"),
+            Map.entry("GET /api/v1/auth/sessions", "查询当前用户所有活跃的交互式登录会话"),
+            Map.entry("DELETE /api/v1/auth/sessions/{sessionId}", "注销并撤销当前用户指定的单个活跃登录会话"),
+            Map.entry("DELETE /api/v1/auth/sessions/others", "注销除当前设备外的所有其他活跃登录会话"),
 
             // 2. 内容作品与创作
             Map.entry("GET /api/v1/content/feed", "分页查询分区作品内容流"),
@@ -82,12 +85,20 @@ final class OpenApiReferenceMetadata {
             Map.entry("PUT /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like", "为作品评论点赞"),
             Map.entry("DELETE /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like", "取消对作品评论的点赞"),
             Map.entry("GET /api/v1/interaction/users/{userId}/comments", "分页查询用户公开发表的历史评论"),
+            Map.entry("GET /api/v1/collections", "查询当前用户的全部收藏夹列表"),
+            Map.entry("POST /api/v1/collections", "创建个人自定义收藏夹"),
+            Map.entry("PATCH /api/v1/collections/{collectionId}", "更新个人收藏夹名称、简介或可见范围"),
+            Map.entry("DELETE /api/v1/collections/{collectionId}", "删除个人自定义收藏夹"),
+            Map.entry("PUT /api/v1/collections/{collectionId}/articles/{articleId}", "将作品加入指定个人收藏夹"),
+            Map.entry("DELETE /api/v1/collections/{collectionId}/articles/{articleId}", "将作品移出指定个人收藏夹"),
+            Map.entry("GET /api/v1/collections/articles/{articleId}", "查询作品在当前用户各收藏夹中的归属列表"),
             Map.entry("GET /api/v1/collections/articles/{articleId}/status", "查询作品在当前用户默认收藏夹中的收藏状态"),
             Map.entry("PUT /api/v1/collections/default/articles/{articleId}", "将作品加入个人默认收藏夹"),
             Map.entry("DELETE /api/v1/collections/default/articles/{articleId}", "将作品移出个人默认收藏夹"),
             Map.entry("GET /api/v1/collections/default/settings", "获取个人默认收藏夹公开性设置"),
             Map.entry("PUT /api/v1/collections/default/settings", "更新个人默认收藏夹公开性设置"),
             Map.entry("GET /api/v1/collections/users/{ownerId}/articles", "分页查询指定用户的公开收藏作品列表"),
+            Map.entry("GET /api/v1/users/{userId}/collections", "查询指定用户的公开收藏夹列表（本人可查看全部收藏夹）"),
 
             // 4. 推荐流、动态与搜索
             Map.entry("GET /api/v1/recommendations", "获取首页个性化推荐或热度精选内容流"),
@@ -270,6 +281,7 @@ final class OpenApiReferenceMetadata {
             Map.entry("POST /api/v1/commerce/claims/{afterSaleId}/escalate", "买家申请平台客服介入裁决争议售后"),
             Map.entry("POST /api/v1/commerce/claims/{afterSaleId}/withdraw", "买家主动撤回售后维权申请"),
             Map.entry("GET /api/v1/commerce/payments/channels", "查询站点当前可用的在线支付渠道"),
+            Map.entry("GET /api/v1/commerce/payments/launch/{ticket}", "通过一次性支付票据渲染并自动提交在线支付表单"),
             Map.entry("GET /api/v1/commerce/payments/recharges", "分页查询个人钱包在线充值订单记录"),
             Map.entry("POST /api/v1/commerce/payments/recharges", "发起个人钱包余额充值支付单"),
             Map.entry("POST /api/v1/commerce/payments/recharges/{payNo}/sync", "主动同步钱包充值单支付到账状态"),
@@ -344,7 +356,10 @@ final class OpenApiReferenceMetadata {
         if (path.startsWith("/api/v1/content/documents")) return DOMAIN_BY_KEY.get("system");
         if (path.startsWith("/api/v1/system/") || path.startsWith("/api/v1/moderation/")) return DOMAIN_BY_KEY.get("system");
         if (path.startsWith("/api/v1/content/")) return DOMAIN_BY_KEY.get("content");
-        if (path.startsWith("/api/v1/interaction/") || path.startsWith("/api/v1/collections/")) return DOMAIN_BY_KEY.get("interaction");
+        if (path.startsWith("/api/v1/interaction/") || path.equals("/api/v1/collections")
+                || path.startsWith("/api/v1/collections/") || path.equals("/api/v1/users/{userId}/collections")) {
+            return DOMAIN_BY_KEY.get("interaction");
+        }
         if (path.startsWith("/api/v1/recommendations") || path.startsWith("/api/v1/feed/") || path.startsWith("/api/v1/search/")) {
             return DOMAIN_BY_KEY.get("discovery");
         }

@@ -5,6 +5,7 @@ import com.eypasoft.euframe.user.identity.domain.RefreshSession;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,8 +23,19 @@ public class JpaRefreshSessionAdapter implements RefreshSessionPersistencePort {
         return repository.findBySelectorForUpdate(selector).map(JpaRefreshSessionAdapter::toSession);
     }
     @Override public Optional<RefreshSession> findById(Long id) { return repository.findById(id).map(JpaRefreshSessionAdapter::toSession); }
+    @Override public List<RefreshSession> findActiveInteractiveSessions(Long userId, Instant at) {
+        return repository.findActiveInteractiveSessions(userId, at).stream()
+                .map(JpaRefreshSessionAdapter::toSession)
+                .toList();
+    }
+    @Override public boolean isPersonalAccessTokenSession(Long sessionId) {
+        return repository.isPersonalAccessTokenSession(sessionId);
+    }
     @Override public RefreshSession save(RefreshSession session) { return toSession(repository.saveAndFlush(toEntity(session))); }
     @Override public void revokeFamily(Long userId, Long familyId, Instant at) { repository.revokeFamily(userId, familyId, at); }
+    @Override public void revokeOtherInteractiveSessions(Long userId, Long excludedFamilyId, Instant at) {
+        repository.revokeOtherInteractiveSessions(userId, excludedFamilyId, at);
+    }
     @Override public void revokeByUserAndApplication(Long userId, UUID applicationId, Instant at) {
         repository.revokeByUserAndApplication(userId, applicationId, at);
     }

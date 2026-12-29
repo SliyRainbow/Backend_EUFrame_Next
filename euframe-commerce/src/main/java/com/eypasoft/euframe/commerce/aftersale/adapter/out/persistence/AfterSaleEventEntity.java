@@ -57,6 +57,10 @@ class AfterSaleEventEntity {
         this.refundProgress = refundProgress;
     }
 
+    Long getId() {
+        return id;
+    }
+
     String getFromStatus() {
         return fromStatus;
     }

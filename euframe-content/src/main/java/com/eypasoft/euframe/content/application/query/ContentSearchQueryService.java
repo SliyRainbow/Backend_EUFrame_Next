@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
@@ -101,6 +102,19 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     @Override
+    public PageResult<ContentSearchView.Item> search(
+            ContentSearchCriteria criteria,
+            int page,
+            int size,
+            ContentRating viewerRating
+    ) {
+        PageWindow window = pageRequest(page, size);
+        if (criteria == null || criteria.isEmpty()) return PageResult.empty(window.number(), window.size());
+        PageResult<ContentSearchReader.SearchRow> rows = reader.search(criteria, window, viewerRating);
+        return map(rows);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating) {
         return map(reader.findByAuthor(authorId, type, pageRequest(page, size), viewerRating));
@@ -123,8 +137,11 @@ public class ContentSearchQueryService implements SearchContentUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, int page, int size, ContentRating viewerRating) {
-        return map(reader.findFavorites(ownerId, viewerId, pageRequest(page, size), viewerRating));
+    public PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, Long collectionId, int page, int size, ContentRating viewerRating) {
+        PageWindow pageable = pageRequest(page, size);
+        return map(collectionId == null
+                ? reader.findFavorites(ownerId, viewerId, pageable, viewerRating)
+                : reader.findFavorites(ownerId, viewerId, collectionId, pageable, viewerRating));
     }
 
     private PageWindow pageRequest(int page, int size) {

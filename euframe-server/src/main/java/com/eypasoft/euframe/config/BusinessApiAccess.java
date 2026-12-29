@@ -25,7 +25,7 @@ final class BusinessApiAccess {
             // ws-ticket 必须已登录（短期票据换取）。
             // logout 匿名可达：access 过期时请求没有认证态，撤销会话 family
             // 依赖刷新 cookie 而非认证——否则过期会话无法真正登出（family 残活 30 天）。
-            new Rule(null, Access.USER, "/api/v1/auth/socket/ticket"),
+            new Rule(null, Access.USER, "/api/v1/auth/socket/ticket", "/api/v1/auth/sessions", "/api/v1/auth/sessions/**"),
             // refresh 匿名可达：access 过期时请求没有认证态，身份来自刷新 cookie
             new Rule(null, Access.PUBLIC, "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh", "/api/v1/auth/logout",
                     "/api/v1/auth/qq/start", "/oauth/qq/callback", "/api/v1/auth/qq/bind", "/api/v1/auth/qq/complete"),
@@ -117,6 +117,9 @@ final class BusinessApiAccess {
             // 易支付的服务端异步通知：渠道调用不带登录态，安全性由报文签名保证
             // （PaymentService 验签），不由会话保证。必须排在 /api/v1/commerce/** 之前。
             new Rule(null, Access.PUBLIC, "/api/commerce/payments/epay/notify"),
+            // 移动端系统浏览器一次性支付跳转入口：凭短期一次性票据兑换已签名表单，
+            // 系统浏览器不带应用会话；必须排在 /api/v1/commerce/** 之前。
+            new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/commerce/payments/launch/*"),
             // 商城其余部分：入驻申请与商户经营需登录。商户范围内的授权不靠角色，
             // 而是看这家店的店主（commerce.merchant.owner_user_id）是不是当前用户——角色隔离不了商户 A 与 B 的数据。
             new Rule(null, Access.USER, "/api/v1/commerce/**"),
@@ -125,7 +128,7 @@ final class BusinessApiAccess {
             // 作者删除作品、放弃修订稿
             new Rule(HttpMethod.DELETE, Access.USER, "/api/v1/content/articles/*", "/api/v1/content/articles/*/revision"),
             new Rule(null, Access.USER, "/api/v1/interaction/**"),
-            new Rule(null, Access.USER, "/api/v1/collections/**"),
+            new Rule(null, Access.USER, "/api/v1/collections", "/api/v1/collections/**"),
             // 论坛：浏览公开，发帖/回帖/点赞需登录
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/forum/**"),
             new Rule(null, Access.USER, "/api/v1/forum/**"),

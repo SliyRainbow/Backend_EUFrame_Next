@@ -8,6 +8,9 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
+import com.eypasoft.euframe.content.api.query.ContentSearchPublishedWithin;
+import com.eypasoft.euframe.content.api.query.ContentSearchSort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -16,16 +19,22 @@ import org.springframework.stereotype.Repository;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 基于 PostgreSQL 的作品检索与卡片批量回填适配器。
@@ -135,16 +144,32 @@ public class JdbcContentSearchReader implements ContentSearchReader {
      */
     public Optional<Long> resolveCanonicalTagId(String normalizedTag) {
         if (normalizedTag == null || normalizedTag.isBlank()) return Optional.empty();
-        List<Long> found = new ArrayList<>(1);
+        String key = normalizedTag.trim().toLowerCase(Locale.ROOT);
+        return Optional.ofNullable(resolveCanonicalTagIds(List.of(key)).get(key));
+    }
+
+    /**
+     * 批量解析多个规范化标签名对应的规范标签 ID（同义词自动归并至目标规范标签）。
+     */
+    public Map<String, Long> resolveCanonicalTagIds(Collection<String> normalizedTags) {
+        if (normalizedTags == null || normalizedTags.isEmpty()) return Map.of();
+        List<String> distinct = normalizedTags.stream()
+                .filter(Objects::nonNull)
+                .map(tag -> tag.trim().toLowerCase(Locale.ROOT))
+                .filter(tag -> !tag.isBlank())
+                .distinct()
+                .toList();
+        if (distinct.isEmpty()) return Map.of();
+        Map<String, Long> resolved = new LinkedHashMap<>();
         jdbc.query("""
-                SELECT COALESCE(alias.canonical_tag_id, tag.id) AS canonical_id
+                SELECT tag.normalized_name, COALESCE(alias.canonical_tag_id, tag.id) AS canonical_id
                 FROM content.tag tag
                 LEFT JOIN content.tag_alias alias ON alias.tag_id = tag.id
-                WHERE tag.normalized_name = :tag
-                """, new MapSqlParameterSource("tag", normalizedTag), rs -> {
-            found.add(rs.getLong("canonical_id"));
+                WHERE tag.normalized_name IN (:tags)
+                """, new MapSqlParameterSource("tags", distinct), rs -> {
+            resolved.put(rs.getString("normalized_name"), rs.getLong("canonical_id"));
         });
-        return found.stream().findFirst();
+        return Map.copyOf(resolved);
     }
 
     @Override
@@ -219,48 +244,125 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     @Override
     public PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating) {
-        return searchPage(keyword, type, pageable, popularFirst, viewerRating, null);
+        ContentSearchCriteria criteria = new ContentSearchCriteria(
+                keyword,
+                type,
+                popularFirst ? ContentSearchSort.POPULAR : ContentSearchSort.RELEVANCE,
+                ContentSearchPublishedWithin.ALL,
+                List.of(),
+                List.of()
+        );
+        return searchPage(criteria, pageable, viewerRating, popularFirst);
+    }
+
+    @Override
+    public PageResult<SearchRow> search(ContentSearchCriteria criteria, PageWindow pageable, ContentRating viewerRating) {
+        if (criteria == null || criteria.isEmpty()) {
+            return PageResult.empty(pageable.number(), pageable.size());
+        }
+        return searchPage(criteria, pageable, viewerRating, false);
     }
 
     @Override
     public PageResult<SearchRow> findByTag(String tag, String keyword, ArticleType type, PageWindow pageable, ContentRating viewerRating) {
-        return searchPage(keyword, type, pageable, false, viewerRating, tag);
+        List<String> tags = (tag == null || tag.isBlank()) ? List.of() : List.of(tag.trim().toLowerCase(Locale.ROOT));
+        ContentSearchSort sort = (keyword == null || keyword.isBlank()) ? ContentSearchSort.NEWEST : ContentSearchSort.RELEVANCE;
+        ContentSearchCriteria criteria = new ContentSearchCriteria(
+                keyword,
+                type,
+                sort,
+                ContentSearchPublishedWithin.ALL,
+                tags,
+                List.of()
+        );
+        return searchPage(criteria, pageable, viewerRating, false);
     }
 
-    private PageResult<SearchRow> searchPage(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst,
-                                             ContentRating viewerRating, String tag) {
+    private PageResult<SearchRow> searchPage(
+            ContentSearchCriteria criteria,
+            PageWindow pageable,
+            ContentRating viewerRating,
+            boolean legacyPopularIdTieBreaker
+    ) {
+        Set<Long> includeTagIds = new LinkedHashSet<>();
+        Set<Long> excludeTagIds = new LinkedHashSet<>();
+        if (!criteria.tags().isEmpty() || !criteria.excludeTags().isEmpty()) {
+            Set<String> allTags = new LinkedHashSet<>(criteria.tags());
+            allTags.addAll(criteria.excludeTags());
+            Map<String, Long> resolvedTags = resolveCanonicalTagIds(allTags);
+            for (String includeTag : criteria.tags()) {
+                Long canonicalId = resolvedTags.get(includeTag);
+                if (canonicalId == null) {
+                    return PageResult.empty(pageable.number(), pageable.size());
+                }
+                includeTagIds.add(canonicalId);
+            }
+            for (String excludeTag : criteria.excludeTags()) {
+                Long canonicalId = resolvedTags.get(excludeTag);
+                if (canonicalId != null) {
+                    excludeTagIds.add(canonicalId);
+                }
+            }
+            if (!Collections.disjoint(includeTagIds, excludeTagIds)) {
+                return PageResult.empty(pageable.number(), pageable.size());
+            }
+        }
+
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("viewerRatings", ratingNames(viewerRating))
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
-        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, keyword);
-        String predicate = plan.isEmpty()
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, criteria.keyword());
+        StringBuilder predicateBuilder = new StringBuilder(plan.isEmpty()
                 ? ContentVisibilitySql.VISIBLE_TO_VIEWER
-                : ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + plan.buildMatchPredicate(parameters);
-        predicate += ContentVisibilitySql.enabledTypes(access, parameters);
-        if (tag != null) {
-            parameters.addValue("tag", tag);
-            predicate += """
-                     AND a.id IN (
-                        SELECT article_id FROM content.article_tag WHERE tag_id = (
-                            SELECT COALESCE(alias.canonical_tag_id, tag.id)
-                            FROM content.tag tag LEFT JOIN content.tag_alias alias ON alias.tag_id = tag.id
-                            WHERE tag.normalized_name = :tag
-                        )
+                : ContentVisibilitySql.VISIBLE_TO_VIEWER + " AND " + plan.buildMatchPredicate(parameters));
+        predicateBuilder.append(ContentVisibilitySql.enabledTypes(access, parameters));
+
+        int includeIndex = 0;
+        for (Long tagId : includeTagIds) {
+            String paramName = "includeTagId" + includeIndex++;
+            parameters.addValue(paramName, tagId);
+            predicateBuilder.append("""
+                     AND EXISTS (
+                        SELECT 1 FROM content.article_tag at_inc
+                        WHERE at_inc.article_id = a.id AND at_inc.tag_id = :""").append(paramName).append("""
+
                      )
-                    """;
+                    """);
         }
+        if (!excludeTagIds.isEmpty()) {
+            parameters.addValue("excludeTagIds", List.copyOf(excludeTagIds));
+            predicateBuilder.append("""
+                     AND NOT EXISTS (
+                        SELECT 1 FROM content.article_tag at_exc
+                        WHERE at_exc.article_id = a.id AND at_exc.tag_id IN (:excludeTagIds)
+                     )
+                    """);
+        }
+        Instant publishedAfter = criteria.publishedAfter(Instant.now());
+        if (publishedAfter != null) {
+            parameters.addValue("publishedAfter", OffsetDateTime.ofInstant(publishedAfter, ZoneOffset.UTC));
+            predicateBuilder.append(" AND a.published_at >= :publishedAfter ");
+        }
+
+        String predicate = predicateBuilder.toString();
         String typePredicate = "";
-        if (type != null) {
+        if (criteria.type() != null) {
             typePredicate = " AND a.article_type = :articleType ";
-            parameters.addValue("articleType", type.name());
+            parameters.addValue("articleType", criteria.type().name());
         }
-        String relevanceExpr = popularFirst || plan.isEmpty() ? "0" : plan.buildRelevanceScoreExpression(parameters);
-        String matchedOrder = popularFirst
-                ? " ORDER BY m.likes DESC, m.id DESC "
-                : (plan.isEmpty()
-                        ? " ORDER BY m.published_at DESC, m.id DESC "
-                        : " ORDER BY m.relevance DESC, m.published_at DESC, m.id DESC ");
+        ContentSearchSort sort = criteria.sort();
+        boolean useRelevance = sort == ContentSearchSort.RELEVANCE && !plan.isEmpty();
+        String relevanceExpr = useRelevance ? plan.buildRelevanceScoreExpression(parameters) : "0";
+        String matchedOrder = switch (sort) {
+            case POPULAR -> legacyPopularIdTieBreaker
+                    ? " ORDER BY m.likes DESC, m.id DESC "
+                    : " ORDER BY m.likes DESC, m.published_at DESC NULLS LAST, m.id DESC ";
+            case NEWEST -> " ORDER BY m.published_at DESC NULLS LAST, m.id DESC ";
+            case RELEVANCE -> plan.isEmpty()
+                    ? " ORDER BY m.published_at DESC NULLS LAST, m.id DESC "
+                    : " ORDER BY m.relevance DESC, m.published_at DESC NULLS LAST, m.id DESC ";
+        };
         // 单遍物化候选作品 ID 集合并同时求得总行数与当前页切片，消除原先列表与 COUNT(*) 的双倍表扫描
         String singlePassCte = """
                 WITH matched AS MATERIALIZED (
@@ -276,9 +378,15 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     LIMIT :limit OFFSET :offset
                 )
                 """.formatted(relevanceExpr, predicate, typePredicate, matchedOrder);
-        String selectedOrder = popularFirst
-                ? " ORDER BY selected.likes DESC, selected.id DESC "
-                : " ORDER BY selected.relevance DESC, selected.published_at DESC, selected.id DESC ";
+        String selectedOrder = switch (sort) {
+            case POPULAR -> legacyPopularIdTieBreaker
+                    ? " ORDER BY selected.likes DESC, selected.id DESC "
+                    : " ORDER BY selected.likes DESC, selected.published_at DESC NULLS LAST, selected.id DESC ";
+            case NEWEST -> " ORDER BY selected.published_at DESC NULLS LAST, selected.id DESC ";
+            case RELEVANCE -> plan.isEmpty()
+                    ? " ORDER BY selected.published_at DESC NULLS LAST, selected.id DESC "
+                    : " ORDER BY selected.relevance DESC, selected.published_at DESC NULLS LAST, selected.id DESC ";
+        };
         String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
         List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
                 (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
@@ -340,7 +448,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     @Override
-    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, PageWindow pageable, ContentRating viewerRating) {
+    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
                 .addValue("viewerId", viewerId == null ? -1L : viewerId)
@@ -351,16 +459,35 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 JOIN collection.collection_article favorite ON favorite.article_id = a.id
                 JOIN collection.user_collection collection ON collection.id = favorite.collection_id
                 """;
+        String collectionPredicate = "";
+        if (collectionId != null) {
+            collectionPredicate = " AND collection.id = :collectionId ";
+            parameters.addValue("collectionId", collectionId);
+        }
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
-                """ + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
+                """ + collectionPredicate
+                + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + joins + " WHERE " + predicate
-                + " ORDER BY favorite.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
-                parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a " + joins + " WHERE " + predicate,
+        String pageSql = """
+                WITH matched AS (
+                    SELECT a.id, MAX(favorite.created_at) AS collected_at
+                    FROM content.article a
+                """ + joins
+                + "\nWHERE " + predicate + "\n"
+                + """
+                    GROUP BY a.id
+                ), selected AS (
+                    SELECT id, collected_at
+                    FROM matched
+                    ORDER BY collected_at DESC, id DESC
+                    LIMIT :limit OFFSET :offset
+                )
+                """ + selectedCardSelect() + " ORDER BY selected.collected_at DESC, selected.id DESC ";
+        List<SearchRow> items = enrichGames(jdbc.query(pageSql, parameters, this::mapRow));
+        Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
     }
