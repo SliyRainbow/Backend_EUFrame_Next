@@ -8,16 +8,25 @@ import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.forum.api.SearchForumUseCase;
+import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 
 @Service
 public class SearchService {
@@ -27,9 +36,19 @@ public class SearchService {
     private final SearchForumUseCase forum;
     private final IdentityAccountDirectory accounts;
     private final RuntimeSettingsProvider runtimeSettings;
+    private final Executor readExecutor;
 
     public SearchService(SearchContentUseCase content, SearchForumUseCase forum, IdentityAccountDirectory accounts) {
-        this(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS);
+        this(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS, Runnable::run);
+    }
+
+    public SearchService(
+            SearchContentUseCase content,
+            SearchForumUseCase forum,
+            IdentityAccountDirectory accounts,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
+        this(content, forum, accounts, runtimeSettings, Runnable::run);
     }
 
     @Autowired
@@ -37,12 +56,14 @@ public class SearchService {
             SearchContentUseCase content,
             SearchForumUseCase forum,
             IdentityAccountDirectory accounts,
-            RuntimeSettingsProvider runtimeSettings
+            RuntimeSettingsProvider runtimeSettings,
+            @Qualifier(SearchReadExecutorConfig.BEAN_NAME) Executor readExecutor
     ) {
         this.content = content;
         this.forum = forum;
         this.accounts = accounts;
         this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.readExecutor = Objects.requireNonNull(readExecutor, "readExecutor");
     }
 
     public List<String> getSuggestions(String keyword, ContentRating viewerRating) {
@@ -55,12 +76,40 @@ public class SearchService {
 
     public SearchResponse searchOverview(String keyword, ContentRating viewerRating, ForumSearchViewer viewer) {
         RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
+        boolean contentEnabled = !"00000".equals(modules.contentMask());
+        boolean canViewForum = modules.community()
+                && (isAuthenticated(viewer) || RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView());
+
+        List<CompletableFuture<?>> submitted = new ArrayList<>(3);
+        CompletableFuture<Map<ArticleType, PageResult<ContentSearchView.Item>>> contentFuture = null;
+        CompletableFuture<PageResult<ForumSearchView.Item>> forumFuture = null;
+        CompletableFuture<PageResult<IdentityAccountView>> usersFuture;
+        try {
+            if (contentEnabled) {
+                contentFuture = CompletableFuture.supplyAsync(
+                        () -> content.overview(keyword, OVERVIEW_SIZE, viewerRating), readExecutor);
+                submitted.add(contentFuture);
+            }
+            if (canViewForum) {
+                forumFuture = CompletableFuture.supplyAsync(
+                        () -> forum.search(keyword, 1, OVERVIEW_SIZE, viewer), readExecutor);
+                submitted.add(forumFuture);
+            }
+            usersFuture = CompletableFuture.supplyAsync(
+                    () -> accounts.searchPublic(keyword, 0, OVERVIEW_SIZE), readExecutor);
+            submitted.add(usersFuture);
+        } catch (RuntimeException | Error ex) {
+            cancelAll(submitted.toArray(CompletableFuture[]::new));
+            throw ex;
+        }
+
+        awaitAll(submitted.toArray(CompletableFuture[]::new));
+
         SearchResponse response = new SearchResponse();
-        var grouped = "00000".equals(modules.contentMask())
-                ? java.util.Map.<ArticleType, PageResult<com.eypasoft.euframe.content.api.query.ContentSearchView.Item>>of()
-                : content.overview(keyword, OVERVIEW_SIZE, viewerRating);
-        PageResult<com.eypasoft.euframe.content.api.query.ContentSearchView.Item> emptyContent =
-                PageResult.empty(0, OVERVIEW_SIZE);
+        var grouped = contentFuture != null
+                ? contentFuture.join()
+                : Map.<ArticleType, PageResult<ContentSearchView.Item>>of();
+        PageResult<ContentSearchView.Item> emptyContent = PageResult.empty(0, OVERVIEW_SIZE);
         var videos = modules.video() ? grouped.getOrDefault(ArticleType.VIDEO, emptyContent) : emptyContent;
         var musics = modules.music() ? grouped.getOrDefault(ArticleType.MUSIC, emptyContent) : emptyContent;
         var galleries = modules.gallery() ? grouped.getOrDefault(ArticleType.GALLERY, emptyContent) : emptyContent;
@@ -78,10 +127,8 @@ public class SearchService {
         response.setGames(toContentViews(games).content());
         response.setGameCount(games.totalElements());
 
-        boolean canViewForum = modules.community()
-                && (isAuthenticated(viewer) || RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView());
-        if (canViewForum) {
-            var topics = forum.search(keyword, 1, OVERVIEW_SIZE, viewer);
+        if (forumFuture != null) {
+            var topics = forumFuture.join();
             response.setTopics(topics.content());
             response.setTopicCount(topics.totalElements());
         } else {
@@ -89,7 +136,7 @@ public class SearchService {
             response.setTopicCount(0L);
         }
 
-        PageResult<IdentityAccountView> matchedUsers = accounts.searchPublic(keyword, 0, OVERVIEW_SIZE);
+        PageResult<IdentityAccountView> matchedUsers = usersFuture.join();
         response.setUsers(toSearchUserViews(matchedUsers).content());
         response.setUserCount(matchedUsers.totalElements());
         return response;
@@ -170,7 +217,7 @@ public class SearchService {
      * 作者昵称与头像已由内容域查询服务按当前页作者集合单次批量解析并完成缺省值回退，此处直接做传输结构映射。
      */
     private PageResult<SearchResponse.ContentItemView> toContentViews(
-            PageResult<com.eypasoft.euframe.content.api.query.ContentSearchView.Item> page
+            PageResult<ContentSearchView.Item> page
     ) {
         return page.map(item -> new SearchResponse.ContentItemView(
                 item.id(), item.authorId(), item.authorNickname(), item.authorAvatar(),
@@ -178,5 +225,58 @@ public class SearchService {
                 item.viewCount(), item.likeCount(), item.createdAt(), item.updatedAt(),
                 item.coverWidth(), item.coverHeight(), item.preview(), item.commentCount(), item.favoriteCount(), item.publishedAt()
         ));
+    }
+
+    static void awaitAll(CompletableFuture<?>... futures) {
+        if (futures.length == 0) {
+            return;
+        }
+        CompletableFuture<Void> all = CompletableFuture.allOf(futures);
+        CompletableFuture<Void> failFast = new CompletableFuture<>();
+        for (CompletableFuture<?> future : futures) {
+            future.whenComplete((value, error) -> {
+                if (error != null && failFast.completeExceptionally(error)) {
+                    cancelAll(futures);
+                }
+            });
+        }
+        all.whenComplete((ignored, error) -> {
+            if (error == null) {
+                failFast.complete(null);
+            } else if (failFast.completeExceptionally(error)) {
+                cancelAll(futures);
+            }
+        });
+        try {
+            failFast.join();
+        } catch (CompletionException ex) {
+            cancelAll(futures);
+            throw unwrap(ex);
+        } catch (RuntimeException | Error ex) {
+            cancelAll(futures);
+            throw ex;
+        }
+    }
+
+    private static void cancelAll(CompletableFuture<?>... futures) {
+        for (CompletableFuture<?> future : futures) {
+            if (future != null && !future.isDone()) {
+                future.cancel(true);
+            }
+        }
+    }
+
+    private static RuntimeException unwrap(Throwable ex) {
+        Throwable current = ex;
+        while (current instanceof CompletionException && current.getCause() != null) {
+            current = current.getCause();
+        }
+        if (current instanceof RuntimeException runtime) {
+            return runtime;
+        }
+        if (current instanceof Error error) {
+            throw error;
+        }
+        return new CompletionException(current);
     }
 }
