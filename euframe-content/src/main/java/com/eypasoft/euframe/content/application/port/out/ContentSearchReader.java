@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 
 import java.time.Instant;
 import java.util.List;
@@ -20,6 +21,7 @@ public interface ContentSearchReader {
     java.util.Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating);
 
     PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating);
+    PageResult<SearchRow> search(ContentSearchCriteria criteria, PageWindow pageable, ContentRating viewerRating);
     PageResult<SearchRow> findByTag(String tag, String keyword, ArticleType type, PageWindow pageable, ContentRating viewerRating);
 
     PageResult<SearchRow> findByAuthor(long authorId, ArticleType type, PageWindow pageable, ContentRating viewerRating);

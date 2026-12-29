@@ -4,6 +4,9 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
+import com.eypasoft.euframe.content.api.query.ContentSearchPublishedWithin;
+import com.eypasoft.euframe.content.api.query.ContentSearchSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -482,6 +485,73 @@ class SearchServiceTest {
                     wired.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
                     assertThat(threads).isNotEmpty().allSatisfy(name -> assertThat(name).startsWith("search-read-"));
                 });
+    }
+
+    @Test
+    void extendedSearchMergesLegacyTagDefaultsSortByKeywordPresenceAndForwardsCriteria() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new SearchService(content, forum, accounts);
+
+        // 1. Tag-only query without explicit sort defaults to NEWEST and merges legacy tag + tags
+        ContentSearchCriteria expectedTagOnly = new ContentSearchCriteria(
+                "", ArticleType.LITERATURE, ContentSearchSort.NEWEST, ContentSearchPublishedWithin.MONTH,
+                List.of("twilight", "fluttershy"), List.of("shipping"));
+        when(content.search(expectedTagOnly, 1, 20, ContentRating.TEEN)).thenReturn(PageResult.empty(0, 20));
+
+        var tagOnlyPage = service.searchByType("", "LITERATURE", 1, 20, ContentRating.TEEN,
+                ForumSearchViewer.anonymous(), "Twilight", List.of("Fluttershy, twilight"), List.of("Shipping"),
+                null, "month");
+        assertThat(tagOnlyPage.content()).isEmpty();
+        verify(content).search(expectedTagOnly, 1, 20, ContentRating.TEEN);
+
+        // 2. Keyword query without explicit sort defaults to RELEVANCE
+        ContentSearchCriteria expectedKeywordDefault = new ContentSearchCriteria(
+                "equestria", ArticleType.VIDEO, ContentSearchSort.RELEVANCE, ContentSearchPublishedWithin.WEEK,
+                List.of(), List.of("spoiler"));
+        when(content.search(expectedKeywordDefault, 1, 20, ContentRating.GENERAL)).thenReturn(PageResult.empty(0, 20));
+
+        service.searchByType(" equestria ", "VIDEO", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, List.of("Spoiler"), null, "WEEK");
+        verify(content).search(expectedKeywordDefault, 1, 20, ContentRating.GENERAL);
+
+        // 3. Explicit POPULAR sort with type=ALL
+        ContentSearchCriteria expectedPopular = new ContentSearchCriteria(
+                "music", null, ContentSearchSort.POPULAR, ContentSearchPublishedWithin.DAY,
+                List.of("rock", "vocal"), List.of());
+        when(content.search(expectedPopular, 2, 10, ContentRating.ADULT)).thenReturn(PageResult.empty(1, 10));
+
+        service.searchByType("music", "ALL", 2, 10, ContentRating.ADULT,
+                ForumSearchViewer.anonymous(), null, List.of("Rock", "Vocal"), null, "popular", "day");
+        verify(content).search(expectedPopular, 2, 10, ContentRating.ADULT);
+
+        // 4. Tags with USER or TOPIC type are rejected
+        assertThatThrownBy(() -> service.searchByType("pony", "USER", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, List.of("tag1"), null, "NEWEST", null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, List.of("tag1"), "NEWEST", null))
+                .isInstanceOf(BusinessException.class);
+
+        verifyNoInteractions(forum, accounts);
+    }
+
+    @Test
+    void extendedSearchRespectsDisabledContentModules() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                false, true, true, true, true, true, true, true));
+        var service = new SearchService(content, forum, accounts, settings);
+
+        assertThatThrownBy(() -> service.searchByType("pony", "VIDEO", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, List.of("tag1"), null, "POPULAR", "WEEK"))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
+        verifyNoInteractions(content, forum, accounts);
     }
 
     private static void awaitBarrier(CountDownLatch barrier, Set<String> threads) {

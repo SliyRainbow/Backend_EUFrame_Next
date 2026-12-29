@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
@@ -97,6 +98,19 @@ public class ContentSearchQueryService implements SearchContentUseCase {
         PageResult<ContentSearchReader.SearchRow> rows = reader.search(
                 keyword.trim(), type, window, popularFirst, viewerRating
         );
+        return map(rows);
+    }
+
+    @Override
+    public PageResult<ContentSearchView.Item> search(
+            ContentSearchCriteria criteria,
+            int page,
+            int size,
+            ContentRating viewerRating
+    ) {
+        PageWindow window = pageRequest(page, size);
+        if (criteria == null || criteria.isEmpty()) return PageResult.empty(window.number(), window.size());
+        PageResult<ContentSearchReader.SearchRow> rows = reader.search(criteria, window, viewerRating);
         return map(rows);
     }
 

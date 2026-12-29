@@ -9,7 +9,9 @@ import com.eypasoft.euframe.content.api.ManageContentSearchIndexUseCase.SynonymS
 import com.eypasoft.euframe.content.application.port.out.ContentSearchIndexPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchEngineStatusView;
+import com.eypasoft.euframe.content.api.query.ContentSearchSort;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.meilisearch.MeiliFederatedQuery;
@@ -29,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,6 +42,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -58,7 +62,7 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     private static final List<ArticleType> OVERVIEW_TYPES = List.of(ArticleType.values());
     private static final MeiliIndexSettings INDEX_SETTINGS = new MeiliIndexSettings(
             List.of("title", "tags", "credits", "summary", "bodyText"),
-            List.of("articleType", "contentRating", "tagIds"),
+            List.of("articleType", "contentRating", "tagIds", "publishedAtEpochMs"),
             List.of("likeCount", "publishedAtEpochMs"),
             List.of("words", "typo", "proximity", "attribute", "sort", "exactness", "likeCount:desc"),
             "articleId"
@@ -219,7 +223,7 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         }
         String trimmed = keyword == null ? "" : keyword.trim();
         if (trimmed.isEmpty()) return List.of();
-        String filter = buildContentFilter(null, viewerRating, null);
+        String filter = buildContentFilter(null, viewerRating, List.of(), List.of(), null);
         if (filter == null) return List.of();
         try {
             MeiliSearchResult result = meilisearch.search(articleIndexUid(),
@@ -255,7 +259,67 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         if (!isMeilisearchActive() || keyword == null || keyword.isBlank()) {
             return fallback.search(keyword, type, pageable, popularFirst, viewerRating);
         }
-        return executeMeilisearchPage(keyword.trim(), type, pageable, popularFirst, viewerRating, null, null);
+        ContentSearchSort sort = popularFirst ? ContentSearchSort.POPULAR : ContentSearchSort.RELEVANCE;
+        return executeMeilisearchPage(
+                keyword.trim(),
+                type,
+                pageable,
+                sort,
+                viewerRating,
+                List.of(),
+                List.of(),
+                null,
+                () -> fallback.search(keyword, type, pageable, popularFirst, viewerRating)
+        );
+    }
+
+    @Override
+    public PageResult<SearchRow> search(
+            ContentSearchCriteria criteria,
+            PageWindow pageable,
+            ContentRating viewerRating
+    ) {
+        if (criteria == null || criteria.isEmpty()) {
+            return PageResult.empty(pageable.number(), pageable.size());
+        }
+        if (!isMeilisearchActive()) {
+            return fallback.search(criteria, pageable, viewerRating);
+        }
+        Set<Long> includeTagIds = new LinkedHashSet<>();
+        Set<Long> excludeTagIds = new LinkedHashSet<>();
+        if (!criteria.tags().isEmpty() || !criteria.excludeTags().isEmpty()) {
+            Set<String> allTags = new LinkedHashSet<>(criteria.tags());
+            allTags.addAll(criteria.excludeTags());
+            Map<String, Long> resolvedTags = fallback.resolveCanonicalTagIds(allTags);
+            for (String includeTag : criteria.tags()) {
+                Long canonicalId = resolvedTags.get(includeTag);
+                if (canonicalId == null) {
+                    return PageResult.empty(pageable.number(), pageable.size());
+                }
+                includeTagIds.add(canonicalId);
+            }
+            for (String excludeTag : criteria.excludeTags()) {
+                Long canonicalId = resolvedTags.get(excludeTag);
+                if (canonicalId != null) {
+                    excludeTagIds.add(canonicalId);
+                }
+            }
+            if (!Collections.disjoint(includeTagIds, excludeTagIds)) {
+                return PageResult.empty(pageable.number(), pageable.size());
+            }
+        }
+        Instant publishedAfter = criteria.publishedAfter(Instant.now());
+        return executeMeilisearchPage(
+                criteria.keyword(),
+                criteria.type(),
+                pageable,
+                criteria.sort(),
+                viewerRating,
+                includeTagIds,
+                excludeTagIds,
+                publishedAfter,
+                () -> fallback.search(criteria, pageable, viewerRating)
+        );
     }
 
     @Override
@@ -273,7 +337,17 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         if (canonicalTagId.isEmpty()) {
             return PageResult.empty(pageable.number(), pageable.size());
         }
-        return executeMeilisearchPage(keyword.trim(), type, pageable, false, viewerRating, tag, canonicalTagId.get());
+        return executeMeilisearchPage(
+                keyword.trim(),
+                type,
+                pageable,
+                ContentSearchSort.RELEVANCE,
+                viewerRating,
+                List.of(canonicalTagId.get()),
+                List.of(),
+                null,
+                () -> fallback.findByTag(tag, keyword, type, pageable, viewerRating)
+        );
     }
 
     @Override
@@ -354,20 +428,22 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
             String keyword,
             ArticleType type,
             PageWindow pageable,
-            boolean popularFirst,
+            ContentSearchSort sort,
             ContentRating viewerRating,
-            String rawTag,
-            Long canonicalTagId
+            Collection<Long> includeTagIds,
+            Collection<Long> excludeTagIds,
+            Instant publishedAfter,
+            Supplier<PageResult<SearchRow>> fallbackSupplier
     ) {
-        String filter = buildContentFilter(type, viewerRating, canonicalTagId);
+        String filter = buildContentFilter(type, viewerRating, includeTagIds, excludeTagIds, publishedAfter);
         if (filter == null) {
             return PageResult.empty(pageable.number(), pageable.size());
         }
         int oneBasedPage = Math.toIntExact(Math.min(1_000, pageable.number() + 1L));
-        List<String> sort = popularFirst ? List.of("likeCount:desc", "publishedAtEpochMs:desc") : null;
+        List<String> meiliSort = resolveMeilisearchSort(sort, keyword);
         try {
             MeiliSearchResult result = meilisearch.search(articleIndexUid(),
-                    MeiliSearchQuery.ofPage(keyword, filter, sort, oneBasedPage, pageable.size(), List.of("articleId")));
+                    MeiliSearchQuery.ofPage(keyword, filter, meiliSort, oneBasedPage, pageable.size(), List.of("articleId")));
             List<Long> orderedIds = result.extractLongIds("articleId");
             List<SearchRow> hydrated = fallback.hydrateByIds(orderedIds, viewerRating);
             int filteredOut = Math.max(0, orderedIds.size() - hydrated.size());
@@ -379,10 +455,19 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
             long total = (hydrated.isEmpty() && pageable.offset() == 0) ? 0L : Math.max(hydrated.size(), adjustedTotal);
             return PageResult.of(hydrated, pageable, total);
         } catch (MeilisearchException exception) {
-            return rawTag == null
-                    ? fallback.search(keyword, type, pageable, popularFirst, viewerRating)
-                    : fallback.findByTag(rawTag, keyword, type, pageable, viewerRating);
+            return fallbackSupplier.get();
         }
+    }
+
+    private static List<String> resolveMeilisearchSort(ContentSearchSort sort, String keyword) {
+        ContentSearchSort effective = sort == null
+                ? ((keyword == null || keyword.isBlank()) ? ContentSearchSort.NEWEST : ContentSearchSort.RELEVANCE)
+                : sort;
+        return switch (effective) {
+            case POPULAR -> List.of("likeCount:desc", "publishedAtEpochMs:desc");
+            case NEWEST -> List.of("publishedAtEpochMs:desc");
+            case RELEVANCE -> (keyword == null || keyword.isBlank()) ? List.of("publishedAtEpochMs:desc") : null;
+        };
     }
 
     private void scheduleSelfHealingIfNeeded(Collection<Long> staleIds) {
@@ -398,7 +483,13 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         });
     }
 
-    private String buildContentFilter(ArticleType requestedType, ContentRating viewerRating, Long canonicalTagId) {
+    private String buildContentFilter(
+            ArticleType requestedType,
+            ContentRating viewerRating,
+            Collection<Long> includeTagIds,
+            Collection<Long> excludeTagIds,
+            Instant publishedAfter
+    ) {
         List<String> enabled = access.enabledTypes();
         if (enabled.isEmpty()) return null;
         StringBuilder filter = new StringBuilder(ratingFilter(viewerRating));
@@ -409,8 +500,22 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
             String joined = enabled.stream().map(MeilisearchClient::quoteFilterLiteral).collect(Collectors.joining(", "));
             filter.append(" AND articleType IN [").append(joined).append("]");
         }
-        if (canonicalTagId != null) {
-            filter.append(" AND tagIds = ").append(canonicalTagId);
+        if (includeTagIds != null) {
+            for (Long tagId : includeTagIds) {
+                if (tagId != null) {
+                    filter.append(" AND tagIds = ").append(tagId);
+                }
+            }
+        }
+        if (excludeTagIds != null) {
+            for (Long tagId : excludeTagIds) {
+                if (tagId != null) {
+                    filter.append(" AND NOT tagIds = ").append(tagId);
+                }
+            }
+        }
+        if (publishedAfter != null) {
+            filter.append(" AND publishedAtEpochMs >= ").append(publishedAfter.toEpochMilli());
         }
         return filter.toString();
     }
