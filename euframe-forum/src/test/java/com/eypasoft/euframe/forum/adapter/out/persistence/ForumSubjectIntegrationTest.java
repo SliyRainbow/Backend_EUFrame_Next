@@ -67,6 +67,8 @@ class ForumSubjectIntegrationTest {
         post(subject, "PUBLISHED", BANNED, "NONE");
         post(other, "DRAFT", AUTHOR, "NONE");
         post(tag, "PUBLISHED", AUTHOR, "NONE");
+        assertThat(subjects.refreshSubjectDiscoverySummary()).isEqualTo(3);
+        assertThat(subjects.refreshSubjectDiscoverySummary()).isZero();
         var result = subjects.discover("subject-", 8, null, false);
         assertThat(result).containsExactly(new Subject(Long.toString(subject), "subject-probe", 2));
         assertThat(subjects.find(other, null, false)).isEmpty();
@@ -80,14 +82,31 @@ class ForumSubjectIntegrationTest {
     void boardVisibilityAppliesEquallyToSuggestionsMetadataAndAggregatedPosts() {
         post(subject, "PUBLISHED", AUTHOR, "NONE");
         jdbc.update("UPDATE forum.board SET view_access='SIGNIN' WHERE id=?", board);
+        subjects.refreshSubjectDiscoverySummary();
         assertThat(subjects.discover("subject-probe", 8, null, false)).isEmpty();
+        assertThat(subjects.discover("subject-probe", 8, AUTHOR, false))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 1));
+        assertThat(subjects.discover("subject-probe", 8, AUTHOR, true))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 1));
         assertThat(subjects.find(subject, null, false)).isEmpty();
         assertThat(posts.listStream(null, StreamSort.NEWEST, StreamFilter.ALL, null, false, null, 20, subject)).isEmpty();
         assertThat(subjects.find(subject, AUTHOR, false)).isPresent();
+
         jdbc.update("UPDATE forum.board SET view_access='VIP' WHERE id=?", board);
+        subjects.refreshSubjectDiscoverySummary();
+        assertThat(subjects.discover("subject-probe", 8, null, false)).isEmpty();
+        assertThat(subjects.discover("subject-probe", 8, AUTHOR, false)).isEmpty();
+        assertThat(subjects.discover("subject-probe", 8, AUTHOR, true))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 1));
+        // Synthetic caller (viewerId == null && viewerVip == true) falls back to live visibility query.
+        assertThat(subjects.discover("subject-probe", 8, null, true))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 1));
         assertThat(subjects.find(subject, AUTHOR, false)).isEmpty();
         assertThat(subjects.find(subject, AUTHOR, true)).isPresent();
+
         jdbc.update("UPDATE forum.board SET status='HIDDEN' WHERE id=?", board);
+        subjects.refreshSubjectDiscoverySummary();
+        assertThat(subjects.discover("subject-probe", 8, AUTHOR, true)).isEmpty();
         assertThat(subjects.find(subject, AUTHOR, true)).isEmpty();
         assertThat(posts.listStream(null, StreamSort.NEWEST, StreamFilter.ALL, AUTHOR, true, null, 20, subject)).isEmpty();
     }
@@ -131,6 +150,7 @@ class ForumSubjectIntegrationTest {
     void pinnedOfficialSubjectsSurfaceAtZeroPostsAndRankAheadOfOrganicSubjects() {
         post(subject, "PUBLISHED", AUTHOR, "NONE");
         post(subject, "PUBLISHED", AUTHOR, "NONE");
+        subjects.refreshSubjectDiscoverySummary();
         long officialZeroPost = labels.insertStrict("TOPIC", "subject-official-event", true, AUTHOR).orElseThrow();
         long unpinnedZeroPost = labels.insertStrict("TOPIC", "subject-empty-organic", false, AUTHOR).orElseThrow();
 
@@ -139,6 +159,16 @@ class ForumSubjectIntegrationTest {
                 new Subject(Long.toString(officialZeroPost), "subject-official-event", 0, true),
                 new Subject(Long.toString(subject), "subject-probe", 2, false)
         );
+        // Exact match ranks ahead of pinned and higher-hot-score subjects.
+        assertThat(subjects.discover("subject-probe", 8, null, false))
+                .containsExactly(new Subject(Long.toString(subject), "subject-probe", 2, false));
+        long broaderMatch = labels.insertStrict("TOPIC", "subject-probe-extra", true, AUTHOR).orElseThrow();
+        assertThat(subjects.discover("subject-probe", 8, null, false)).containsExactly(
+                new Subject(Long.toString(subject), "subject-probe", 2, false),
+                new Subject(Long.toString(broaderMatch), "subject-probe-extra", 0, true)
+        );
+        labels.updatePinned(broaderMatch, false);
+
         assertThat(subjects.find(officialZeroPost, null, false))
                 .contains(new Subject(Long.toString(officialZeroPost), "subject-official-event", 0, true));
         assertThat(subjects.find(unpinnedZeroPost, null, false)).isEmpty();

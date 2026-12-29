@@ -20,6 +20,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.For
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort.ReplyRecord;
+import com.eypasoft.euframe.forum.application.port.out.ForumSubjectSummaryPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
@@ -689,9 +690,25 @@ class ForumTopicServiceTest {
      */
     @Test
     void purgingViewMarksKeepsOnlyRecentDays() {
-        new ForumTopicMaintenance(topics, businessClock(), runImmediatelyTaskLock()).purgeStaleViewMarks();
+        var subjectSummaries = mock(ForumSubjectSummaryPort.class);
+        new ForumTopicMaintenance(topics, subjectSummaries, businessClock(), runImmediatelyTaskLock()).purgeStaleViewMarks();
 
         verify(topics).purgeViewMarksBefore(BUSINESS_TODAY.minusDays(1));
+    }
+
+    @Test
+    void refreshingSubjectDiscoverySummaryRunsUnderMaintenanceLease() {
+        var subjectSummaries = mock(ForumSubjectSummaryPort.class);
+        var runner = mock(ScheduledTaskRunner.class);
+        when(runner.tryRun(eq("forum:subject-summary-refresh"), any(), any())).thenAnswer(invocation -> {
+            invocation.getArgument(2, Runnable.class).run();
+            return true;
+        });
+
+        new ForumTopicMaintenance(topics, subjectSummaries, businessClock(), runner).refreshSubjectDiscoverySummary();
+
+        verify(runner).tryRun(eq("forum:subject-summary-refresh"), any(), any());
+        verify(subjectSummaries).refreshSubjectDiscoverySummary();
     }
 
     @Test
