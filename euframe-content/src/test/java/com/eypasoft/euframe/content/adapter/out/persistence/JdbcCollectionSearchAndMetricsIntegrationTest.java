@@ -1,0 +1,139 @@
+package com.eypasoft.euframe.content.adapter.out.persistence;
+
+import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class JdbcCollectionSearchAndMetricsIntegrationTest {
+    private static final long OWNER_ID = 9_610_001L;
+    private static final long VISITOR_ID = 9_610_002L;
+    private static final long ARTICLE_ONE = 9_610_101L;
+    private static final long ARTICLE_TWO = 9_610_102L;
+    private static final long ARTICLE_THREE = 9_610_103L;
+
+    private JdbcTemplate jdbc;
+    private JdbcContentSearchReader search;
+    private JdbcContentMetricsReader metrics;
+    private long publicFolderA;
+    private long publicFolderB;
+    private long privateFolder;
+
+    @BeforeEach
+    void setUp() {
+        var dataSource = PostgresIntegrationDatabase.dataSource();
+        jdbc = new JdbcTemplate(dataSource);
+        var named = new NamedParameterJdbcTemplate(dataSource);
+        search = new JdbcContentSearchReader(named, ContentPolicyTestFixture.allowingReads());
+        metrics = new JdbcContentMetricsReader(named);
+        cleanup();
+
+        user(OWNER_ID);
+        user(VISITOR_ID);
+        article(ARTICLE_ONE, "Work One");
+        article(ARTICLE_TWO, "Work Two");
+        article(ARTICLE_THREE, "Work Three");
+
+        publicFolderA = folder(OWNER_ID, "Public A", "PUBLIC", false);
+        publicFolderB = folder(OWNER_ID, "Public B", "PUBLIC", false);
+        privateFolder = folder(OWNER_ID, "Private Ref", "PRIVATE", true);
+
+        // ARTICLE_ONE is in both publicFolderA (older) and publicFolderB (newest)
+        collect(publicFolderA, ARTICLE_ONE, "2026-09-01T00:00:00Z");
+        collect(publicFolderA, ARTICLE_TWO, "2026-09-02T00:00:00Z");
+        collect(publicFolderB, ARTICLE_ONE, "2026-09-04T00:00:00Z");
+        // ARTICLE_THREE is only in privateFolder; ARTICLE_ONE is also in privateFolder
+        collect(privateFolder, ARTICLE_THREE, "2026-09-03T00:00:00Z");
+        collect(privateFolder, ARTICLE_ONE, "2026-09-05T00:00:00Z");
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanup();
+    }
+
+    @Test
+    void findFavoritesDeduplicatesAcrossFoldersFiltersByCollectionIdAndEnforcesVisibility() {
+        // Non-owner listing all folders sees deduplicated public items ordered by latest collected_at
+        var visitorAll = search.findFavorites(OWNER_ID, VISITOR_ID, null, new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(visitorAll.totalElements()).isEqualTo(2);
+        assertThat(visitorAll.content()).extracting(row -> row.id()).containsExactly(ARTICLE_ONE, ARTICLE_TWO);
+
+        // Non-owner filtering by publicFolderA sees only items in publicFolderA
+        var visitorFolderA = search.findFavorites(OWNER_ID, VISITOR_ID, publicFolderA, new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(visitorFolderA.totalElements()).isEqualTo(2);
+        assertThat(visitorFolderA.content()).extracting(row -> row.id()).containsExactly(ARTICLE_TWO, ARTICLE_ONE);
+
+        // Non-owner filtering by privateFolder sees nothing
+        var visitorPrivate = search.findFavorites(OWNER_ID, VISITOR_ID, privateFolder, new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(visitorPrivate.totalElements()).isZero();
+        assertThat(visitorPrivate.content()).isEmpty();
+
+        // Owner listing all folders sees all 3 distinct works deduplicated, ordered by max collected_at
+        var ownerAll = search.findFavorites(OWNER_ID, OWNER_ID, null, new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(ownerAll.totalElements()).isEqualTo(3);
+        assertThat(ownerAll.content()).extracting(row -> row.id()).containsExactly(ARTICLE_ONE, ARTICLE_THREE, ARTICLE_TWO);
+
+        // Owner filtering by privateFolder sees its items
+        var ownerPrivate = search.findFavorites(OWNER_ID, OWNER_ID, privateFolder, new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(ownerPrivate.totalElements()).isEqualTo(2);
+        assertThat(ownerPrivate.content()).extracting(row -> row.id()).containsExactly(ARTICLE_ONE, ARTICLE_THREE);
+    }
+
+    @Test
+    void metricsCountsDistinctCollectedArticlesAcrossFolders() {
+        // 5 total rows in collection_article across 3 folders, but only 3 distinct article_ids
+        assertThat(metrics.getUserMetrics(OWNER_ID).favoriteCount()).isEqualTo(3L);
+    }
+
+    private void user(long id) {
+        jdbc.update("""
+                INSERT INTO identity.user_account (
+                    id, username, password, role, status,
+                    created_at, updated_at, version, token_version
+                ) VALUES (?, ?, 'integration-test', 'USER', 1,
+                          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, id, "content-coll-user-" + id);
+    }
+
+    private void article(long id, String title) {
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, body_html, content_rating, published_at
+                ) VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', ?, '', 'GENERAL', CURRENT_TIMESTAMP)
+                """, id, OWNER_ID, title);
+        jdbc.update("INSERT INTO content.literature_article (article_id) VALUES (?)", id);
+        jdbc.update("INSERT INTO content.article_stat (article_id) VALUES (?)", id);
+    }
+
+    private long folder(long ownerId, String name, String visibility, boolean isDefault) {
+        return jdbc.queryForObject("""
+                INSERT INTO collection.user_collection (owner_id, name, visibility, is_default)
+                VALUES (?, ?, ?, ?) RETURNING id
+                """, Long.class, ownerId, name, visibility, isDefault);
+    }
+
+    private void collect(long collectionId, long articleId, String at) {
+        jdbc.update("""
+                INSERT INTO collection.collection_article (collection_id, article_id, added_by, created_at)
+                VALUES (?, ?, ?, ?)
+                """, collectionId, articleId, OWNER_ID, Timestamp.from(Instant.parse(at)));
+    }
+
+    private void cleanup() {
+        if (jdbc == null) return;
+        jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?)", ARTICLE_ONE, ARTICLE_TWO, ARTICLE_THREE);
+        jdbc.update("DELETE FROM collection.user_collection WHERE owner_id IN (?, ?)", OWNER_ID, VISITOR_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", OWNER_ID, VISITOR_ID);
+    }
+}

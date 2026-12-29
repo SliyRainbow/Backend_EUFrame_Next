@@ -123,7 +123,7 @@ final class BusinessApiAccess {
             // 作者删除作品、放弃修订稿
             new Rule(HttpMethod.DELETE, Access.USER, "/api/v1/content/articles/*", "/api/v1/content/articles/*/revision"),
             new Rule(null, Access.USER, "/api/v1/interaction/**"),
-            new Rule(null, Access.USER, "/api/v1/collections/**"),
+            new Rule(null, Access.USER, "/api/v1/collections", "/api/v1/collections/**"),
             // 论坛：浏览公开，发帖/回帖/点赞需登录
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/forum/**"),
             new Rule(null, Access.USER, "/api/v1/forum/**"),

@@ -340,7 +340,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     @Override
-    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, PageWindow pageable, ContentRating viewerRating) {
+    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
                 .addValue("viewerId", viewerId == null ? -1L : viewerId)
@@ -351,16 +351,35 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 JOIN collection.collection_article favorite ON favorite.article_id = a.id
                 JOIN collection.user_collection collection ON collection.id = favorite.collection_id
                 """;
+        String collectionPredicate = "";
+        if (collectionId != null) {
+            collectionPredicate = " AND collection.id = :collectionId ";
+            parameters.addValue("collectionId", collectionId);
+        }
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
-                """ + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
+                """ + collectionPredicate
+                + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + joins + " WHERE " + predicate
-                + " ORDER BY favorite.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
-                parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a " + joins + " WHERE " + predicate,
+        String pageSql = """
+                WITH matched AS (
+                    SELECT a.id, MAX(favorite.created_at) AS collected_at
+                    FROM content.article a
+                """ + joins
+                + "\nWHERE " + predicate + "\n"
+                + """
+                    GROUP BY a.id
+                ), selected AS (
+                    SELECT id, collected_at
+                    FROM matched
+                    ORDER BY collected_at DESC, id DESC
+                    LIMIT :limit OFFSET :offset
+                )
+                """ + selectedCardSelect() + " ORDER BY selected.collected_at DESC, selected.id DESC ";
+        List<SearchRow> items = enrichGames(jdbc.query(pageSql, parameters, this::mapRow));
+        Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);
     }

@@ -106,6 +106,74 @@ class JdbcCollectionPersistenceIntegrationTest {
                 .extracting(collected -> collected.articleId()).containsExactly(ARTICLE_ID);
     }
 
+    @Test
+    void customFolderCrudDuplicateNameGuardAndMultiFolderFavoriteCountDeduplication() {
+        long defaultId = persistence.ensureDefaultCollection(USER_ID);
+        var music = persistence.createFolder(USER_ID, "Music Picks", "Curated tracks", CollectionVisibility.PUBLIC);
+        var privateRef = persistence.createFolder(USER_ID, "Reference Art", null, CollectionVisibility.PRIVATE);
+
+        assertThat(music.isDefault()).isFalse();
+        assertThat(music.visibility()).isEqualTo(CollectionVisibility.PUBLIC);
+        assertThat(persistence.listFolders(USER_ID, false))
+                .extracting(f -> f.id(), f -> f.isDefault(), f -> f.visibility())
+                .containsExactly(
+                        tuple(defaultId, true, CollectionVisibility.PRIVATE),
+                        tuple(music.id(), false, CollectionVisibility.PUBLIC),
+                        tuple(privateRef.id(), false, CollectionVisibility.PRIVATE)
+                );
+        assertThat(persistence.listFolders(USER_ID, true))
+                .extracting(f -> f.id())
+                .containsExactly(music.id());
+
+        // Case-insensitive duplicate name per user is rejected by uk_user_collection_name
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.dao.DuplicateKeyException.class,
+                () -> persistence.createFolder(USER_ID, "music picks", null, CollectionVisibility.PRIVATE)
+        );
+        // Another user may reuse the same folder name
+        var otherUserMusic = persistence.createFolder(OTHER_USER_ID, "Music Picks", null, CollectionVisibility.PUBLIC);
+        assertThat(otherUserMusic.name()).isEqualTo("Music Picks");
+
+        // Multi-folder add increments favorite_count only once
+        assertTrue(persistence.addToDefaultCollection(ARTICLE_ID, USER_ID));
+        assertEquals(1L, favoriteCount());
+        assertTrue(persistence.addArticleToCollection(music.id(), ARTICLE_ID, USER_ID));
+        assertFalse(persistence.addArticleToCollection(music.id(), ARTICLE_ID, USER_ID));
+        assertEquals(1L, favoriteCount());
+        assertTrue(persistence.addArticleToCollection(privateRef.id(), ARTICLE_ID, USER_ID));
+        assertEquals(1L, favoriteCount());
+        assertThat(persistence.findArticleCollectionIds(USER_ID, ARTICLE_ID))
+                .containsExactly(defaultId, music.id(), privateRef.id());
+
+        // Removing from default while still in custom folders keeps favorite_count at 1
+        assertTrue(persistence.removeFromDefaultCollection(ARTICLE_ID, USER_ID));
+        assertEquals(1L, favoriteCount());
+        assertThat(persistence.findArticleCollectionIds(USER_ID, ARTICLE_ID))
+                .containsExactly(music.id(), privateRef.id());
+
+        // Deleting a custom folder does not decrement favorite_count while article remains in another folder
+        assertThat(persistence.deleteCustomFolder(USER_ID, music.id())).containsExactly(ARTICLE_ID);
+        assertEquals(1L, favoriteCount());
+        assertThat(persistence.findArticleCollectionIds(USER_ID, ARTICLE_ID))
+                .containsExactly(privateRef.id());
+
+        // Deleting the last folder containing the article decrements favorite_count to 0
+        assertThat(persistence.deleteCustomFolder(USER_ID, privateRef.id())).containsExactly(ARTICLE_ID);
+        assertEquals(0L, favoriteCount());
+        assertThat(persistence.findArticleCollectionIds(USER_ID, ARTICLE_ID)).isEmpty();
+
+        // Attempting to delete the default folder leaves it intact
+        assertThat(persistence.deleteCustomFolder(USER_ID, defaultId)).isEmpty();
+        assertThat(persistence.findOwnedFolder(USER_ID, defaultId)).isPresent();
+
+        // Renaming and changing visibility independently works
+        var updated = persistence.updateFolder(USER_ID, defaultId, "我的默认收藏", "更新简介", CollectionVisibility.PUBLIC).orElseThrow();
+        assertThat(updated.name()).isEqualTo("我的默认收藏");
+        assertThat(updated.description()).isEqualTo("更新简介");
+        assertThat(updated.visibility()).isEqualTo(CollectionVisibility.PUBLIC);
+        assertThat(updated.isDefault()).isTrue();
+    }
+
     private void user(long id) {
         jdbc.update("""
                 INSERT INTO identity.user_account (

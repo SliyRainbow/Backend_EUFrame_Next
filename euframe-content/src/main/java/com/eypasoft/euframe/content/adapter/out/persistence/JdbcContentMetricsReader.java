@@ -29,7 +29,7 @@ public class JdbcContentMetricsReader implements ContentMetricsReader {
                 WHERE a.author_id = :userId AND %s
                 """.formatted(ContentVisibilitySql.PUBLIC), Map.of("userId", userId));
         Long favoriteCount = jdbc.queryForObject("""
-                SELECT COUNT(*)
+                SELECT COUNT(DISTINCT item.article_id)
                 FROM collection.user_collection c
                 JOIN collection.collection_article item ON item.collection_id = c.id
                 WHERE c.owner_id = :userId
