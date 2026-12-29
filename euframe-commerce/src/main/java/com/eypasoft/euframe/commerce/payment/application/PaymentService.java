@@ -9,8 +9,12 @@ import com.eypasoft.euframe.commerce.order.application.OrderViews;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
+import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentGroupPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupOrder;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
@@ -22,6 +26,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,34 +64,51 @@ public class PaymentService {
     /** 「我已支付」最多核对这张单最近几笔还没收到钱的尝试。 */
     static final int SYNC_SCAN_LIMIT = 5;
 
+    /** 单次合并支付最多包含的订单数。 */
+    static final int MAX_GROUP_ORDERS = 50;
+
+    private static final DateTimeFormatter GROUP_TRADE_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss");
+
     private final OrderPersistencePort orders;
     private final PaymentAttemptPersistencePort attempts;
+    private final PaymentGroupPersistencePort paymentGroups;
     private final CashPaymentSettlement settlement;
     private final RuntimeSettingsProvider runtimeSettings;
     private final MerchantDirectory merchants;
     private final WalletRechargeService rechargeService;
     private final TransactionOperations transactions;
+    private final Clock clock;
 
     @Autowired
     PaymentService(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
-                   CashPaymentSettlement settlement, RuntimeSettingsProvider runtimeSettings,
-                   MerchantDirectory merchants, WalletRechargeService rechargeService,
-                   PlatformTransactionManager transactionManager) {
-        this(orders, attempts, settlement, runtimeSettings, merchants, rechargeService,
-                new TransactionTemplate(transactionManager));
+                   PaymentGroupPersistencePort paymentGroups, CashPaymentSettlement settlement,
+                   RuntimeSettingsProvider runtimeSettings, MerchantDirectory merchants,
+                   WalletRechargeService rechargeService, PlatformTransactionManager transactionManager) {
+        this(orders, attempts, paymentGroups, settlement, runtimeSettings, merchants, rechargeService,
+                new TransactionTemplate(transactionManager), Clock.systemUTC());
+    }
+
+    PaymentService(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
+                   PaymentGroupPersistencePort paymentGroups, CashPaymentSettlement settlement,
+                   RuntimeSettingsProvider runtimeSettings, MerchantDirectory merchants,
+                   WalletRechargeService rechargeService, TransactionOperations transactions, Clock clock) {
+        this.orders = orders;
+        this.attempts = attempts;
+        this.paymentGroups = Objects.requireNonNull(paymentGroups, "paymentGroups");
+        this.settlement = settlement;
+        this.runtimeSettings = runtimeSettings;
+        this.merchants = merchants;
+        this.rechargeService = rechargeService;
+        this.transactions = transactions;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     PaymentService(OrderPersistencePort orders, PaymentAttemptPersistencePort attempts,
                    CashPaymentSettlement settlement, RuntimeSettingsProvider runtimeSettings,
                    MerchantDirectory merchants, WalletRechargeService rechargeService,
                    TransactionOperations transactions) {
-        this.orders = orders;
-        this.attempts = attempts;
-        this.settlement = settlement;
-        this.runtimeSettings = runtimeSettings;
-        this.merchants = merchants;
-        this.rechargeService = rechargeService;
-        this.transactions = transactions;
+        this(orders, attempts, PaymentGroupPersistencePort.noop(), settlement, runtimeSettings, merchants,
+                rechargeService, transactions, Clock.systemUTC());
     }
 
     /**
@@ -105,10 +134,85 @@ public class PaymentService {
         for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
             settlement.syncWithChannel(open);
         }
+        for (PaymentGroup openGroup : paymentGroups.findOpenByOrder(orderId)) {
+            settlement.syncGroupWithChannel(openGroup);
+        }
 
         OpenedAttempt opened = Objects.requireNonNull(transactions.execute(status -> openAttempt(buyerId, orderId)));
         return new CashPaymentInitiation(toView(opened.order()),
                 buildPaymentForm(settings, siteUrl, opened.order(), opened.attempt(), channel, returnTarget), opened.attempt().payNo());
+    }
+
+    /**
+     * Initiates a single combined Epay cash payment for multiple {@code PENDING_PAYMENT}
+     * cash-payable Mall orders owned by {@code buyerId}.
+     */
+    public BatchCashPaymentInitiation initiateBatchCash(long buyerId, List<Long> orderIds,
+                                                        OnlinePaymentChannel channel, String returnTarget) {
+        List<Long> validatedIds = validateBatchOrderIds(orderIds);
+        for (Long orderId : validatedIds) {
+            requireCashPayable(findOwned(buyerId, orderId));
+        }
+        EpaySettings settings = runtimeSettings.epay();
+        String siteUrl = runtimeSettings.siteUrl();
+        if (!settings.acceptsNewPayments() || siteUrl.isBlank()) {
+            throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
+        }
+        EpayPaymentForms.requireChannel(settings, channel);
+        PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
+
+        Map<Long, PaymentGroup> openGroupsToCheck = new LinkedHashMap<>();
+        for (Long orderId : validatedIds) {
+            for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
+                settlement.syncWithChannel(open);
+            }
+            for (PaymentGroup openGroup : paymentGroups.findOpenByOrder(orderId)) {
+                openGroupsToCheck.putIfAbsent(openGroup.id(), openGroup);
+            }
+        }
+        for (PaymentGroup openGroup : openGroupsToCheck.values()) {
+            settlement.syncGroupWithChannel(openGroup);
+        }
+
+        OpenedGroup opened = Objects.requireNonNull(
+                transactions.execute(status -> openPaymentGroup(buyerId, validatedIds)));
+        List<OrderView> orderViews = opened.orders().stream().map(this::toView).toList();
+        return new BatchCashPaymentInitiation(
+                opened.group().id(),
+                opened.group().outTradeNo(),
+                opened.group().totalAmount(),
+                opened.group().orderIds(),
+                orderViews,
+                buildGroupPaymentForm(settings, siteUrl, opened.group(), opened.orders(), channel, returnTarget));
+    }
+
+    /** Actively queries Epay for a payment group and refreshes all member order statuses. */
+    public PaymentGroupSyncResult syncPaymentGroup(long buyerId, long groupId) {
+        PaymentGroup group = paymentGroups.findById(groupId)
+                .filter(candidate -> candidate.buyerUserId() == buyerId)
+                .orElseThrow(PaymentService::paymentGroupNotFound);
+        boolean received = false;
+        if (!group.hasReceivedMoney()) {
+            received = settlement.syncGroupWithChannel(group);
+        }
+        PaymentGroup latest = received ? paymentGroups.findById(groupId).orElseThrow() : group;
+        Map<Long, ShopOrder> ordersById = new LinkedHashMap<>();
+        for (ShopOrder order : orders.findAllByIds(latest.orderIds())) {
+            ordersById.put(order.id(), order);
+        }
+        List<OrderView> orderViews = latest.orderIds().stream()
+                .map(ordersById::get)
+                .filter(Objects::nonNull)
+                .map(this::toView)
+                .toList();
+        return new PaymentGroupSyncResult(
+                latest.id(),
+                latest.outTradeNo(),
+                latest.status(),
+                latest.totalAmount(),
+                latest.paidAt(),
+                latest.orderIds(),
+                orderViews);
     }
 
     /** Returns only enabled channel identifiers; provider credentials are never part of this view. */
@@ -143,7 +247,11 @@ public class PaymentService {
 
         PaymentAttempt attempt = attempts.findByPayNo(payNo).orElse(null);
         if (attempt == null) {
-            // 不是订单支付就是余额充值：按单号路由，两边共用同一份验签
+            PaymentGroup group = paymentGroups.findByOutTradeNo(payNo).orElse(null);
+            if (group != null) {
+                return handleGroupNotify(group, tradeNo, params);
+            }
+            // 不是订单支付也不是合并支付就是余额充值：按单号路由，共用同一份验签
             return rechargeService.handleVerifiedNotify(params);
         }
         if (!"EPAY".equals(attempt.channel())) return "fail";
@@ -178,7 +286,77 @@ public class PaymentService {
         for (PaymentAttempt attempt : attempts.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT)) {
             received |= settlement.syncWithChannel(attempt);
         }
+        for (PaymentGroup group : paymentGroups.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT)) {
+            received |= settlement.syncGroupWithChannel(group);
+        }
         return toView(received ? orders.findById(orderId).orElseThrow() : order);
+    }
+
+    private String handleGroupNotify(PaymentGroup group, String tradeNo, Map<String, String> params) {
+        if (!"EPAY".equals(group.channel())) return "fail";
+        Map<String, Object> raw = new LinkedHashMap<>(params);
+        if (!EpayPaymentForms.amountMatches(group.totalAmount(), params.get("money"))) {
+            log.warn("epay group notify rejected outTradeNo={} reason=amount_mismatch", group.outTradeNo());
+            settlement.noteGroupUnsettled(group, raw);
+            return "fail";
+        }
+        if (group.hasRecordedTrade(tradeNo)) return "success";
+        if (!"TRADE_SUCCESS".equals(params.get("trade_status"))) {
+            settlement.noteGroupUnsettled(group, raw);
+            return "success";
+        }
+        settlement.recordGroupReceived(group, tradeNo, raw);
+        return "success";
+    }
+
+    private OpenedGroup openPaymentGroup(long buyerId, List<Long> requestedOrderIds) {
+        List<Long> sortedIds = requestedOrderIds.stream().sorted(Comparator.naturalOrder()).toList();
+        Map<Long, ShopOrder> lockedById = new LinkedHashMap<>(sortedIds.size());
+        for (Long orderId : sortedIds) {
+            ShopOrder locked = orders.findByIdForUpdate(orderId)
+                    .filter(candidate -> candidate.buyerUserId() == buyerId)
+                    .orElseThrow(PaymentService::orderNotFound);
+            requireCashPayable(locked);
+            lockedById.put(orderId, locked);
+        }
+        Instant now = clock.instant();
+        for (Long orderId : sortedIds) {
+            List<PaymentGroup> open = paymentGroups.findOpenByOrder(orderId);
+            for (PaymentGroup crowdedOut : open.subList(Math.min(open.size(), MAX_OPEN_ATTEMPTS - 1), open.size())) {
+                crowdedOut.cancel(now);
+                paymentGroups.save(crowdedOut);
+            }
+        }
+        List<ShopOrder> ordered = new ArrayList<>(sortedIds.size());
+        List<PaymentGroupOrder> shares = new ArrayList<>(sortedIds.size());
+        for (Long orderId : sortedIds) {
+            ShopOrder order = lockedById.get(orderId);
+            ordered.add(order);
+            shares.add(new PaymentGroupOrder(order.id(), order.totalAmount()));
+        }
+        PaymentGroup created = paymentGroups.save(PaymentGroup.create(newGroupOutTradeNo(now), buyerId, shares, now));
+        return new OpenedGroup(created, ordered);
+    }
+
+    private static List<Long> validateBatchOrderIds(List<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            throw new BusinessException(400, "commerce.payment.order_ids_required", "请选择需要合并支付的订单");
+        }
+        if (orderIds.size() > MAX_GROUP_ORDERS) {
+            throw new BusinessException(400, "commerce.payment.too_many_orders",
+                    "单次合并支付最多支持 " + MAX_GROUP_ORDERS + " 笔订单");
+        }
+        List<Long> distinct = new ArrayList<>(orderIds.size());
+        for (Long id : orderIds) {
+            if (id == null || id <= 0) {
+                throw new BusinessException(400, "commerce.payment.invalid_order_id", "订单编号无效");
+            }
+            if (distinct.contains(id)) {
+                throw new BusinessException(400, "commerce.payment.duplicate_order_ids", "订单列表包含重复订单");
+            }
+            distinct.add(id);
+        }
+        return distinct;
     }
 
     /**
@@ -213,6 +391,9 @@ public class PaymentService {
             throw new BusinessException(409, "commerce.order.invalid_transition", "当前状态的订单不能支付");
         }
         order.requirePayableBy(PaymentMethod.CASH);
+        if (order.totalAmount() == null || order.totalAmount().signum() <= 0) {
+            throw new BusinessException(400, "commerce.order.not_payable_by_cash", "该订单不支持在线现金支付");
+        }
     }
 
     /**
@@ -222,6 +403,17 @@ public class PaymentService {
      */
     private static String newPayNo(ShopOrder order) {
         return order.orderNo() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * 20-char group trade number: {@code PG} + {@code yyMMddHHmmss} + 6 hex chars.
+     * Fits within Epay's 32-char {@code out_trade_no} limit and guarantees {@code outTradeNo + "-" + orderId}
+     * always fits {@code commerce.payment_attempt.pay_no} ({@code varchar(40)}).
+     */
+    private static String newGroupOutTradeNo(Instant now) {
+        String timestamp = GROUP_TRADE_TIME.format(LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+        return "PG" + timestamp + suffix;
     }
 
     /** 支付表单：订单名取第一行标题（订单可能多行，支付页只需要一个可读的名称）。 */
@@ -234,6 +426,20 @@ public class PaymentService {
                 attempt.amount(), channel);
     }
 
+    private PaymentForm buildGroupPaymentForm(EpaySettings settings, String siteUrl, PaymentGroup group,
+                                              List<ShopOrder> groupedOrders, OnlinePaymentChannel channel,
+                                              String returnTarget) {
+        String firstTitle = groupedOrders.getFirst().lines().getFirst().productTitle();
+        String subject = groupedOrders.size() == 1
+                ? firstTitle
+                : firstTitle + " 等" + groupedOrders.size() + "笔订单";
+        return EpayPaymentForms.build(settings,
+                siteUrl + "/api/commerce/payments/epay/notify",
+                PaymentReturnTargets.resolvePaymentGroupReturnUrl(siteUrl, group.id(), returnTarget),
+                group.outTradeNo(), truncate(subject, 100),
+                group.totalAmount(), channel);
+    }
+
     private static String truncate(String value, int max) {
         return value == null || value.length() <= max ? value : value.substring(0, max);
     }
@@ -243,12 +449,27 @@ public class PaymentService {
         return new BusinessException(404, "commerce.order.not_found", "订单不存在");
     }
 
+    private static BusinessException paymentGroupNotFound() {
+        return new BusinessException(404, "commerce.payment.group_not_found", "合并支付单不存在");
+    }
+
     private OrderView toView(ShopOrder order) {
         return OrderViews.of(order, merchants.summaryOf(order.merchantId()).orElse(null));
     }
 
     private record OpenedAttempt(ShopOrder order, PaymentAttempt attempt) { }
 
+    private record OpenedGroup(PaymentGroup group, List<ShopOrder> orders) { }
+
     /** 现金支付的发起结果：订单视图 + 支付表单 + 支付单号。 */
     public record CashPaymentInitiation(OrderView order, PaymentForm payment, String payNo) { }
+
+    /** Combined cash payment group initiation result. */
+    public record BatchCashPaymentInitiation(long groupId, String outTradeNo, BigDecimal totalAmount,
+                                             List<Long> orderIds, List<OrderView> orders, PaymentForm payment) { }
+
+    /** Combined cash payment group sync result. */
+    public record PaymentGroupSyncResult(long groupId, String outTradeNo, PaymentGroupStatus status,
+                                         BigDecimal totalAmount, Instant paidAt,
+                                         List<Long> orderIds, List<OrderView> orders) { }
 }
