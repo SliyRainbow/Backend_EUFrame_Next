@@ -3,6 +3,9 @@ package com.eypasoft.euframe.moderation.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.moderation.application.port.in.ManageUserSanctionsUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.SanctionMutedNotice;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.SanctionUnmutedNotice;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort.SanctionRow;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -30,10 +33,14 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
 
     private final UserSanctionPersistencePort sanctions;
     private final IdentityAccountDirectory accounts;
+    private final ModerationNotificationPort notifications;
 
-    public UserSanctionService(UserSanctionPersistencePort sanctions, IdentityAccountDirectory accounts) {
+    public UserSanctionService(UserSanctionPersistencePort sanctions,
+                               IdentityAccountDirectory accounts,
+                               ModerationNotificationPort notifications) {
         this.sanctions = sanctions;
         this.accounts = accounts;
+        this.notifications = notifications == null ? ModerationNotificationPort.NOOP : notifications;
     }
 
     @Override
@@ -65,7 +72,15 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
         Instant expiresAt = days == null || days <= 0
                 ? null
                 : Instant.now().plus(Duration.ofDays(days));
-        return views(List.of(sanctions.insertMute(userId, operatorId, expiresAt, normalizeReason(reason)))).get(0);
+        String normalizedReason = normalizeReason(reason);
+        SanctionRow inserted = sanctions.insertMute(userId, operatorId, expiresAt, normalizedReason);
+        notifications.publishSanctionMuted(new SanctionMutedNotice(
+                inserted.userId(),
+                inserted.id(),
+                inserted.type(),
+                inserted.reason(),
+                inserted.expiresAt()));
+        return views(List.of(inserted)).get(0);
     }
 
     @Override
@@ -73,9 +88,15 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     public void unmute(long userId, long operatorId) {
         sanctions.lockUser(userId);
         requireManagementPermission(userId, operatorId);
+        Optional<SanctionRow> active = sanctions.findActive(userId);
         if (sanctions.revokeActive(userId, operatorId) == 0) {
             throw new BusinessException("该用户当前没有生效的禁言");
         }
+        notifications.publishSanctionUnmuted(new SanctionUnmutedNotice(
+                userId,
+                active.map(SanctionRow::id).orElse(0L),
+                active.map(SanctionRow::type).orElse("MUTE"),
+                active.map(SanctionRow::reason).orElse("")));
     }
 
     private void requireManagementPermission(long targetId, long operatorId) {

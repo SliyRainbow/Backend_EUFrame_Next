@@ -3,6 +3,7 @@ package com.eypasoft.euframe;
 import com.eypasoft.euframe.moderation.adapter.out.persistence.JdbcReportAdapter;
 import com.eypasoft.euframe.moderation.adapter.out.persistence.JdbcUserSanctionAdapter;
 import com.eypasoft.euframe.moderation.application.UserSanctionService;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,8 @@ class ModerationPersistenceIntegrationTest {
         var source = PostgresIntegrationDatabase.dataSource();
         var jdbc = new JdbcTemplate(source);
         var adapter = new JdbcUserSanctionAdapter(new NamedParameterJdbcTemplate(source));
-        var proxy = new ProxyFactory(new UserSanctionService(adapter, mock(IdentityAccountDirectory.class)));
+        var proxy = new ProxyFactory(new UserSanctionService(
+                adapter, mock(IdentityAccountDirectory.class), ModerationNotificationPort.NOOP));
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
         var service = (UserSanctionService) proxy.getProxy();

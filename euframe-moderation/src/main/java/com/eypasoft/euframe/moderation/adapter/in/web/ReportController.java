@@ -1,19 +1,27 @@
 package com.eypasoft.euframe.moderation.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.moderation.application.port.in.MyReportsQuery;
 import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
+import com.eypasoft.euframe.moderation.application.query.ReportView;
 import com.eypasoft.euframe.moderation.domain.ReportTargetType;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -22,12 +30,26 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/v1/moderation/reports")
+@Validated
 public class ReportController {
 
     private final SubmitReportUseCase reports;
+    private final MyReportsQuery myReports;
 
-    public ReportController(SubmitReportUseCase reports) {
+    public ReportController(SubmitReportUseCase reports, MyReportsQuery myReports) {
         this.reports = reports;
+        this.myReports = myReports;
+    }
+
+    @GetMapping(value = "/mine", produces = "application/json")
+    public ApiData<PageResult<ReportView.MyItem>> myReports(
+            @RequestParam(required = false) @Size(max = 16) String status,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        long userId = AuthenticatedPrincipals.requireUserId(user, "请先登录");
+        return new ApiData<>(myReports.listMine(userId, status, page, size));
     }
 
     @PostMapping(produces = "application/json")

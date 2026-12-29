@@ -95,6 +95,8 @@ final class BusinessApiAccess {
             new Rule(null, Access.EDITOR, "/api/v1/admin/forum/**"),
             // 举报中心（跨域：作品/帖子/回复/评论/用户）：EDITOR 即可
             new Rule(null, Access.EDITOR, "/api/v1/admin/reports/**"),
+            // 处罚申诉审核：与举报及禁言处置同级，EDITOR 即可
+            new Rule(null, Access.EDITOR, "/api/v1/admin/moderation/**"),
             // 评论管理：用户发的内容，EDITOR 即可
             new Rule(null, Access.EDITOR, "/api/v1/admin/comments", "/api/v1/admin/comments/**"),
             // 推荐效果与兴趣引导选项同属内容运营：EDITOR 即可（控制器同为 EDITOR）

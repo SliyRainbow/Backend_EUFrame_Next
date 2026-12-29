@@ -5,8 +5,11 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
+import com.eypasoft.euframe.moderation.application.port.in.MyReportsQuery;
 import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
+import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.ReportHandledNotice;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort.ReportRecord;
 import com.eypasoft.euframe.moderation.spi.ReportTargetResolver.ReportTarget;
@@ -35,7 +38,7 @@ import java.util.Locale;
  * 这样责任边界清楚，也避免举报中心成为一个什么都能干的后门。
  */
 @Service
-public class ReportService implements SubmitReportUseCase, ManageReportsUseCase {
+public class ReportService implements SubmitReportUseCase, ManageReportsUseCase, MyReportsQuery {
 
     private static final int MAX_DETAIL = 500;
     private static final Set<String> STATUSES = Set.of("OPEN", "RESOLVED", "DISMISSED");
@@ -44,15 +47,18 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
     private final ReportTargetRegistry targets;
     private final IdentityAccountDirectory accounts;
     private final UserSanctionQuery sanctions;
+    private final ModerationNotificationPort notifications;
 
     public ReportService(ReportPersistencePort reports,
                          ReportTargetRegistry targets,
                          IdentityAccountDirectory accounts,
-                         UserSanctionQuery sanctions) {
+                         UserSanctionQuery sanctions,
+                         ModerationNotificationPort notifications) {
         this.reports = reports;
         this.targets = targets;
         this.accounts = accounts;
         this.sanctions = sanctions;
+        this.notifications = notifications == null ? ModerationNotificationPort.NOOP : notifications;
     }
 
     // ---------- 用户侧 ----------
@@ -69,6 +75,23 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
             throw new BusinessException(400, "不能举报自己");
         }
         reports.insert(targetType.name(), targetId, reporterId, normalizeReason(reason), normalizeDetail(detail));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<ReportView.MyItem> listMine(long reporterId, String status, int page, int size) {
+        String normalizedStatus = normalizeFilter(status, STATUSES, "举报状态无效");
+        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
+        int pageIndex = Math.max(0, page - 1);
+
+        long total = reports.countByReporter(reporterId, normalizedStatus);
+        List<ReportRecord> rows = reports.pageByReporter(reporterId, normalizedStatus, (long) pageIndex * pageSize, pageSize);
+        Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
+
+        List<ReportView.MyItem> items = rows.stream()
+                .map(row -> toMyItem(row, resolved))
+                .toList();
+        return pageResult(items, total, pageIndex, pageSize);
     }
 
     // ---------- 管理侧 ----------
@@ -112,9 +135,18 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
         if (!"OPEN".equals(report.status())) {
             throw new BusinessException(400, "该举报已被处置");
         }
-        if (!reports.markHandled(reportId, resolution.name(), normalizeDetail(note), operatorId)) {
+        String normalizedNote = normalizeDetail(note);
+        if (!reports.markHandled(reportId, resolution.name(), normalizedNote, operatorId)) {
             throw new BusinessException(400, "处置失败，请刷新后重试");
         }
+        notifications.publishReportHandled(new ReportHandledNotice(
+                report.reporterId(),
+                report.id(),
+                report.targetType(),
+                report.targetId(),
+                report.reason(),
+                resolution.name(),
+                normalizedNote));
     }
 
     @Override
@@ -187,6 +219,26 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase 
                 row.handledNote(),
                 row.handledAt(),
                 row.createdAt());
+    }
+
+    private static ReportView.MyItem toMyItem(ReportRecord row,
+                                              Map<ReportTargetType, Map<Long, ReportTarget>> resolved) {
+        ReportTarget target = ReportTargetType.parse(row.targetType())
+                .map(type -> resolved.getOrDefault(type, Map.of()).get(row.targetId()))
+                .orElse(null);
+        return new ReportView.MyItem(
+                row.id(),
+                row.targetType(),
+                row.targetId(),
+                target == null ? "" : target.excerpt(),
+                target == null ? "" : target.link(),
+                target == null,
+                row.reason(),
+                row.detail(),
+                row.status(),
+                row.handledNote(),
+                row.createdAt(),
+                row.handledAt());
     }
 
     private static String displayName(IdentityAccountView account, long fallbackId) {

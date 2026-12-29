@@ -68,6 +68,31 @@ public class JdbcReportAdapter implements ReportPersistencePort {
     }
 
     @Override
+    public List<ReportRecord> pageByReporter(long reporterId, String status, long offset, int limit) {
+        StringBuilder sql = new StringBuilder(SELECT_COLUMNS).append(" WHERE reporter_id = :reporterId");
+        MapSqlParameterSource params = new MapSqlParameterSource("reporterId", reporterId);
+        if (status != null) {
+            sql.append(" AND status = :status");
+            params.addValue("status", status);
+        }
+        sql.append(" ORDER BY id DESC LIMIT :limit OFFSET :offset");
+        params.addValue("limit", limit).addValue("offset", offset);
+        return jdbc.query(sql.toString(), params, ROW_MAPPER);
+    }
+
+    @Override
+    public long countByReporter(long reporterId, String status) {
+        StringBuilder sql = new StringBuilder("SELECT count(*) FROM moderation.report WHERE reporter_id = :reporterId");
+        MapSqlParameterSource params = new MapSqlParameterSource("reporterId", reporterId);
+        if (status != null) {
+            sql.append(" AND status = :status");
+            params.addValue("status", status);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), params, Long.class);
+        return count == null ? 0 : count;
+    }
+
+    @Override
     public Map<String, Long> countOpenByTargetType() {
         Map<String, Long> counts = new HashMap<>();
         jdbc.query("""
