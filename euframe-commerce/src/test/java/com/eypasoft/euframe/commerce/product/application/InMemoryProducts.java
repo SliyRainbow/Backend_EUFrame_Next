@@ -47,6 +47,7 @@ public final class InMemoryProducts implements ProductPersistencePort {
     private final Map<Long, Product> stored = new LinkedHashMap<>();
     private final AtomicLong productSequence = new AtomicLong();
     private final AtomicLong skuSequence = new AtomicLong();
+    private int listedCardsByIdsCalls;
 
     @Override
     public Product save(Product product) {
@@ -99,6 +100,12 @@ public final class InMemoryProducts implements ProductPersistencePort {
                 .filter(p -> keyword == null || matchesKeyword(p, keyword))
                 .sorted(orderFor(sort))
                 .toList(), window);
+    }
+
+    @Override
+    public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
+                                                   StorefrontSort sort, PageWindow window) {
+        return findListed(merchantId, categoryIds, keyword, sort, window).map(InMemoryProducts::toCard);
     }
 
     @Override
@@ -166,6 +173,41 @@ public final class InMemoryProducts implements ProductPersistencePort {
         return stored.values().stream().filter(product -> product.status() == ProductStatus.LISTED)
                 .filter(product -> product.skus().stream().anyMatch(sku -> sku.isActive() && (sku.stockQuantity() == null || sku.stockQuantity() > 0)))
                 .sorted(orderFor(StorefrontSort.LATEST)).limit(limit).toList();
+    }
+
+    @Override
+    public List<Long> findAvailableLatestIds(int limit) {
+        return limit <= 0 ? List.of() : findAvailableLatest(limit).stream().map(Product::id).toList();
+    }
+
+    @Override
+    public List<ProductCard> findListedCardsByIds(java.util.Collection<Long> productIds) {
+        listedCardsByIdsCalls++;
+        return findListedByIds(productIds).stream().map(InMemoryProducts::toCard).toList();
+    }
+
+    public int listedCardsByIdsCalls() {
+        return listedCardsByIdsCalls;
+    }
+
+    private static ProductCard toCard(Product product) {
+        List<ActiveSkuPricing> activeSkus = product.skus().stream()
+                .filter(ProductSku::isActive)
+                .map(sku -> new ActiveSkuPricing(
+                        sku.pricing().amount(),
+                        sku.pricing().points(),
+                        sku.pricing().originalAmount(),
+                        sku.stockQuantity()))
+                .toList();
+        return new ProductCard(
+                product.id(),
+                product.merchantId(),
+                product.listing().categoryId(),
+                product.listing().title(),
+                product.listing().subtitle(),
+                product.listing().coverUrl(),
+                product.listedAt(),
+                activeSkus);
     }
 
     @Override

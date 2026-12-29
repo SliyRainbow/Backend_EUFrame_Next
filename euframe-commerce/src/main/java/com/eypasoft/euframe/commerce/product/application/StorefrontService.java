@@ -53,22 +53,24 @@ public class StorefrontService {
      * @param keyword    为 null 时不搜；按标题/副标题模糊匹配
      */
     @Transactional(readOnly = true)
-    public PageResult<StorefrontProductView> list(Long categoryId, String keyword, StorefrontSort sort,
-                                                  PageWindow window) {
+    public PageResult<StorefrontProductCardView> list(Long categoryId, String keyword, StorefrontSort sort,
+                                                      PageWindow window) {
         return list(null, categoryId, keyword, sort, window);
     }
 
     @Transactional(readOnly = true)
-    public PageResult<StorefrontProductView> list(Long merchantId, Long categoryId, String keyword,
-                                                 StorefrontSort sort, PageWindow window) {
+    public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
+                                                      StorefrontSort sort, PageWindow window) {
         requireMallEnabled();
         if (merchantId != null) merchants.requireActive(merchantId);
-        PageResult<Product> page = products.findListed(merchantId, expandCategory(categoryId), keyword, sort, window);
+        PageResult<ProductPersistencePort.ProductCard> page =
+                products.findListedCards(merchantId, expandCategory(categoryId), keyword, sort, window);
         // 一次取齐本页涉及的卖家名片，而不是每件商品查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
-                page.content().stream().map(Product::merchantId).distinct().toList());
-        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(page.content().stream().map(Product::id).toList());
-        return page.map(product -> toView(product, sellers, sales));
+                page.content().stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());
+        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(
+                page.content().stream().map(ProductPersistencePort.ProductCard::id).toList());
+        return page.map(card -> toCardView(card, sellers, sales));
     }
 
     /**
@@ -102,25 +104,31 @@ public class StorefrontService {
     @Transactional(readOnly = true)
     public StorefrontDiscoveryView discovery() {
         requireMallEnabled();
-        var arrivals = products.findAvailableLatest(3);
+        var arrivalIds = products.findAvailableLatestIds(3);
         var previews = products.findCategoryPreviews(4, 2);
         var promoted = discounts.promotedSales(3);
-        var ids = Stream.concat(previews.stream().flatMap(preview -> preview.productIds().stream()),
-                promoted.stream().map(ProductDiscount::productId)).distinct().toList();
-        Map<Long, Product> selected = new java.util.LinkedHashMap<>();
-        arrivals.forEach(product -> selected.put(product.id(), product));
-        products.findListedByIds(ids.stream().filter(id -> !selected.containsKey(id)).toList())
-                .forEach(product -> selected.put(product.id(), product));
-        var sellers = merchants.summariesOf(selected.values().stream().map(Product::merchantId).distinct().toList());
-        var activeDiscounts = discounts.activeDiscountsOf(selected.keySet());
-        var views = selected.values().stream().collect(Collectors.toMap(Product::id, product -> toView(product, sellers, activeDiscounts)));
+        var ids = Stream.of(
+                        arrivalIds.stream(),
+                        previews.stream().flatMap(preview -> preview.productIds().stream()),
+                        promoted.stream().map(ProductDiscount::productId))
+                .flatMap(s -> s)
+                .distinct()
+                .toList();
+        var cards = products.findListedCardsByIds(ids);
+        var sellers = merchants.summariesOf(cards.stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());
+        var activeDiscounts = discounts.activeDiscountsOf(cards.stream().map(ProductPersistencePort.ProductCard::id).toList());
+        var views = cards.stream().collect(Collectors.toMap(
+                ProductPersistencePort.ProductCard::id,
+                card -> toCardView(card, sellers, activeDiscounts)));
         var activeCategories = categories.findActive().stream().collect(Collectors.toMap(ProductCategory::id, category -> category));
         var departments = previews.stream().filter(preview -> activeCategories.containsKey(preview.categoryId()))
                 .map(preview -> new StorefrontDiscoveryView.Department(activeCategories.get(preview.categoryId()),
                         preview.productIds().stream().map(views::get).filter(Objects::nonNull).toList()))
                 .filter(department -> !department.products().isEmpty()).toList();
-        return new StorefrontDiscoveryView(arrivals.stream().map(product -> views.get(product.id())).toList(),
-                promoted.stream().map(sale -> views.get(sale.productId())).filter(Objects::nonNull).toList(), departments);
+        return new StorefrontDiscoveryView(
+                arrivalIds.stream().map(views::get).filter(Objects::nonNull).toList(),
+                promoted.stream().map(sale -> views.get(sale.productId())).filter(Objects::nonNull).toList(),
+                departments);
     }
 
     /** 店面筛选用的分类。 */
@@ -158,5 +166,11 @@ public class StorefrontService {
                                                 Map<Long, ProductDiscount> sales) {
         ProductDiscount sale = sales.get(product.id());
         return new StorefrontProductView(ProductViews.of(product, sale), sellers.get(product.merchantId()), sale);
+    }
+
+    private static StorefrontProductCardView toCardView(ProductPersistencePort.ProductCard card,
+                                                        Map<Long, MerchantSummary> sellers,
+                                                        Map<Long, ProductDiscount> sales) {
+        return new StorefrontProductCardView(card, sellers.get(card.merchantId()), sales.get(card.id()));
     }
 }
