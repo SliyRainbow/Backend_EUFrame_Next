@@ -80,7 +80,7 @@ public abstract class ApplicationHttpTestSupport {
                 """.strip().split("\\s+")));
         try {
             for (String permissions : java.util.List.of("redis/socket-presence-permissions.txt", "redis/qq-oauth-permissions.txt",
-                    "redis/media-download-permissions.txt")) {
+                    "redis/media-download-permissions.txt", "redis/payment-launch-permissions.txt")) {
                 new org.springframework.core.io.ClassPathResource(permissions)
                         .getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
                         .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))

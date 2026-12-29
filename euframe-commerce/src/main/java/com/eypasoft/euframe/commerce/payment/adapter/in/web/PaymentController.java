@@ -2,6 +2,8 @@ package com.eypasoft.euframe.commerce.payment.adapter.in.web;
 
 import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 
+import com.eypasoft.euframe.commerce.payment.application.PaymentForm;
+import com.eypasoft.euframe.commerce.payment.application.PaymentLaunchService;
 import com.eypasoft.euframe.commerce.payment.application.PaymentService;
 import com.eypasoft.euframe.commerce.payment.application.WalletRechargeService;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
@@ -12,6 +14,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.CacheControl;
@@ -30,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 
 /**
@@ -43,15 +47,39 @@ import java.time.Instant;
 public class PaymentController {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
+    private static final MediaType HTML_UTF8 = new MediaType("text", "html", StandardCharsets.UTF_8);
+    private static final String EXPIRED_TICKET_HTML = """
+            <!DOCTYPE html>
+            <html lang="zh-CN">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <meta name="referrer" content="no-referrer">
+              <title>支付链接已失效</title>
+            </head>
+            <body>
+              <p>该支付链接已使用或已过期，请返回应用重新发起支付。</p>
+            </body>
+            </html>
+            """;
+
     private final PaymentService paymentService;
     private final WalletRechargeService rechargeService;
     private final CommerceRateGuard rateGuard;
+    private final PaymentLaunchService paymentLaunchService;
 
+    @Autowired
     public PaymentController(PaymentService paymentService, WalletRechargeService rechargeService,
-                             CommerceRateGuard rateGuard) {
+                             CommerceRateGuard rateGuard, PaymentLaunchService paymentLaunchService) {
         this.paymentService = paymentService;
         this.rechargeService = rechargeService;
         this.rateGuard = rateGuard;
+        this.paymentLaunchService = paymentLaunchService;
+    }
+
+    public PaymentController(PaymentService paymentService, WalletRechargeService rechargeService,
+                             CommerceRateGuard rateGuard) {
+        this(paymentService, rechargeService, rateGuard, null);
     }
 
     @GetMapping("/api/commerce/payments/epay/notify")
@@ -90,8 +118,49 @@ public class PaymentController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         long userId = AuthenticatedPrincipals.requireUserId(user, "commerce.payment.login_required", "请先登录");
         rateGuard.beforeRecharge(userId);
+        var initiation = rechargeService.initiate(userId, request.amount(), request.channel(), request.returnTarget());
+        String launchUrl = paymentLaunchService == null ? null : paymentLaunchService.issueLaunchUrl(initiation.payment());
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
-                .body(new ApiData<>(rechargeService.initiate(userId, request.amount(), request.channel())));
+                .body(new ApiData<>(initiation.withLaunchUrl(launchUrl)));
+    }
+
+    /**
+     * 移动端系统浏览器一次性支付跳转入口。
+     *
+     * <p>凭短期一次性票据兑换已签名的易支付 POST 表单并渲染自动提交页面；票据核销后立即失效，
+     * 过期或重复访问统一返回 410 Gone。</p>
+     */
+    @GetMapping(value = "/api/v1/commerce/payments/launch/{ticket}", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> launchPayment(@PathVariable @Size(max = 128) String ticket) {
+        if (paymentLaunchService == null) {
+            return goneLaunchResponse();
+        }
+        PaymentForm form = paymentLaunchService.consumeLaunchForm(ticket).orElse(null);
+        if (form == null) {
+            return goneLaunchResponse();
+        }
+        String nonce = paymentLaunchService.generateNonce();
+        String html = paymentLaunchService.renderAutoSubmitHtml(form, nonce);
+        String csp = "default-src 'none'; script-src 'nonce-" + nonce
+                + "'; base-uri 'none'; frame-ancestors 'none'; form-action "
+                + paymentLaunchService.formActionOrigin(form);
+        return ResponseEntity.ok()
+                .contentType(HTML_UTF8)
+                .cacheControl(CacheControl.noStore())
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", csp)
+                .body(html);
+    }
+
+    private static ResponseEntity<String> goneLaunchResponse() {
+        return ResponseEntity.status(HttpStatus.GONE)
+                .contentType(HTML_UTF8)
+                .cacheControl(CacheControl.noStore())
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+                .body(EXPIRED_TICKET_HTML);
     }
 
     /** 充值补单：买家在钱包页点「我已充值」时向渠道查单入账。 */
@@ -112,5 +181,5 @@ public class PaymentController {
                     recharge.amount().toPlainString(), recharge.paidAt());
         }
     }
-    record RechargeRequest(@NotNull BigDecimal amount, @NotNull OnlinePaymentChannel channel) { }
+    record RechargeRequest(@NotNull BigDecimal amount, @NotNull OnlinePaymentChannel channel, String returnTarget) { }
 }

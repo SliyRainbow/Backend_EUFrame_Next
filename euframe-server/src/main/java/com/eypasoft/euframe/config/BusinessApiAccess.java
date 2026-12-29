@@ -115,6 +115,9 @@ final class BusinessApiAccess {
             // 易支付的服务端异步通知：渠道调用不带登录态，安全性由报文签名保证
             // （PaymentService 验签），不由会话保证。必须排在 /api/v1/commerce/** 之前。
             new Rule(null, Access.PUBLIC, "/api/commerce/payments/epay/notify"),
+            // 移动端系统浏览器一次性支付跳转入口：凭短期一次性票据兑换已签名表单，
+            // 系统浏览器不带应用会话；必须排在 /api/v1/commerce/** 之前。
+            new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/commerce/payments/launch/*"),
             // 商城其余部分：入驻申请与商户经营需登录。商户范围内的授权不靠角色，
             // 而是看这家店的店主（commerce.merchant.owner_user_id）是不是当前用户——角色隔离不了商户 A 与 B 的数据。
             new Rule(null, Access.USER, "/api/v1/commerce/**"),

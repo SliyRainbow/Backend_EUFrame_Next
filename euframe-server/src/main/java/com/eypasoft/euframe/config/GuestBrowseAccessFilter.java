@@ -76,6 +76,10 @@ public class GuestBrowseAccessFilter extends RuntimePolicyFilter {
             if (path.startsWith("/api/v1/system/") || path.startsWith("/api/v1/content/documents")) {
                 return true;
             }
+            if (path.startsWith("/api/v1/commerce/payments/launch/")
+                    && path.indexOf('/', "/api/v1/commerce/payments/launch/".length()) < 0) {
+                return true;
+            }
             if (MaintenanceModeFilter.matchesConfiguredAssetPath(path, runtimeSettings.logoUrl())
                     || MaintenanceModeFilter.matchesConfiguredAssetPath(path, runtimeSettings.faviconUrl())) {
                 return true;

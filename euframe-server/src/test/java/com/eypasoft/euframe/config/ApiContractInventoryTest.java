@@ -267,6 +267,7 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
         if (path.equals("/api/v1/media/{assetId}/content")) return "200,204,206,304,307\tmedia";
         if (path.equals("/api/v1/content/articles/{articleId}/export")) return "200\tfile";
         if (path.equals("/api/commerce/payments/epay/notify")) return "200\ttext";
+        if (path.equals("/api/v1/commerce/payments/launch/{ticket}")) return "200\thtml";
         if (path.equals("/api/oauth/token")) return "200\toauth-token";
         if (path.equals("/api/v1/openapi.json")) return "200\topenapi";
 
