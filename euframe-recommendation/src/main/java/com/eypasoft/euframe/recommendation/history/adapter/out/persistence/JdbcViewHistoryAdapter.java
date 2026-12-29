@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
 import com.eypasoft.euframe.recommendation.history.application.port.out.ViewHistoryPort;
 import com.eypasoft.euframe.recommendation.history.domain.HistoryPosition;
@@ -43,25 +44,53 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
     }
 
     @Override
-    public List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit) {
+    public List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit,
+                                          ArticleType type, String keyword) {
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) normalizedKeyword = null;
+        boolean joinArticle = type != null || normalizedKeyword != null;
+
         MapSqlParameterSource parameters = new MapSqlParameterSource("userId", userId).addValue("limit", limit);
-        String keyset = "";
+        StringBuilder sql = new StringBuilder("""
+                SELECT vh.article_id, vh.last_viewed_at, vh.view_days
+                FROM recommendation.view_history vh
+                """);
+        if (joinArticle) {
+            sql.append("JOIN content.article a ON a.id = vh.article_id\n");
+        }
+        sql.append("WHERE vh.user_id = :userId");
         if (after != null) {
-            keyset = " AND (last_viewed_at < :afterViewedAt"
-                    + " OR (last_viewed_at = :afterViewedAt AND article_id < :afterArticleId))";
+            sql.append(" AND (vh.last_viewed_at < :afterViewedAt"
+                    + " OR (vh.last_viewed_at = :afterViewedAt AND vh.article_id < :afterArticleId))");
             parameters.addValue("afterViewedAt", utc(after.viewedAt())).addValue("afterArticleId", after.articleId());
         }
-        return jdbc.query("""
-                SELECT article_id, last_viewed_at, view_days
-                FROM recommendation.view_history
-                WHERE user_id = :userId%s
-                ORDER BY last_viewed_at DESC, article_id DESC
-                LIMIT :limit
-                """.formatted(keyset), parameters,
+        if (type != null) {
+            sql.append(" AND a.article_type = :articleType");
+            parameters.addValue("articleType", type.name());
+        }
+        if (normalizedKeyword != null) {
+            sql.append(" AND a.title ILIKE :keywordPattern ESCAPE '\\'");
+            parameters.addValue("keywordPattern", "%" + escapeLike(normalizedKeyword) + "%");
+        }
+        sql.append("\nORDER BY vh.last_viewed_at DESC, vh.article_id DESC\nLIMIT :limit");
+
+        return jdbc.query(sql.toString(), parameters,
                 (rs, rowNumber) -> new ViewedArticle(
                         rs.getLong("article_id"),
                         rs.getObject("last_viewed_at", OffsetDateTime.class).toInstant(),
                         rs.getInt("view_days")));
+    }
+
+    static String escapeLike(String raw) {
+        StringBuilder escaped = new StringBuilder(raw.length() + 8);
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\\' || ch == '%' || ch == '_') {
+                escaped.append('\\');
+            }
+            escaped.append(ch);
+        }
+        return escaped.toString();
     }
 
     @Override

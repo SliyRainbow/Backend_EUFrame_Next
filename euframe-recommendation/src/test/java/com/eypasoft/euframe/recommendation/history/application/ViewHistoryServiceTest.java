@@ -23,8 +23,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -95,6 +97,40 @@ class ViewHistoryServiceTest {
     }
 
     @Test
+    void filtersByTypeKeywordAndPaginatesFilteredResults() {
+        content.define(10L, ArticleType.VIDEO, "Starry Night Trailer");
+        content.define(9L, ArticleType.MUSIC, "Starry Night OST");
+        content.define(8L, ArticleType.VIDEO, "Morning Walk");
+        content.define(7L, ArticleType.VIDEO, "starry sky behind the scenes");
+        content.define(6L, ArticleType.VIDEO, "Starry Finale");
+        history.rows.addAll(List.of(
+                viewed(10, 10), viewed(9, 9), viewed(8, 8), viewed(7, 7), viewed(6, 6)));
+
+        // type filter only
+        ViewHistoryView.Page videos = service.page(USER, null, 10, ContentRating.GENERAL, ArticleType.VIDEO, "   ");
+        assertThat(ids(videos)).containsExactly(10L, 8L, 7L, 6L);
+        assertThat(history.lastType).isEqualTo(ArticleType.VIDEO);
+        assertThat(history.lastKeyword).isNull();
+
+        // keyword filter only (trimmed, case-insensitive)
+        ViewHistoryView.Page starry = service.page(USER, null, 10, ContentRating.GENERAL, null, "  STARRY  ");
+        assertThat(ids(starry)).containsExactly(10L, 9L, 7L, 6L);
+        assertThat(history.lastType).isNull();
+        assertThat(history.lastKeyword).isEqualTo("STARRY");
+
+        // combined type + keyword with cursor pagination
+        ViewHistoryView.Page first = service.page(USER, null, 2, ContentRating.GENERAL, ArticleType.VIDEO, "starry");
+        assertThat(ids(first)).containsExactly(10L, 7L);
+        assertThat(first.hasMore()).isTrue();
+        assertThat(first.nextCursor()).isNotNull();
+
+        ViewHistoryView.Page second = service.page(USER, first.nextCursor(), 2, ContentRating.GENERAL, ArticleType.VIDEO, "starry");
+        assertThat(ids(second)).containsExactly(6L);
+        assertThat(second.hasMore()).isFalse();
+        assertThat(second.nextCursor()).isNull();
+    }
+
+    @Test
     void forgettingHistoryDropsTheRecommendationsBuiltFromIt() {
         history.rows.addAll(List.of(viewed(2, 2), viewed(1, 1)));
 
@@ -141,11 +177,13 @@ class ViewHistoryServiceTest {
     private record Upsert(long userId, long articleId, Instant viewedAt, Instant startOfToday) { }
 
     /** 与 JdbcViewHistoryAdapter 同一套排序与 keyset 语义。 */
-    private static final class InMemoryHistory implements ViewHistoryPort {
+    private final class InMemoryHistory implements ViewHistoryPort {
         final List<Upsert> upserts = new ArrayList<>();
         final List<ViewedArticle> rows = new ArrayList<>();
         final List<Integer> expiredBatches = new ArrayList<>();
         final List<Instant> purgeCutoffs = new ArrayList<>();
+        ArticleType lastType;
+        String lastKeyword;
 
         @Override
         public void upsert(long userId, long articleId, Instant viewedAt, Instant startOfToday) {
@@ -153,10 +191,19 @@ class ViewHistoryServiceTest {
         }
 
         @Override
-        public List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit) {
+        public List<ViewedArticle> findRecent(long userId, HistoryPosition after, int limit,
+                                              ArticleType type, String keyword) {
+            this.lastType = type;
+            this.lastKeyword = keyword;
+            String normalizedKeyword = keyword == null ? null : keyword.trim().toLowerCase(Locale.ROOT);
+            if (normalizedKeyword != null && normalizedKeyword.isEmpty()) normalizedKeyword = null;
+            String filterKeyword = normalizedKeyword;
             return rows.stream()
                     .filter(row -> after == null || row.lastViewedAt().isBefore(after.viewedAt())
                             || (row.lastViewedAt().equals(after.viewedAt()) && row.articleId() < after.articleId()))
+                    .filter(row -> type == null || content.typeOf(row.articleId()) == type)
+                    .filter(row -> filterKeyword == null
+                            || content.titleOf(row.articleId()).toLowerCase(Locale.ROOT).contains(filterKeyword))
                     .limit(limit)
                     .toList();
         }
@@ -196,6 +243,21 @@ class ViewHistoryServiceTest {
 
     private static final class FakeContent implements ContentFeatureQuery, ListContentByIdsUseCase {
         final Set<Long> invisible = new HashSet<>();
+        final Map<Long, ArticleType> types = new HashMap<>();
+        final Map<Long, String> titles = new HashMap<>();
+
+        void define(long articleId, ArticleType type, String title) {
+            types.put(articleId, type);
+            titles.put(articleId, title);
+        }
+
+        ArticleType typeOf(long articleId) {
+            return types.getOrDefault(articleId, ArticleType.VIDEO);
+        }
+
+        String titleOf(long articleId) {
+            return titles.getOrDefault(articleId, "作品 " + articleId);
+        }
 
         @Override
         public Map<Long, ContentFeatures> features(Collection<Long> ids, ContentRating rating, ContentScope scope) {
@@ -206,7 +268,7 @@ class ViewHistoryServiceTest {
         public Map<Long, ContentFeatures> features(Collection<Long> articleIds, ContentRating viewerRating) {
             return articleIds.stream().filter(id -> !invisible.contains(id))
                     .collect(Collectors.toMap(Function.identity(),
-                            id -> new ContentFeatures(id, 1, ArticleType.VIDEO, NOW, List.of())));
+                            id -> new ContentFeatures(id, 1, typeOf(id), NOW, List.of())));
         }
 
         @Override
@@ -222,7 +284,7 @@ class ViewHistoryServiceTest {
         @Override
         public List<ContentFeedView.Item> listVisible(List<Long> articleIds, ContentRating viewerRating) {
             return articleIds.stream().filter(id -> !invisible.contains(id))
-                    .map(id -> new ContentFeedView.Item(Long.toString(id), "1", ArticleType.VIDEO, "作品 " + id, "",
+                    .map(id -> new ContentFeedView.Item(Long.toString(id), "1", typeOf(id), titleOf(id), "",
                             null, null, new ContentFeedView.StatisticsView(0, 0, 0, 0), NOW, List.of(), null))
                     .toList();
         }

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.adapter.out.persistence;
 
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
 import com.eypasoft.euframe.recommendation.history.domain.HistoryPosition;
 import com.eypasoft.euframe.recommendation.history.domain.ViewedArticle;
@@ -25,6 +26,9 @@ class JdbcViewHistoryAdapterIntegrationTest {
     private static final long A1 = 9_760_201L;
     private static final long A2 = 9_760_202L;
     private static final long A3 = 9_760_203L;
+    private static final long A4 = 9_760_204L;
+    private static final long A5 = 9_760_205L;
+    private static final long A6 = 9_760_206L;
     /** 北京时间 9 月 25 日 14:00；那一天的零点是 UTC 24 日 16:00 */
     private static final Instant NOW = Instant.parse("2026-09-25T06:00:00Z");
     private static final Instant START_OF_TODAY = Instant.parse("2026-09-24T16:00:00Z");
@@ -84,6 +88,48 @@ class JdbcViewHistoryAdapterIntegrationTest {
         assertThat(ids(history.findRecent(USER, null, 10))).containsExactly(A2, A1, A3);
         assertThat(ids(history.findRecent(USER, new HistoryPosition(NOW, A2), 10))).containsExactly(A1, A3);
         assertThat(ids(history.findRecent(USER, null, 1))).containsExactly(A2);
+    }
+
+    @Test
+    void filtersByTypeKeywordSpecialCharactersAndCursorPagination() {
+        article(A4, ArticleType.VIDEO, "Starlight 100% Live");
+        article(A5, ArticleType.VIDEO, "starlight_cut\\final");
+        article(A6, ArticleType.MUSIC, "Starlight Symphony 1000");
+
+        // A4 and A5 share the same timestamp to verify article_id tie-breaking under filters
+        history.upsert(USER, A4, NOW.plusSeconds(300), START_OF_TODAY);
+        history.upsert(USER, A5, NOW.plusSeconds(300), START_OF_TODAY);
+        history.upsert(USER, A6, NOW.plusSeconds(200), START_OF_TODAY);
+        history.upsert(USER, A1, NOW.plusSeconds(100), START_OF_TODAY); // LITERATURE: "History integration"
+
+        // Unfiltered (backward compatible)
+        assertThat(ids(history.findRecent(USER, null, 10, null, null))).containsExactly(A5, A4, A6, A1);
+        assertThat(ids(history.findRecent(USER, null, 10, null, "   "))).containsExactly(A5, A4, A6, A1);
+
+        // Type filter only
+        assertThat(ids(history.findRecent(USER, null, 10, ArticleType.VIDEO, null))).containsExactly(A5, A4);
+        assertThat(ids(history.findRecent(USER, null, 10, ArticleType.MUSIC, null))).containsExactly(A6);
+        assertThat(ids(history.findRecent(USER, null, 10, ArticleType.GAME, null))).isEmpty();
+
+        // Keyword filter only (case-insensitive substring + trimmed)
+        assertThat(ids(history.findRecent(USER, null, 10, null, "  STARLIGHT  "))).containsExactly(A5, A4, A6);
+
+        // SQL LIKE wildcard safety: %, _, and \ must be matched literally
+        assertThat(ids(history.findRecent(USER, null, 10, null, "100%"))).containsExactly(A4);
+        assertThat(ids(history.findRecent(USER, null, 10, null, "light_cut"))).containsExactly(A5);
+        assertThat(ids(history.findRecent(USER, null, 10, null, "cut\\final"))).containsExactly(A5);
+
+        // Combined type + keyword filter
+        assertThat(ids(history.findRecent(USER, null, 10, ArticleType.VIDEO, "starlight"))).containsExactly(A5, A4);
+        assertThat(ids(history.findRecent(USER, null, 10, ArticleType.MUSIC, "starlight"))).containsExactly(A6);
+
+        // Cursor pagination across filtered results (including same-timestamp tie-break)
+        List<ViewedArticle> page1 = history.findRecent(USER, null, 1, ArticleType.VIDEO, "starlight");
+        assertThat(ids(page1)).containsExactly(A5);
+        List<ViewedArticle> page2 = history.findRecent(USER, page1.getLast().position(), 1, ArticleType.VIDEO, "starlight");
+        assertThat(ids(page2)).containsExactly(A4);
+        List<ViewedArticle> page3 = history.findRecent(USER, page2.getLast().position(), 1, ArticleType.VIDEO, "starlight");
+        assertThat(page3).isEmpty();
     }
 
     @Test
@@ -174,10 +220,14 @@ class JdbcViewHistoryAdapterIntegrationTest {
     }
 
     private void article(long id) {
+        article(id, ArticleType.LITERATURE, "History integration");
+    }
+
+    private void article(long id, ArticleType type, String title) {
         jdbc.update("""
                 INSERT INTO content.article (id, author_id, article_type, status, visibility, title, body_html, published_at)
-                VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'History integration', '', CURRENT_TIMESTAMP)
-                """, id, USER);
+                VALUES (?, ?, ?, 'PUBLISHED', 'PUBLIC', ?, '', CURRENT_TIMESTAMP)
+                """, id, USER, type.name(), title);
     }
 
     private void cleanup() {
