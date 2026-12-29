@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
@@ -41,6 +42,11 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
             + " AND EXISTS (SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
             + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")
     List<ProductEntity> findAvailableLatest(Pageable pageable);
+
+    @Query("SELECT p.id FROM ProductEntity p WHERE p.status = 'LISTED'" + ACTIVE_SHOP
+            + " AND EXISTS (SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
+            + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")
+    List<Long> findAvailableLatestIds(Pageable pageable);
 
     /** 分类和商品均先过滤，再按根分类分组限额；避免逐类读取整个商品目录。 */
     @Query(value = """
@@ -110,6 +116,11 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
                                          @Param("categoryIds") List<Long> categoryIds,
                                              @Param("keyword") String keyword, Pageable pageable);
 
+    /** 卡片列表投影的 SELECT 子句，跳过无界 description 与 videoUrl 等详情列。 */
+    String CARD_SELECT = "SELECT p.id AS id, p.merchantId AS merchantId, p.categoryId AS categoryId,"
+            + " p.title AS title, p.subtitle AS subtitle, p.coverUrl AS coverUrl, p.listedAt AS listedAt"
+            + " FROM ProductEntity p";
+
     /** 店面：按现金起价从高到低。纯积分商品同样沉底，而不是排在最前。 */
     @Query("SELECT p FROM ProductEntity p" + STOREFRONT_WHERE
             + " ORDER BY " + MIN_CASH_PRICE + " DESC NULLS LAST, p.id")
@@ -117,6 +128,34 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
                                               @Param("merchantId") Long merchantId,
                                          @Param("categoryIds") List<Long> categoryIds,
                                               @Param("keyword") String keyword, Pageable pageable);
+
+    /** 店面卡片分页：最新上架倒序。 */
+    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY p.listedAt DESC, p.id DESC",
+            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
+    Page<ProductCardRow> findListedCardsLatest(@Param("status") String status,
+                                               @Param("merchantId") Long merchantId,
+                                               @Param("categoryIds") List<Long> categoryIds,
+                                               @Param("keyword") String keyword, Pageable pageable);
+
+    /** 店面卡片分页：现金起价从低到高，纯积分沉底。 */
+    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_CASH_PRICE + " ASC NULLS LAST, p.id",
+            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
+    Page<ProductCardRow> findListedCardsByPriceAsc(@Param("status") String status,
+                                                   @Param("merchantId") Long merchantId,
+                                                   @Param("categoryIds") List<Long> categoryIds,
+                                                   @Param("keyword") String keyword, Pageable pageable);
+
+    /** 店面卡片分页：现金起价从高到低，纯积分沉底。 */
+    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_CASH_PRICE + " DESC NULLS LAST, p.id",
+            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
+    Page<ProductCardRow> findListedCardsByPriceDesc(@Param("status") String status,
+                                                    @Param("merchantId") Long merchantId,
+                                                    @Param("categoryIds") List<Long> categoryIds,
+                                                    @Param("keyword") String keyword, Pageable pageable);
+
+    /** 按 id 批量取某状态的商品卡片行，供首页导购一次查齐。 */
+    @Query(CARD_SELECT + " WHERE p.id IN :ids AND p.status = :status" + ACTIVE_SHOP)
+    List<ProductCardRow> findCardsByIdInAndStatus(@Param("ids") Collection<Long> ids, @Param("status") String status);
 
     /**
      * 顶栏搜索联想：仅投影在售商品标题单列，避免加载完整商品聚合与图册规格关联。
@@ -149,5 +188,22 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
         String getTitle();
 
         String getCoverUrl();
+    }
+
+    /** 店面卡片轻量投影。 */
+    interface ProductCardRow {
+        Long getId();
+
+        Long getMerchantId();
+
+        Long getCategoryId();
+
+        String getTitle();
+
+        String getSubtitle();
+
+        String getCoverUrl();
+
+        Instant getListedAt();
     }
 }

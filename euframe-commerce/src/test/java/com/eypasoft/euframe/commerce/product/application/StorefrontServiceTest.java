@@ -125,7 +125,7 @@ class StorefrontServiceTest {
         var page = storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20));
 
         assertThat(page.content()).singleElement()
-                .extracting(StorefrontProductView::merchantName).isNull();
+                .extracting(StorefrontProductCardView::merchantName).isNull();
     }
 
     @Test
@@ -268,24 +268,32 @@ class StorefrontServiceTest {
         discounts.save(new ProductDiscount(product.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
         assertThat(storefront.discovery().promotions()).singleElement().satisfies(view -> {
             assertThat(view.product().id()).isEqualTo(product.id());
-            assertThat(view.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95");
+            assertThat(view.product().activeSkus().getFirst().priceAmount()).isEqualByComparingTo("39.90");
             assertThat(view.productDiscount().name()).isEqualTo("消费立减");
+            assertThat(view.productDiscount().rate()).isEqualByComparingTo("0.50");
         });
         when(settings.mallEnabled()).thenReturn(false);
         assertThatThrownBy(storefront::discovery).isInstanceOf(BusinessException.class);
     }
 
     @Test
-    void discoveryCombinesBoundedSectionsAndUsesTheSameDiscountedPrices() {
+    void discoveryCombinesBoundedSectionsAndLoadsAllCardsInOneBatch() {
         Product product = seed(1L, "上新", null, 1L, ProductStatus.LISTED);
-        discounts.save(new ProductDiscount(product.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
+        Product promotedOnly = seed(2L, "活动专享", null, 1L, ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(promotedOnly.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
+        int callsBefore = products.listedCardsByIdsCalls();
         var discovery = storefront.discovery();
-        assertThat(discovery.arrivals()).singleElement().satisfies(view ->
-                assertThat(view.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95"));
-        assertThat(discovery.promotions()).singleElement().satisfies(view -> assertThat(view.product().id()).isEqualTo(product.id()));
+        assertThat(products.listedCardsByIdsCalls() - callsBefore).isEqualTo(1);
+        assertThat(discovery.arrivals()).extracting(view -> view.product().id())
+                .containsExactly(promotedOnly.id(), product.id());
+        assertThat(discovery.promotions()).singleElement().satisfies(view -> {
+            assertThat(view.product().id()).isEqualTo(promotedOnly.id());
+            assertThat(view.productDiscount().rate()).isEqualByComparingTo("0.50");
+        });
         assertThat(discovery.departments()).singleElement().satisfies(department -> {
             assertThat(department.category().id()).isEqualTo(1L);
-            assertThat(department.products().getFirst().product().id()).isEqualTo(product.id());
+            assertThat(department.products()).extracting(view -> view.product().id())
+                    .containsExactly(promotedOnly.id(), product.id());
         });
         when(settings.mallEnabled()).thenReturn(false);
         assertThatThrownBy(storefront::discovery).isInstanceOf(BusinessException.class);
@@ -303,9 +311,32 @@ class StorefrontServiceTest {
         assertThat(sku.originalAmount()).isEqualByComparingTo("39.90");
         assertThat(sku.regularPriceAmount()).isEqualByComparingTo("39.90");
         assertThat(detail.productDiscount().endsAt()).isEqualTo(NOW.plusSeconds(86400));
-        assertThat(storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content().getFirst().product().skus()
-                .getFirst().priceAmount()).isEqualByComparingTo("31.92");
+        StorefrontProductCardView card = storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20))
+                .content().getFirst();
+        assertThat(card.productDiscount().rate()).isEqualByComparingTo("0.80");
+        assertThat(card.product().activeSkus().getFirst().priceAmount()).isEqualByComparingTo("39.90");
         // 店主改商品看到的仍是原价：拿折后价当原价存回去，折扣一结束商品就永久降价了
         assertThat(ProductViews.of(product).skus().getFirst().priceAmount()).isEqualByComparingTo("39.90");
+    }
+
+    @Test
+    void listCardsExcludeInactiveSkusAndPreserveActivePricing() {
+        ProductSku active = ProductSku.rehydrate(10L, null, "在售款",
+                new SkuPricing(new BigDecimal("29.90"), null, new BigDecimal("39.90")), null, 0, true, null);
+        ProductSku inactive = ProductSku.rehydrate(11L, null, "停用款",
+                new SkuPricing(new BigDecimal("1.00"), null, null), 10, 1, false, null);
+        products.seed(Product.rehydrate(1L, MERCHANT,
+                new ProductListing("挂件", "副标题", "很长的正文", "/cover.png", 1L),
+                new ProductMedia("/video.mp4", List.of("/img1.png"), List.of(new ProductMedia.ProductAttribute("材质", "亚克力"))),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(active, inactive)));
+
+        var card = storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content().getFirst();
+
+        assertThat(card.product().title()).isEqualTo("挂件");
+        assertThat(card.product().activeSkus()).singleElement().satisfies(pricing -> {
+            assertThat(pricing.priceAmount()).isEqualByComparingTo("29.90");
+            assertThat(pricing.originalAmount()).isEqualByComparingTo("39.90");
+            assertThat(pricing.stockQuantity()).isNull();
+        });
     }
 }

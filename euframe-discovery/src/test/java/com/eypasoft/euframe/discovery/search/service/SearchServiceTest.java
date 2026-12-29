@@ -2,21 +2,32 @@ package com.eypasoft.euframe.discovery.search.service;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.forum.api.SearchForumUseCase;
+import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -179,5 +190,320 @@ class SearchServiceTest {
                         assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
         assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL, ForumSearchViewer.anonymous()))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(401));
+    }
+
+    @Test
+    void searchOverviewRunsAllThreeBackendsConcurrentlyAndMatchesSequentialOutput() {
+        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        try {
+            CountDownLatch barrier = new CountDownLatch(3);
+            Set<String> threads = ConcurrentHashMap.newKeySet();
+
+            var video = new ContentSearchView.Item(11L, 7L, "作者", "/avatar.png", "Equine Flight", "摘要", "/cover.png",
+                    ArticleType.VIDEO, ArticleStatus.PUBLISHED, ContentRating.GENERAL, List.of("动画"),
+                    100, 20, Instant.EPOCH, Instant.EPOCH);
+            var topic = new ForumSearchView.Item(22L, "general", "综合区", "讨论帖", "节选", 8L, "发帖人", null,
+                    50, 5, Instant.EPOCH, Instant.EPOCH);
+            var account = new IdentityAccountView(33L, "twilight", "Twilight", "/t.png", "bio", "USER", 1, 0L, 4);
+
+            var content = mock(SearchContentUseCase.class);
+            var forum = mock(SearchForumUseCase.class);
+            var accounts = mock(IdentityAccountDirectory.class);
+            when(content.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+                awaitBarrier(barrier, threads);
+                return Map.of(ArticleType.VIDEO, new PageResult<>(List.of(video), 12, 2, 0, 8, true, false, false, 1));
+            });
+            when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenAnswer(inv -> {
+                awaitBarrier(barrier, threads);
+                return new PageResult<>(List.of(topic), 4, 1, 0, 8, true, true, false, 1);
+            });
+            when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                awaitBarrier(barrier, threads);
+                return new PageResult<>(List.of(account), 2, 1, 0, 8, true, true, false, 1);
+            });
+
+            SearchService parallel = new SearchService(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS, executor);
+            SearchResponse parallelResponse = parallel.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+
+            assertThat(threads).hasSize(3).allSatisfy(name -> assertThat(name).startsWith("search-read-"));
+
+            var seqContent = mock(SearchContentUseCase.class);
+            var seqForum = mock(SearchForumUseCase.class);
+            var seqAccounts = mock(IdentityAccountDirectory.class);
+            when(seqContent.overview("pony", 8, ContentRating.GENERAL)).thenReturn(
+                    Map.of(ArticleType.VIDEO, new PageResult<>(List.of(video), 12, 2, 0, 8, true, false, false, 1)));
+            when(seqForum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenReturn(
+                    new PageResult<>(List.of(topic), 4, 1, 0, 8, true, true, false, 1));
+            when(seqAccounts.searchPublic("pony", 0, 8)).thenReturn(
+                    new PageResult<>(List.of(account), 2, 1, 0, 8, true, true, false, 1));
+
+            SearchResponse sequentialResponse = new SearchService(seqContent, seqForum, seqAccounts)
+                    .searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+
+            assertThat(parallelResponse).isEqualTo(sequentialResponse);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void searchOverviewSkipsDisabledModulesWhileRunningEnabledBackendsConcurrently() {
+        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        try {
+            // Case 1: all content modules disabled -> skip content.overview, run forum + users concurrently.
+            CountDownLatch forumAndUsersBarrier = new CountDownLatch(2);
+            Set<String> case1Threads = ConcurrentHashMap.newKeySet();
+            var contentDisabled = mock(SearchContentUseCase.class);
+            var forum = mock(SearchForumUseCase.class);
+            var accounts = mock(IdentityAccountDirectory.class);
+            var settings = mock(RuntimeSettingsProvider.class);
+            when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                    false, false, false, false, false, true, true, true));
+            when(settings.communityPolicy()).thenReturn(RuntimeSettingsProvider.CommunityPolicy.DEFAULTS);
+            var topic = new ForumSearchView.Item(22L, "general", "综合区", "讨论帖", "节选", 8L, "发帖人", null,
+                    50, 5, Instant.EPOCH, Instant.EPOCH);
+            var account = new IdentityAccountView(33L, "twilight", "Twilight", "/t.png", "bio", "USER", 1, 0L, 4);
+            when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenAnswer(inv -> {
+                awaitBarrier(forumAndUsersBarrier, case1Threads);
+                return new PageResult<>(List.of(topic), 1, 1, 0, 8, true, true, false, 1);
+            });
+            when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                awaitBarrier(forumAndUsersBarrier, case1Threads);
+                return new PageResult<>(List.of(account), 1, 1, 0, 8, true, true, false, 1);
+            });
+
+            SearchResponse noContent = new SearchService(contentDisabled, forum, accounts, settings, executor)
+                    .searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+
+            verifyNoInteractions(contentDisabled);
+            assertThat(case1Threads).hasSize(2).allSatisfy(name -> assertThat(name).startsWith("search-read-"));
+            assertThat(noContent.getVideos()).isEmpty();
+            assertThat(noContent.getVideoCount()).isZero();
+            assertThat(noContent.getTopicCount()).isEqualTo(1);
+            assertThat(noContent.getUserCount()).isEqualTo(1);
+
+            // Case 2: community disabled -> skip forum.search, run content + users concurrently.
+            CountDownLatch contentAndUsersBarrier = new CountDownLatch(2);
+            Set<String> case2Threads = ConcurrentHashMap.newKeySet();
+            var contentEnabled = mock(SearchContentUseCase.class);
+            var forumDisabled = mock(SearchForumUseCase.class);
+            var accounts2 = mock(IdentityAccountDirectory.class);
+            var settings2 = mock(RuntimeSettingsProvider.class);
+            when(settings2.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                    true, true, true, true, true, false, true, true));
+            var video = new ContentSearchView.Item(11L, 7L, "作者", null, "Video", null, null,
+                    ArticleType.VIDEO, ArticleStatus.PUBLISHED, ContentRating.GENERAL, List.of(),
+                    0, 0, Instant.EPOCH, Instant.EPOCH);
+            when(contentEnabled.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+                awaitBarrier(contentAndUsersBarrier, case2Threads);
+                return Map.of(ArticleType.VIDEO, new PageResult<>(List.of(video), 3, 1, 0, 8, true, true, false, 1));
+            });
+            when(accounts2.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                awaitBarrier(contentAndUsersBarrier, case2Threads);
+                return new PageResult<>(List.of(account), 1, 1, 0, 8, true, true, false, 1);
+            });
+
+            SearchResponse noForum = new SearchService(contentEnabled, forumDisabled, accounts2, settings2, executor)
+                    .searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+
+            verifyNoInteractions(forumDisabled);
+            assertThat(case2Threads).hasSize(2).allSatisfy(name -> assertThat(name).startsWith("search-read-"));
+            assertThat(noForum.getVideoCount()).isEqualTo(3);
+            assertThat(noForum.getTopics()).isEmpty();
+            assertThat(noForum.getTopicCount()).isZero();
+            assertThat(noForum.getUserCount()).isEqualTo(1);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void searchOverviewFailsFastCancelsSiblingsAndUnwrapsBusinessException() {
+        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        CountDownLatch releaseSlowSiblings = new CountDownLatch(1);
+        try {
+            var content = mock(SearchContentUseCase.class);
+            var forum = mock(SearchForumUseCase.class);
+            var accounts = mock(IdentityAccountDirectory.class);
+            when(content.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+                releaseSlowSiblings.await(5, TimeUnit.SECONDS);
+                return Map.of();
+            });
+            when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous()))
+                    .thenThrow(new BusinessException(503, "search.backend_unavailable", "上游不可用"));
+            when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                releaseSlowSiblings.await(5, TimeUnit.SECONDS);
+                return PageResult.empty(0, 8);
+            });
+
+            SearchService service = new SearchService(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS, executor);
+            long startNanos = System.nanoTime();
+            assertThatThrownBy(() -> service.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous()))
+                    .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                        assertThat(ex.getStatus()).isEqualTo(503);
+                        assertThat(ex.getMessage()).isEqualTo("上游不可用");
+                    });
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            assertThat(elapsedMillis).isLessThan(2000L);
+
+            CompletableFuture<String> failing = CompletableFuture.supplyAsync(() -> {
+                throw new BusinessException(503, "search.backend_unavailable", "上游不可用");
+            }, executor);
+            CompletableFuture<String> sibling = new CompletableFuture<>();
+            assertThatThrownBy(() -> SearchService.awaitAll(failing, sibling))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessage("上游不可用");
+            assertThat(sibling.isCancelled()).isTrue();
+        } finally {
+            releaseSlowSiblings.countDown();
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void searchOverviewFallsBackToCallerThreadUnderSaturationWithoutRejection() {
+        ThreadPoolTaskExecutor saturatedPool = new SearchReadExecutorConfig().searchReadExecutor(1, 0);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        Set<String> threads = ConcurrentHashMap.newKeySet();
+        String callerThread = Thread.currentThread().getName();
+        try {
+            var content = mock(SearchContentUseCase.class);
+            var forum = mock(SearchForumUseCase.class);
+            var accounts = mock(IdentityAccountDirectory.class);
+            when(content.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+                threads.add(Thread.currentThread().getName());
+                releaseWorker.await(5, TimeUnit.SECONDS);
+                return Map.of();
+            });
+            when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenAnswer(inv -> {
+                threads.add(Thread.currentThread().getName());
+                releaseWorker.countDown();
+                return PageResult.empty(0, 8);
+            });
+            when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                threads.add(Thread.currentThread().getName());
+                releaseWorker.countDown();
+                return PageResult.empty(0, 8);
+            });
+
+            SearchService service = new SearchService(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS, saturatedPool);
+            SearchResponse response = service.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+
+            assertThat(response.getVideoCount()).isZero();
+            assertThat(response.getTopicCount()).isZero();
+            assertThat(response.getUserCount()).isZero();
+            assertThat(threads).contains(callerThread);
+            assertThat(threads).anyMatch(name -> name.startsWith("search-read-"));
+        } finally {
+            releaseWorker.countDown();
+            saturatedPool.shutdown();
+        }
+    }
+
+    @Test
+    void searchOverviewParallelExecutionReducesSimulatedLatencyComparedToSequential() {
+        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        try {
+            long simulatedBackendDelayMs = 80L;
+            var content = mock(SearchContentUseCase.class);
+            var forum = mock(SearchForumUseCase.class);
+            var accounts = mock(IdentityAccountDirectory.class);
+            when(content.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+                sleepQuietly(simulatedBackendDelayMs);
+                return Map.of();
+            });
+            when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenAnswer(inv -> {
+                sleepQuietly(simulatedBackendDelayMs);
+                return PageResult.empty(0, 8);
+            });
+            when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+                sleepQuietly(simulatedBackendDelayMs);
+                return PageResult.empty(0, 8);
+            });
+
+            SearchService sequential = new SearchService(content, forum, accounts);
+            SearchService parallel = new SearchService(content, forum, accounts, RuntimeSettingsProvider.DEFAULTS, executor);
+
+            long seqStart = System.nanoTime();
+            sequential.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+            long seqMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - seqStart);
+
+            long parStart = System.nanoTime();
+            parallel.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+            long parMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - parStart);
+
+            assertThat(seqMillis).isGreaterThanOrEqualTo(simulatedBackendDelayMs * 3 - 20);
+            assertThat(parMillis).isLessThan(seqMillis - simulatedBackendDelayMs);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void springConfigBindsSearchReadExecutorPropertiesAndWiresIntoSearchService() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        Set<String> threads = ConcurrentHashMap.newKeySet();
+        when(content.overview("pony", 8, ContentRating.GENERAL)).thenAnswer(inv -> {
+            threads.add(Thread.currentThread().getName());
+            return Map.of();
+        });
+        when(forum.search("pony", 1, 8, ForumSearchViewer.anonymous())).thenAnswer(inv -> {
+            threads.add(Thread.currentThread().getName());
+            return PageResult.empty(0, 8);
+        });
+        when(accounts.searchPublic("pony", 0, 8)).thenAnswer(inv -> {
+            threads.add(Thread.currentThread().getName());
+            return PageResult.empty(0, 8);
+        });
+
+        new ApplicationContextRunner()
+                .withUserConfiguration(SearchReadExecutorConfig.class, SearchService.class)
+                .withBean("otherExecutor", Executor.class, () -> Runnable::run)
+                .withBean(SearchContentUseCase.class, () -> content)
+                .withBean(SearchForumUseCase.class, () -> forum)
+                .withBean(IdentityAccountDirectory.class, () -> accounts)
+                .withBean(RuntimeSettingsProvider.class, () -> RuntimeSettingsProvider.DEFAULTS)
+                .withPropertyValues(
+                        "app.search.read-pool.size=4",
+                        "app.search.read-pool.queue-capacity=8")
+                .run(context -> {
+                    assertThat(context).hasBean(SearchReadExecutorConfig.BEAN_NAME);
+                    ThreadPoolTaskExecutor pool = context.getBean(SearchReadExecutorConfig.BEAN_NAME, ThreadPoolTaskExecutor.class);
+                    assertThat(pool.getCorePoolSize()).isEqualTo(4);
+                    assertThat(pool.getMaxPoolSize()).isEqualTo(4);
+                    assertThat(pool.getQueueCapacity()).isEqualTo(8);
+                    assertThat(pool.getThreadNamePrefix()).isEqualTo("search-read-");
+                    assertThat(pool.getThreadPoolExecutor().getRejectedExecutionHandler())
+                            .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
+
+                    SearchService wired = context.getBean(SearchService.class);
+                    wired.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
+                    assertThat(threads).isNotEmpty().allSatisfy(name -> assertThat(name).startsWith("search-read-"));
+                });
+    }
+
+    private static void awaitBarrier(CountDownLatch barrier, Set<String> threads) {
+        threads.add(Thread.currentThread().getName());
+        barrier.countDown();
+        try {
+            if (!barrier.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Expected concurrent execution, but barrier timed out with remaining="
+                        + barrier.getCount());
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while awaiting barrier", ex);
+        }
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted during simulated backend delay", ex);
+        }
     }
 }

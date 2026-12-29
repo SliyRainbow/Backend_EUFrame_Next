@@ -2,13 +2,17 @@ package com.eypasoft.euframe.commerce.product.adapter.in.web.dto;
 
 import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
+import com.eypasoft.euframe.commerce.product.application.StorefrontProductCardView;
 import com.eypasoft.euframe.commerce.product.application.StorefrontProductView;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
+import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 面向买家的商品响应，仅包含在售规格、卖家资料和展示派生值。
@@ -80,6 +84,77 @@ public record StorefrontProductResponse(
                         .map(a -> new ProductAttributeResponse(a.name(), a.value())).toList(),
                 ProductDiscountResponse.of(view.productDiscount()));
     }
+
+    /**
+     * 直接从轻量卡片投影构造列表/导购响应，复用 {@link ProductDiscount#applyTo} 的折后价与舍入规则。
+     */
+    public static StorefrontProductResponse of(StorefrontProductCardView view) {
+        ProductPersistencePort.ProductCard product = view.product();
+        ProductDiscount sale = view.productDiscount();
+        List<CardSkuPricing> priced = product.activeSkus().stream()
+                .map(sku -> toCardSkuPricing(sku, sale))
+                .toList();
+        BigDecimal minCash = priced.stream().map(CardSkuPricing::priceAmount).filter(Objects::nonNull)
+                .min(Comparator.naturalOrder()).orElse(null);
+        Long minPts = priced.stream().map(CardSkuPricing::pricePoints).filter(Objects::nonNull)
+                .min(Comparator.naturalOrder()).orElse(null);
+        BigDecimal originalCash = minCash == null ? null : priced.stream()
+                .filter(sku -> sku.priceAmount() != null && minCash.compareTo(sku.priceAmount()) == 0)
+                .map(CardSkuPricing::originalAmount)
+                .filter(Objects::nonNull)
+                .filter(original -> original.compareTo(minCash) > 0)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        Long originalPts = sale == null || minPts == null ? null : priced.stream()
+                .filter(sku -> minPts.equals(sku.pricePoints()))
+                .map(CardSkuPricing::regularPricePoints)
+                .filter(Objects::nonNull)
+                .filter(original -> original > minPts)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        boolean soldOut = priced.stream().noneMatch(sku -> sku.stockQuantity() == null || sku.stockQuantity() > 0);
+        return new StorefrontProductResponse(
+                product.id(),
+                product.categoryId(),
+                product.title(),
+                product.subtitle(),
+                null,
+                product.coverUrl(),
+                null,
+                product.listedAt(),
+                product.merchantId(),
+                view.merchantName(),
+                view.merchantAvatarUrl(),
+                minCash,
+                minPts,
+                originalCash,
+                originalPts,
+                priced.size(),
+                soldOut,
+                List.of(),
+                List.of(),
+                List.of(),
+                ProductDiscountResponse.of(sale));
+    }
+
+    private static CardSkuPricing toCardSkuPricing(ProductPersistencePort.ActiveSkuPricing sku, ProductDiscount sale) {
+        SkuPricing regular = new SkuPricing(sku.priceAmount(), sku.pricePoints(), sku.originalAmount());
+        SkuPricing effective = sale == null ? regular : sale.applyTo(regular);
+        return new CardSkuPricing(
+                effective.amount(),
+                effective.points(),
+                effective.originalAmount(),
+                regular.points(),
+                sku.stockQuantity());
+    }
+
+    private record CardSkuPricing(
+            BigDecimal priceAmount,
+            Long pricePoints,
+            BigDecimal originalAmount,
+            Long regularPricePoints,
+            Integer stockQuantity
+    ) { }
 
     /**
      * 列表页只需要一张卡片所需的字段，因此不带规格明细、图册与参数。

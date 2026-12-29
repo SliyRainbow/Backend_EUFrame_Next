@@ -58,7 +58,7 @@ public class StorefrontController {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         PageResult<StorefrontProductResponse> result = storefront
                 .list(merchantId, categoryId, blankToNull(keyword), parseSort(sort), new PageWindow(page - 1, size))
-                .map(view -> StorefrontProductResponse.of(view).withoutSkus());
+                .map(StorefrontProductResponse::of);
         return new ApiData<>(result);
     }
 

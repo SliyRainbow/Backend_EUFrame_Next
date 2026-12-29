@@ -149,6 +149,21 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
+    public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
+                                                   StorefrontSort sort, PageWindow window) {
+        PageRequest request = PageRequest.of(window.number(), window.size());
+        String listed = ProductStatus.LISTED.name();
+        List<Long> filter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
+        String pattern = toLikePattern(keyword);
+        Page<ProductRepository.ProductCardRow> page = switch (sort) {
+            case LATEST -> products.findListedCardsLatest(listed, merchantId, filter, pattern, request);
+            case PRICE_ASC -> products.findListedCardsByPriceAsc(listed, merchantId, filter, pattern, request);
+            case PRICE_DESC -> products.findListedCardsByPriceDesc(listed, merchantId, filter, pattern, request);
+        };
+        return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
+    }
+
+    @Override
     public List<String> suggestListedTitles(String keyword, int limit) {
         String pattern = toLikePattern(keyword);
         // 空关键词不该退化成"列出全部在售商品"——那不是联想，是把货架倒进下拉框
@@ -189,6 +204,17 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     @Override
     public List<Product> findAvailableLatest(int limit) {
         return limit <= 0 ? List.of() : toDomainBatch(products.findAvailableLatest(PageRequest.of(0, limit)));
+    }
+
+    @Override
+    public List<Long> findAvailableLatestIds(int limit) {
+        return limit <= 0 ? List.of() : products.findAvailableLatestIds(PageRequest.of(0, limit));
+    }
+
+    @Override
+    public List<ProductCard> findListedCardsByIds(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return List.of();
+        return toCardBatch(products.findCardsByIdInAndStatus(productIds, ProductStatus.LISTED.name()));
     }
 
     @Override
@@ -292,6 +318,30 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                         toMedia(entity.getVideoUrl(),
                                 byImageOwner.getOrDefault(entity.getId(), List.of()),
                                 byAttributeOwner.getOrDefault(entity.getId(), List.of()))))
+                .toList();
+    }
+
+    /** 仅批量读取在售规格定价，不查询图册与参数表。 */
+    private List<ProductCard> toCardBatch(List<ProductRepository.ProductCardRow> rows) {
+        if (rows.isEmpty()) return List.of();
+        List<Long> ids = rows.stream().map(ProductRepository.ProductCardRow::getId).toList();
+        Map<Long, List<ActiveSkuPricing>> byOwner = skus.findActivePricingByProductIdIn(ids).stream()
+                .collect(Collectors.groupingBy(
+                        ProductSkuRepository.ActiveSkuPricingRow::getProductId,
+                        Collectors.mapping(
+                                row -> new ActiveSkuPricing(row.getPriceAmount(), row.getPricePoints(),
+                                        row.getOriginalAmount(), row.getStockQuantity()),
+                                Collectors.toList())));
+        return rows.stream()
+                .map(row -> new ProductCard(
+                        row.getId(),
+                        row.getMerchantId(),
+                        row.getCategoryId(),
+                        row.getTitle(),
+                        row.getSubtitle(),
+                        row.getCoverUrl(),
+                        row.getListedAt(),
+                        byOwner.getOrDefault(row.getId(), List.of())))
                 .toList();
     }
 
