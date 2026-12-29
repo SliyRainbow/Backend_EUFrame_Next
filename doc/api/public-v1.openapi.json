@@ -1557,6 +1557,15 @@
             "format" : "int64"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/EscalateRequest"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -13660,6 +13669,40 @@
             "maxLength" : 60,
             "minLength" : 0
           }
+        }, {
+          "name" : "tags",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }, {
+          "name" : "excludeTags",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }, {
+          "name" : "sort",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "publishedWithin",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -13712,6 +13755,52 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataListString"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ ],
+        "x-audience" : "open-api",
+        "x-url-access" : "PUBLIC",
+        "x-api-contract" : "v1",
+        "x-domain" : "discovery"
+      }
+    },
+    "/api/v1/search/trending" : {
+      "get" : {
+        "tags" : [ "推荐流、动态与搜索" ],
+        "summary" : "获取当前分级可见的热门搜索词列表",
+        "operationId" : "Search_trending",
+        "parameters" : [ {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 10,
+            "maximum" : 10,
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataListTrendingTermView"
                 }
               }
             }
@@ -14308,6 +14397,39 @@
           "createdAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "evidences" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AfterSaleEvidenceView"
+            }
+          }
+        }
+      },
+      "AfterSaleEvidenceView" : {
+        "type" : "object",
+        "properties" : {
+          "assetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "url" : {
+            "type" : "string"
+          },
+          "mimeType" : {
+            "type" : "string"
+          },
+          "byteSize" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "width" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "height" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
@@ -14910,6 +15032,17 @@
             "type" : "array",
             "items" : {
               "$ref" : "#/components/schemas/TopicSummary"
+            }
+          }
+        }
+      },
+      "ApiDataListTrendingTermView" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/TrendingTermView"
             }
           }
         }
@@ -15736,6 +15869,16 @@
             "type" : "string",
             "maxLength" : 500,
             "minLength" : 0
+          },
+          "evidenceAssetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64",
+              "minimum" : 1
+            },
+            "maxItems" : 6,
+            "minItems" : 0
           }
         },
         "required" : [ "orderId", "reason", "type" ]
@@ -17093,6 +17236,31 @@
           }
         },
         "required" : [ "itemId" ]
+      },
+      "EscalateRequest" : {
+        "type" : "object",
+        "properties" : {
+          "rebuttalNote" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          },
+          "reason" : {
+            "type" : "string",
+            "maxLength" : 500,
+            "minLength" : 0
+          },
+          "evidenceAssetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64",
+              "minimum" : 1
+            },
+            "maxItems" : 6,
+            "minItems" : 0
+          }
+        }
       },
       "EvaluationSummaryResponse" : {
         "type" : "object",
@@ -20931,6 +21099,16 @@
             "type" : "string",
             "maxLength" : 500,
             "minLength" : 0
+          },
+          "evidenceAssetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64",
+              "minimum" : 1
+            },
+            "maxItems" : 6,
+            "minItems" : 0
           }
         },
         "required" : [ "note" ]
@@ -22545,6 +22723,26 @@
           "totalWorks" : {
             "type" : "integer",
             "format" : "int64"
+          }
+        }
+      },
+      "TrendingTermView" : {
+        "type" : "object",
+        "properties" : {
+          "term" : {
+            "type" : "string"
+          },
+          "tagId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "score" : {
+            "type" : "number",
+            "format" : "double"
           }
         }
       },

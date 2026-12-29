@@ -14,10 +14,12 @@ import com.eypasoft.euframe.forum.api.SearchForumUseCase;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.discovery.search.dto.SearchResponse;
+import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -31,6 +33,8 @@ import java.util.concurrent.Executor;
 
 @Service
 public class SearchService {
+    public static final int DEFAULT_TRENDING_LIMIT = 10;
+    public static final int MAX_TRENDING_LIMIT = 10;
     private static final int OVERVIEW_SIZE = 8;
 
     private final SearchContentUseCase content;
@@ -73,6 +77,60 @@ public class SearchService {
             return List.of();
         }
         return content.suggestions(keyword, OVERVIEW_SIZE, viewerRating);
+    }
+
+    /**
+     * 获取当前查看者分级可见的热门搜索词，按「条数 + 分级上限 + 启用分区掩码」做短期共享缓存，
+     * 防止高分级标签泄露给游客或未持有通行证的普通用户。
+     */
+    @Cacheable(
+            cacheNames = "search-trending",
+            key = "#root.target.trendingCacheKey(#limit, #viewerRating)",
+            condition = "#root.target.isSearchEnabled()",
+            sync = true
+    )
+    public List<TrendingTermView> getTrendingTerms(int limit, ContentRating viewerRating) {
+        RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
+        if ("00000".equals(modules.contentMask())) {
+            return List.of();
+        }
+        int effectiveLimit = normalizeTrendingLimit(limit);
+        ContentRating effectiveRating = effectiveRating(viewerRating);
+        List<ContentSearchView.TrendingTag> tags = content.trendingTags(effectiveLimit, effectiveRating);
+        if (tags == null || tags.isEmpty()) {
+            return List.of();
+        }
+        List<TrendingTermView> result = new ArrayList<>(Math.min(tags.size(), effectiveLimit));
+        for (ContentSearchView.TrendingTag tag : tags) {
+            if (tag == null || tag.name() == null || tag.name().isBlank()) {
+                continue;
+            }
+            result.add(new TrendingTermView(tag.name().trim(), tag.tagId(), tag.articleCount(), tag.score()));
+            if (result.size() >= effectiveLimit) {
+                break;
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    public boolean isSearchEnabled() {
+        return RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).search();
+    }
+
+    public String trendingCacheKey(int limit, ContentRating viewerRating) {
+        RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
+        return normalizeTrendingLimit(limit) + ":" + effectiveRating(viewerRating).name() + ":" + modules.contentMask();
+    }
+
+    private static int normalizeTrendingLimit(int limit) {
+        if (limit < 1) {
+            return 1;
+        }
+        return Math.min(limit, MAX_TRENDING_LIMIT);
+    }
+
+    private static ContentRating effectiveRating(ContentRating viewerRating) {
+        return viewerRating == null ? ContentRating.GENERAL : viewerRating;
     }
 
     public SearchResponse searchOverview(String keyword, ContentRating viewerRating, ForumSearchViewer viewer) {

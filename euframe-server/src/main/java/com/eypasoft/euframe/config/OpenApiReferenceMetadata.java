@@ -126,6 +126,7 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/feed/following/suggestions", "获取值得关注的活跃创作者推荐列表"),
             Map.entry("GET /api/v1/search/overview", "获取搜索热词与搜索发现概览"),
             Map.entry("GET /api/v1/search/suggest", "获取搜索框实时联想补全建议"),
+            Map.entry("GET /api/v1/search/trending", "获取当前分级可见的热门搜索词列表"),
             Map.entry("GET /api/v1/search/result", "执行跨作品、社区话题与用户的综合检索"),
 
             // 5. 社区论坛与版务

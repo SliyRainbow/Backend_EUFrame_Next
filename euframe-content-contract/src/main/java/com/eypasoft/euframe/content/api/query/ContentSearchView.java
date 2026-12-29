@@ -37,4 +37,15 @@ public final class ContentSearchView {
                     viewCount, likeCount, createdAt, updatedAt, null, null, null, 0, 0, null);
         }
     }
+
+    /**
+     * 按查看者分级范围聚合出的热门内容标签项。
+     */
+    public record TrendingTag(
+            @JsonSerialize(using = ToStringSerializer.class) long tagId,
+            String name,
+            long articleCount,
+            double score
+    ) {
+    }
 }

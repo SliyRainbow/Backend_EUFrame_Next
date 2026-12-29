@@ -18,6 +18,11 @@ import java.util.List;
  */
 public interface ContentSearchReader {
     List<String> suggestions(String keyword, int size, ContentRating viewerRating);
+
+    default List<TrendingTagRow> trendingTags(int limit, ContentRating viewerRating) {
+        return List.of();
+    }
+
     java.util.Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating);
 
     PageResult<SearchRow> search(String keyword, ArticleType type, PageWindow pageable, boolean popularFirst, ContentRating viewerRating);
@@ -33,6 +38,9 @@ public interface ContentSearchReader {
     }
 
     PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating);
+
+    record TrendingTagRow(long tagId, String name, long articleCount, double score) {
+    }
 
     record SearchRow(
             long id,
