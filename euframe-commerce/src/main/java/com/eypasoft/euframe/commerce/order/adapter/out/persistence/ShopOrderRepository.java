@@ -45,6 +45,105 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     Page<ShopOrderEntity> findByBuyerUserIdAndStatusOrderByIdDesc(Long buyerUserId, String status, Pageable pageable);
 
+    @Query(value = """
+            SELECT o.*
+            FROM commerce.shop_order o
+            WHERE o.buyer_user_id = :buyerUserId
+              AND (
+                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.order_line l
+                      WHERE l.order_id = o.id
+                        AND (
+                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                        )
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.merchant m
+                      WHERE m.id = o.merchant_id
+                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                  )
+              )
+            ORDER BY o.id DESC
+            """,
+            countQuery = """
+            SELECT COUNT(*)
+            FROM commerce.shop_order o
+            WHERE o.buyer_user_id = :buyerUserId
+              AND (
+                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.order_line l
+                      WHERE l.order_id = o.id
+                        AND (
+                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                        )
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.merchant m
+                      WHERE m.id = o.merchant_id
+                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                  )
+              )
+            """,
+            nativeQuery = true)
+    Page<ShopOrderEntity> searchByBuyerOrderByIdDesc(@Param("buyerUserId") Long buyerUserId,
+                                                     @Param("pattern") String pattern,
+                                                     Pageable pageable);
+
+    @Query(value = """
+            SELECT o.*
+            FROM commerce.shop_order o
+            WHERE o.buyer_user_id = :buyerUserId
+              AND o.status = :status
+              AND (
+                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.order_line l
+                      WHERE l.order_id = o.id
+                        AND (
+                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                        )
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.merchant m
+                      WHERE m.id = o.merchant_id
+                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                  )
+              )
+            ORDER BY o.id DESC
+            """,
+            countQuery = """
+            SELECT COUNT(*)
+            FROM commerce.shop_order o
+            WHERE o.buyer_user_id = :buyerUserId
+              AND o.status = :status
+              AND (
+                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.order_line l
+                      WHERE l.order_id = o.id
+                        AND (
+                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                        )
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM commerce.merchant m
+                      WHERE m.id = o.merchant_id
+                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                  )
+              )
+            """,
+            nativeQuery = true)
+    Page<ShopOrderEntity> searchByBuyerAndStatusOrderByIdDesc(@Param("buyerUserId") Long buyerUserId,
+                                                              @Param("status") String status,
+                                                              @Param("pattern") String pattern,
+                                                              Pageable pageable);
+
     /** 商户后台的全部订单。走 {@code idx_shop_order_merchant} 的前缀列。 */
     Page<ShopOrderEntity> findByMerchantIdOrderByIdDesc(Long merchantId, Pageable pageable);
 

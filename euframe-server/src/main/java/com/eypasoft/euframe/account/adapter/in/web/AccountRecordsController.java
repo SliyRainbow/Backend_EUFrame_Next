@@ -11,6 +11,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -32,8 +33,10 @@ public class AccountRecordsController {
     public ApiData<PageResult<AccountOrderView>> orders(@AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
-            @RequestParam(required = false) OrderStatus status) {
-        return new ApiData<>(records.orders(AuthenticatedPrincipals.requireUserId(user, "请先登录"), status, new PageWindow(page - 1, size)));
+            @RequestParam(required = false) OrderStatus status,
+            @RequestParam(required = false) @Size(max = 80) String keyword) {
+        return new ApiData<>(records.orders(
+                AuthenticatedPrincipals.requireUserId(user, "请先登录"), status, keyword, new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/wallet/records", produces = "application/json")

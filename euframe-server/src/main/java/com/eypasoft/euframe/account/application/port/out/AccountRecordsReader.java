@@ -8,7 +8,11 @@ import com.eypasoft.euframe.common.model.PageWindow;
 
 /** Read-only account projection spanning purchases, recharge payments and wallet entries. */
 public interface AccountRecordsReader {
-    PageResult<OrderReference> orders(long userId, OrderStatus status, PageWindow window);
+    default PageResult<OrderReference> orders(long userId, OrderStatus status, PageWindow window) {
+        return orders(userId, status, null, window);
+    }
+
+    PageResult<OrderReference> orders(long userId, OrderStatus status, String keyword, PageWindow window);
     PageResult<WalletRecordView> wallet(long userId, String asset, PageWindow window);
 
     record OrderReference(long id, AccountOrderView.Kind kind, AccountOrderView.PassOrder pass) { }

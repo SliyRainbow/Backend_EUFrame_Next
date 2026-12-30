@@ -14,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 
 /** Account read projection in the composition module. It never copies or mutates business records. */
 @Repository
@@ -23,22 +24,45 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                 WHERE e.user_id=r.user_id AND e.asset_type='BALANCE'
                   AND e.business_type='WALLET_RECHARGE' AND e.business_key=r.pay_no)
             """;
+    private static final String SHOP_KEYWORD_FILTER = """
+             AND (
+                LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                OR EXISTS (
+                    SELECT 1 FROM commerce.order_line l
+                    WHERE l.order_id = o.id
+                      AND (LOWER(l.product_title) LIKE :pattern ESCAPE '!' OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!')
+                )
+                OR EXISTS (
+                    SELECT 1 FROM commerce.merchant m
+                    WHERE m.id = o.merchant_id
+                      AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                )
+            )""";
+    private static final String PASS_KEYWORD_FILTER = """
+             AND (
+                LOWER(p.purchase_no) LIKE :pattern ESCAPE '!'
+                OR LOWER(p.plan_name) LIKE :pattern ESCAPE '!'
+            )""";
     private final NamedParameterJdbcTemplate jdbc;
 
     public JdbcAccountRecordsReader(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     @Override
-    public PageResult<OrderReference> orders(long userId, OrderStatus status, PageWindow window) {
+    public PageResult<OrderReference> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
         var parameters = new MapSqlParameterSource("user", userId).addValue("limit", window.size()).addValue("offset", window.offset());
-        String filter = status == null ? "" : " AND status=:status";
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        boolean hasKeyword = !normalizedKeyword.isEmpty();
+        if (hasKeyword) parameters.addValue("pattern", toLikePattern(normalizedKeyword));
+        String shopFilter = (status == null ? "" : " AND o.status=:status") + (hasKeyword ? SHOP_KEYWORD_FILTER : "");
+        String passFilter = hasKeyword ? PASS_KEYWORD_FILTER : "";
         if (status != null) parameters.addValue("status", status.name());
         boolean includePasses = status == null || status == OrderStatus.FULFILLED;
-        long total = jdbc.queryForObject("SELECT count(*) FROM commerce.shop_order WHERE buyer_user_id=:user" + filter, parameters, Long.class);
+        long total = jdbc.queryForObject("SELECT count(*) FROM commerce.shop_order o WHERE o.buyer_user_id=:user" + shopFilter, parameters, Long.class);
         if (includePasses) total += jdbc.queryForObject(
-                "SELECT count(*) FROM identity.content_access_pass_purchase WHERE user_id=:user", parameters, Long.class);
-        String shop = "SELECT id,'SHOP' AS kind,created_at FROM commerce.shop_order WHERE buyer_user_id=:user" + filter;
-        String combined = includePasses ? shop + " UNION ALL SELECT id,'CONTENT_PASS',created_at"
-                + " FROM identity.content_access_pass_purchase WHERE user_id=:user" : shop;
+                "SELECT count(*) FROM identity.content_access_pass_purchase p WHERE p.user_id=:user" + passFilter, parameters, Long.class);
+        String shop = "SELECT o.id,'SHOP' AS kind,o.created_at FROM commerce.shop_order o WHERE o.buyer_user_id=:user" + shopFilter;
+        String combined = includePasses ? shop + " UNION ALL SELECT p.id,'CONTENT_PASS',p.created_at"
+                + " FROM identity.content_access_pass_purchase p WHERE p.user_id=:user" + passFilter : shop;
         List<OrderReference> rows = jdbc.query("""
                 WITH selected AS (
                     SELECT * FROM (%s) records ORDER BY created_at DESC,kind,id DESC LIMIT :limit OFFSET :offset
@@ -57,6 +81,14 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
             return new OrderReference(rs.getLong("id"), kind, pass);
         });
         return PageResult.of(rows, window, total);
+    }
+
+    private static String toLikePattern(String keyword) {
+        String escaped = keyword.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return "%" + escaped + "%";
     }
 
     @Override

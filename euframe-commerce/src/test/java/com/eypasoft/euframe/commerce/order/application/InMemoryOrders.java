@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -95,13 +96,22 @@ public final class InMemoryOrders implements OrderPersistencePort {
     }
 
     @Override
-    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
+    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
+        String normalized = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<ShopOrder> matched = stored.values().stream()
                 .filter(order -> order.buyerUserId() == buyerUserId)
                 .filter(order -> status == null || order.status() == status)
+                .filter(order -> normalized.isEmpty() || matchesKeyword(order, normalized))
                 .sorted(Comparator.comparingLong(ShopOrder::id).reversed())
                 .toList();
         return PageResult.of(matched, window, matched.size());
+    }
+
+    private static boolean matchesKeyword(ShopOrder order, String lowerKeyword) {
+        if (order.orderNo().toLowerCase(Locale.ROOT).contains(lowerKeyword)) return true;
+        return order.lines().stream().anyMatch(line ->
+                line.productTitle().toLowerCase(Locale.ROOT).contains(lowerKeyword)
+                        || line.skuName().toLowerCase(Locale.ROOT).contains(lowerKeyword));
     }
 
     @Override
