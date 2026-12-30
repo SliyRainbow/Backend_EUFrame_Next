@@ -6,6 +6,7 @@ import com.eypasoft.euframe.message.notification.application.port.out.Notificati
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationRecord;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.query.NotificationUnreadCountView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
@@ -53,19 +54,32 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public NotificationPageView list(long userId, Long cursor, int size) {
+        return list(userId, cursor, size, NotificationCategory.ALL);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationPageView list(long userId, Long cursor, int size, NotificationCategory category) {
         int limit = PageSizePolicy.PUBLIC.resolve(size);
-        List<NotificationRecord> rows = persistence.findBefore(userId, cursor, limit + 1);
+        NotificationCategory resolved = category == null ? NotificationCategory.ALL : category;
+        List<NotificationRecord> rows = persistence.findBefore(userId, cursor, limit + 1, resolved);
         boolean hasMore = rows.size() > limit;
         List<NotificationRecord> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = hasMore && !page.isEmpty() ? Long.toString(page.getLast().id()) : null;
         Map<Long, IdentityAccountView> actors = resolveActors(page);
+        var counts = persistence.unreadCounts(userId);
         return new NotificationPageView(page.stream().map(row -> toView(row, actors)).toList(),
-                nextCursor, hasMore, persistence.unreadCount(userId));
+                nextCursor, hasMore, counts.total(), counts.systemUnreadCount(), counts.interactionsUnreadCount());
     }
 
     @Transactional(readOnly = true)
     public long unreadCount(long userId) {
         return persistence.unreadCount(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationUnreadCountView unreadCounts(long userId) {
+        var counts = persistence.unreadCounts(userId);
+        return new NotificationUnreadCountView(counts.total(), counts.systemUnreadCount(), counts.interactionsUnreadCount());
     }
 
     @Transactional
@@ -75,7 +89,12 @@ public class NotificationService {
 
     @Transactional
     public int markAllRead(long userId) {
-        return persistence.markAllRead(userId);
+        return markAllRead(userId, NotificationCategory.ALL);
+    }
+
+    @Transactional
+    public int markAllRead(long userId, NotificationCategory category) {
+        return persistence.markAllRead(userId, category == null ? NotificationCategory.ALL : category);
     }
 
     private Map<Long, IdentityAccountView> resolveActors(List<NotificationRecord> rows) {
