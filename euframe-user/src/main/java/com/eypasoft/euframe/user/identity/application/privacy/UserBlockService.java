@@ -2,6 +2,8 @@ package com.eypasoft.euframe.user.identity.application.privacy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserBlockUseCase;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowChangePort;
+import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.identity.application.port.out.UserBlockPersistencePort;
 import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
@@ -15,10 +17,19 @@ public class UserBlockService implements ManageUserBlockUseCase {
 
     private final UserBlockPersistencePort blocks;
     private final IdentityAccountPersistencePort accounts;
+    private final FollowPersistencePort follows;
+    private final FollowChangePort followChanges;
 
-    public UserBlockService(UserBlockPersistencePort blocks, IdentityAccountPersistencePort accounts) {
+    public UserBlockService(
+            UserBlockPersistencePort blocks,
+            IdentityAccountPersistencePort accounts,
+            FollowPersistencePort follows,
+            FollowChangePort followChanges
+    ) {
         this.blocks = blocks;
         this.accounts = accounts;
+        this.follows = follows;
+        this.followChanges = followChanges;
     }
 
     @Override
@@ -51,6 +62,12 @@ public class UserBlockService implements ManageUserBlockUseCase {
             throw new BusinessException(400, "user.cannot_block_staff", "不能拉黑站点工作人员");
         }
         blocks.insert(blockerId, targetUserId);
+        if (follows.unfollow(blockerId, targetUserId)) {
+            followChanges.followingChanged(blockerId);
+        }
+        if (follows.unfollow(targetUserId, blockerId)) {
+            followChanges.followingChanged(targetUserId);
+        }
     }
 
     @Override

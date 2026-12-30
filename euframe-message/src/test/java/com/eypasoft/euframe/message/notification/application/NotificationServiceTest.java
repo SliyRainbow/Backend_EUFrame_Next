@@ -2,19 +2,25 @@ package com.eypasoft.euframe.message.notification.application;
 
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationRecord;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.UnreadCounts;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -95,5 +101,53 @@ class NotificationServiceTest {
         assertThat(service.markAllRead(USER_ID, NotificationCategory.SYSTEM)).isEqualTo(2);
 
         verify(persistence).markAllRead(USER_ID, NotificationCategory.SYSTEM);
+    }
+
+    @Test
+    void recordSuppressesMentionCommentAndForumNotificationsWhenRecipientBlockedActor() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var userBlocks = mock(UserBlockDirectory.class);
+        var service = new NotificationService(persistence, events, accounts, userBlocks);
+
+        when(userBlocks.isBlocked(USER_ID, ACTOR_ID)).thenReturn(true);
+
+        for (String type : List.of(
+                "ARTICLE_COMMENT",
+                "ARTICLE_COMMENT_REPLY",
+                "ARTICLE_COMMENT_MENTION",
+                "FORUM_REPLY",
+                "FORUM_REPLY_CHILD",
+                "FORUM_MENTION",
+                "FORUM_REPLY_LIKE"
+        )) {
+            service.record(USER_ID, type, ACTOR_ID, "ARTICLE", "1", Map.of("excerpt", "hi"), null);
+        }
+
+        verify(persistence, never()).insertIfAbsent(any(NewNotification.class));
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void recordDeliversNotificationsForNonBlockedActorsStaffAndSystemEvents() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var userBlocks = mock(UserBlockDirectory.class);
+        var service = new NotificationService(persistence, events, accounts, userBlocks);
+
+        when(userBlocks.isBlocked(USER_ID, ACTOR_ID)).thenReturn(false);
+        var row = new NotificationRecord(50L, USER_ID, "ARTICLE_COMMENT_MENTION", ACTOR_ID, "ARTICLE", "1",
+                Map.of(), false, Instant.now());
+        when(persistence.insertIfAbsent(any(NewNotification.class))).thenReturn(Optional.of(row));
+        when(accounts.findByIds(Set.of(ACTOR_ID))).thenReturn(Map.of(ACTOR_ID,
+                new IdentityAccountView(ACTOR_ID, "staff", "Staff", "/s.png", "", "ADMIN", 1, 0L, 1)));
+
+        service.record(USER_ID, "ARTICLE_COMMENT_MENTION", ACTOR_ID, "ARTICLE", "1", Map.of());
+        // System/moderation notification is never suppressed even if actorId is non-null or null
+        service.record(USER_ID, "MODERATION_REPORT_RESOLVED", null, "REPORT", "9", Map.of());
+
+        verify(persistence, times(2)).insertIfAbsent(any(NewNotification.class));
     }
 }

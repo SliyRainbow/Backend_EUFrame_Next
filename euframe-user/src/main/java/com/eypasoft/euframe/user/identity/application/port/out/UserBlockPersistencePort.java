@@ -11,6 +11,10 @@ public interface UserBlockPersistencePort {
 
     boolean exists(long blockerId, long targetUserId);
 
+    boolean existsBetween(long userIdA, long userIdB);
+
+    List<Long> findBlockedUserIds(long blockerId, int limit);
+
     void insert(long blockerId, long targetUserId);
 
     void delete(long blockerId, long targetUserId);

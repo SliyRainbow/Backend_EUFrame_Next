@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,8 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class FollowRelationServiceTest {
     private static final long ME = 1L;
@@ -48,6 +51,29 @@ class FollowRelationServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getStatus()).isEqualTo(404));
         assertThat(follows.pairs).isEmpty();
         assertThat(changed).isEmpty();
+    }
+
+    @Test
+    void rejectsFollowWith403WhenBlockedInEitherDirectionAndAllowsExemptStaff() {
+        UserBlockDirectory userBlocks = mock(UserBlockDirectory.class);
+        FollowRelationService blockAware = new FollowRelationService(follows, changed::add, userBlocks);
+        when(userBlocks.isBlockedBetween(ME, CREATOR)).thenReturn(true);
+        when(userBlocks.isBlockedBetween(CREATOR, ME)).thenReturn(true);
+
+        assertThatThrownBy(() -> blockAware.follow(ME, CREATOR))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(403);
+                    assertThat(ex.getMessageKey()).isEqualTo("user.follow_blocked");
+                });
+        assertThatThrownBy(() -> blockAware.follow(CREATOR, ME))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(403));
+        assertThat(follows.pairs).isEmpty();
+        assertThat(changed).isEmpty();
+
+        // Staff exemption: isBlockedBetween returns false for ADMIN/EDITOR actors
+        when(userBlocks.isBlockedBetween(ME, CREATOR)).thenReturn(false);
+        blockAware.follow(ME, CREATOR);
+        assertThat(follows.pairs).containsExactly(List.of(ME, CREATOR));
     }
 
     /** 与 JdbcFollowStorageAdapter 同语义：目标不存在时不建关系，写操作幂等。 */

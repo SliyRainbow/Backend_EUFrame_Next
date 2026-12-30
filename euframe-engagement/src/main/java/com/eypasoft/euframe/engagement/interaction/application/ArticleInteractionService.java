@@ -17,6 +17,7 @@ import com.eypasoft.euframe.engagement.interaction.application.port.out.Engageme
 import com.eypasoft.euframe.engagement.interaction.application.port.out.InteractionPersistencePort;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
@@ -53,6 +54,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     private final RuntimeSettingsProvider settings;
     private final CommentViewerPolicy viewers;
     private final CommentArticleSnapshotPort articleSnapshots;
+    private final UserBlockDirectory userBlocks;
 
     public ArticleInteractionService(
             InteractionPersistencePort persistence,
@@ -66,7 +68,23 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             CommentViewerPolicy viewers
     ) {
         this(persistence, access, authors, notifications, engagementChanges, sanitizer, sanctions, settings,
-                viewers, Optional.empty());
+                viewers, Optional.empty(), UserBlockDirectory.NONE);
+    }
+
+    public ArticleInteractionService(
+            InteractionPersistencePort persistence,
+            ArticleInteractionAccessPort access,
+            CommentAuthorDirectoryPort authors,
+            CommentNotificationPort notifications,
+            EngagementChangePort engagementChanges,
+            CommentContentSanitizerPort sanitizer,
+            UserSanctionQuery sanctions,
+            RuntimeSettingsProvider settings,
+            CommentViewerPolicy viewers,
+            Optional<CommentArticleSnapshotPort> articleSnapshots
+    ) {
+        this(persistence, access, authors, notifications, engagementChanges, sanitizer, sanctions, settings,
+                viewers, articleSnapshots, UserBlockDirectory.NONE);
     }
 
     @Autowired
@@ -80,7 +98,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             UserSanctionQuery sanctions,
             RuntimeSettingsProvider settings,
             CommentViewerPolicy viewers,
-            Optional<CommentArticleSnapshotPort> articleSnapshots
+            Optional<CommentArticleSnapshotPort> articleSnapshots,
+            UserBlockDirectory userBlocks
     ) {
         this.persistence = persistence;
         this.access = access;
@@ -94,6 +113,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         this.articleSnapshots = articleSnapshots == null
                 ? CommentArticleSnapshotPort.NONE
                 : articleSnapshots.orElse(CommentArticleSnapshotPort.NONE);
+        this.userBlocks = userBlocks == null ? UserBlockDirectory.NONE : userBlocks;
     }
 
     @Override
@@ -128,8 +148,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         int safeSize = Math.max(1, Math.min(size, 50));
         if (cursor != null && cursor <= 0) throw new BusinessException("评论游标无效");
         long queryActorId = actorId == null || actorId <= 0 ? -1 : actorId;
-        InteractionPersistencePort.CommentSlice slice = persistence.findComments(
-                articleId, queryActorId, cursor, safeSize, sort == CommentSort.HOT);
+        Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(actorId);
+        InteractionPersistencePort.CommentSlice slice = excludedAuthorIds.isEmpty()
+                ? persistence.findComments(articleId, queryActorId, cursor, safeSize, sort == CommentSort.HOT)
+                : persistence.findComments(articleId, queryActorId, cursor, safeSize, sort == CommentSort.HOT, excludedAuthorIds);
         Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(slice));
         return new CommentPage(
                 slice.roots().stream().map(comment -> view(comment, directory)).toList(),
@@ -154,6 +176,11 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         String contentHtml = sanitizer.sanitize(stripControls(command.content()));
         String contentText = normalizeComment(sanitizer.toText(contentHtml));
         com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(settings).requireClean(contentText, "评论内容");
+        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId).orElse(null);
+        if (article != null && article.authorId() > 0 && article.authorId() != actorId
+                && userBlocks.isBlocked(article.authorId(), actorId)) {
+            throw new BusinessException(403, "interaction.blocked_by_author", "对方已将你拉黑，无法评论");
+        }
 
         Long rootId = null;
         Long replyToUserId = command.replyToUserId();
@@ -170,8 +197,18 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             if (replyToUserId <= 0 || !persistence.isUserInThread(articleId, rootId, replyToUserId)) {
                 throw new BusinessException("回复目标不属于当前评论线程");
             }
-            if (replyToUserId == parent.userId() && parent.guestAuthorName() != null && !parent.guestAuthorName().isBlank()) {
+            boolean parentIsGuest = parent.guestAuthorName() != null && !parent.guestAuthorName().isBlank();
+            if (replyToUserId == parent.userId() && parentIsGuest) {
                 guestReplyToName = parent.guestAuthorName();
+            }
+            if (!parentIsGuest && parent.userId() > 0 && parent.userId() != actorId
+                    && userBlocks.isBlocked(parent.userId(), actorId)) {
+                throw new BusinessException(403, "interaction.blocked_by_author", "对方已将你拉黑，无法回复");
+            }
+            if (replyToUserId > 0 && replyToUserId != actorId && guestReplyToName == null
+                    && (parentIsGuest || replyToUserId != parent.userId())
+                    && userBlocks.isBlocked(replyToUserId, actorId)) {
+                throw new BusinessException(403, "interaction.blocked_by_author", "对方已将你拉黑，无法回复");
             }
         } else if (replyToUserId != null) {
             throw new BusinessException("根评论不能指定回复用户");
@@ -223,9 +260,18 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         var root = persistence.findVisibleComment(articleId, rootId)
                 .filter(comment -> comment.parentId() == null)
                 .orElseThrow(() -> new BusinessException(404, "主评论不存在"));
+        Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(actorId);
+        if (!excludedAuthorIds.isEmpty()
+                && (root.guestAuthorName() == null || root.guestAuthorName().isBlank())
+                && excludedAuthorIds.contains(root.userId())) {
+            throw new BusinessException(404, "主评论不存在");
+        }
         if (cursor != null && cursor <= 0) throw new BusinessException(400, "评论游标无效");
-        var slice = persistence.findChildren(articleId, root.id(), actorId == null ? -1 : actorId,
-                cursor, Math.max(1, Math.min(size, 50)));
+        long queryActorId = actorId == null ? -1 : actorId;
+        int safeSize = Math.max(1, Math.min(size, 50));
+        var slice = excludedAuthorIds.isEmpty()
+                ? persistence.findChildren(articleId, root.id(), queryActorId, cursor, safeSize)
+                : persistence.findChildren(articleId, root.id(), queryActorId, cursor, safeSize, excludedAuthorIds);
         var directory = authors.findByIds(collectUserIds(slice));
         return new CommentPage(slice.roots().stream().map(comment -> view(comment, directory)).toList(),
                 slice.nextCursor() == null ? null : slice.nextCursor().toString(), slice.hasMore());
@@ -235,7 +281,11 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Transactional(readOnly = true)
     public CommentView getThreadContaining(long articleId, long commentId, Long actorId) {
         requireAccessible(articleId, actorId);
-        var root = persistence.findThreadContaining(articleId, commentId, actorId == null ? -1 : actorId)
+        long queryActorId = actorId == null ? -1 : actorId;
+        Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(actorId);
+        var root = (excludedAuthorIds.isEmpty()
+                ? persistence.findThreadContaining(articleId, commentId, queryActorId)
+                : persistence.findThreadContaining(articleId, commentId, queryActorId, excludedAuthorIds))
                 .orElseThrow(() -> new BusinessException(404, "评论不存在"));
         return view(root, authors.findByIds(collectUserIds(root)));
     }
