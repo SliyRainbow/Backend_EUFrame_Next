@@ -25,10 +25,21 @@ public interface CreatorDashboardReader {
 
     List<CreatorDashboardView.Item> topItems(long ownerId, int limit);
 
+    default PageResult<CreatorDashboardView.Item> works(
+            long ownerId,
+            ArticleType type,
+            ArticleStatus status,
+            WorkSort sort,
+            PageWindow pageable
+    ) {
+        return works(ownerId, type, status, null, sort, pageable);
+    }
+
     PageResult<CreatorDashboardView.Item> works(
             long ownerId,
             ArticleType type,
             ArticleStatus status,
+            String keyword,
             WorkSort sort,
             PageWindow pageable
     );

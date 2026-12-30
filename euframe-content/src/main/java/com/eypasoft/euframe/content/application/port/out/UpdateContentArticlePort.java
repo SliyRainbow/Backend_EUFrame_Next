@@ -27,6 +27,13 @@ public interface UpdateContentArticlePort {
     boolean softDelete(long articleId, long authorId, long expectedVersion);
 
     /**
+     * 作者变更自己作品的状态（例如归档或转为草稿），使用乐观锁保护。
+     *
+     * @return 作品不在、不归这位作者或版本已变时为 false
+     */
+    boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status);
+
+    /**
      * @param blankChapterIds 小说里正文为空（没有文字也没有本站插图）的章节；其它品类恒为空
      * @param hasRevision     作品有没有修订稿
      */

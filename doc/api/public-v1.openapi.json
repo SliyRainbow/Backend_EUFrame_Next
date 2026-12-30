@@ -6368,6 +6368,15 @@
             "enum" : [ "DRAFT", "IN_REVIEW", "PUBLISHED", "REJECTED", "ARCHIVED" ]
           }
         }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
+          }
+        }, {
           "name" : "sort",
           "in" : "query",
           "required" : false,
@@ -6405,6 +6414,102 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataPageResultItem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      }
+    },
+    "/api/v1/content/creator/works/batch/delete" : {
+      "post" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "批量删除创作者本人作品稿件",
+        "operationId" : "CreatorDashboard_batchDeleteWorks",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchDeleteWorksRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchResult"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      }
+    },
+    "/api/v1/content/creator/works/batch/status" : {
+      "post" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "批量变更创作者本人作品状态",
+        "operationId" : "CreatorDashboard_batchUpdateWorkStatus",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchStatusWorksRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchResult"
                 }
               }
             }
@@ -11643,6 +11748,54 @@
         "x-domain" : "media"
       }
     },
+    "/api/v1/media/batch/delete" : {
+      "post" : {
+        "tags" : [ "媒体资源与分片上传" ],
+        "summary" : "批量删除个人媒体库中未被引用的素材",
+        "operationId" : "MediaAssetManagement_batchDelete",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchDeleteRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchDeleteResult"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "media"
+      }
+    },
     "/api/v1/media/lookup" : {
       "get" : {
         "tags" : [ "媒体资源与分片上传" ],
@@ -15000,6 +15153,22 @@
           }
         }
       },
+      "ApiDataBatchDeleteResult" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/BatchDeleteResult"
+          }
+        }
+      },
+      "ApiDataBatchResult" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/BatchResult"
+          }
+        }
+      },
       "ApiDataBlockStatus" : {
         "type" : "object",
         "properties" : {
@@ -16511,6 +16680,101 @@
           }
         }
       },
+      "BatchDeleteRequest" : {
+        "type" : "object",
+        "properties" : {
+          "assetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "assetIds" ]
+      },
+      "BatchDeleteResult" : {
+        "type" : "object",
+        "properties" : {
+          "succeeded" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "failed" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FailedAsset"
+            }
+          }
+        }
+      },
+      "BatchDeleteWorksRequest" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BatchWorkItem"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "BatchResult" : {
+        "type" : "object",
+        "properties" : {
+          "succeeded" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "failed" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FailedItem"
+            }
+          }
+        }
+      },
+      "BatchStatusWorksRequest" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string",
+            "enum" : [ "DRAFT", "IN_REVIEW", "PUBLISHED", "REJECTED", "ARCHIVED" ]
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BatchWorkItem"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "items", "status" ]
+      },
+      "BatchWorkItem" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "expectedVersion" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "expectedVersion", "id" ]
+      },
       "BlockStatus" : {
         "type" : "object",
         "properties" : {
@@ -17884,6 +18148,36 @@
           }
         },
         "required" : [ "articleIds", "batchId" ]
+      },
+      "FailedAsset" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "FailedItem" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
       },
       "FeedbackTargets" : {
         "type" : "object",

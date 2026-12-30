@@ -102,6 +102,16 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 """, Map.of("articleId", articleId, "authorId", authorId, "expectedVersion", expectedVersion)) == 1;
     }
 
+    @Override
+    public boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status) {
+        return jdbc.update("""
+                UPDATE content.article
+                SET status = :status, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :articleId AND author_id = :authorId AND version = :expectedVersion AND deleted_at IS NULL
+                """, Map.of("articleId", articleId, "authorId", authorId,
+                "expectedVersion", expectedVersion, "status", status.name())) == 1;
+    }
+
     private static Set<Long> longSet(Array array) throws SQLException {
         if (array == null) return Set.of();
         try {

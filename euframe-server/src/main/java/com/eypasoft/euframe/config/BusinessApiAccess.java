@@ -39,11 +39,12 @@ final class BusinessApiAccess {
             // 小说阅读进度为登录用户私有状态，必须排在公开 GET /api/v1/content/articles/** 之前
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/articles/*/reading/progress"),
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/authors/me/articles"),
-            new Rule(HttpMethod.GET, Access.USER, "/api/v1/content/creator/**"),
+            new Rule(null, Access.USER, "/api/v1/content/creator/**"),
             // The catalog root and lookup endpoint expose an owner's private media inventory.
             new Rule(HttpMethod.GET, Access.USER, "/api/v1/media", "/api/v1/media/lookup"),
             new Rule(HttpMethod.PATCH, Access.USER, "/api/v1/media/*"),
             new Rule(HttpMethod.DELETE, Access.USER, "/api/v1/media/*"),
+            new Rule(HttpMethod.POST, Access.USER, "/api/v1/media/batch/delete"),
             // 上传会话状态/分片列表是所有者私有资源，必须先于公开 GET /api/v1/content/** 匹配。
             new Rule(null, Access.USER, "/api/v1/media/uploads", "/api/v1/media/uploads/**"),
             new Rule(HttpMethod.GET, Access.PUBLIC, "/api/v1/media/session"),
