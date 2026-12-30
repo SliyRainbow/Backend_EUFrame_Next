@@ -67,9 +67,12 @@ public class DecorationCatalogService implements DecorationCatalogAdministration
 
     private static CatalogItem build(long id, DecorationKind kind, CatalogItemDraft draft) {
         if (draft == null) throw new BusinessException(400, "decoration.draft_required", "请填写装扮信息");
+        if (draft.priceAmount() != null) {
+            throw new BusinessException(400, "wallet.payment_method_unavailable", "装扮商城仅支持积分定价，不支持余额定价");
+        }
         return new CatalogItem(id, kind, draft.name(), draft.description(),
                 DecorationLook.of(kind, draft.imageUrl(), draft.titleText(), draft.color()),
-                new WalletPrice(draft.pricePoints(), draft.priceAmount()),
+                new WalletPrice(draft.pricePoints(), null),
                 draft.durationDays(), draft.listed(), draft.sortOrder());
     }
 
@@ -77,7 +80,7 @@ public class DecorationCatalogService implements DecorationCatalogAdministration
         DecorationLook.Fields look = item.look().fields();
         return new CatalogItemView(item.id(), item.kind(), item.name(), item.description(),
                 look.imageUrl(), look.titleText(), look.color(),
-                item.price().points(), item.price().amount(), item.durationDays(),
+                item.price().points(), null, item.durationDays(),
                 item.listed(), item.sortOrder(), ownerCount);
     }
 

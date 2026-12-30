@@ -4,6 +4,7 @@ import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
 import com.eypasoft.euframe.account.adapter.in.web.AccountRecordsController;
 import com.eypasoft.euframe.account.application.AccountRecordsService;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.security.JwtUtil;
@@ -148,6 +149,18 @@ class ContentPassAuthorizationTest {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(shop());
+    }
+
+    @Test
+    void aBalancePurchaseReturnsBadRequestWithPaymentMethodUnavailable() throws Exception {
+        when(shop().purchase(eq(VIEWER), any()))
+                .thenThrow(new BusinessException(400, "wallet.payment_method_unavailable", "内容通行证仅支持积分兑换"));
+
+        mvc.perform(signedIn(post("/api/v1/me/pass/purchases").header("Idempotency-Key", "balance-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"planId\":3,\"paymentMethod\":\"BALANCE\",\"confirmedPrice\":6.00,\"ageAttested\":true}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("wallet.payment_method_unavailable"));
     }
 
     private ContentPassShopService shop() {

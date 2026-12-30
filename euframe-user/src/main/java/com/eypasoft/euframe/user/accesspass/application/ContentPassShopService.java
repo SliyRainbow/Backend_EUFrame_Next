@@ -88,8 +88,11 @@ public class ContentPassShopService {
         PassPlan plan = plans.findById(command.planId()).filter(PassPlan::listed)
                 .filter(PassPlan::supported)
                 .orElseThrow(() -> new BusinessException(404, "content_pass.plan_not_found", "这档通行证不存在或已下架"));
+        if (command.paymentMethod() != WalletAsset.POINTS) {
+            throw new BusinessException(400, "wallet.payment_method_unavailable", "内容通行证仅支持积分兑换");
+        }
         requireEligibleAge(userId, plan, command.ageAttested());
-        WalletCharge charge = plan.price().chargeFor(command.paymentMethod());
+        WalletCharge charge = plan.price().chargeFor(WalletAsset.POINTS);
         if (!charge.matches(command.confirmedPrice())) {
             throw new BusinessException(409, "content_pass.price_changed", "价格有变动，请确认新的价格后再购买");
         }

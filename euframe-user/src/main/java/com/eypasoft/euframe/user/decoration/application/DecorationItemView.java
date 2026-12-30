@@ -24,6 +24,6 @@ public record DecorationItemView(
         DecorationLook.Fields look = item.look().fields();
         return new DecorationItemView(item.id(), item.kind(), item.name(), item.description(),
                 look.imageUrl(), look.titleText(), look.color(),
-                item.price().points(), item.price().amount(), item.durationDays());
+                item.price().points(), null, item.durationDays());
     }
 }

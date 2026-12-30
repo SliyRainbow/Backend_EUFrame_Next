@@ -101,14 +101,34 @@ class ContentPassShopServiceTest {
         AccessPass current = own(PassRating.ADULT, NOW.plus(Duration.ofDays(5)));
         PassPlan month = plan("成人月卡", PassRating.ADULT, 30, true, 0);
 
-        PassPurchaseReceipt receipt = shop.purchase(BUYER, buy(month, WalletAsset.BALANCE, "6", "key-1", false, true));
+        PassPurchaseReceipt receipt = shop.purchase(BUYER, buy(month, WalletAsset.POINTS, "500", "key-1", false, true));
 
         assertThat(receipt.change()).isEqualTo(PassChange.EXTEND);
-        assertThat(receipt.paidAmount()).isEqualByComparingTo("6.00");
+        assertThat(receipt.paidPoints()).isEqualTo(500L);
+        assertThat(receipt.paidAmount()).isNull();
         assertThat(store.findCurrent(BUYER)).hasValueSatisfying(pass -> {
             assertThat(pass.id()).isEqualTo(current.id());
             assertThat(pass.expiresAt()).isEqualTo(NOW.plus(Duration.ofDays(35)));
         });
+    }
+
+    @Test
+    void balancePaymentIsRejectedEvenWhenLegacyPriceAmountExistsAndOverviewNullsPriceAmount() {
+        PassPlan legacy = plan("遗留余额标价套餐", PassRating.ADULT, 30, true, 0);
+
+        PassOverview overview = shop.overviewOf(BUYER);
+        assertThat(overview.plans()).singleElement().satisfies(offer -> {
+            assertThat(offer.pricePoints()).isEqualTo(500L);
+            assertThat(offer.priceAmount()).isNull();
+        });
+
+        assertRefused(() -> shop.purchase(BUYER, buy(legacy, WalletAsset.BALANCE, "6.00", "key-balance", false, true)),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> shop.purchase(BUYER, buy(legacy, null, "500", "key-null-method", false, true)),
+                400, "wallet.payment_method_unavailable");
+        assertThat(wallet.debits()).isEmpty();
+        assertThat(store.findCurrent(BUYER)).isEmpty();
+        assertThat(store.purchases()).isEmpty();
     }
 
     @Test

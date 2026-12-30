@@ -2,6 +2,7 @@ package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
 import com.eypasoft.euframe.server.exception.GlobalExceptionHandler;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.security.RateLimiter;
@@ -135,6 +136,18 @@ class DecorationAuthorizationTest {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(shop());
+    }
+
+    @Test
+    void aBalancePurchaseReturnsBadRequestWithPaymentMethodUnavailable() throws Exception {
+        when(shop().purchase(eq(VIEWER), any()))
+                .thenThrow(new BusinessException(400, "wallet.payment_method_unavailable", "装扮商城仅支持积分兑换"));
+
+        mvc.perform(signedIn(post("/api/v1/me/decorations/purchases").header("Idempotency-Key", "balance-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"itemId\":3,\"paymentMethod\":\"BALANCE\",\"confirmedPrice\":6.00}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("wallet.payment_method_unavailable"));
     }
 
     @Test

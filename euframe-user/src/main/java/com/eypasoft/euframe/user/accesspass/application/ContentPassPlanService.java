@@ -68,6 +68,9 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
 
     private static PassPlan build(long id, PlanDraft draft) {
         if (draft == null) throw new BusinessException(400, "content_pass.plan_required", "请填写套餐信息");
+        if (draft.priceAmount() != null) {
+            throw new BusinessException(400, "wallet.payment_method_unavailable", "内容通行证仅支持积分定价，不支持余额定价");
+        }
         PassRating rating = PassRating.parse(draft.maxRating())
                 .orElseThrow(() -> new BusinessException(400, "content_pass.plan_rating_invalid", "通行证分级无效，请选择全年龄会员或成人分级"));
         return new PassPlan(
@@ -76,7 +79,7 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
                 draft.description(),
                 rating,
                 draft.durationDays(),
-                new WalletPrice(draft.pricePoints(), draft.priceAmount()),
+                new WalletPrice(draft.pricePoints(), null),
                 draft.listed(),
                 draft.sortOrder()
         );
@@ -93,7 +96,7 @@ public class ContentPassPlanService implements ContentPassPlanAdministration {
 
     private static PlanView view(PassPlan plan, long purchaseCount) {
         return new PlanView(plan.id(), plan.name(), plan.description(), plan.rating().name(), plan.durationDays(),
-                plan.price().points(), plan.price().amount(), plan.listed(), plan.sortOrder(), purchaseCount);
+                plan.price().points(), null, plan.listed(), plan.sortOrder(), purchaseCount);
     }
 
     private static BusinessException notFound() {
