@@ -55,16 +55,23 @@ public class StorefrontService {
     @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long categoryId, String keyword, StorefrontSort sort,
                                                       PageWindow window) {
-        return list(null, categoryId, keyword, sort, window);
+        return list(null, categoryId, keyword, sort, StorefrontFilter.NONE, window);
     }
 
     @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
                                                       StorefrontSort sort, PageWindow window) {
+        return list(merchantId, categoryId, keyword, sort, StorefrontFilter.NONE, window);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
+                                                      StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         requireMallEnabled();
         if (merchantId != null) merchants.requireActive(merchantId);
+        StorefrontFilter effectiveFilter = filter == null ? StorefrontFilter.NONE : filter;
         PageResult<ProductPersistencePort.ProductCard> page =
-                products.findListedCards(merchantId, expandCategory(categoryId), keyword, sort, window);
+                products.findListedCards(merchantId, expandCategory(categoryId), keyword, sort, effectiveFilter, window);
         // 一次取齐本页涉及的卖家名片，而不是每件商品查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());

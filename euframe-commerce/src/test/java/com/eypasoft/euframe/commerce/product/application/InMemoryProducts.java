@@ -91,21 +91,23 @@ public final class InMemoryProducts implements ProductPersistencePort {
 
     @Override
     public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
-                                          PageWindow window) {
+                                          StorefrontFilter filter, PageWindow window) {
+        StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
         return page(stored.values().stream()
                 .filter(p -> merchantId == null || p.merchantId() == merchantId)
                 .filter(p -> p.status() == ProductStatus.LISTED)
                 .filter(p -> categoryIds == null || categoryIds.isEmpty()
                         || categoryIds.contains(p.listing().categoryId()))
                 .filter(p -> keyword == null || matchesKeyword(p, keyword))
-                .sorted(orderFor(sort))
+                .filter(p -> matchesFilter(p, effective))
+                .sorted(orderFor(sort, effective.isPointsPricing()))
                 .toList(), window);
     }
 
     @Override
     public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
-                                                   StorefrontSort sort, PageWindow window) {
-        return findListed(merchantId, categoryIds, keyword, sort, window).map(InMemoryProducts::toCard);
+                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
+        return findListed(merchantId, categoryIds, keyword, sort, filter, window).map(InMemoryProducts::toCard);
     }
 
     @Override
@@ -129,17 +131,46 @@ public final class InMemoryProducts implements ProductPersistencePort {
                     && product.listing().subtitle().toLowerCase(Locale.ROOT).contains(lowered));
     }
 
-    private static Comparator<Product> orderFor(StorefrontSort sort) {
+    private static boolean matchesFilter(Product product, StorefrontFilter filter) {
+        if (!filter.hasSkuPredicates()) return true;
+        return product.skus().stream().anyMatch(sku -> matchesSku(sku, filter));
+    }
+
+    private static boolean matchesSku(ProductSku sku, StorefrontFilter filter) {
+        if (!sku.isActive()) return false;
+        if (filter.inStockOnly() && sku.stockQuantity() != null && sku.stockQuantity() <= 0) return false;
+        if (filter.isPointsPricing()) {
+            Long points = sku.pricing().points();
+            if (points == null) return false;
+            BigDecimal value = BigDecimal.valueOf(points);
+            if (filter.minPrice() != null && value.compareTo(filter.minPrice()) < 0) return false;
+            return filter.maxPrice() == null || value.compareTo(filter.maxPrice()) <= 0;
+        }
+        BigDecimal cash = sku.pricing().amount();
+        if (filter.currencyType() == StorefrontCurrency.CASH && cash == null) return false;
+        if (filter.minPrice() != null && (cash == null || cash.compareTo(filter.minPrice()) < 0)) return false;
+        return filter.maxPrice() == null || (cash != null && cash.compareTo(filter.maxPrice()) <= 0);
+    }
+
+    private static Comparator<Product> orderFor(StorefrontSort sort, boolean pointsPricing) {
         return switch (sort) {
             case LATEST -> Comparator.comparing(Product::listedAt,
                             Comparator.nullsLast(Comparator.reverseOrder()))
                     .thenComparing(Comparator.comparingLong(Product::id).reversed());
-            case PRICE_ASC -> Comparator.comparing(InMemoryProducts::minCashPrice,
-                            Comparator.nullsLast(Comparator.naturalOrder()))
-                    .thenComparingLong(Product::id);
-            case PRICE_DESC -> Comparator.comparing(InMemoryProducts::minCashPrice,
-                            Comparator.nullsLast(Comparator.reverseOrder()))
-                    .thenComparingLong(Product::id);
+            case PRICE_ASC -> pointsPricing
+                    ? Comparator.comparing(InMemoryProducts::minPointsPrice,
+                                    Comparator.nullsLast(Comparator.naturalOrder()))
+                            .thenComparingLong(Product::id)
+                    : Comparator.comparing(InMemoryProducts::minCashPrice,
+                                    Comparator.nullsLast(Comparator.naturalOrder()))
+                            .thenComparingLong(Product::id);
+            case PRICE_DESC -> pointsPricing
+                    ? Comparator.comparing(InMemoryProducts::minPointsPrice,
+                                    Comparator.nullsLast(Comparator.reverseOrder()))
+                            .thenComparingLong(Product::id)
+                    : Comparator.comparing(InMemoryProducts::minCashPrice,
+                                    Comparator.nullsLast(Comparator.reverseOrder()))
+                            .thenComparingLong(Product::id);
         };
     }
 
@@ -148,6 +179,16 @@ public final class InMemoryProducts implements ProductPersistencePort {
         return product.skus().stream()
                 .filter(ProductSku::isActive)
                 .map(sku -> sku.pricing().amount())
+                .filter(Objects::nonNull)
+                .min(Comparator.naturalOrder())
+                .orElse(null);
+    }
+
+    /** 积分起价：在售规格的最低积分价。无积分定价的商品得 null，排序时沉底。 */
+    private static Long minPointsPrice(Product product) {
+        return product.skus().stream()
+                .filter(ProductSku::isActive)
+                .map(sku -> sku.pricing().points())
                 .filter(Objects::nonNull)
                 .min(Comparator.naturalOrder())
                 .orElse(null);
@@ -172,7 +213,7 @@ public final class InMemoryProducts implements ProductPersistencePort {
     public List<Product> findAvailableLatest(int limit) {
         return stored.values().stream().filter(product -> product.status() == ProductStatus.LISTED)
                 .filter(product -> product.skus().stream().anyMatch(sku -> sku.isActive() && (sku.stockQuantity() == null || sku.stockQuantity() > 0)))
-                .sorted(orderFor(StorefrontSort.LATEST)).limit(limit).toList();
+                .sorted(orderFor(StorefrontSort.LATEST, false)).limit(limit).toList();
     }
 
     @Override
