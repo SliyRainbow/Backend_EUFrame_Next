@@ -112,4 +112,87 @@ class AccountRecordsIntegrationTest {
                     .satisfies(row -> assertThat(row.pass().name()).isEqualTo("Other"));
         });
     }
+
+    @Test
+    void ordersKeywordSearchFiltersShopAndContentPassWithStatusEscapingAndIsolation() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            account(991821);
+            account(991822);
+            account(991823);
+            jdbc.update("""
+                    INSERT INTO commerce.merchant(id,owner_user_id,display_name,status,created_at,updated_at)
+                    VALUES(991821,991822,'Starlight 50%_!Shop','ACTIVE',now(),now()),
+                          (991822,991823,'Moonbeam Goods','ACTIVE',now(),now())
+                    """);
+            jdbc.update("""
+                    INSERT INTO commerce.shop_order(id,order_no,buyer_user_id,merchant_id,status,total_amount,total_points,
+                        created_at,updated_at,payment_method,paid_at)
+                    VALUES(991821,'SHOP-ALPHA-01',991821,991821,'PENDING_PAYMENT',10,0,'2026-11-10T04:00:00Z',now(),NULL,NULL),
+                          (991822,'SHOP-BETA-02',991821,991822,'FULFILLED',20,0,'2026-11-10T02:00:00Z',now(),'BALANCE',now()),
+                          (991823,'SHOP-OTHER-03',991822,991821,'FULFILLED',30,0,'2026-11-10T05:00:00Z',now(),'BALANCE',now())
+                    """);
+            jdbc.update("""
+                    INSERT INTO commerce.order_line(order_id,product_title,sku_name,unit_price_amount,quantity,line_total_amount,line_total_points)
+                    VALUES(991821,'Premium Artbook','Hardcover_Ed',6,1,6,0),
+                          (991821,'Premium Sticker','Mini',4,1,4,0),
+                          (991822,'Plushie','Rainbow!XL',20,1,20,0),
+                          (991823,'Premium Artbook','Hardcover_Ed',30,1,30,0)
+                    """);
+            Long plan = jdbc.queryForObject("SELECT id FROM identity.content_access_pass_plan WHERE listed ORDER BY id LIMIT 1", Long.class);
+            jdbc.update("""
+                    INSERT INTO identity.content_access_pass_purchase(id,purchase_no,user_id,plan_id,plan_name,max_rating,duration_days,
+                        payment_method,paid_points,pass_change,expires_at,age_attested,idempotency_key,created_at)
+                    VALUES(991821,'PASS-GOLD-100%',991821,?,'Premium Pass 30d','ADULT',30,'POINTS',620,'GRANT',now()+interval '30 days',true,
+                           'unified-kw-pass-1','2026-11-10T03:00:00Z'),
+                          (991822,'PASS-SILVER-02',991822,?,'Premium Pass 30d','ADULT',30,'POINTS',620,'GRANT',now()+interval '30 days',true,
+                           'unified-kw-pass-2','2026-11-10T03:30:00Z')
+                    """, plan, plan);
+
+            // Keyword matching both SHOP (product_title) and CONTENT_PASS (plan_name) in time order + pagination
+            var bothPage0 = records.orders(991821, null, "premium", new PageWindow(0, 1));
+            assertThat(bothPage0.totalElements()).isEqualTo(2);
+            assertThat(bothPage0.content()).singleElement().satisfies(row -> {
+                assertThat(row.kind()).isEqualTo(AccountOrderView.Kind.SHOP);
+                assertThat(row.id()).isEqualTo(991821);
+            });
+            var bothPage1 = records.orders(991821, null, "premium", new PageWindow(1, 1));
+            assertThat(bothPage1.content()).singleElement().satisfies(row -> {
+                assertThat(row.kind()).isEqualTo(AccountOrderView.Kind.CONTENT_PASS);
+                assertThat(row.id()).isEqualTo(991821);
+            });
+
+            // Status + keyword: PENDING_PAYMENT excludes CONTENT_PASS; FULFILLED includes CONTENT_PASS
+            var pendingPremium = records.orders(991821, OrderStatus.PENDING_PAYMENT, "premium", new PageWindow(0, 10));
+            assertThat(pendingPremium.totalElements()).isEqualTo(1);
+            assertThat(pendingPremium.content()).extracting(row -> row.kind()).containsExactly(AccountOrderView.Kind.SHOP);
+
+            var fulfilledPremium = records.orders(991821, OrderStatus.FULFILLED, "premium", new PageWindow(0, 10));
+            assertThat(fulfilledPremium.totalElements()).isEqualTo(1);
+            assertThat(fulfilledPremium.content()).extracting(row -> row.kind()).containsExactly(AccountOrderView.Kind.CONTENT_PASS);
+
+            // SHOP order_no, sku_name, merchant display_name, and wildcard escaping (%, _, !)
+            assertThat(records.orders(991821, null, "shop-beta", new PageWindow(0, 10)).content())
+                    .singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(991822));
+            assertThat(records.orders(991821, null, "rainbow!xl", new PageWindow(0, 10)).content())
+                    .singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(991822));
+            assertThat(records.orders(991821, null, "50%_!shop", new PageWindow(0, 10)).content())
+                    .singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(991821));
+            assertThat(records.orders(991821, null, "hardcover_ed", new PageWindow(0, 10)).content())
+                    .singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(991821));
+            assertThat(records.orders(991821, null, "hardcoverXed", new PageWindow(0, 10)).content()).isEmpty();
+
+            // CONTENT_PASS purchase_no with literal %
+            assertThat(records.orders(991821, null, "gold-100%", new PageWindow(0, 10)).content())
+                    .singleElement().satisfies(row -> assertThat(row.kind()).isEqualTo(AccountOrderView.Kind.CONTENT_PASS));
+
+            // Empty / whitespace-only keyword behaves identically to null
+            assertThat(records.orders(991821, null, "", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
+            assertThat(records.orders(991821, null, "   ", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
+
+            // Buyer isolation
+            assertThat(records.orders(991822, null, "shop-beta", new PageWindow(0, 10)).content()).isEmpty();
+            assertThat(records.orders(991822, null, "premium", new PageWindow(0, 10)).totalElements()).isEqualTo(2);
+        });
+    }
 }

@@ -96,10 +96,12 @@ public class OrderController {
     public ApiData<PageResult<OrderView>> list(@RequestParam(defaultValue = "1") @Min(1) int page,
                                               @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                               @RequestParam(required = false) OrderStatus status,
+                                              @RequestParam(required = false) @Size(max = 80) String keyword,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         return new ApiData<>(queryService.listMine(
-                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), status, new PageWindow(page - 1, size)));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                status, keyword, new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/{orderId}", produces = "application/json")

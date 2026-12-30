@@ -28,7 +28,12 @@ public class AccountRecordsService {
     }
 
     public PageResult<AccountOrderView> orders(long userId, OrderStatus status, PageWindow window) {
-        var page = records.orders(userId, status, window);
+        return orders(userId, status, null, window);
+    }
+
+    public PageResult<AccountOrderView> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
+        String normalizedKeyword = normalizeKeyword(keyword);
+        var page = records.orders(userId, status, normalizedKeyword, window);
         var ids = page.content().stream().filter(row -> row.kind() == AccountOrderView.Kind.SHOP)
                 .map(AccountRecordsReader.OrderReference::id).toList();
         Map<Long, OrderView> details = orders.findMineByIds(userId, ids).stream()
@@ -40,6 +45,12 @@ public class AccountRecordsService {
             return new AccountOrderView(row.kind().name() + ":" + row.id(), row.kind(),
                     row.kind() == AccountOrderView.Kind.SHOP ? details.get(row.id()) : null, row.pass());
         });
+    }
+
+    private static String normalizeKeyword(String keyword) {
+        if (keyword == null) return null;
+        String trimmed = keyword.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     public PageResult<WalletRecordView> wallet(long userId, String asset, PageWindow window) {

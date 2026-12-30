@@ -72,13 +72,16 @@ class ContentPassAuthorizationTest {
         mvc.perform(anonymous(get("/api/v1/me/orders"))).andExpect(status().isUnauthorized());
         mvc.perform(anonymous(get("/api/v1/me/wallet/records"))).andExpect(status().isUnauthorized());
         verifyNoInteractions(records);
-        when(records.orders(eq(VIEWER), any(), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
+        when(records.orders(eq(VIEWER), any(), any(), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
         when(records.wallet(eq(VIEWER), eq("BALANCE"), any())).thenReturn(PageResult.of(List.of(), new PageWindow(0, 20), 0));
         mvc.perform(signedIn(get("/api/v1/me/orders").param("userId", "99"))).andExpect(status().isOk());
+        mvc.perform(signedIn(get("/api/v1/me/orders").param("keyword", "Acrylic"))).andExpect(status().isOk());
         mvc.perform(signedIn(get("/api/v1/me/wallet/records").param("userId", "99"))).andExpect(status().isOk());
-        verify(records).orders(VIEWER, null, new PageWindow(0, 20));
+        verify(records).orders(VIEWER, null, null, new PageWindow(0, 20));
+        verify(records).orders(VIEWER, null, "Acrylic", new PageWindow(0, 20));
         verify(records).wallet(VIEWER, "BALANCE", new PageWindow(0, 20));
         mvc.perform(signedIn(get("/api/v1/me/orders").param("size", "1000"))).andExpect(status().isBadRequest());
+        mvc.perform(signedIn(get("/api/v1/me/orders").param("keyword", "a".repeat(81)))).andExpect(status().isBadRequest());
     }
 
     @BeforeEach

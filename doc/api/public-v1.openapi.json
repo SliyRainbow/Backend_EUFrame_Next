@@ -4230,6 +4230,15 @@
             "type" : "string",
             "enum" : [ "PENDING_PAYMENT", "PAID", "SHIPPED", "FULFILLED", "CANCELLED", "REFUNDED" ]
           }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 80,
+            "minLength" : 0
+          }
         } ],
         "responses" : {
           "200" : {
@@ -10903,6 +10912,15 @@
           "schema" : {
             "type" : "string",
             "enum" : [ "PENDING_PAYMENT", "PAID", "SHIPPED", "FULFILLED", "CANCELLED", "REFUNDED" ]
+          }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 80,
+            "minLength" : 0
           }
         } ],
         "responses" : {
