@@ -14,6 +14,15 @@ public interface ArticleInteractionUseCase {
     default int deleteOwnComment(long articleId, long commentId, long actorId) {
         throw new UnsupportedOperationException("deleteOwnComment is not implemented");
     }
+    default CommentView editOwnComment(long articleId, long commentId, long actorId, String content) {
+        throw new UnsupportedOperationException("editOwnComment is not implemented");
+    }
+    default CommentView pinComment(long articleId, long commentId, long actorId) {
+        throw new UnsupportedOperationException("pinComment is not implemented");
+    }
+    default CommentView unpinComment(long articleId, long commentId, long actorId) {
+        throw new UnsupportedOperationException("unpinComment is not implemented");
+    }
     boolean addCommentLike(long articleId, long commentId, long actorId);
     boolean removeCommentLike(long articleId, long commentId, long actorId);
     UserCommentPage getUserComments(long userId, Long viewerId, int page, int size);
@@ -63,11 +72,23 @@ public interface ArticleInteractionUseCase {
             boolean replyToGuest,
             boolean pending,
             long childCount,
-            Integer authorLevel
+            Integer authorLevel,
+            boolean pinned,
+            Instant editedAt
     ) {
         public CommentView {
             children = List.copyOf(children);
             mentions = List.copyOf(mentions);
+        }
+
+        public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
+                           Instant createdAt, long likes, boolean liked, String replyToUserId, String replyToUser,
+                           List<CommentMention> mentions, List<CommentView> children, boolean authorBanned,
+                           boolean authorGuest, boolean replyToGuest, boolean pending, long childCount,
+                           Integer authorLevel) {
+            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked, replyToUserId,
+                    replyToUser, mentions, children, authorBanned, authorGuest, replyToGuest, pending, childCount,
+                    authorLevel, false, null);
         }
 
         public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,

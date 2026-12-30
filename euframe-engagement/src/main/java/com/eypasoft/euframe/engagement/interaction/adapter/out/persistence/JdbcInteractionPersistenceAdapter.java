@@ -92,15 +92,20 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     }
 
     private CommentSlice findRoots(long articleId, long actorId, Long cursor, int size, boolean hot, Long rootId) {
-        // HOT 用 (like_count, id) 行值比较做 keyset 翻页，游标依旧只传上一页末条根评论的 id
+        // 置顶根评论始终排在最前；HOT 用 (pinned, like_count, id)、LATEST 用 (pinned, id) 行值比较做 keyset 翻页
         String cursorClause = cursor == null ? "" : hot
                 ? """
-                   AND (c.like_count, c.id) < (
-                      SELECT c2.like_count, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
+                   AND (c.pinned, c.like_count, c.id) < (
+                      SELECT c2.pinned, c2.like_count, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
                   )\s"""
-                : " AND c.id < :cursor ";
+                : """
+                   AND (c.pinned, c.id) < (
+                      SELECT c2.pinned, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
+                  )\s""";
         if (rootId != null) cursorClause += " AND c.id = :rootId ";
-        String orderClause = hot ? " ORDER BY c.like_count DESC, c.id DESC " : " ORDER BY c.id DESC ";
+        String orderClause = hot
+                ? " ORDER BY c.pinned DESC, c.like_count DESC, c.id DESC "
+                : " ORDER BY c.pinned DESC, c.id DESC ";
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("articleId", articleId)
                 .addValue("actorId", actorId)
@@ -115,7 +120,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
                        ) AS liked,
                        %s AS author_in_good_standing,
-                       c.guest_author_name, c.guest_reply_to_name
+                       c.guest_author_name, c.guest_reply_to_name, c.pinned, c.edited_at
                 FROM interaction.comment c
                 WHERE c.article_id = :articleId AND c.parent_id IS NULL AND c.status = 'VISIBLE'
                 """.formatted(COMMENTER_IN_GOOD_STANDING) + cursorClause + orderClause + """
@@ -135,7 +140,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                            WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
                        ) AS liked,
                        %s AS author_in_good_standing,
-                       c.guest_author_name, c.guest_reply_to_name
+                       c.guest_author_name, c.guest_reply_to_name, c.pinned, c.edited_at
                 FROM interaction.comment root
                 CROSS JOIN LATERAL (
                     SELECT child.* FROM interaction.comment child
@@ -164,7 +169,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(), root.createdAt(),
                 root.likeCount(), root.liked(), root.mentionUserIds(),
                 childrenByRoot.getOrDefault(root.id(), List.of()), root.authorInGoodStanding(),
-                root.guestAuthorName(), root.guestReplyToName(), childCounts.getOrDefault(root.id(), 0L)
+                root.guestAuthorName(), root.guestReplyToName(), childCounts.getOrDefault(root.id(), 0L),
+                root.pinned(), root.editedAt()
         )).toList();
         Long nextCursor = hasMore ? assembled.getLast().id() : null;
         return new CommentSlice(assembled, nextCursor, hasMore);
@@ -178,6 +184,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         var rows = jdbc.query("""
                 SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at,
                        c.like_count, c.mention_user_ids, c.guest_author_name, c.guest_reply_to_name,
+                       c.pinned, c.edited_at,
                        EXISTS (SELECT 1 FROM interaction.comment_reaction reaction
                                WHERE reaction.comment_id = c.id AND reaction.user_id = :actorId
                                  AND reaction.reaction_type = 'LIKE') AS liked,
@@ -207,7 +214,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 .filter(child -> child.id() == commentId).findFirst().ifPresent(children::add);
         return Optional.of(new CommentRecord(root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(),
                 root.createdAt(), root.likeCount(), root.liked(), root.mentionUserIds(), children,
-                root.authorInGoodStanding(), root.guestAuthorName(), root.guestReplyToName(), root.childCount()));
+                root.authorInGoodStanding(), root.guestAuthorName(), root.guestReplyToName(), root.childCount(),
+                root.pinned(), root.editedAt()));
     }
 
     @Override
@@ -289,7 +297,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         return jdbc.query("""
                 SELECT id, user_id, reply_to_user_id, content_text, content_html, created_at, like_count, mention_user_ids, FALSE AS liked,
                        TRUE AS author_in_good_standing,
-                       guest_author_name, guest_reply_to_name
+                       guest_author_name, guest_reply_to_name, pinned, edited_at
                 FROM interaction.comment WHERE id = :commentId
                 """, Map.of("commentId", commentId), this::mapComment).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(500, "评论保存后读取失败"));
@@ -428,7 +436,8 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                     FOR UPDATE
                 ), removed AS (
                     UPDATE interaction.comment c
-                    SET status = 'DELETED', deleted_by = :actorId, deleted_at = CURRENT_TIMESTAMP,
+                    SET status = 'DELETED', pinned = false, pinned_at = NULL,
+                        deleted_by = :actorId, deleted_at = CURRENT_TIMESTAMP,
                         delete_reason = '作者自行删除', updated_at = CURRENT_TIMESTAMP, version = c.version + 1
                     FROM doomed d
                     WHERE c.id = d.id
@@ -450,14 +459,112 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         return visibleRemoved == null ? 0 : visibleRemoved;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<CommentState> findCommentState(long articleId, long commentId) {
+        return jdbc.query("""
+                SELECT c.id, c.user_id, c.parent_id, c.status, c.guest_author_name,
+                       %s AS author_in_good_standing
+                FROM interaction.comment c
+                WHERE c.id = :commentId AND c.article_id = :articleId
+                """.formatted(COMMENTER_IN_GOOD_STANDING),
+                Map.of("articleId", articleId, "commentId", commentId),
+                (rs, rowNum) -> new CommentState(
+                        rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id"),
+                        rs.getString("status"), rs.getBoolean("author_in_good_standing"),
+                        rs.getString("guest_author_name")
+                )).stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<CommentRecord> updateOwnComment(
+            long articleId, long commentId, long actorId, String contentText, String contentHtml
+    ) {
+        var updatedParentIds = jdbc.query("""
+                UPDATE interaction.comment
+                SET content_text = :contentText,
+                    content_html = :contentHtml,
+                    edited_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP,
+                    version = version + 1
+                WHERE id = :commentId AND article_id = :articleId AND user_id = :actorId
+                  AND status = 'VISIBLE' AND guest_author_name IS NULL
+                RETURNING parent_id
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("commentId", commentId)
+                .addValue("actorId", actorId)
+                .addValue("contentText", contentText)
+                .addValue("contentHtml", contentHtml),
+                (rs, rowNum) -> nullableLong(rs, "parent_id"));
+        if (updatedParentIds.isEmpty()) return Optional.empty();
+        if (updatedParentIds.getFirst() == null) {
+            return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+        }
+        return findSingleVisibleComment(articleId, commentId, actorId);
+    }
+
+    @Override
+    @Transactional
+    public Optional<CommentRecord> pinComment(long articleId, long commentId, long actorId) {
+        // 按作品行加锁串行化同作品置顶切换，避免并发置顶触发 uk_comment_pinned_root_per_article 冲突
+        jdbc.query("SELECT id FROM content.article WHERE id = :articleId FOR UPDATE",
+                Map.of("articleId", articleId), (rs, rowNum) -> rs.getLong("id"));
+        jdbc.update("""
+                UPDATE interaction.comment
+                SET pinned = false, pinned_at = NULL, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE article_id = :articleId AND pinned = true AND id <> :commentId
+                """, Map.of("articleId", articleId, "commentId", commentId));
+        int updated = jdbc.update("""
+                UPDATE interaction.comment
+                SET pinned = true, pinned_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :commentId AND article_id = :articleId AND parent_id IS NULL AND status = 'VISIBLE'
+                """, Map.of("articleId", articleId, "commentId", commentId));
+        if (updated == 0) return Optional.empty();
+        return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public Optional<CommentRecord> unpinComment(long articleId, long commentId, long actorId) {
+        jdbc.query("SELECT id FROM content.article WHERE id = :articleId FOR UPDATE",
+                Map.of("articleId", articleId), (rs, rowNum) -> rs.getLong("id"));
+        jdbc.update("""
+                UPDATE interaction.comment
+                SET pinned = false, pinned_at = NULL, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :commentId AND article_id = :articleId AND pinned = true
+                """, Map.of("articleId", articleId, "commentId", commentId));
+        return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+    }
+
+    private Optional<CommentRecord> findSingleVisibleComment(long articleId, long commentId, long actorId) {
+        return jdbc.query("""
+                SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at,
+                       c.like_count, c.mention_user_ids, c.guest_author_name, c.guest_reply_to_name,
+                       c.pinned, c.edited_at,
+                       EXISTS (
+                           SELECT 1 FROM interaction.comment_reaction cr
+                           WHERE cr.comment_id = c.id AND cr.user_id = :actorId AND cr.reaction_type = 'LIKE'
+                       ) AS liked,
+                       %s AS author_in_good_standing
+                FROM interaction.comment c
+                WHERE c.id = :commentId AND c.article_id = :articleId AND c.status = 'VISIBLE'
+                """.formatted(COMMENTER_IN_GOOD_STANDING),
+                Map.of("articleId", articleId, "commentId", commentId, "actorId", actorId),
+                this::mapComment).stream().findFirst();
+    }
+
     private CommentRecord mapComment(ResultSet rs, int rowNumber) throws SQLException {
+        OffsetDateTime editedAt = rs.getObject("edited_at", OffsetDateTime.class);
         return new CommentRecord(
                 rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "reply_to_user_id"),
                 rs.getString("content_text"), rs.getString("content_html"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of(),
                 rs.getBoolean("author_in_good_standing"),
-                rs.getString("guest_author_name"), rs.getString("guest_reply_to_name")
+                rs.getString("guest_author_name"), rs.getString("guest_reply_to_name"),
+                0L, rs.getBoolean("pinned"), editedAt == null ? null : editedAt.toInstant()
         );
     }
 

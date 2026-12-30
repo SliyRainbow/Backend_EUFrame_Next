@@ -383,6 +383,53 @@ class ForumReplyServiceTest {
         verify(replies, never()).listFloors(anyLong(), isNull(), org.mockito.ArgumentMatchers.anyInt(), any(), isNull());
     }
 
+    // ---------- 编辑 ----------
+
+    @Test
+    void editsOwnReplySanitizingHtmlAndReturningEditedAt() {
+        stubTopic("PUBLISHED");
+        Instant editedAt = Instant.parse("2026-06-01T10:00:00Z");
+        when(replies.findPublishedById(11L)).thenReturn(Optional.of(floor(11L, REPLIER, 2)));
+        when(replies.updateContent(TOPIC_ID, 11L, "<p>修订内容</p>"))
+                .thenReturn(Optional.of(new ReplyRecord(
+                        11L, TOPIC_ID, REPLIER, null, null, 2, "<p>修订内容</p>",
+                        3L, false, Instant.EPOCH, true, editedAt)));
+        when(replies.findReactedReplyIds(eq(REPLIER), any())).thenReturn(Set.of(11L));
+        when(replies.countChildren(List.of(11L))).thenReturn(Map.of(11L, 2L));
+
+        var updated = service.editOwnReply(TOPIC_ID, 11L, REPLIER, "<p>修订内容</p><script>alert(1)</script>");
+
+        assertEquals("<p>修订内容</p>", updated.contentHtml());
+        assertEquals(editedAt, updated.editedAt());
+        assertTrue(updated.liked());
+        assertEquals(2L, updated.childCount());
+    }
+
+    @Test
+    void refusesToEditSomeoneElsesDeletedOrBannedReply() {
+        stubTopic("PUBLISHED");
+        when(replies.findPublishedById(11L)).thenReturn(Optional.of(floor(11L, REPLIER, 2)));
+        BusinessException nonOwner = assertThrows(BusinessException.class,
+                () -> service.editOwnReply(TOPIC_ID, 11L, REPLIER + 1, "<p>改</p>"));
+        assertEquals(403, nonOwner.getStatus());
+
+        when(replies.findPublishedById(12L)).thenReturn(Optional.empty());
+        BusinessException deleted = assertThrows(BusinessException.class,
+                () -> service.editOwnReply(TOPIC_ID, 12L, REPLIER, "<p>改</p>"));
+        assertEquals(404, deleted.getStatus());
+
+        when(replies.findPublishedById(13L)).thenReturn(Optional.of(bannedReply(13L, 3)));
+        BusinessException banned = assertThrows(BusinessException.class,
+                () -> service.editOwnReply(TOPIC_ID, 13L, BANNED, "<p>改</p>"));
+        assertEquals(403, banned.getStatus());
+
+        BusinessException empty = assertThrows(BusinessException.class,
+                () -> service.editOwnReply(TOPIC_ID, 11L, REPLIER, "<script>alert(1)</script>"));
+        assertEquals(400, empty.getStatus());
+
+        verify(replies, never()).updateContent(anyLong(), anyLong(), any());
+    }
+
     // ---------- fixtures ----------
 
     private ForumNotification captureSingleNotification() {

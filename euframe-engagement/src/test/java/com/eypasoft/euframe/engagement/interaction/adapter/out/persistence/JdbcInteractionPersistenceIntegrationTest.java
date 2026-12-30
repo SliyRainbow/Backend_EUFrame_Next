@@ -189,6 +189,86 @@ class JdbcInteractionPersistenceIntegrationTest {
         assertEquals(1, persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().getFirst().children().size());
     }
 
+    @Test
+    void pinsRootCommentAtomicallyReplacesPriorPinAndSortsPinnedFirstAcrossPagination() {
+        var first = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "First", "<p>First</p>", List.of());
+        var second = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "Second", "<p>Second</p>", List.of());
+        var third = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Third", "<p>Third</p>", List.of());
+        var child = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, first.id(), USER_ID, "Child", "<p>Child</p>", List.of());
+        persistence.addCommentLike(ARTICLE_ID, second.id(), USER_ID);
+
+        var pinnedFirst = persistence.pinComment(ARTICLE_ID, first.id(), USER_ID).orElseThrow();
+        assertTrue(pinnedFirst.pinned());
+        assertEquals(1L, pinnedFirst.childCount());
+
+        var latestAll = persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false);
+        assertEquals(List.of(first.id(), third.id(), second.id()),
+                latestAll.roots().stream().map(r -> r.id()).toList());
+        assertTrue(latestAll.roots().getFirst().pinned());
+
+        var hotAll = persistence.findComments(ARTICLE_ID, USER_ID, null, 20, true);
+        assertEquals(List.of(first.id(), second.id(), third.id()),
+                hotAll.roots().stream().map(r -> r.id()).toList());
+
+        // Keyset pagination must not skip or duplicate items across pinned -> unpinned boundary
+        var latestPage1 = persistence.findComments(ARTICLE_ID, USER_ID, null, 1, false);
+        assertEquals(List.of(first.id()), latestPage1.roots().stream().map(r -> r.id()).toList());
+        assertTrue(latestPage1.hasMore());
+        var latestPage2 = persistence.findComments(ARTICLE_ID, USER_ID, latestPage1.nextCursor(), 1, false);
+        assertEquals(List.of(third.id()), latestPage2.roots().stream().map(r -> r.id()).toList());
+        var latestPage3 = persistence.findComments(ARTICLE_ID, USER_ID, latestPage2.nextCursor(), 1, false);
+        assertEquals(List.of(second.id()), latestPage3.roots().stream().map(r -> r.id()).toList());
+        assertFalse(latestPage3.hasMore());
+
+        var hotPage1 = persistence.findComments(ARTICLE_ID, USER_ID, null, 1, true);
+        assertEquals(List.of(first.id()), hotPage1.roots().stream().map(r -> r.id()).toList());
+        var hotPage2 = persistence.findComments(ARTICLE_ID, USER_ID, hotPage1.nextCursor(), 1, true);
+        assertEquals(List.of(second.id()), hotPage2.roots().stream().map(r -> r.id()).toList());
+        var hotPage3 = persistence.findComments(ARTICLE_ID, USER_ID, hotPage2.nextCursor(), 1, true);
+        assertEquals(List.of(third.id()), hotPage3.roots().stream().map(r -> r.id()).toList());
+        assertFalse(hotPage3.hasMore());
+
+        // Atomic pin replacement: pinning third unpins first in one transaction
+        var pinnedThird = persistence.pinComment(ARTICLE_ID, third.id(), USER_ID).orElseThrow();
+        assertTrue(pinnedThird.pinned());
+        assertFalse(jdbc.queryForObject("SELECT pinned FROM interaction.comment WHERE id = ?", Boolean.class, first.id()));
+        assertEquals(List.of(third.id(), second.id(), first.id()),
+                persistence.findComments(ARTICLE_ID, USER_ID, null, 20, false).roots().stream().map(r -> r.id()).toList());
+
+        // Partial unique index prevents pinning a second root directly; check constraint prevents pinning child
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE interaction.comment SET pinned = true WHERE id = ?", second.id()));
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE interaction.comment SET pinned = true WHERE id = ?", child.id()));
+
+        // Unpinning returns comment to normal ordering
+        var unpinnedThird = persistence.unpinComment(ARTICLE_ID, third.id(), USER_ID).orElseThrow();
+        assertFalse(unpinnedThird.pinned());
+        assertEquals(List.of(second.id(), third.id(), first.id()),
+                persistence.findComments(ARTICLE_ID, USER_ID, null, 20, true).roots().stream().map(r -> r.id()).toList());
+    }
+
+    @Test
+    void editsOwnCommentPreservingLikesChildRepliesAndSettingEditedAt() {
+        var root = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Original", "<p>Original</p>", List.of());
+        var child = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root.id(), USER_ID, "Reply", "<p>Reply</p>", List.of());
+        persistence.addCommentLike(ARTICLE_ID, root.id(), USER_ID);
+        assertNull(root.editedAt());
+
+        var editedRoot = persistence.updateOwnComment(ARTICLE_ID, root.id(), USER_ID, "Updated", "<p>Updated</p>").orElseThrow();
+        assertEquals("Updated", editedRoot.content());
+        assertEquals("<p>Updated</p>", editedRoot.contentHtml());
+        assertTrue(editedRoot.editedAt() != null);
+        assertEquals(1L, editedRoot.likeCount());
+        assertTrue(editedRoot.liked());
+        assertEquals(1L, editedRoot.childCount());
+        assertEquals(1, editedRoot.children().size());
+
+        var editedChild = persistence.updateOwnComment(ARTICLE_ID, child.id(), REPLY_USER_ID, "Reply v2", "<p>Reply v2</p>").orElseThrow();
+        assertEquals("Reply v2", editedChild.content());
+        assertTrue(editedChild.editedAt() != null);
+    }
+
     private void seedUser(long userId, String prefix) {
         String username = prefix + userId;
         jdbc.update("""

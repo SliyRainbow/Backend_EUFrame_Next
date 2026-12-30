@@ -194,6 +194,40 @@ public class ForumReplyService implements ForumReplyUseCase {
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
     }
 
+    @Override
+    @Transactional
+    public ReplyView editOwnReply(long topicId, long replyId, long actorId, String content) {
+        SpeechGuard.requireCanSpeak(sanctions, actorId);
+        TopicRecord topic = requireTopic(topicId, true);
+        access.requireReadable(topic, actorId);
+        ReplyRecord existing = replies.findPublishedById(replyId)
+                .filter(r -> r.topicId() == topicId)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        if (existing.authorId() != actorId) {
+            throw new BusinessException(403, "只能编辑自己的回复");
+        }
+        if (!existing.authorInGoodStanding()) {
+            throw new BusinessException(403, "账号已被封禁，无法编辑回复");
+        }
+        String contentHtml = sanitizer.sanitize(content);
+        String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
+        if (plainText.isEmpty()) {
+            throw new BusinessException(400, "回复内容不能为空");
+        }
+        if (contentHtml.length() > 50_000) {
+            throw new BusinessException(400, "回复内容过长");
+        }
+        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
+        ReplyRecord updated = replies.updateContent(topicId, replyId, contentHtml)
+                .orElseThrow(() -> new BusinessException(404, "回复不存在"));
+        Map<Long, AuthorSummary> authorMap = loadAuthors(List.of(updated), Map.of());
+        Set<Long> likedIds = loadLikedIds(actorId, List.of(updated), Map.of());
+        long childCount = updated.parentReplyId() == null
+                ? replies.countChildren(List.of(updated.id())).getOrDefault(updated.id(), 0L)
+                : 0L;
+        return toView(updated, List.of(), authorMap, topic.acceptedReplyId(), likedIds, childCount, false);
+    }
+
     /**
      * 回帖通知：主楼 → 楼主；楼中楼 → 被回复楼层作者（及显式 @ 的目标用户）。
      * 正文里 @ 到的其他人再补一轮提及通知。自己回自己不通知；多个接收者去重。
@@ -344,7 +378,8 @@ public class ForumReplyService implements ForumReplyUseCase {
                 reply.createdAt(),
                 children.stream().map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L, moderator)).toList(),
                 !reply.authorInGoodStanding(),
-                masked
+                masked,
+                reply.editedAt()
         );
     }
 }
