@@ -152,6 +152,44 @@ class MediaLibraryManagementIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE asset_id = ?", Integer.class, ASSET));
     }
 
+    @Test
+    void batchDeleteDeletesUnusedAssetsAndIsolatesInUseProcessingUploadingAndMissingAssets() {
+        var txManager = new DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource());
+        var txService = new MediaAssetManagementService(adapter, txManager);
+        long unused = ASSET + 1;
+        long processing = ASSET + 2;
+        long uploading = ASSET + 3;
+        long missing = ASSET + 99;
+        insertAsset(unused, OWNER, "READY");
+        insertAsset(processing, OWNER, "PROCESSING");
+        insertAsset(uploading, OWNER, "UPLOADING");
+        reference();
+
+        var result = txService.batchDelete(OWNER, List.of(unused, ASSET, processing, uploading, missing));
+
+        assertEquals(List.of(Long.toString(unused)), result.succeeded());
+        assertEquals(4, result.failed().size());
+        assertEquals(409, result.failed().get(0).status());
+        assertEquals(409, result.failed().get(1).status());
+        assertEquals(409, result.failed().get(2).status());
+        assertEquals(404, result.failed().get(3).status());
+        assertEquals("DELETED", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, unused));
+        assertEquals("READY", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, ASSET));
+        assertEquals("PROCESSING", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, processing));
+        assertEquals("UPLOADING", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, uploading));
+
+        List<Long> tooMany = java.util.stream.LongStream.rangeClosed(1, 51).boxed().toList();
+        assertEquals(400, assertThrows(BusinessException.class, () -> txService.batchDelete(OWNER, tooMany)).getStatus());
+    }
+
+    private void insertAsset(long assetId, long ownerId, String status) {
+        jdbc.update("""
+                INSERT INTO content.media_asset(id, owner_id, storage_location_code, bucket_name, storage_key,
+                    original_filename, media_kind, mime_type, byte_size, status)
+                VALUES (?, ?, 'local', '', ?, 'batch.mp4', 'VIDEO', 'video/mp4', 123, ?)
+                """, assetId, ownerId, "media-library-batch-" + assetId + ".mp4", status);
+    }
+
     private void reference() {
         jdbc.update("INSERT INTO content.article_asset(article_id, asset_id, asset_role, position) VALUES (?, ?, 'DOWNLOAD', 0)", ARTICLE, ASSET);
     }

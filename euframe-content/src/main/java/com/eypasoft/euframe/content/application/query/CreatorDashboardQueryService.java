@@ -45,6 +45,7 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
             long ownerId,
             ArticleType type,
             ArticleStatus status,
+            String keyword,
             WorkSort sort,
             int page,
             int size
@@ -52,7 +53,7 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
         int pageIndex = Math.max(0, page - 1);
         int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
         PageResult<CreatorDashboardView.Item> result = reader.works(
-                ownerId, type, status, sort == null ? WorkSort.UPDATED : sort,
+                ownerId, type, status, keyword, sort == null ? WorkSort.UPDATED : sort,
                 new PageWindow(pageIndex, pageSize));
         return result;
     }

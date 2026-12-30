@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Repository
@@ -135,6 +136,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             long ownerId,
             ArticleType type,
             ArticleStatus status,
+            String keyword,
             WorkSort sort,
             PageWindow pageable
     ) {
@@ -150,6 +152,12 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
         if (status != null) {
             predicate.append(" AND a.status = :status ");
             parameters.addValue("status", status.name());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            predicate.append(" AND (LOWER(COALESCE(a.title, '')) LIKE :keywordPattern ESCAPE '!' ")
+                    .append("OR LOWER(COALESCE(a.summary, '')) LIKE :keywordPattern ESCAPE '!') ");
+            parameters.addValue("keywordPattern",
+                    "%" + JdbcOwnedMediaAssetReader.escapeLike(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
         }
         String order = switch (sort) {
             case VIEWS -> " COALESCE(s.view_count, 0) DESC, a.id DESC ";

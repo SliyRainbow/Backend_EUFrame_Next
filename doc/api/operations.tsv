@@ -301,6 +301,8 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/content/authors/{authorId}/articles	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.AuthorContentController#articles	200	data
 /api/v1/content/creator/dashboard	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.CreatorDashboardController#dashboard	200	data
 /api/v1/content/creator/works	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.CreatorDashboardController#works	200	data
+/api/v1/content/creator/works/batch/delete	POST	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.CreatorDashboardController#batchDeleteWorks	200	data
+/api/v1/content/creator/works/batch/status	POST	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.CreatorDashboardController#batchUpdateWorkStatus	200	data
 /api/v1/content/documents	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.DocumentationController#list	200	data
 /api/v1/content/documents/categories	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.DocumentationController#categories	200	data
 /api/v1/content/documents/resolve	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.DocumentationController#resolve	200	data
@@ -415,6 +417,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/me/wallet/history	GET	open-api	USER	-	com.eypasoft.euframe.user.identity.adapter.in.web.UserController#getWalletHistory	200	data
 /api/v1/me/wallet/records	GET	open-api	USER	isAuthenticated()	com.eypasoft.euframe.account.adapter.in.web.AccountRecordsController#wallet	200	data
 /api/v1/media	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.MediaAssetCatalogController#list	200	data
+/api/v1/media/batch/delete	POST	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.MediaAssetManagementController#batchDelete	200	data
 /api/v1/media/lookup	GET	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.MediaAssetCatalogController#lookup	200	data
 /api/v1/media/session	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.MediaSessionController#mediaSession	204	empty
 /api/v1/media/uploads	POST	open-api	USER	-	com.eypasoft.euframe.content.adapter.in.web.MediaUploadController#createSession	200,201	data

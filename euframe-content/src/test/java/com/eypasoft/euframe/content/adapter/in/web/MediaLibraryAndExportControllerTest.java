@@ -35,8 +35,14 @@ class MediaLibraryAndExportControllerTest {
         when(user.getId()).thenReturn(42L);
         controller.rename(user, 7, new MediaAssetManagementController.RenameRequest("新名称.mp4"));
         controller.delete(user, 7);
+        var batchResult = new ManageMediaAssetsUseCase.BatchDeleteResult(java.util.List.of("7"), java.util.List.of());
+        when(useCase.batchDelete(42L, java.util.List.of(7L, 8L))).thenReturn(batchResult);
+        assertEquals(batchResult, controller.batchDelete(user, new MediaAssetManagementController.BatchDeleteRequest(java.util.List.of(7L, 8L))).data());
+        assertEquals(401, assertThrows(BusinessException.class,
+                () -> controller.batchDelete(null, new MediaAssetManagementController.BatchDeleteRequest(java.util.List.of(7L)))).getStatus());
         verify(useCase).rename(42, 7, "新名称.mp4");
         verify(useCase).delete(42, 7);
+        verify(useCase).batchDelete(42L, java.util.List.of(7L, 8L));
     }
 
     @Test
