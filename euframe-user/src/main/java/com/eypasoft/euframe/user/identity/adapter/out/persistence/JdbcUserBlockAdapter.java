@@ -48,6 +48,32 @@ public class JdbcUserBlockAdapter implements UserBlockPersistencePort {
     }
 
     @Override
+    public boolean existsBetween(long userIdA, long userIdB) {
+        Boolean found = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM identity.user_block
+                    WHERE (blocker_id = ? AND blocked_id = ?)
+                       OR (blocker_id = ? AND blocked_id = ?)
+                )
+                """, Boolean.class, userIdA, userIdB, userIdB, userIdA);
+        return Boolean.TRUE.equals(found);
+    }
+
+    @Override
+    public List<Long> findBlockedUserIds(long blockerId, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return jdbc.queryForList("""
+                SELECT blocked_id
+                FROM identity.user_block
+                WHERE blocker_id = ?
+                ORDER BY created_at DESC
+                LIMIT ?
+                """, Long.class, blockerId, limit);
+    }
+
+    @Override
     public void insert(long blockerId, long targetUserId) {
         jdbc.update("""
                 INSERT INTO identity.user_block (blocker_id, blocked_id)

@@ -16,6 +16,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     private final UserSanctionQuery sanctions;
     private final ForumDiscussionAccess access;
     private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
+    private final UserBlockDirectory userBlocks;
 
     public ForumReplyService(ForumTopicPersistencePort topics,
                              ForumReplyPersistencePort replies,
@@ -51,7 +53,21 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumMentionNotifier mentions,
                              UserSanctionQuery sanctions, ForumDiscussionAccess access) {
         this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
-                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS);
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS, UserBlockDirectory.NONE);
+    }
+
+    public ForumReplyService(ForumTopicPersistencePort topics,
+                             ForumReplyPersistencePort replies,
+                             ForumAuthorDirectoryPort authors,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions,
+                             ForumDiscussionAccess access,
+                             com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings) {
+        this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
+                runtimeSettings, UserBlockDirectory.NONE);
     }
 
     @Autowired
@@ -64,7 +80,8 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumMentionNotifier mentions,
                              UserSanctionQuery sanctions,
                              ForumDiscussionAccess access,
-                             com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings) {
+                             com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings,
+                             UserBlockDirectory userBlocks) {
         this.topics = topics;
         this.replies = replies;
         this.authors = authors;
@@ -77,6 +94,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         this.runtimeSettings = runtimeSettings == null
                 ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
                 : runtimeSettings;
+        this.userBlocks = userBlocks == null ? UserBlockDirectory.NONE : userBlocks;
     }
 
     /** 帖子顶部"精彩回复"最多展示几条 */
@@ -93,12 +111,19 @@ public class ForumReplyService implements ForumReplyUseCase {
 
         Long authorFilter = authorOnly ? topic.authorId() : null;
         ReplySort sortMode = sort == null ? ReplySort.OLDEST : sort;
-        List<ReplyRecord> floors = replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter);
+        Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(viewerId);
+        List<ReplyRecord> floors = excludedAuthorIds.isEmpty()
+                ? replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter)
+                : replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter, excludedAuthorIds);
         boolean hasMore = floors.size() > limit;
         if (hasMore) floors = floors.subList(0, limit);
 
-        Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(floors);
-        List<ReplyRecord> highlights = cursor == null ? replies.listHighlighted(topicId, HIGHLIGHT_LIMIT) : List.of();
+        Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(floors, excludedAuthorIds);
+        List<ReplyRecord> highlights = cursor == null
+                ? (excludedAuthorIds.isEmpty()
+                        ? replies.listHighlighted(topicId, HIGHLIGHT_LIMIT)
+                        : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT, excludedAuthorIds))
+                : List.of();
         Map<Long, ReplyRecord> displayed = new java.util.LinkedHashMap<>();
         floors.forEach(reply -> displayed.put(reply.id(), reply));
         highlights.forEach(reply -> displayed.put(reply.id(), reply));
@@ -108,7 +133,9 @@ public class ForumReplyService implements ForumReplyUseCase {
         Set<Long> likedIds = loadLikedIds(viewerId, displayedFloors, childrenByParent);
 
         final List<ReplyRecord> page = floors;
-        Map<Long, Long> childCounts = replies.countChildren(List.copyOf(displayed.keySet()));
+        Map<Long, Long> childCounts = excludedAuthorIds.isEmpty()
+                ? replies.countChildren(List.copyOf(displayed.keySet()))
+                : replies.countChildren(List.copyOf(displayed.keySet()), excludedAuthorIds);
         List<ReplyView> items = page.stream()
                 .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
                         authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L), moderator))
@@ -132,8 +159,14 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (parent.topicId() != topicId || parent.parentReplyId() != null) {
             throw new BusinessException(400, "只能展开本帖主楼下的回复");
         }
+        Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(viewerId);
+        if (excludedAuthorIds.contains(parent.authorId())) {
+            throw new BusinessException(404, "回复不存在");
+        }
         int limit = PageSizePolicy.PUBLIC.resolve(size);
-        List<ReplyRecord> rows = replies.listChildrenPage(parentReplyId, cursor, limit + 1);
+        List<ReplyRecord> rows = excludedAuthorIds.isEmpty()
+                ? replies.listChildrenPage(parentReplyId, cursor, limit + 1)
+                : replies.listChildrenPage(parentReplyId, cursor, limit + 1, excludedAuthorIds);
         boolean hasMore = rows.size() > limit;
         List<ReplyRecord> page = hasMore ? rows.subList(0, limit) : rows;
 
@@ -152,6 +185,10 @@ public class ForumReplyService implements ForumReplyUseCase {
         SpeechGuard.requireCanSpeak(sanctions, authorId);
         TopicRecord topic = requireTopic(topicId, true);
         access.requireReadable(topic, authorId);
+        if (topic.authorId() > 0 && topic.authorId() != authorId
+                && userBlocks.isBlocked(topic.authorId(), authorId)) {
+            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        }
         String contentHtml = sanitizer.sanitize(command.content());
         String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
         if (plainText.isEmpty()) {
@@ -163,6 +200,16 @@ public class ForumReplyService implements ForumReplyUseCase {
         com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
 
         ReplyRecord parent = command.parentReplyId() == null ? null : requireParent(topicId, command.parentReplyId());
+        if (parent != null && parent.authorId() > 0 && parent.authorId() != authorId
+                && userBlocks.isBlocked(parent.authorId(), authorId)) {
+            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        }
+        Long replyToUserId = command.replyToUserId();
+        if (replyToUserId != null && replyToUserId > 0 && replyToUserId != authorId
+                && (parent == null || replyToUserId != parent.authorId())
+                && userBlocks.isBlocked(replyToUserId, authorId)) {
+            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        }
         ReplyRecord created = parent == null
                 ? insertFloor(topicId, authorId, contentHtml)
                 : replies.insertChild(topicId, parent.id(), authorId, command.replyToUserId(), contentHtml)
@@ -292,11 +339,14 @@ public class ForumReplyService implements ForumReplyUseCase {
         return topic;
     }
 
-    private Map<Long, List<ReplyRecord>> loadChildren(List<ReplyRecord> floors) {
+    private Map<Long, List<ReplyRecord>> loadChildren(List<ReplyRecord> floors, Set<Long> excludedAuthorIds) {
         if (floors.isEmpty()) return Map.of();
         List<Long> floorIds = floors.stream().map(ReplyRecord::id).toList();
+        List<ReplyRecord> children = excludedAuthorIds.isEmpty()
+                ? replies.listChildren(floorIds, CHILD_PREVIEW)
+                : replies.listChildren(floorIds, CHILD_PREVIEW, excludedAuthorIds);
         Map<Long, List<ReplyRecord>> grouped = new java.util.LinkedHashMap<>();
-        for (ReplyRecord child : replies.listChildren(floorIds, CHILD_PREVIEW)) {
+        for (ReplyRecord child : children) {
             grouped.computeIfAbsent(child.parentReplyId(), k -> new ArrayList<>()).add(child);
         }
         return grouped;

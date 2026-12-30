@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public interface ForumReplyPersistencePort {
     /**
@@ -14,14 +15,32 @@ public interface ForumReplyPersistencePort {
      * keyset 翻页（cursorId 仍是上一页最后一条的 id）。authorId 非空时只取该作者的主楼。
      */
     List<ReplyRecord> listFloors(long topicId, Long cursorId, int limit, ReplySort sort, Long authorId);
+    default List<ReplyRecord> listFloors(
+            long topicId, Long cursorId, int limit, ReplySort sort, Long authorId, Set<Long> excludedAuthorIds
+    ) {
+        return listFloors(topicId, cursorId, limit, sort, authorId);
+    }
     /** 每个主楼最多取 limitPerParent 条楼中楼（楼层顺序）；0 表示不限。 */
     List<ReplyRecord> listChildren(Collection<Long> parentReplyIds, int limitPerParent);
+    default List<ReplyRecord> listChildren(
+            Collection<Long> parentReplyIds, int limitPerParent, Set<Long> excludedAuthorIds
+    ) {
+        return listChildren(parentReplyIds, limitPerParent);
+    }
 
     /** 各主楼的楼中楼总数，用于"展开全部 N 条"。 */
     Map<Long, Long> countChildren(Collection<Long> parentReplyIds);
+    default Map<Long, Long> countChildren(Collection<Long> parentReplyIds, Set<Long> excludedAuthorIds) {
+        return countChildren(parentReplyIds);
+    }
 
     /** 单个主楼的楼中楼分页（cursorId 之后的下一批）。 */
     List<ReplyRecord> listChildrenPage(long parentReplyId, Long cursorId, int limit);
+    default List<ReplyRecord> listChildrenPage(
+            long parentReplyId, Long cursorId, int limit, Set<Long> excludedAuthorIds
+    ) {
+        return listChildrenPage(parentReplyId, cursorId, limit);
+    }
     Optional<ReplyRecord> findPublishedById(long replyId);
     /** 不过滤状态；管理端查看已删/已隐藏的被举报回复用。 */
     Optional<ReplyRecord> findAnyById(long replyId);
@@ -45,6 +64,9 @@ public interface ForumReplyPersistencePort {
 
     /** 本帖被标为精彩的回复，按楼层顺序，最多 limit 条。 */
     List<ReplyRecord> listHighlighted(long topicId, int limit);
+    default List<ReplyRecord> listHighlighted(long topicId, int limit, Set<Long> excludedAuthorIds) {
+        return listHighlighted(topicId, limit);
+    }
 
     /** 设置/取消精彩标记，返回是否真的改动过。 */
     boolean setHighlighted(long replyId, boolean highlighted);
