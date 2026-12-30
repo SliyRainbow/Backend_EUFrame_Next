@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.product.application.StorefrontFilter;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
@@ -19,6 +20,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -134,31 +136,67 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
 
     @Override
     public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
-                                          PageWindow window) {
+                                          StorefrontFilter filter, PageWindow window) {
+        StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
+        if (effective.minPointsExceedsLongMax()) return PageResult.of(List.of(), window, 0);
         PageRequest request = PageRequest.of(window.number(), window.size());
         String listed = ProductStatus.LISTED.name();
         // 空列表与 null 同义（不限分类）；IN () 在部分数据库上是语法错误，统一归一成 null
-        List<Long> filter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
+        List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
         String pattern = toLikePattern(keyword);
+        boolean applySkuFilter = effective.hasSkuPredicates();
+        String currencyType = effective.currencyType() == null ? null : effective.currencyType().name();
+        BigDecimal minCashPrice = effective.isPointsPricing() ? null : effective.minPrice();
+        BigDecimal maxCashPrice = effective.isPointsPricing() ? null : effective.maxPrice();
+        Long minPointsPrice = effective.minPointsBound();
+        Long maxPointsPrice = effective.maxPointsBound();
+        boolean inStockOnly = effective.inStockOnly();
         Page<ProductEntity> page = switch (sort) {
-            case LATEST -> products.findListedLatest(listed, merchantId, filter, pattern, request);
-            case PRICE_ASC -> products.findListedByPriceAsc(listed, merchantId, filter, pattern, request);
-            case PRICE_DESC -> products.findListedByPriceDesc(listed, merchantId, filter, pattern, request);
+            case LATEST -> products.findListedLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                    currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case PRICE_ASC -> effective.isPointsPricing()
+                    ? products.findListedByPointsPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
+                    : products.findListedByPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case PRICE_DESC -> effective.isPointsPricing()
+                    ? products.findListedByPointsPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
+                    : products.findListedByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
         };
         return toPage(page, window);
     }
 
     @Override
     public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
-                                                   StorefrontSort sort, PageWindow window) {
+                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
+        StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
+        if (effective.minPointsExceedsLongMax()) return PageResult.of(List.of(), window, 0);
         PageRequest request = PageRequest.of(window.number(), window.size());
         String listed = ProductStatus.LISTED.name();
-        List<Long> filter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
+        List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
         String pattern = toLikePattern(keyword);
+        boolean applySkuFilter = effective.hasSkuPredicates();
+        String currencyType = effective.currencyType() == null ? null : effective.currencyType().name();
+        BigDecimal minCashPrice = effective.isPointsPricing() ? null : effective.minPrice();
+        BigDecimal maxCashPrice = effective.isPointsPricing() ? null : effective.maxPrice();
+        Long minPointsPrice = effective.minPointsBound();
+        Long maxPointsPrice = effective.maxPointsBound();
+        boolean inStockOnly = effective.inStockOnly();
         Page<ProductRepository.ProductCardRow> page = switch (sort) {
-            case LATEST -> products.findListedCardsLatest(listed, merchantId, filter, pattern, request);
-            case PRICE_ASC -> products.findListedCardsByPriceAsc(listed, merchantId, filter, pattern, request);
-            case PRICE_DESC -> products.findListedCardsByPriceDesc(listed, merchantId, filter, pattern, request);
+            case LATEST -> products.findListedCardsLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                    currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case PRICE_ASC -> effective.isPointsPricing()
+                    ? products.findListedCardsByPointsPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
+                    : products.findListedCardsByPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case PRICE_DESC -> effective.isPointsPricing()
+                    ? products.findListedCardsByPointsPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
+                    : products.findListedCardsByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
         };
         return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
     }

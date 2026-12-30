@@ -339,4 +339,100 @@ class StorefrontServiceTest {
             assertThat(pricing.stockQuantity()).isNull();
         });
     }
+
+    // ------------------------------------------------------------------
+    // 货币、价格区间、有货筛选与积分排序
+    // ------------------------------------------------------------------
+
+    @Test
+    void currencyPriceRangeAndInStockFiltersApplyToTheSameActiveSku() {
+        products.seed(Product.rehydrate(1L, MERCHANT,
+                new ProductListing("现金有货", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(101L, null, "标准款",
+                                new SkuPricing(new BigDecimal("50.00"), null, null), 5, 0, true, null))));
+        products.seed(Product.rehydrate(2L, MERCHANT,
+                new ProductListing("现金售罄且高价有货", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(201L, null, "低价售罄",
+                                new SkuPricing(new BigDecimal("50.00"), null, null), 0, 0, true, null),
+                        ProductSku.rehydrate(202L, null, "高价有货",
+                                new SkuPricing(new BigDecimal("200.00"), null, null), 10, 1, true, null))));
+        products.seed(Product.rehydrate(3L, MERCHANT,
+                new ProductListing("积分无限库存", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(301L, null, "兑换款",
+                                new SkuPricing(null, 300L, null), null, 0, true, null))));
+        products.seed(Product.rehydrate(4L, MERCHANT,
+                new ProductListing("积分售罄", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(401L, null, "兑换款",
+                                new SkuPricing(null, 200L, null), 0, 0, true, null))));
+
+        var cashInRangeInStock = storefront.list(null, null, null, StorefrontSort.LATEST,
+                new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), true),
+                new PageWindow(0, 20));
+        assertThat(cashInRangeInStock.content()).extracting(v -> v.product().title())
+                .containsExactly("现金有货");
+
+        var pointsInRangeInStock = storefront.list(null, null, null, StorefrontSort.LATEST,
+                new StorefrontFilter(StorefrontCurrency.POINTS, null, new BigDecimal("500"), true),
+                new PageWindow(0, 20));
+        assertThat(pointsInRangeInStock.content()).extracting(v -> v.product().title())
+                .containsExactly("积分无限库存");
+    }
+
+    @Test
+    void pointsCurrencySortsPriceAscendingAndDescendingByPointsPrice() {
+        products.seed(Product.rehydrate(1L, MERCHANT,
+                new ProductListing("纯现金", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(101L, null, "现金款",
+                                new SkuPricing(new BigDecimal("10.00"), null, null), 10, 0, true, null))));
+        products.seed(Product.rehydrate(2L, MERCHANT,
+                new ProductListing("积分高", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(201L, null, "积分款",
+                                new SkuPricing(null, 800L, null), 10, 0, true, null))));
+        products.seed(Product.rehydrate(3L, MERCHANT,
+                new ProductListing("积分低", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(
+                        ProductSku.rehydrate(301L, null, "积分款",
+                                new SkuPricing(null, 200L, null), 10, 0, true, null))));
+
+        StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
+        assertThat(storefront.list(null, null, null, StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))
+                .content()).extracting(v -> v.product().title()).containsExactly("积分低", "积分高");
+        assertThat(storefront.list(null, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))
+                .content()).extracting(v -> v.product().title()).containsExactly("积分高", "积分低");
+    }
+
+    @Test
+    void invalidCurrencyAndPriceBoundsThrow400BusinessException() {
+        assertThat(StorefrontCurrency.parse(null)).isNull();
+        assertThat(StorefrontCurrency.parse("  ")).isNull();
+        assertThat(StorefrontCurrency.parse("cash")).isEqualTo(StorefrontCurrency.CASH);
+        assertThat(StorefrontCurrency.parse("Points")).isEqualTo(StorefrontCurrency.POINTS);
+
+        assertThatThrownBy(() -> StorefrontCurrency.parse("GOLD"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.storefront.invalid_currency_type");
+                });
+        assertThatThrownBy(() -> new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("-1"), null, false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.storefront.invalid_price_range");
+                });
+        assertThatThrownBy(() -> new StorefrontFilter(StorefrontCurrency.CASH, null, new BigDecimal("-0.01"), false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.storefront.invalid_price_range");
+                });
+        assertThatThrownBy(() -> new StorefrontFilter(StorefrontCurrency.POINTS, new BigDecimal("500"), new BigDecimal("100"), false))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.storefront.invalid_price_range");
+                });
+    }
 }
