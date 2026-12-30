@@ -15,6 +15,10 @@ public class ConversationDTO {
     private String lastMessage;
     @JsonSerialize(using = ToStringSerializer.class)
     private Long lastMessageId;
+    private Integer lastMessageType;
+    private Boolean lastMessageRecalled;
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long lastMessageSenderId;
     private Instant time;
     private Integer unreadCount;
 
@@ -25,6 +29,9 @@ public class ConversationDTO {
         dto.setOtherUserAvatar(view.otherUserAvatar());
         dto.setLastMessage(view.lastMessage());
         dto.setLastMessageId(view.lastMessageId());
+        dto.setLastMessageType(view.lastMessageType());
+        dto.setLastMessageRecalled(view.lastMessageRecalled());
+        dto.setLastMessageSenderId(view.lastMessageSenderId());
         dto.setTime(view.time());
         dto.setUnreadCount(view.unreadCount());
         return dto;

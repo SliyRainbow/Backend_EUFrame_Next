@@ -17745,6 +17745,17 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "lastMessageType" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lastMessageRecalled" : {
+            "type" : "boolean"
+          },
+          "lastMessageSenderId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
           "time" : {
             "type" : "string",
             "format" : "date-time"

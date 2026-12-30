@@ -116,16 +116,26 @@ public class MessageService implements ChatMessageUseCase {
                 new PageWindow(Math.max(0, page), Math.max(1, Math.min(size, 100))));
         if (latest.isEmpty()) return List.of();
         Set<Long> otherIds = new LinkedHashSet<>();
-        for (ChatMessageView message : latest) otherIds.add(otherId(message, currentUserId));
+        for (ChatMessageView message : latest) {
+            if (message == null) continue;
+            otherIds.add(otherId(message, currentUserId));
+        }
+        if (otherIds.isEmpty()) return List.of();
         var users = accounts.findByIds(otherIds);
         var unreadCounts = messages.unreadBySender(currentUserId, otherIds);
         List<ConversationView> result = new ArrayList<>(latest.size());
         for (ChatMessageView message : latest) {
+            if (message == null) continue;
             Long otherId = otherId(message, currentUserId);
             var other = users.get(otherId);
-            result.add(new ConversationView(otherId, other == null ? "用户 " + otherId : other.displayName(),
-                    other == null ? "" : other.avatar(), formatConversationPreview(message, currentUserId),
-                    message.createdAt(), unreadCounts.getOrDefault(otherId, 0L).intValue(), message.id()));
+            result.add(toConversationView(
+                    otherId,
+                    other == null ? "用户 " + otherId : other.displayName(),
+                    other == null ? "" : other.avatar(),
+                    message,
+                    currentUserId,
+                    unreadCounts.getOrDefault(otherId, 0L).intValue()
+            ));
         }
         return result;
     }
@@ -256,9 +266,46 @@ public class MessageService implements ChatMessageUseCase {
         messages.hideConversation(currentUserId, otherUserId, clock.instant());
     }
 
+    static ConversationView toConversationView(Long otherId,
+                                               String otherUserName,
+                                               String otherUserAvatar,
+                                               ChatMessageView latestMessage,
+                                               Long currentUserId,
+                                               int unreadCount) {
+        if (latestMessage == null) {
+            return new ConversationView(otherId, otherUserName, otherUserAvatar,
+                    null, null, unreadCount, null, null, null, null);
+        }
+        return new ConversationView(
+                otherId,
+                otherUserName,
+                otherUserAvatar,
+                formatConversationPreview(latestMessage, currentUserId),
+                latestMessage.createdAt(),
+                unreadCount,
+                latestMessage.id(),
+                resolveLastMessageType(latestMessage),
+                latestMessage.recalledAt() != null,
+                latestMessage.senderId()
+        );
+    }
+
+    private static Integer resolveLastMessageType(ChatMessageView message) {
+        if (message == null) {
+            return null;
+        }
+        if (message.mediaAssetId() != null) {
+            return MESSAGE_TYPE_IMAGE;
+        }
+        return message.type();
+    }
+
     private static String formatConversationPreview(ChatMessageView message, Long currentUserId) {
+        if (message == null) {
+            return null;
+        }
         if (message.recalledAt() != null) {
-            return message.senderId().equals(currentUserId) ? "你撤回了一条消息" : "对方撤回了一条消息";
+            return Objects.equals(message.senderId(), currentUserId) ? "你撤回了一条消息" : "对方撤回了一条消息";
         }
         if (message.mediaAssetId() != null || Integer.valueOf(MESSAGE_TYPE_IMAGE).equals(message.type())) {
             if (message.content() == null || message.content().isBlank()) {
@@ -270,7 +317,7 @@ public class MessageService implements ChatMessageUseCase {
     }
 
     private static Long otherId(ChatMessageView message, Long viewerId) {
-        return message.senderId().equals(viewerId) ? message.receiverId() : message.senderId();
+        return Objects.equals(message.senderId(), viewerId) ? message.receiverId() : message.senderId();
     }
 
     private static void requireActor(Long id) {
