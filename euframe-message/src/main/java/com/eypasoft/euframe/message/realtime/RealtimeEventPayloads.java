@@ -22,7 +22,9 @@ public final class RealtimeEventPayloads {
             Integer type,
             Integer status,
             Instant createdAt,
-            String clientId
+            String clientId,
+            @JsonSerialize(using = ToStringSerializer.class) Long mediaAssetId,
+            Instant recalledAt
     ) {
         public static PrivateMessagePayload from(ChatMessageView message) {
             return new PrivateMessagePayload(
@@ -33,18 +35,21 @@ public final class RealtimeEventPayloads {
                     message.type(),
                     message.status(),
                     message.createdAt(),
-                    null
+                    null,
+                    message.mediaAssetId(),
+                    message.recalledAt()
             );
         }
 
         public PrivateMessagePayload withClientId(String senderClientId) {
             return new PrivateMessagePayload(
-                    id, senderId, receiverId, content, type, status, createdAt, senderClientId
+                    id, senderId, receiverId, content, type, status, createdAt, senderClientId, mediaAssetId, recalledAt
             );
         }
     }
 
     public record PrivateMessageCreated(PrivateMessagePayload message, Long senderId, String clientId) { }
+    public record PrivateMessageRecalled(PrivateMessagePayload message) { }
     public record MessageRead(Long senderId, Long messageId) { }
     /** A conversation receipt identifies the reader and highest acknowledged message. */
     public record ConversationRead(Long senderId, Long readerId, Long readThroughId) {

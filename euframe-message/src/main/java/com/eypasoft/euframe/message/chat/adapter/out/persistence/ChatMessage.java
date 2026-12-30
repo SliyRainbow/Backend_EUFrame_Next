@@ -31,12 +31,14 @@ public class ChatMessage {
 
     private Integer type;
     private Integer status;
+    private Long mediaAssetId;
+    private Instant recalledAt;
 
     private Instant createdAt;
 
     @PrePersist
     public void prePersist() {
-        this.createdAt = Instant.now();
+        if (this.createdAt == null) this.createdAt = Instant.now();
         if (this.status == null) this.status = 0;
     }
 }

@@ -16,4 +16,6 @@ public interface ChatMessageUseCase {
     Optional<ChatMessageView> sendPrivateMessage(Long senderId, SendPrivateMessage command);
     void markMessageAsRead(Long currentUserId, Long messageId);
     int markConversationAsRead(Long currentUserId, Long otherUserId, long throughId);
+    ChatMessageView recallMessage(Long currentUserId, Long messageId);
+    void hideConversation(Long currentUserId, Long otherUserId);
 }

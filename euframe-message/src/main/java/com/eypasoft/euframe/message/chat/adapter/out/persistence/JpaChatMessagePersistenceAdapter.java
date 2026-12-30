@@ -7,6 +7,7 @@ import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -51,14 +52,16 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
     }
 
     @Override
-    public ChatMessageView append(long senderId, long receiverId, String encodedContent, String clientId) {
+    public ChatMessageView append(long senderId, long receiverId, String encodedContent, String clientId,
+                                  int type, Long mediaAssetId) {
         ChatMessage message = new ChatMessage();
         message.setSenderId(senderId);
         message.setReceiverId(receiverId);
         message.setClientId(clientId);
         message.setContent(encodedContent);
-        message.setType(1);
+        message.setType(type);
         message.setStatus(1);
+        message.setMediaAssetId(mediaAssetId);
         return view(messages.save(message));
     }
 
@@ -69,6 +72,15 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
 
     @Override
     public Optional<ChatMessageView> find(long messageId) { return messages.findById(messageId).map(this::view); }
+
+    @Override
+    public ChatMessageView recall(long messageId, Instant recalledAt) {
+        ChatMessage message = messages.findById(messageId).orElseThrow();
+        message.setContent("");
+        message.setMediaAssetId(null);
+        message.setRecalledAt(recalledAt);
+        return view(messages.saveAndFlush(message));
+    }
 
     @Override
     public int markRead(long messageId, long receiverId) { return messages.markMessageAsRead(messageId, receiverId); }
@@ -82,8 +94,14 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
         return new ReadReceipt(result.affected(), result.readThroughId());
     }
 
+    @Override
+    public void hideConversation(long userId, long peerId, Instant hiddenAt) {
+        reads.hideConversation(userId, peerId, hiddenAt);
+    }
+
     private ChatMessageView view(ChatMessage message) {
         return new ChatMessageView(message.getId(), message.getSenderId(), message.getReceiverId(), message.getContent(),
-                message.getType(), message.getStatus(), message.getCreatedAt(), message.getClientId());
+                message.getType(), message.getStatus(), message.getCreatedAt(), message.getClientId(),
+                message.getMediaAssetId(), message.getRecalledAt());
     }
 }

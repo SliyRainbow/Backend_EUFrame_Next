@@ -12,13 +12,16 @@ import com.eypasoft.euframe.common.model.PageResult;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
@@ -77,6 +80,19 @@ public class MessageController {
         long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
         int affected = messageService.markConversationAsRead(viewerId, otherUserId, throughId);
         return new ApiData<>(Map.of("updated", affected));
+    }
+
+    @PostMapping(value = "/{messageId}/recall", produces = "application/json")
+    public ApiData<ChatMessageDTO> recallMessage(@PathVariable @Positive Long messageId) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        return new ApiData<>(ChatMessageDTO.from(messageService.recallMessage(viewerId, messageId), viewerId));
+    }
+
+    @DeleteMapping(value = "/conversations/{otherUserId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void hideConversation(@PathVariable @Positive Long otherUserId) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        messageService.hideConversation(viewerId, otherUserId);
     }
 
     private static AuthenticatedUser currentPrincipal() {

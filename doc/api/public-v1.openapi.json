@@ -12364,6 +12364,47 @@
         "x-domain" : "messages"
       }
     },
+    "/api/v1/messages/conversations/{otherUserId}" : {
+      "delete" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "仅对当前用户隐藏与指定用户的私信会话",
+        "operationId" : "Message_hideConversation",
+        "parameters" : [ {
+          "name" : "otherUserId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      }
+    },
     "/api/v1/messages/conversations/{otherUserId}/read" : {
       "post" : {
         "tags" : [ "站内私信与系统通知" ],
@@ -12713,6 +12754,54 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataMapStringLong"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      }
+    },
+    "/api/v1/messages/{messageId}/recall" : {
+      "post" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "在两分钟内撤回自己发送的单条私信消息",
+        "operationId" : "Message_recallMessage",
+        "parameters" : [ {
+          "name" : "messageId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataChatMessageDTO"
                 }
               }
             }
@@ -14921,6 +15010,14 @@
           }
         }
       },
+      "ApiDataChatMessageDTO" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/ChatMessageDTO"
+          }
+        }
+      },
       "ApiDataChildPage" : {
         "type" : "object",
         "properties" : {
@@ -16613,6 +16710,14 @@
           },
           "clientId" : {
             "type" : "string"
+          },
+          "mediaAssetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "recalledAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

@@ -234,6 +234,8 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/messages/conversations", "获取个人私信最近联系人会话列表"),
             Map.entry("GET /api/v1/messages/history", "分页拉取与指定用户的私信聊天历史"),
             Map.entry("POST /api/v1/messages/conversations/{otherUserId}/read", "将与指定用户的私信会话标记为已读"),
+            Map.entry("DELETE /api/v1/messages/conversations/{otherUserId}", "仅对当前用户隐藏与指定用户的私信会话"),
+            Map.entry("POST /api/v1/messages/{messageId}/recall", "在两分钟内撤回自己发送的单条私信消息"),
             Map.entry("GET /api/v1/messages/unread", "查询当前用户未读私信总条数"),
             Map.entry("GET /api/v1/messages/notifications", "分页获取系统互动与审核通知列表"),
             Map.entry("GET /api/v1/messages/notifications/unread", "获取各分类未读系统通知计数"),

@@ -66,6 +66,24 @@ class RealtimeEventConsumerTest {
     }
 
     @Test
+    void fansOutRecalledMessageToBothParticipants() {
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var consumerWithTime = new RealtimeEventConsumer(messages, mapper);
+        var recalled = new RealtimeEventPayloads.PrivateMessagePayload(
+                9007199254740993L, 11L, 22L, "", 2, 1,
+                java.time.Instant.parse("2026-12-30T01:00:00Z"), null, null,
+                java.time.Instant.parse("2026-12-30T01:01:00Z"));
+        var payload = new RealtimeEventPayloads.PrivateMessageRecalled(recalled);
+        RealtimeEvent event = new RealtimeEvent(
+                UUID.randomUUID(), RealtimeEventConsumer.PRIVATE_MESSAGE_RECALLED, mapper.valueToTree(payload));
+
+        consumerWithTime.consume(event);
+
+        verify(messages).convertAndSendToUser("22", "/exchange/amq.direct/messages", recalled);
+        verify(messages).convertAndSendToUser("11", "/exchange/amq.direct/messages", recalled);
+    }
+
+    @Test
     void rejectsUnknownEventSoRabbitRoutesItToDeadLetterQueue() {
         RealtimeEvent event = new RealtimeEvent(
                 UUID.randomUUID(), "UNKNOWN", objectMapper.createObjectNode());

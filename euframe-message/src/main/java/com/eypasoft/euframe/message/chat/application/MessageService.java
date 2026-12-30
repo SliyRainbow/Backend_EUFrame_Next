@@ -1,5 +1,9 @@
 package com.eypasoft.euframe.message.chat.application;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -10,6 +14,7 @@ import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.message.chat.application.command.SendPrivateMessage;
 import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageEventPort;
+import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageMediaPort;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
 import com.eypasoft.euframe.message.chat.application.port.out.PrivateMessagePolicyPort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
@@ -32,6 +37,9 @@ public class MessageService implements ChatMessageUseCase {
     private static final int DEFAULT_HISTORY_PAGE_SIZE = 30;
     private static final int MAX_HISTORY_PAGE_SIZE = 100;
     private static final int MAX_MESSAGE_LENGTH = 2000;
+    private static final int MESSAGE_TYPE_TEXT = 1;
+    private static final int MESSAGE_TYPE_IMAGE = 2;
+    private static final Duration RECALL_WINDOW = Duration.ofSeconds(120);
     private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9:_-]{1,64}");
 
     private final ChatMessagePersistencePort messages;
@@ -40,9 +48,12 @@ public class MessageService implements ChatMessageUseCase {
     private final UserSanctionQuery sanctions;
     private final RuntimeSettingsProvider runtimeSettings;
     private final PrivateMessagePolicyPort messagePolicy;
+    private final ChatMessageMediaPort messageMedia;
+    private final Clock clock;
 
     public MessageService(ChatMessagePersistencePort messages, IdentityAccountDirectory accounts, ChatMessageEventPort events) {
-        this(messages, accounts, events, null, RuntimeSettingsProvider.DEFAULTS, PrivateMessagePolicyPort.ALLOW_ALL);
+        this(messages, accounts, events, null, RuntimeSettingsProvider.DEFAULTS,
+                PrivateMessagePolicyPort.ALLOW_ALL, ChatMessageMediaPort.ALLOW_ALL, Clock.systemUTC());
     }
 
     public MessageService(ChatMessagePersistencePort messages,
@@ -50,7 +61,17 @@ public class MessageService implements ChatMessageUseCase {
                           ChatMessageEventPort events,
                           UserSanctionQuery sanctions,
                           RuntimeSettingsProvider runtimeSettings) {
-        this(messages, accounts, events, sanctions, runtimeSettings, PrivateMessagePolicyPort.ALLOW_ALL);
+        this(messages, accounts, events, sanctions, runtimeSettings,
+                PrivateMessagePolicyPort.ALLOW_ALL, ChatMessageMediaPort.ALLOW_ALL, Clock.systemUTC());
+    }
+
+    public MessageService(ChatMessagePersistencePort messages,
+                          IdentityAccountDirectory accounts,
+                          ChatMessageEventPort events,
+                          ChatMessageMediaPort messageMedia,
+                          Clock clock) {
+        this(messages, accounts, events, null, RuntimeSettingsProvider.DEFAULTS,
+                PrivateMessagePolicyPort.ALLOW_ALL, messageMedia, clock);
     }
 
     @Autowired
@@ -59,10 +80,14 @@ public class MessageService implements ChatMessageUseCase {
                           ChatMessageEventPort events,
                           UserSanctionQuery sanctions,
                           RuntimeSettingsProvider runtimeSettings,
-                          Optional<PrivateMessagePolicyPort> messagePolicy) {
+                          Optional<PrivateMessagePolicyPort> messagePolicy,
+                          Optional<ChatMessageMediaPort> messageMedia) {
         this(messages, accounts, events, sanctions, runtimeSettings,
                 messagePolicy == null ? PrivateMessagePolicyPort.ALLOW_ALL
-                        : messagePolicy.orElse(PrivateMessagePolicyPort.ALLOW_ALL));
+                        : messagePolicy.orElse(PrivateMessagePolicyPort.ALLOW_ALL),
+                messageMedia == null ? ChatMessageMediaPort.ALLOW_ALL
+                        : messageMedia.orElse(ChatMessageMediaPort.ALLOW_ALL),
+                Clock.systemUTC());
     }
 
     private MessageService(ChatMessagePersistencePort messages,
@@ -70,13 +95,17 @@ public class MessageService implements ChatMessageUseCase {
                            ChatMessageEventPort events,
                            UserSanctionQuery sanctions,
                            RuntimeSettingsProvider runtimeSettings,
-                           PrivateMessagePolicyPort messagePolicy) {
+                           PrivateMessagePolicyPort messagePolicy,
+                           ChatMessageMediaPort messageMedia,
+                           Clock clock) {
         this.messages = messages;
         this.accounts = accounts;
         this.events = events;
         this.sanctions = sanctions;
         this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
         this.messagePolicy = messagePolicy == null ? PrivateMessagePolicyPort.ALLOW_ALL : messagePolicy;
+        this.messageMedia = messageMedia == null ? ChatMessageMediaPort.ALLOW_ALL : messageMedia;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Override
@@ -95,8 +124,8 @@ public class MessageService implements ChatMessageUseCase {
             Long otherId = otherId(message, currentUserId);
             var other = users.get(otherId);
             result.add(new ConversationView(otherId, other == null ? "用户 " + otherId : other.displayName(),
-                    other == null ? "" : other.avatar(), message.content(), message.createdAt(),
-                    unreadCounts.getOrDefault(otherId, 0L).intValue(), message.id()));
+                    other == null ? "" : other.avatar(), formatConversationPreview(message, currentUserId),
+                    message.createdAt(), unreadCounts.getOrDefault(otherId, 0L).intValue(), message.id()));
         }
         return result;
     }
@@ -124,29 +153,45 @@ public class MessageService implements ChatMessageUseCase {
         SpeechGuard.requireCanSpeak(sanctions, senderId);
         if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
         requireTarget(command.receiverId());
+        Long mediaAssetId = command.mediaAssetId();
+        if (mediaAssetId != null && mediaAssetId <= 0) {
+            throw new BusinessException(400, "message.media_invalid", "图片附件参数无效");
+        }
         String content = command.content() == null ? "" : command.content().trim();
-        if (content.isEmpty() || content.length() > MAX_MESSAGE_LENGTH) {
+        if (mediaAssetId == null && content.isEmpty()) {
+            throw new BusinessException(400, "消息内容长度必须为 1 到 2000 个字符");
+        }
+        if (content.length() > MAX_MESSAGE_LENGTH) {
             throw new BusinessException(400, "消息内容长度必须为 1 到 2000 个字符");
         }
         if (command.clientId() != null && !CLIENT_ID.matcher(command.clientId()).matches()) {
             throw new BusinessException(400, "api.invalid_request", "clientId 格式不合法");
         }
         if (senderId.equals(command.receiverId())) throw new BusinessException(400, "不能向自己发送私信");
-        SensitiveWordMatcher.of(runtimeSettings).requireClean(content, "私信内容");
+        if (!content.isEmpty()) {
+            SensitiveWordMatcher.of(runtimeSettings).requireClean(content, "私信内容");
+        }
         if (!accounts.isActive(command.receiverId())) throw new BusinessException(404, "接收用户不存在");
         messagePolicy.checkAllowed(senderId, command.receiverId());
+        if (mediaAssetId != null) {
+            messageMedia.requireUsablePrivateImage(senderId, mediaAssetId);
+        }
         // The shared conversation lock precedes ID allocation and is also acquired by read transitions.
         messages.lockConversation(senderId, command.receiverId());
-        String encoded = HtmlEscapeUtil.escape(content);
+        String encoded = content.isEmpty() ? "" : HtmlEscapeUtil.escape(content);
         String clientId = command.clientId();
         if (clientId != null) {
             var existing = messages.findByClientId(senderId, command.receiverId(), clientId);
             if (existing.isPresent()) {
-                if (!encoded.equals(existing.get().content())) throw new BusinessException(409, "消息标识已用于其他内容");
+                if (!encoded.equals(existing.get().content())
+                        || !Objects.equals(mediaAssetId, existing.get().mediaAssetId())) {
+                    throw new BusinessException(409, "消息标识已用于其他内容");
+                }
                 return existing;
             }
         }
-        ChatMessageView saved = messages.append(senderId, command.receiverId(), encoded, clientId);
+        int type = mediaAssetId != null ? MESSAGE_TYPE_IMAGE : MESSAGE_TYPE_TEXT;
+        ChatMessageView saved = messages.append(senderId, command.receiverId(), encoded, clientId, type, mediaAssetId);
         events.created(saved, senderId, clientId);
         return Optional.empty();
     }
@@ -170,6 +215,58 @@ public class MessageService implements ChatMessageUseCase {
         var result = messages.markConversationRead(otherUserId, currentUserId, throughId);
         if (result.affected() > 0) events.conversationRead(otherUserId, currentUserId, result.readThroughId());
         return result.affected();
+    }
+
+    @Override
+    @Transactional
+    public ChatMessageView recallMessage(Long currentUserId, Long messageId) {
+        requireActor(currentUserId);
+        if (messageId == null || messageId <= 0) {
+            throw new BusinessException(400, "api.invalid_request", "消息 ID 无效");
+        }
+        ChatMessageView initial = messages.find(messageId)
+                .orElseThrow(() -> new BusinessException(404, "message.not_found", "消息不存在"));
+        if (!currentUserId.equals(initial.senderId())) {
+            throw new BusinessException(403, "message.recall_forbidden", "只能撤回自己发送的消息");
+        }
+        messages.lockConversation(initial.senderId(), initial.receiverId());
+        ChatMessageView current = messages.find(messageId)
+                .orElseThrow(() -> new BusinessException(404, "message.not_found", "消息不存在"));
+        if (current.recalledAt() != null) {
+            return current;
+        }
+        Instant now = clock.instant();
+        if (current.createdAt() == null || Duration.between(current.createdAt(), now).compareTo(RECALL_WINDOW) > 0) {
+            throw new BusinessException(400, "message.recall_expired", "发送超过 2 分钟的消息无法撤回");
+        }
+        ChatMessageView recalled = messages.recall(messageId, now);
+        events.recalled(recalled);
+        return recalled;
+    }
+
+    @Override
+    @Transactional
+    public void hideConversation(Long currentUserId, Long otherUserId) {
+        requireActor(currentUserId);
+        requireTarget(otherUserId);
+        if (currentUserId.equals(otherUserId)) {
+            throw new BusinessException(400, "api.invalid_request", "不能隐藏与自己的会话");
+        }
+        messages.lockConversation(currentUserId, otherUserId);
+        messages.hideConversation(currentUserId, otherUserId, clock.instant());
+    }
+
+    private static String formatConversationPreview(ChatMessageView message, Long currentUserId) {
+        if (message.recalledAt() != null) {
+            return message.senderId().equals(currentUserId) ? "你撤回了一条消息" : "对方撤回了一条消息";
+        }
+        if (message.mediaAssetId() != null || Integer.valueOf(MESSAGE_TYPE_IMAGE).equals(message.type())) {
+            if (message.content() == null || message.content().isBlank()) {
+                return "[图片]";
+            }
+            return "[图片] " + message.content();
+        }
+        return message.content();
     }
 
     private static Long otherId(ChatMessageView message, Long viewerId) {
