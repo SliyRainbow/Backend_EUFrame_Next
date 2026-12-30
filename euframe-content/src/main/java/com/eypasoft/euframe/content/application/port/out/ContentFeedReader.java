@@ -63,14 +63,25 @@ public interface ContentFeedReader {
         }
     }
 
-    /** 游标分页锚点：{@link FeedSort#LATEST} 使用 {@code (publishedAt, id)}，{@link FeedSort#TRENDING} 使用 {@code (rankKey, id)}。 */
-    record FeedCursor(Instant publishedAt, double rankKey, long id) {
+    /**
+     * 游标分页锚点：{@link FeedSort#LATEST} 使用 {@code (publishedAt, id)}，
+     * {@link FeedSort#TRENDING} 使用 {@code (rankKey, id)}，并在分带轮换时携带当前分带起点 {@code (bandStartScore, bandStartId)}。
+     */
+    record FeedCursor(Instant publishedAt, double rankKey, long id, Double bandStartScore, Long bandStartId) {
+        public FeedCursor(Instant publishedAt, double rankKey, long id) {
+            this(publishedAt, rankKey, id, null, null);
+        }
+
         public static FeedCursor latest(Instant publishedAt, long id) {
-            return new FeedCursor(publishedAt, 0, id);
+            return new FeedCursor(publishedAt, 0, id, null, null);
         }
 
         public static FeedCursor trending(double rankKey, long id) {
-            return new FeedCursor(null, rankKey, id);
+            return new FeedCursor(null, rankKey, id, null, null);
+        }
+
+        public static FeedCursor trending(double rankKey, long id, Double bandStartScore, Long bandStartId) {
+            return new FeedCursor(null, rankKey, id, bandStartScore, bandStartId);
         }
     }
     record FeedRow(
@@ -89,15 +100,24 @@ public interface ContentFeedReader {
             PreviewData preview,
             /** {@link FeedSort#TRENDING} 模式下用于编码下一页游标的排序键值；其余排序模式固定为 {@code 0}。 */
             double rankKey,
-            String editorRecommendation
+            String editorRecommendation,
+            Double bandStartScore,
+            Long bandStartId
     ) {
         public FeedRow { tags = List.copyOf(tags); }
         public FeedRow(long id, long authorId, ArticleType type, String title, String summary,
                        Long coverAssetId, Instant publishedAt, long viewCount, long likeCount,
                        long commentCount, long favoriteCount, List<String> tags, PreviewData preview,
+                       double rankKey, String editorRecommendation) {
+            this(id, authorId, type, title, summary, coverAssetId, publishedAt, viewCount, likeCount,
+                    commentCount, favoriteCount, tags, preview, rankKey, editorRecommendation, null, null);
+        }
+        public FeedRow(long id, long authorId, ArticleType type, String title, String summary,
+                       Long coverAssetId, Instant publishedAt, long viewCount, long likeCount,
+                       long commentCount, long favoriteCount, List<String> tags, PreviewData preview,
                        double rankKey) {
             this(id, authorId, type, title, summary, coverAssetId, publishedAt, viewCount, likeCount,
-                    commentCount, favoriteCount, tags, preview, rankKey, null);
+                    commentCount, favoriteCount, tags, preview, rankKey, null, null, null);
         }
     }
 

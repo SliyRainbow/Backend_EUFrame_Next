@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
 
     /** 名次加权的平滑项：越大越接近均匀随机，越小越偏向榜首。 */
     static final int SHUFFLE_SMOOTHING = 10;
+
+    /** 随机轮换每次沿热度索引读取的有界分带大小。 */
+    static final int SHUFFLE_BAND_SIZE = 200;
 
     private static final String WHERE_PUBLIC = "WHERE " + ContentVisibilitySql.VISIBLE_TO_VIEWER + "\n";
 
@@ -190,6 +194,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         } else if (request.sort() == FeedSort.CURATED) {
             candidateSql = curatedCandidates(filters, request, parameters);
         } else if (request.sort() == FeedSort.TRENDING) {
+            if (request.seed() != null) {
+                return readSeededTrending(filters, request, parameters, viewerRating);
+            }
             candidateSql = trendingCandidates(filters, request, parameters);
         } else {
             // 按发布时间倒序检索候选集无需关联统计表，仅扫描文章主表索引。
@@ -269,37 +276,11 @@ public class JdbcContentFeedReader implements ContentFeedReader {
      * 热度候选页优先沿 {@code content.article_trending_score} 索引按 top-N 扫描，避免运行时聚合 30 天浏览明细与全表窗口排序。
      * 先按当前可见范围与筛选条件执行一次轻量的 {@code EXISTS} 检查（命中部分索引），
      * 有近期浏览时按 {@code recent_trending_score} 排序，否则回退到 {@code historical_trending_score}。
-     *
-     * <p>携带随机种子时在物化热度分上执行加权随机轮换，以热度名次的平方根平滑头部偏好强度，
-     * 使中长尾作品具备进入首屏的概率。轮换排序键定义为 {@code ln(u) * (sqrt(rank) + SHUFFLE_SMOOTHING)}，
-     * 其中 {@code u} 由 {@code (article_id, seed)} 确定性哈希映射生成，保障同一随机种子下跨页顺序严格一致。</p>
      */
     private String trendingCandidates(CharSequence filters, FeedRequest request, MapSqlParameterSource parameters) {
         String scoreColumn = hasRecentViews(filters, parameters)
                 ? ContentEngagementSql.RECENT_SCORE_COLUMN
                 : ContentEngagementSql.HISTORICAL_SCORE_COLUMN;
-        if (request.seed() != null) {
-            parameters.addValue("seed", request.seed());
-            parameters.addValue("shuffleSmoothing", SHUFFLE_SMOOTHING);
-            String scored = "SELECT a.id, a.published_at, " + scoreColumn + " AS rank_key "
-                    + "FROM content.article_trending_score ts "
-                    + "JOIN content.article a ON a.id = ts.article_id "
-                    + WHERE_PUBLIC + filters;
-            String ranked = "SELECT pool.id, pool.published_at,"
-                    + " ln(greatest((hashtextextended(pool.id::text, :seed) & 9223372036854775807)::float8"
-                    + " / 9223372036854775807::float8, 1e-12))"
-                    + " * (sqrt(row_number() OVER (ORDER BY pool.rank_key DESC, pool.id DESC)::float8) + :shuffleSmoothing) AS rank_key"
-                    + " FROM (" + scored + ") pool";
-            String keyset = "";
-            if (request.cursor() != null) {
-                parameters.addValue("cursorRankKey", request.cursor().rankKey());
-                parameters.addValue("cursorId", request.cursor().id());
-                keyset = " WHERE ranked.rank_key < :cursorRankKey"
-                        + " OR (ranked.rank_key = :cursorRankKey AND ranked.id < :cursorId)";
-            }
-            return "SELECT ranked.id, ranked.published_at, ranked.rank_key FROM (" + ranked + ") ranked"
-                    + keyset + " ORDER BY ranked.rank_key DESC, ranked.id DESC LIMIT :limit";
-        }
         String keyset = "";
         if (request.cursor() != null) {
             parameters.addValue("cursorRankKey", request.cursor().rankKey());
@@ -312,6 +293,129 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                 + WHERE_PUBLIC + filters + keyset
                 + " ORDER BY " + scoreColumn + " DESC, ts.article_id DESC LIMIT :limit";
     }
+
+    /**
+     * 携带随机种子时采用有界分带轮换：每步沿物化热度索引读取至多 {@link #SHUFFLE_BAND_SIZE} 条可见作品，
+     * 在内存中按 {@code ln(max(u(id, seed), 1e-12)) * (sqrt(localRank) + SHUFFLE_SMOOTHING)} 确定性打乱，
+     * 仅在当前分带剩余条目不足 {@code limit} 时才用上一分带尾部的 {@code (baseScore, id)} 推进下一分带，
+     * 最后仅对选中的 {@code limit} 篇作品执行 {@link #fetchCards} 卡片水合。
+     */
+    private List<FeedRow> readSeededTrending(CharSequence filters, FeedRequest request,
+                                             MapSqlParameterSource baseParameters, ContentRating viewerRating) {
+        if (request.limit() <= 0) return List.of();
+        String scoreColumn = hasRecentViews(filters, baseParameters)
+                ? ContentEngagementSql.RECENT_SCORE_COLUMN
+                : ContentEngagementSql.HISTORICAL_SCORE_COLUMN;
+        long seed = request.seed();
+        FeedCursor cursor = request.cursor();
+        Double bandStartScore = cursor == null ? null : cursor.bandStartScore();
+        Long bandStartId = cursor == null ? null : cursor.bandStartId();
+        boolean resumingBand = cursor != null;
+
+        List<SelectedCandidate> selected = new ArrayList<>(request.limit());
+        while (selected.size() < request.limit()) {
+            List<BandRow> rawBand = fetchTrendingBand(scoreColumn, filters, baseParameters, bandStartScore, bandStartId);
+            if (rawBand.isEmpty()) break;
+
+            List<ShuffledCandidate> shuffled = shuffleBand(rawBand, seed);
+            for (ShuffledCandidate candidate : shuffled) {
+                if (resumingBand && !isAfterCursor(candidate, cursor)) continue;
+                selected.add(new SelectedCandidate(candidate.id(), candidate.rankKey(), bandStartScore, bandStartId));
+                if (selected.size() >= request.limit()) break;
+            }
+            resumingBand = false;
+
+            if (selected.size() >= request.limit() || rawBand.size() < SHUFFLE_BAND_SIZE) break;
+            BandRow tail = rawBand.getLast();
+            bandStartScore = tail.baseScore();
+            bandStartId = tail.id();
+        }
+        if (selected.isEmpty()) return List.of();
+
+        List<Long> selectedIds = selected.stream().map(SelectedCandidate::id).toList();
+        MapSqlParameterSource cardParams = new MapSqlParameterSource()
+                .addValue("viewerRatings", viewerRating.atMostNames())
+                .addValue("articleIds", selectedIds);
+        String candidateSql = "SELECT a.id, a.published_at, CAST(0 AS double precision) AS rank_key "
+                + "FROM content.article a " + WHERE_PUBLIC
+                + " AND a.id IN (:articleIds)" + ContentVisibilitySql.enabledTypes(access, cardParams);
+        List<FeedRow> hydrated = fetchCards(candidateSql, cardParams, request.type(), true, "a.id DESC");
+        Map<Long, FeedRow> byId = new LinkedHashMap<>(hydrated.size());
+        for (FeedRow row : hydrated) {
+            byId.put(row.id(), row);
+        }
+        List<FeedRow> ordered = new ArrayList<>(selected.size());
+        for (SelectedCandidate candidate : selected) {
+            FeedRow row = byId.get(candidate.id());
+            if (row != null) {
+                ordered.add(new FeedRow(
+                        row.id(), row.authorId(), row.type(), row.title(), row.summary(),
+                        row.coverAssetId(), row.publishedAt(), row.viewCount(), row.likeCount(),
+                        row.commentCount(), row.favoriteCount(), row.tags(), row.preview(),
+                        candidate.rankKey(), row.editorRecommendation(),
+                        candidate.bandStartScore(), candidate.bandStartId()
+                ));
+            }
+        }
+        return ordered;
+    }
+
+    private List<BandRow> fetchTrendingBand(String scoreColumn, CharSequence filters,
+                                            MapSqlParameterSource baseParameters,
+                                            Double bandStartScore, Long bandStartId) {
+        MapSqlParameterSource bandParams = new MapSqlParameterSource(baseParameters.getValues())
+                .addValue("bandSize", SHUFFLE_BAND_SIZE);
+        String bandBoundary = "";
+        if (bandStartScore != null && bandStartId != null) {
+            bandParams.addValue("bandStartScore", bandStartScore);
+            bandParams.addValue("bandStartId", bandStartId);
+            bandBoundary = " AND (" + scoreColumn + ", ts.article_id) < (:bandStartScore, :bandStartId)";
+        }
+        String sql = "SELECT a.id, " + scoreColumn + " AS base_score "
+                + "FROM content.article_trending_score ts "
+                + "JOIN content.article a ON a.id = ts.article_id "
+                + WHERE_PUBLIC + filters + bandBoundary
+                + " ORDER BY " + scoreColumn + " DESC, ts.article_id DESC LIMIT :bandSize";
+        return jdbc.query(sql, bandParams, (rs, rowNum) -> new BandRow(rs.getLong("id"), rs.getDouble("base_score")));
+    }
+
+    private static List<ShuffledCandidate> shuffleBand(List<BandRow> rawBand, long seed) {
+        List<ShuffledCandidate> shuffled = new ArrayList<>(rawBand.size());
+        for (int i = 0; i < rawBand.size(); i++) {
+            BandRow row = rawBand.get(i);
+            int localRank = i + 1;
+            double u = uniformHash(row.id(), seed);
+            double rankKey = Math.log(Math.max(u, 1e-12)) * (Math.sqrt(localRank) + SHUFFLE_SMOOTHING);
+            shuffled.add(new ShuffledCandidate(row.id(), rankKey));
+        }
+        shuffled.sort(Comparator.comparingDouble(ShuffledCandidate::rankKey).reversed()
+                .thenComparing(Comparator.comparingLong(ShuffledCandidate::id).reversed()));
+        return shuffled;
+    }
+
+    private static boolean isAfterCursor(ShuffledCandidate candidate, FeedCursor cursor) {
+        return candidate.rankKey() < cursor.rankKey()
+                || (candidate.rankKey() == cursor.rankKey() && candidate.id() < cursor.id());
+    }
+
+    /** 确定性 64 位哈希映射到 {@code (0, 1]} 区间。 */
+    private static double uniformHash(long articleId, long seed) {
+        long z = mix64(articleId) ^ mix64(seed + 0x9E3779B97F4A7C15L);
+        z = mix64(z);
+        return ((z >>> 11) + 1L) * 0x1.0p-53;
+    }
+
+    private static long mix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
+    private record BandRow(long id, double baseScore) { }
+
+    private record ShuffledCandidate(long id, double rankKey) { }
+
+    private record SelectedCandidate(long id, double rankKey, Double bandStartScore, Long bandStartId) { }
 
     /**
      * 分区 Hero 候选：优先按编辑配置的精选顺位（tier = 0）返回对当前查看者可见的作品；

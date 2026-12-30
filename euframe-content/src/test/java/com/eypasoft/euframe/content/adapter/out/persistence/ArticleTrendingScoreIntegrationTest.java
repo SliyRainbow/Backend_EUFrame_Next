@@ -72,6 +72,7 @@ class ArticleTrendingScoreIntegrationTest {
         assertThat(refreshed).isGreaterThanOrEqualTo(FIXTURE_COUNT);
         jdbc.execute("ANALYZE content.article");
         jdbc.execute("ANALYZE content.article_trending_score");
+        jdbc.execute("ANALYZE identity.user_account");
 
         var capturing = new CapturingJdbc(dataSource);
         var feedReader = new JdbcContentFeedReader(capturing, FeedTestClock.INSTANCE,
@@ -97,6 +98,36 @@ class ArticleTrendingScoreIntegrationTest {
         var recRows = recommendationReader.trending(ContentRating.GENERAL, 20, ContentScope.ALL);
         assertThat(recRows).hasSize(20);
         assertPlanUsesMaterializedIndex("recommendation trending", capturing.explainLastMainQuery());
+
+        // 4. Seeded trending page 1 (bounded band 0 index scan, no WindowAgg)
+        var seededPage1 = feedReader.read(new ContentFeedReader.FeedRequest(
+                null, ContentFeedReader.FeedSort.TRENDING, null, 20, ContentRating.GENERAL,
+                List.of(), List.of(), 42L, FeedTestClock.INSTANCE.today()));
+        assertThat(seededPage1).hasSize(20);
+        String seededPage1Plan = capturing.explainLastMainQuery();
+        assertPlanUsesMaterializedIndex("seeded trending page 1", seededPage1Plan);
+
+        // 5. Seeded trending page 2 (resuming from page 1 cursor, bounded index scan, no WindowAgg)
+        var lastPage1 = seededPage1.getLast();
+        var page2Cursor = ContentFeedReader.FeedCursor.trending(
+                lastPage1.rankKey(), lastPage1.id(), lastPage1.bandStartScore(), lastPage1.bandStartId());
+        var seededPage2 = feedReader.read(new ContentFeedReader.FeedRequest(
+                null, ContentFeedReader.FeedSort.TRENDING, page2Cursor, 20, ContentRating.GENERAL,
+                List.of(), List.of(), 42L, FeedTestClock.INSTANCE.today()));
+        assertThat(seededPage2).hasSize(20);
+        assertThat(seededPage2).extracting(ContentFeedReader.FeedRow::id)
+                .doesNotContainAnyElementsOf(seededPage1.stream().map(ContentFeedReader.FeedRow::id).toList());
+        String seededPage2Plan = capturing.explainLastMainQuery();
+        assertPlanUsesMaterializedIndex("seeded trending page 2", seededPage2Plan);
+
+        // 6. Seeded trending band-2 scan (crossing beyond first 200-row band)
+        var fullBand1 = feedReader.read(new ContentFeedReader.FeedRequest(
+                null, ContentFeedReader.FeedSort.TRENDING, null, JdbcContentFeedReader.SHUFFLE_BAND_SIZE + 5,
+                ContentRating.GENERAL, List.of(), List.of(), 42L, FeedTestClock.INSTANCE.today()));
+        assertThat(fullBand1).hasSize(JdbcContentFeedReader.SHUFFLE_BAND_SIZE + 5);
+        assertThat(fullBand1.getLast().bandStartScore()).isNotNull();
+        assertThat(fullBand1.getLast().bandStartId()).isNotNull();
+        assertPlanUsesMaterializedIndex("seeded trending band 2", capturing.explainLastMainQuery());
     }
 
     @Test
