@@ -96,6 +96,45 @@ class JdbcCollectionSearchAndMetricsIntegrationTest {
         assertThat(metrics.getUserMetrics(OWNER_ID).favoriteCount()).isEqualTo(3L);
     }
 
+    @Test
+    void metricsRunsOneStatementAndSkipsCollectionQueryWhenFavoritesDisabled() {
+        java.util.List<String> executedSql = new java.util.ArrayList<>();
+        javax.sql.DataSource raw = PostgresIntegrationDatabase.dataSource();
+        javax.sql.DataSource recording = (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(
+                javax.sql.DataSource.class.getClassLoader(),
+                new Class<?>[]{javax.sql.DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(raw, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof java.sql.Connection conn) {
+                        return java.lang.reflect.Proxy.newProxyInstance(
+                                java.sql.Connection.class.getClassLoader(),
+                                new Class<?>[]{java.sql.Connection.class},
+                                (cProxy, cMethod, cArgs) -> {
+                                    if ("prepareStatement".equals(cMethod.getName()) && cArgs != null && cArgs.length > 0 && cArgs[0] instanceof String sql) {
+                                        executedSql.add(sql);
+                                    }
+                                    return cMethod.invoke(conn, cArgs);
+                                });
+                    }
+                    return result;
+                });
+        var countingMetrics = new JdbcContentMetricsReader(new NamedParameterJdbcTemplate(recording));
+
+        var selfMetrics = countingMetrics.getUserMetrics(OWNER_ID, true);
+        assertThat(selfMetrics.literatureCount()).isEqualTo(3L);
+        assertThat(selfMetrics.favoriteCount()).isEqualTo(3L);
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql.getFirst()).contains("collection.user_collection");
+
+        executedSql.clear();
+        var publicMetrics = countingMetrics.getUserMetrics(OWNER_ID, false);
+        assertThat(publicMetrics.literatureCount()).isEqualTo(3L);
+        assertThat(publicMetrics.favoriteCount()).isZero();
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql.getFirst()).doesNotContain("collection.user_collection");
+        assertThat(executedSql.getFirst()).doesNotContain("collection.collection_article");
+    }
+
     private void user(long id) {
         jdbc.update("""
                 INSERT INTO identity.user_account (

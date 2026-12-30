@@ -351,6 +351,23 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public UserTopicCounts countUserTopics(long userId, boolean includeFavorites) {
+        if (!includeFavorites) {
+            return new UserTopicCounts(countPublishedByAuthor(userId), 0L);
+        }
+        return jdbc.queryForObject("""
+                SELECT
+                    (SELECT count(*) FROM forum.topic t WHERE t.author_id = :userId AND %1$s) AS published_count,
+                    (SELECT count(*)
+                     FROM forum.topic_favorite f
+                     JOIN forum.topic t ON t.id = f.topic_id
+                     WHERE f.user_id = :userId AND %1$s) AS favorite_count
+                """.formatted(LISTED), Map.of("userId", userId),
+                (rs, rowNum) -> new UserTopicCounts(rs.getLong("published_count"), rs.getLong("favorite_count")));
+    }
+
+    @Override
     @Transactional
     public boolean updateContent(long topicId, TopicContentPatch patch) {
         StringBuilder set = new StringBuilder();

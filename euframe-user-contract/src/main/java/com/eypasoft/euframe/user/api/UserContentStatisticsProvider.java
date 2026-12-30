@@ -7,6 +7,10 @@ package com.eypasoft.euframe.user.api;
 public interface UserContentStatisticsProvider {
     UserContentStatistics getStatistics(Long userId);
 
+    default UserContentStatistics getStatistics(Long userId, boolean includeFavorites) {
+        return getStatistics(userId);
+    }
+
     record UserContentStatistics(
             long contentCount, long videoCount, long musicCount, long galleryCount,
             long gameCount, long literatureCount, long postCount, long receivedLikeCount,

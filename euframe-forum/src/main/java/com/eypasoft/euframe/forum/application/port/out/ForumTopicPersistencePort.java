@@ -41,6 +41,15 @@ public interface ForumTopicPersistencePort {
      * 那一条已经不存在了——把它算进「我的收藏」只会让数字对不上他能看到的东西。</p>
      */
     long countFavoritesByUser(long userId);
+
+    /** Returns published and optional favorite topic counts for a user profile. */
+    default UserTopicCounts countUserTopics(long userId, boolean includeFavorites) {
+        long published = countPublishedByAuthor(userId);
+        long favorites = includeFavorites ? countFavoritesByUser(userId) : 0L;
+        return new UserTopicCounts(published, favorites);
+    }
+
+    record UserTopicCounts(long publishedCount, long favoriteCount) { }
     long insertTopic(NewTopic topic);
     /** 正文域字段更新（草稿另可换版块/类型）；null 字段不变。返回是否命中。 */
     boolean updateContent(long topicId, TopicContentPatch patch);

@@ -23,7 +23,13 @@ public class UserContentStatisticsQueryService implements UserContentStatisticsP
     @Override
     @Transactional(readOnly = true)
     public UserContentStatistics getStatistics(Long userId) {
-        ContentMetricsReader.UserMetrics values = metrics.getUserMetrics(userId);
+        return getStatistics(userId, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserContentStatistics getStatistics(Long userId, boolean includeFavorites) {
+        ContentMetricsReader.UserMetrics values = metrics.getUserMetrics(userId, includeFavorites);
         long contentCount = values.videoCount()
                 + values.musicCount()
                 + values.galleryCount()

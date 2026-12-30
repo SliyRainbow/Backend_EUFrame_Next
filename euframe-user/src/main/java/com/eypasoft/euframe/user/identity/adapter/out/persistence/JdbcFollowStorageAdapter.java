@@ -39,6 +39,38 @@ public class JdbcFollowStorageAdapter implements FollowPersistencePort, FollowQu
     }
 
     @Override
+    public ProfileFollowSummary profileSummary(Long targetUserId, Long viewerUserId) {
+        if (viewerUserId == null || viewerUserId.equals(targetUserId)) {
+            return jdbc.queryForObject("""
+                    SELECT
+                        (SELECT count(*) FROM identity.user_follow WHERE following_id = :targetUserId) AS follower_count,
+                        (SELECT count(*) FROM identity.user_follow WHERE follower_id = :targetUserId) AS following_count,
+                        false AS viewer_follows_target,
+                        false AS target_follows_viewer
+                    """, Map.of("targetUserId", targetUserId),
+                    (rs, rowNum) -> new ProfileFollowSummary(
+                            rs.getLong("follower_count"),
+                            rs.getLong("following_count"),
+                            rs.getBoolean("viewer_follows_target"),
+                            rs.getBoolean("target_follows_viewer")));
+        }
+        return jdbc.queryForObject("""
+                SELECT
+                    (SELECT count(*) FROM identity.user_follow WHERE following_id = :targetUserId) AS follower_count,
+                    (SELECT count(*) FROM identity.user_follow WHERE follower_id = :targetUserId) AS following_count,
+                    EXISTS (SELECT 1 FROM identity.user_follow
+                            WHERE follower_id = :viewerUserId AND following_id = :targetUserId) AS viewer_follows_target,
+                    EXISTS (SELECT 1 FROM identity.user_follow
+                            WHERE follower_id = :targetUserId AND following_id = :viewerUserId) AS target_follows_viewer
+                """, Map.of("targetUserId", targetUserId, "viewerUserId", viewerUserId),
+                (rs, rowNum) -> new ProfileFollowSummary(
+                        rs.getLong("follower_count"),
+                        rs.getLong("following_count"),
+                        rs.getBoolean("viewer_follows_target"),
+                        rs.getBoolean("target_follows_viewer")));
+    }
+
+    @Override
     public PageResult<Long> accountIds(Long userId, boolean following, PageWindow page) {
         String ownerColumn = following ? "follower_id" : "following_id";
         String relatedColumn = following ? "following_id" : "follower_id";

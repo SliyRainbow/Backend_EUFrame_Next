@@ -91,21 +91,34 @@ class UserPublicProfileProjectionTest {
                 604800000L, Optional.of(content), Optional.of(forum), Optional.of(commerce), privacySettings);
         when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
         when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
-        when(content.getStatistics(7L)).thenReturn(new com.eypasoft.euframe.user.api.UserContentStatisticsProvider.UserContentStatistics(
+        when(content.getStatistics(7L, false)).thenReturn(new com.eypasoft.euframe.user.api.UserContentStatisticsProvider.UserContentStatistics(
+                5, 1, 1, 1, 1, 1, 0, 10, 0, 0));
+        when(content.getStatistics(7L, true)).thenReturn(new com.eypasoft.euframe.user.api.UserContentStatisticsProvider.UserContentStatistics(
                 5, 1, 1, 1, 1, 1, 0, 10, 0, 8));
-        when(forum.favoriteTopicCount(7L)).thenReturn(4L);
+        when(forum.getStatistics(7L, false)).thenReturn(
+                new com.eypasoft.euframe.user.api.UserForumStatisticsProvider.UserForumStatistics(2L, 0L));
+        when(forum.getStatistics(7L, true)).thenReturn(
+                new com.eypasoft.euframe.user.api.UserForumStatisticsProvider.UserForumStatistics(2L, 4L));
         when(commerce.favoriteProductCount(7L)).thenReturn(3L);
 
         var visitor = profiles.getUserProfile(7L, 99L);
         assertThat(visitor.getContentCount()).isEqualTo(5);
+        assertThat(visitor.getPostCount()).isEqualTo(2);
         assertThat(visitor.getFavoriteCount()).isZero();
         assertThat(visitor.getFavoriteTopicCount()).isZero();
         assertThat(visitor.getFavoriteProductCount()).isZero();
 
         var owner = profiles.getUserProfile(7L, 7L);
+        assertThat(owner.getPostCount()).isEqualTo(2);
         assertThat(owner.getFavoriteCount()).isEqualTo(8);
         assertThat(owner.getFavoriteTopicCount()).isEqualTo(4);
         assertThat(owner.getFavoriteProductCount()).isEqualTo(3);
+
+        verify(content).getStatistics(7L, false);
+        verify(content).getStatistics(7L, true);
+        verify(forum).getStatistics(7L, false);
+        verify(forum).getStatistics(7L, true);
+        verify(commerce).favoriteProductCount(7L);
     }
 
     @Test
@@ -170,7 +183,56 @@ class UserPublicProfileProjectionTest {
             assertThat(profile.getFollowerCount()).isZero();
             assertThat(profile.isFollowed()).isFalse();
         }
+        verify(follows, never()).profileSummary(anyLong(), any());
+    }
+
+    @Test
+    void friendsProfileReusesSingleFollowSummaryWithoutDuplicateIsFollowingChecks() {
+        when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "FRIENDS")));
+        when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
+        when(follows.profileSummary(7L, 99L))
+                .thenReturn(new FollowQueryPort.ProfileFollowSummary(12L, 5L, true, true));
+
+        UserProfileView mutualView = service.getUserProfile(7L, 99L);
+        assertThat(mutualView.getFollowerCount()).isEqualTo(12L);
+        assertThat(mutualView.getFollowingCount()).isEqualTo(5L);
+        assertThat(mutualView.isFollowed()).isTrue();
+        assertThat(mutualView.getGender()).isEqualTo("FEMALE");
+        assertThat(mutualView.getRace()).isEqualTo("PEGASUS");
+        assertThat(mutualView.getLocation()).isEqualTo("云中城");
+
+        when(follows.profileSummary(7L, 100L))
+                .thenReturn(new FollowQueryPort.ProfileFollowSummary(12L, 5L, true, false));
+        UserProfileView oneWayView = service.getUserProfile(7L, 100L);
+        assertThat(oneWayView.isFollowed()).isTrue();
+        assertThat(oneWayView.getGender()).isNull();
+        assertThat(oneWayView.getRace()).isNull();
+        assertThat(oneWayView.getLocation()).isNull();
+
+        verify(follows, never()).isFollowing(anyLong(), anyLong());
         verify(follows, never()).followerCount(anyLong());
+        verify(follows, never()).followingCount(anyLong());
+    }
+
+    @Test
+    void myProfileLoadsBoundProvidersInOneQuery() {
+        var wallet = mock(UserWalletService.class);
+        when(wallet.getWalletSnapshot(7L)).thenReturn(new com.eypasoft.euframe.user.ledger.domain.WalletBalance(
+                java.math.BigDecimal.TEN, 100L));
+        var profiles = new UserService(users, follows, wallet, growth, noDecorations(),
+                themes, externalAccounts, mock(PasswordEncoder.class), mock(TokenBlacklistService.class),
+                604800000L, Optional.empty(), Optional.empty(), Optional.empty(), privacySettings);
+        when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
+        when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
+        when(follows.profileSummary(7L, 7L))
+                .thenReturn(new FollowQueryPort.ProfileFollowSummary(3L, 4L, false, false));
+        when(externalAccounts.boundProviders(7L)).thenReturn(java.util.Set.of("QQ"));
+
+        UserProfileView mine = profiles.getMyProfile(7L);
+        assertThat(mine.isQqBound()).isTrue();
+        assertThat(mine.isWxBound()).isFalse();
+        verify(externalAccounts).boundProviders(7L);
+        verify(externalAccounts, never()).isBound(anyLong(), any());
     }
 
     /** 主题是本人自己做的、只对本人生效：看自己时带上，别人看不到，也不替别人去查。 */

@@ -16,34 +16,49 @@ public class JdbcContentMetricsReader implements ContentMetricsReader {
 
     @Override
     public UserMetrics getUserMetrics(long userId) {
-        Map<String, Object> article = jdbc.queryForMap("""
+        return getUserMetrics(userId, true);
+    }
+
+    @Override
+    public UserMetrics getUserMetrics(long userId, boolean includeFavorites) {
+        String favoriteExpr = includeFavorites
+                ? """
+                  (SELECT COUNT(DISTINCT item.article_id)
+                   FROM collection.user_collection c
+                   JOIN collection.collection_article item ON item.collection_id = c.id
+                   WHERE c.owner_id = :userId)"""
+                : "0::bigint";
+        Map<String, Object> metrics = jdbc.queryForMap("""
                 SELECT
-                    COUNT(*) FILTER (WHERE a.article_type = 'VIDEO') AS video_count,
-                    COUNT(*) FILTER (WHERE a.article_type = 'MUSIC') AS music_count,
-                    COUNT(*) FILTER (WHERE a.article_type = 'GALLERY') AS gallery_count,
-                    COUNT(*) FILTER (WHERE a.article_type = 'GAME') AS game_count,
-                    COUNT(*) FILTER (WHERE a.article_type = 'LITERATURE') AS literature_count,
-                    COALESCE(SUM(s.like_count), 0) AS received_like_count
-                FROM content.article a
-                LEFT JOIN content.article_stat s ON s.article_id = a.id
-                WHERE a.author_id = :userId AND %s
-                """.formatted(ContentVisibilitySql.PUBLIC), Map.of("userId", userId));
-        Long favoriteCount = jdbc.queryForObject("""
-                SELECT COUNT(DISTINCT item.article_id)
-                FROM collection.user_collection c
-                JOIN collection.collection_article item ON item.collection_id = c.id
-                WHERE c.owner_id = :userId
-                """, Map.of("userId", userId), Long.class);
-        Long commentCount = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM interaction.comment
-                WHERE user_id = :userId AND status <> 'DELETED'
-                """, Map.of("userId", userId), Long.class);
+                    article_metrics.video_count,
+                    article_metrics.music_count,
+                    article_metrics.gallery_count,
+                    article_metrics.game_count,
+                    article_metrics.literature_count,
+                    article_metrics.received_like_count,
+                    %s AS favorite_count,
+                    (SELECT COUNT(*)
+                     FROM interaction.comment
+                     WHERE user_id = :userId AND status <> 'DELETED') AS comment_count
+                FROM (
+                    SELECT
+                        COUNT(*) FILTER (WHERE a.article_type = 'VIDEO') AS video_count,
+                        COUNT(*) FILTER (WHERE a.article_type = 'MUSIC') AS music_count,
+                        COUNT(*) FILTER (WHERE a.article_type = 'GALLERY') AS gallery_count,
+                        COUNT(*) FILTER (WHERE a.article_type = 'GAME') AS game_count,
+                        COUNT(*) FILTER (WHERE a.article_type = 'LITERATURE') AS literature_count,
+                        COALESCE(SUM(s.like_count), 0) AS received_like_count
+                    FROM content.article a
+                    LEFT JOIN content.article_stat s ON s.article_id = a.id
+                    WHERE a.author_id = :userId AND %s
+                ) article_metrics
+                """.formatted(favoriteExpr, ContentVisibilitySql.PUBLIC), Map.of("userId", userId));
         return new UserMetrics(
-                number(article, "video_count"), number(article, "music_count"),
-                number(article, "gallery_count"), number(article, "game_count"),
-                number(article, "literature_count"), number(article, "received_like_count"),
-                favoriteCount == null ? 0L : favoriteCount,
-                commentCount == null ? 0L : commentCount
+                number(metrics, "video_count"), number(metrics, "music_count"),
+                number(metrics, "gallery_count"), number(metrics, "game_count"),
+                number(metrics, "literature_count"), number(metrics, "received_like_count"),
+                number(metrics, "favorite_count"),
+                number(metrics, "comment_count")
         );
     }
 
