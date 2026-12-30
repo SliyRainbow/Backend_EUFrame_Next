@@ -79,18 +79,22 @@ class DecorationShopServiceTest {
     }
 
     @Test
-    void payingWithBalanceChargesTheBalancePrice() {
+    void payingWithBalanceIsRejectedEvenWhenLegacyPriceAmountExistsAndShopViewNullsPriceAmount() {
         CatalogItem elder = title("元老", 300L, new BigDecimal("6.00"), true);
 
-        PurchaseReceipt receipt = shop.purchase(BUYER, pay(elder, WalletAsset.BALANCE, "6", "key-1"));
+        assertThat(shop.listForSale(DecorationKind.USER_TITLE, new PageWindow(0, 10)).content())
+                .singleElement()
+                .satisfies(view -> {
+                    assertThat(view.pricePoints()).isEqualTo(300L);
+                    assertThat(view.priceAmount()).isNull();
+                });
 
-        assertThat(receipt.paidAmount()).isEqualByComparingTo("6.00");
-        assertThat(receipt.paidPoints()).isNull();
-        assertThat(receipt.expiresAt()).isNull();
-        assertThat(wallet.debits()).singleElement().satisfies(debit -> {
-            assertThat(debit.asset()).isEqualTo("BALANCE");
-            assertThat(debit.amount()).isEqualByComparingTo("6.00");
-        });
+        assertRefused(() -> shop.purchase(BUYER, pay(elder, WalletAsset.BALANCE, "6.00", "key-1")),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> shop.purchase(BUYER, pay(elder, null, "300", "key-2")),
+                400, "wallet.payment_method_unavailable");
+        assertThat(wallet.debits()).isEmpty();
+        assertThat(store.purchases()).isEmpty();
     }
 
     @Test

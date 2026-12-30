@@ -54,7 +54,7 @@ public record PassOverview(MyPass pass, List<PlanOffer> plans) {
                                        boolean shortens,
                                        UnavailableReason reason) {
             return new PlanOffer(plan.id(), plan.name(), plan.description(), plan.rating(), plan.durationDays(),
-                    plan.price().points(), plan.price().amount(), plan.rating().adultsOnly(),
+                    plan.price().points(), null, plan.rating().adultsOnly(),
                     change, currentExpiresAt, expiresAt, shortens, reason);
         }
     }

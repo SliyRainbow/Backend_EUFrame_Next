@@ -5,7 +5,10 @@ import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration.CatalogItemDraft;
 import com.eypasoft.euframe.user.api.DecorationCatalogAdministration.CatalogItemView;
 import com.eypasoft.euframe.user.api.DecorationKind;
+import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
+import com.eypasoft.euframe.user.decoration.domain.DecorationLook;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
+import com.eypasoft.euframe.user.ledger.domain.WalletPrice;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -31,8 +34,30 @@ class DecorationCatalogServiceTest {
         assertThat(created.color()).isEqualTo("#c27c00");
         // 与种类无关的字段不落库
         assertThat(created.imageUrl()).isNull();
-        assertThat(created.priceAmount()).isEqualByComparingTo("6.00");
+        assertThat(created.pricePoints()).isEqualTo(100L);
+        assertThat(created.priceAmount()).isNull();
         assertThat(created.ownerCount()).isZero();
+    }
+
+    @Test
+    void createAndUpdateRejectBalancePricingAndListNullsLegacyPriceAmount() {
+        CatalogItemView created = catalog.create(DecorationKind.USER_TITLE,
+                draft("元老", null, "元老", "#c27c00", true));
+
+        assertRefused(() -> catalog.create(DecorationKind.USER_TITLE,
+                        new CatalogItemDraft("余额头衔", null, null, "余额", "#c27c00", 100L, new BigDecimal("6.00"), 30, true, 0)),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> catalog.create(DecorationKind.USER_TITLE,
+                        new CatalogItemDraft("纯余额头衔", null, null, "余额", "#c27c00", null, new BigDecimal("6.00"), 30, true, 0)),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> catalog.update(created.id(),
+                        new CatalogItemDraft("改余额", null, null, "元老", "#c27c00", 100L, new BigDecimal("6.00"), 30, true, 0)),
+                400, "wallet.payment_method_unavailable");
+
+        store.save(new CatalogItem(CatalogItem.UNSAVED_ID, DecorationKind.USER_TITLE, "遗留头衔", null,
+                new DecorationLook.Title("遗留", "#c27c00"), new WalletPrice(200L, new BigDecimal("9.90")), 30, true, 1));
+        assertThat(catalog.list(DecorationKind.USER_TITLE, new PageWindow(0, 10)).content())
+                .allSatisfy(item -> assertThat(item.priceAmount()).isNull());
     }
 
     @Test
@@ -80,7 +105,7 @@ class DecorationCatalogServiceTest {
     }
 
     private static CatalogItemDraft draft(String name, String imageUrl, String titleText, String color, boolean listed) {
-        return new CatalogItemDraft(name, null, imageUrl, titleText, color, 100L, new BigDecimal("6"), 30, listed, 0);
+        return new CatalogItemDraft(name, null, imageUrl, titleText, color, 100L, null, 30, listed, 0);
     }
 
     private static void assertRefused(Runnable action, int status, String messageKey) {

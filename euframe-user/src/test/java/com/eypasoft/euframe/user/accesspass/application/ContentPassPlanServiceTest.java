@@ -2,11 +2,13 @@ package com.eypasoft.euframe.user.accesspass.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.accesspass.domain.PassChange;
+import com.eypasoft.euframe.user.accesspass.domain.PassPlan;
 import com.eypasoft.euframe.user.accesspass.domain.PassPurchase;
 import com.eypasoft.euframe.user.accesspass.domain.PassRating;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration.PlanDraft;
 import com.eypasoft.euframe.user.api.ContentPassPlanAdministration.PlanView;
 import com.eypasoft.euframe.user.ledger.domain.WalletCharge;
+import com.eypasoft.euframe.user.ledger.domain.WalletPrice;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -31,7 +33,24 @@ class ContentPassPlanServiceTest {
 
         assertThat(plans.list()).extracting(PlanView::name, PlanView::maxRating, PlanView::purchaseCount)
                 .containsExactly(tuple("高级通行证月卡", "ADULT", 0L), tuple("全年龄会员年卡", "TEEN", 2L));
-        assertThat(adultMonth.priceAmount()).isEqualByComparingTo("6.00");
+        assertThat(adultMonth.pricePoints()).isEqualTo(500L);
+        assertThat(adultMonth.priceAmount()).isNull();
+    }
+
+    @Test
+    void createAndUpdateRejectBalancePricingAndListNullsLegacyPriceAmount() {
+        PlanView created = plans.create(draft("积分月卡", "ADULT", 30, true, 0));
+
+        assertRefused(() -> plans.create(new PlanDraft("余额月卡", null, "ADULT", 30, 500L, new BigDecimal("6.00"), true, 1)),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> plans.create(new PlanDraft("纯余额月卡", null, "ADULT", 30, null, new BigDecimal("6.00"), true, 1)),
+                400, "wallet.payment_method_unavailable");
+        assertRefused(() -> plans.update(created.id(), new PlanDraft("改余额", null, "ADULT", 30, 500L, new BigDecimal("6.00"), true, 0)),
+                400, "wallet.payment_method_unavailable");
+
+        store.save(new PassPlan(PassPlan.UNSAVED_ID, "遗留套餐", null, PassRating.ADULT, 90,
+                new WalletPrice(1200L, new BigDecimal("18.00")), true, 2));
+        assertThat(plans.list()).allSatisfy(plan -> assertThat(plan.priceAmount()).isNull());
     }
 
     @Test
@@ -74,7 +93,7 @@ class ContentPassPlanServiceTest {
     }
 
     private static PlanDraft draft(String name, String rating, Integer days, boolean listed, int sortOrder) {
-        return new PlanDraft(name, null, rating, days, 500L, new BigDecimal("6"), listed, sortOrder);
+        return new PlanDraft(name, null, rating, days, 500L, null, listed, sortOrder);
     }
 
     private static void assertRefused(Runnable action, int status, String messageKey) {

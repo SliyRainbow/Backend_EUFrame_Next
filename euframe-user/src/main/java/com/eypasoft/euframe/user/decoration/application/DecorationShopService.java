@@ -82,7 +82,10 @@ public class DecorationShopService {
 
         CatalogItem item = catalog.findById(command.itemId()).filter(CatalogItem::listed)
                 .orElseThrow(() -> new BusinessException(404, "decoration.item_not_found", "这件装扮不存在或已下架"));
-        WalletCharge charge = item.price().chargeFor(command.paymentMethod());
+        if (command.paymentMethod() != WalletAsset.POINTS) {
+            throw new BusinessException(400, "wallet.payment_method_unavailable", "装扮商城仅支持积分兑换");
+        }
+        WalletCharge charge = item.price().chargeFor(WalletAsset.POINTS);
         if (!charge.matches(command.confirmedPrice())) {
             throw new BusinessException(409, "decoration.price_changed", "价格有变动，请确认新的价格后再购买");
         }
