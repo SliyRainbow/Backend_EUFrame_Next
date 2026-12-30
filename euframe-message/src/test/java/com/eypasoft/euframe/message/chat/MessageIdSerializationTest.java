@@ -27,9 +27,21 @@ class MessageIdSerializationTest {
         assertThat(mapper.treeToValue(json, ChatMessageDTO.class)).isEqualTo(chat);
         var conversation = new ConversationDTO();
         conversation.setOtherUserId(Long.MAX_VALUE);
+        conversation.setLastMessageId(9007199254740993L);
+        conversation.setLastMessageType(2);
+        conversation.setLastMessageRecalled(true);
+        conversation.setLastMessageSenderId(9007199254740994L);
         conversation.setUnreadCount(3);
         var conversationJson = mapper.valueToTree(conversation);
         assertThat(conversationJson.get("otherUserId").isTextual()).isTrue();
+        assertThat(conversationJson.get("lastMessageId").isTextual()).isTrue();
+        assertThat(conversationJson.get("lastMessageId").asText()).isEqualTo("9007199254740993");
+        assertThat(conversationJson.get("lastMessageType").isInt()).isTrue();
+        assertThat(conversationJson.get("lastMessageType").asInt()).isEqualTo(2);
+        assertThat(conversationJson.get("lastMessageRecalled").isBoolean()).isTrue();
+        assertThat(conversationJson.get("lastMessageRecalled").asBoolean()).isTrue();
+        assertThat(conversationJson.get("lastMessageSenderId").isTextual()).isTrue();
+        assertThat(conversationJson.get("lastMessageSenderId").asText()).isEqualTo("9007199254740994");
         assertThat(conversationJson.get("unreadCount").isInt()).isTrue();
         var notice = new NotificationView(Long.toString(Long.MAX_VALUE), "MENTION", Long.toString(Long.MAX_VALUE), "a", "", "TOPIC", "1",
                 Map.of(), false, null);
