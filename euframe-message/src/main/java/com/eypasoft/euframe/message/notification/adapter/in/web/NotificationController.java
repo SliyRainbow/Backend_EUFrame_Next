@@ -3,11 +3,14 @@ package com.eypasoft.euframe.message.notification.adapter.in.web;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.query.NotificationUnreadCountView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,14 +37,19 @@ public class NotificationController {
     public ApiData<NotificationPageView> list(
             @RequestParam(required = false) @Positive Long cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size,
+            @RequestParam(required = false) @Size(max = 32) String category,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return new ApiData<>(notifications.list(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"), cursor, size));
+        return new ApiData<>(notifications.list(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
+                cursor,
+                size,
+                NotificationCategory.parse(category)));
     }
 
     @GetMapping(value = "/unread", produces = "application/json")
-    public ApiData<Map<String, Long>> unreadCount(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(Map.of("total", notifications.unreadCount(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"))));
+    public ApiData<NotificationUnreadCountView> unreadCount(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(notifications.unreadCounts(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
     }
 
     @PostMapping(value = "/{id}/read", produces = "application/json")
@@ -53,7 +61,12 @@ public class NotificationController {
     }
 
     @PostMapping(value = "/read", produces = "application/json")
-    public ApiData<Map<String, Integer>> markAllRead(@AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(Map.of("updated", notifications.markAllRead(AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"))));
+    public ApiData<Map<String, Integer>> markAllRead(
+            @RequestParam(required = false) @Size(max = 32) String category,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return new ApiData<>(Map.of("updated", notifications.markAllRead(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
+                NotificationCategory.parse(category))));
     }
 }

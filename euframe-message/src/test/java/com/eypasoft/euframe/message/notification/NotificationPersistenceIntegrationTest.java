@@ -2,6 +2,7 @@ package com.eypasoft.euframe.message.notification;
 
 import com.eypasoft.euframe.message.notification.adapter.out.persistence.JdbcNotificationPersistenceAdapter;
 import com.eypasoft.euframe.message.notification.adapter.out.realtime.NotificationOutboxAdapter;
+import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
@@ -145,8 +146,77 @@ class NotificationPersistenceIntegrationTest {
         assertThat(service.unreadCount(OTHER)).isEqualTo(1);
     }
 
+    @Test void categoryListingSeparatesSystemAndInteractionNotificationsWithAccurateUnreadCounts() {
+        recordSystem(service, RECIPIENT, "sys-1:" + UUID.randomUUID());
+        record(service, RECIPIENT, "int-1:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "sys-2:" + UUID.randomUUID());
+        record(service, RECIPIENT, "int-2:" + UUID.randomUUID());
+        record(service, RECIPIENT, "int-3:" + UUID.randomUUID());
+        recordSystem(service, OTHER, "other-sys:" + UUID.randomUUID());
+
+        var allPage = service.list(RECIPIENT, null, 20, NotificationCategory.ALL);
+        assertThat(allPage.list()).hasSize(5);
+        assertThat(allPage.unreadCount()).isEqualTo(5);
+        assertThat(allPage.systemUnreadCount()).isEqualTo(2);
+        assertThat(allPage.interactionsUnreadCount()).isEqualTo(3);
+
+        var systemFirst = service.list(RECIPIENT, null, 1, NotificationCategory.SYSTEM);
+        assertThat(systemFirst.list()).hasSize(1).allMatch(item -> item.actorId() == null);
+        assertThat(systemFirst.hasMore()).isTrue();
+        assertThat(systemFirst.unreadCount()).isEqualTo(5);
+        assertThat(systemFirst.systemUnreadCount()).isEqualTo(2);
+        assertThat(systemFirst.interactionsUnreadCount()).isEqualTo(3);
+
+        var systemSecond = service.list(RECIPIENT, Long.valueOf(systemFirst.nextCursor()), 1, NotificationCategory.SYSTEM);
+        assertThat(systemSecond.list()).hasSize(1).allMatch(item -> item.actorId() == null);
+        assertThat(systemSecond.hasMore()).isFalse();
+        assertThat(systemSecond.nextCursor()).isNull();
+        assertThat(systemSecond.list().getFirst().id()).isNotEqualTo(systemFirst.list().getFirst().id());
+
+        var interactionsPage = service.list(RECIPIENT, null, 20, NotificationCategory.INTERACTIONS);
+        assertThat(interactionsPage.list()).hasSize(3).allMatch(item -> Long.toString(ACTOR).equals(item.actorId()));
+        assertThat(interactionsPage.unreadCount()).isEqualTo(5);
+        assertThat(interactionsPage.systemUnreadCount()).isEqualTo(2);
+        assertThat(interactionsPage.interactionsUnreadCount()).isEqualTo(3);
+
+        var counts = service.unreadCounts(RECIPIENT);
+        assertThat(counts.total()).isEqualTo(5);
+        assertThat(counts.systemUnreadCount()).isEqualTo(2);
+        assertThat(counts.interactionsUnreadCount()).isEqualTo(3);
+    }
+
+    @Test void markAllReadScopedByCategoryLeavesOtherCategoryUnread() {
+        recordSystem(service, RECIPIENT, "scope-sys-1:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "scope-sys-2:" + UUID.randomUUID());
+        record(service, RECIPIENT, "scope-int-1:" + UUID.randomUUID());
+        record(service, RECIPIENT, "scope-int-2:" + UUID.randomUUID());
+        recordSystem(service, OTHER, "scope-other-sys:" + UUID.randomUUID());
+
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.SYSTEM)).isEqualTo(2);
+        var afterSystemRead = service.unreadCounts(RECIPIENT);
+        assertThat(afterSystemRead.total()).isEqualTo(2);
+        assertThat(afterSystemRead.systemUnreadCount()).isZero();
+        assertThat(afterSystemRead.interactionsUnreadCount()).isEqualTo(2);
+        assertThat(service.unreadCounts(OTHER).systemUnreadCount()).isEqualTo(1);
+
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.INTERACTIONS)).isEqualTo(2);
+        var afterInteractionsRead = service.unreadCounts(RECIPIENT);
+        assertThat(afterInteractionsRead.total()).isZero();
+        assertThat(afterInteractionsRead.systemUnreadCount()).isZero();
+        assertThat(afterInteractionsRead.interactionsUnreadCount()).isZero();
+
+        recordSystem(service, RECIPIENT, "scope-all-sys:" + UUID.randomUUID());
+        record(service, RECIPIENT, "scope-all-int:" + UUID.randomUUID());
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.ALL)).isEqualTo(2);
+        assertThat(service.unreadCounts(RECIPIENT).total()).isZero();
+    }
+
     private void record(NotificationService target, long recipient, String key) {
         target.record(recipient, "MENTION", ACTOR, "TOPIC", "42", Map.of("title", "Snapshot"), key);
+    }
+
+    private void recordSystem(NotificationService target, long recipient, String key) {
+        target.record(recipient, "SYSTEM_ALERT", null, "ORDER", "99", Map.of("title", "System notice"), key);
     }
 
     private NotificationService proxied(NotificationEventPort port) {

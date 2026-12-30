@@ -12524,6 +12524,15 @@
             "maximum" : 50,
             "minimum" : 1
           }
+        }, {
+          "name" : "category",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 32,
+            "minLength" : 0
+          }
         } ],
         "responses" : {
           "200" : {
@@ -12563,6 +12572,16 @@
         "tags" : [ "站内私信与系统通知" ],
         "summary" : "一键将全部未读系统通知标记为已读",
         "operationId" : "Notification_markAllRead",
+        "parameters" : [ {
+          "name" : "category",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 32,
+            "minLength" : 0
+          }
+        } ],
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -12607,7 +12626,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiDataMapStringLong"
+                  "$ref" : "#/components/schemas/ApiDataNotificationUnreadCountView"
                 }
               }
             }
@@ -15514,6 +15533,14 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/NotificationPageView"
+          }
+        }
+      },
+      "ApiDataNotificationUnreadCountView" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/NotificationUnreadCountView"
           }
         }
       },
@@ -19254,6 +19281,31 @@
             "type" : "boolean"
           },
           "unreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "systemUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "interactionsUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "NotificationUnreadCountView" : {
+        "type" : "object",
+        "properties" : {
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "systemUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "interactionsUnreadCount" : {
             "type" : "integer",
             "format" : "int64"
           }

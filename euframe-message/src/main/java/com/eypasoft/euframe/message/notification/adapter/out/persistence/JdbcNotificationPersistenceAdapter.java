@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.notification.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -48,25 +49,33 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
     }
 
     @Override
-    public List<NotificationRecord> findBefore(long userId, Long cursor, int limit) {
+    public List<NotificationRecord> findBefore(long userId, Long cursor, int limit, NotificationCategory category) {
         if (limit < 1 || limit > PageSizePolicy.PUBLIC.resolve(Integer.MAX_VALUE) + 1) {
             throw new IllegalArgumentException("Notification query requires a bounded page plus one lookahead row");
         }
+        String categoryPredicate = categoryPredicate(category);
         String cursorPredicate = cursor == null ? "" : " AND id < :cursor";
         var parameters = new MapSqlParameterSource("userId", userId).addValue("limit", limit)
                 .addValue("cursor", cursor);
         return jdbc.query("""
                 SELECT id, user_id, type, actor_id, target_type, target_id, payload, read_at, created_at
                 FROM message.notification WHERE user_id = :userId
-                """ + cursorPredicate + " ORDER BY id DESC LIMIT :limit", parameters, this::mapRow);
+                """ + categoryPredicate + cursorPredicate + " ORDER BY id DESC LIMIT :limit", parameters, this::mapRow);
     }
 
     @Override
-    public long unreadCount(long userId) {
-        Long count = jdbc.queryForObject("""
-                SELECT count(*) FROM message.notification WHERE user_id = :userId AND read_at IS NULL
-                """, Map.of("userId", userId), Long.class);
-        return count == null ? 0 : count;
+    public UnreadCounts unreadCounts(long userId) {
+        UnreadCounts counts = jdbc.queryForObject("""
+                SELECT
+                    count(*) AS total,
+                    count(*) FILTER (WHERE actor_id IS NULL) AS system_unread,
+                    count(*) FILTER (WHERE actor_id IS NOT NULL) AS interactions_unread
+                FROM message.notification WHERE user_id = :userId AND read_at IS NULL
+                """, Map.of("userId", userId), (rs, rowNum) -> new UnreadCounts(
+                rs.getLong("total"),
+                rs.getLong("system_unread"),
+                rs.getLong("interactions_unread")));
+        return counts == null ? new UnreadCounts(0, 0, 0) : counts;
     }
 
     @Override
@@ -81,10 +90,24 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public int markAllRead(long userId) {
+        return markAllRead(userId, NotificationCategory.ALL);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int markAllRead(long userId, NotificationCategory category) {
         return jdbc.update("""
                 UPDATE message.notification SET read_at = CURRENT_TIMESTAMP
                 WHERE user_id = :userId AND read_at IS NULL
-                """, Map.of("userId", userId));
+                """ + categoryPredicate(category), Map.of("userId", userId));
+    }
+
+    private static String categoryPredicate(NotificationCategory category) {
+        return switch (category == null ? NotificationCategory.ALL : category) {
+            case ALL -> "";
+            case SYSTEM -> " AND actor_id IS NULL";
+            case INTERACTIONS -> " AND actor_id IS NOT NULL";
+        };
     }
 
     private NotificationRecord mapRow(ResultSet rs, int rowNumber) throws SQLException {
