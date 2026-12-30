@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 public class RealtimeEventConsumer {
 
     public static final String PRIVATE_MESSAGE_CREATED = "PRIVATE_MESSAGE_CREATED";
+    public static final String PRIVATE_MESSAGE_RECALLED = "PRIVATE_MESSAGE_RECALLED";
     public static final String PRIVATE_MESSAGE_READ = "PRIVATE_MESSAGE_READ";
     public static final String PRIVATE_CONVERSATION_READ = "PRIVATE_CONVERSATION_READ";
     public static final String DANMAKU_CREATED = "DANMAKU_CREATED";
@@ -26,6 +27,7 @@ public class RealtimeEventConsumer {
     public void consume(RealtimeEvent event) {
         switch (event.eventType()) {
             case PRIVATE_MESSAGE_CREATED -> privateMessage(event);
+            case PRIVATE_MESSAGE_RECALLED -> messageRecalled(event);
             case PRIVATE_MESSAGE_READ -> messageRead(event);
             case PRIVATE_CONVERSATION_READ -> conversationRead(event);
             case DANMAKU_CREATED -> danmaku(event);
@@ -54,6 +56,22 @@ public class RealtimeEventConsumer {
                 String.valueOf(payload.senderId()),
                 "/exchange/amq.direct/messages",
                 message.withClientId(payload.clientId())
+        );
+    }
+
+    private void messageRecalled(RealtimeEvent event) {
+        RealtimeEventPayloads.PrivateMessageRecalled payload = objectMapper.convertValue(
+                event.payload(), RealtimeEventPayloads.PrivateMessageRecalled.class);
+        RealtimeEventPayloads.PrivateMessagePayload message = payload.message();
+        messages.convertAndSendToUser(
+                String.valueOf(message.receiverId()),
+                "/exchange/amq.direct/messages",
+                message
+        );
+        messages.convertAndSendToUser(
+                String.valueOf(message.senderId()),
+                "/exchange/amq.direct/messages",
+                message
         );
     }
 

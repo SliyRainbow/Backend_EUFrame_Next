@@ -94,12 +94,12 @@ class OrderPersistenceIntegrationTest {
     void tearDown() {
         // 顺序即依赖方向：事件/行引用订单、订单引用买家与商户、商品引用商户、商户引用账号。
         executeSql("DELETE FROM commerce.order_event WHERE order_id IN"
-                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + "))");
         executeSql("DELETE FROM commerce.order_line WHERE order_id IN"
-                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + "))");
         executeSql("DELETE FROM commerce.order_shipment WHERE order_id IN"
-                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID + ")");
-        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id = " + BUYER_ID);
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + "))");
+        executeSql("DELETE FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + ")");
         executeSql("DELETE FROM commerce.shipping_address WHERE user_id = " + BUYER_ID);
         executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
                 + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
@@ -169,6 +169,78 @@ class OrderPersistenceIntegrationTest {
                 .extracting(ShopOrder::id).containsExactly(paidIds.getFirst());
         assertThat(orders.findByBuyer(OWNER_ID, OrderStatus.PAID, new PageWindow(0, 1)).content()).isEmpty();
         assertThat(orders.findByBuyer(BUYER_ID, null, new PageWindow(0, 1)).totalElements()).isEqualTo(4);
+    }
+
+    @Test
+    void buyerKeywordSearchMatchesFieldsCaseInsensitivelyWithStatusEscapingAndIsolation() {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID, "Celestia 50%_!Shop");
+
+        ShopOrder orderByNoAndTitle = OrderTestFixtures.pendingOrder("ORD-Alpha-001", BUYER_ID, merchantId,
+                List.of(line(null, null, "Twilight Acrylic Stand", "Deluxe_Edition", "39.90", null, 1),
+                        line(null, null, "Twilight Keychain", "Mini", "15.00", null, 1)),
+                null, FIXED_NOW);
+        orderByNoAndTitle.markPaid(PaymentMethod.BALANCE, FIXED_NOW);
+        ShopOrder savedAlpha = orders.save(orderByNoAndTitle);
+
+        ShopOrder orderBySkuAndMerchant = OrderTestFixtures.pendingOrder("ORD-Beta-002", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "Artbook 100% Cotton", "Rainbow!Special", "88.00", null, 1)),
+                null, FIXED_NOW.plusSeconds(10));
+        ShopOrder savedBeta = orders.save(orderBySkuAndMerchant);
+
+        ShopOrder orderSecondPaid = OrderTestFixtures.pendingOrder("ORD-Alpha-003", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "Twilight Poster", "Large", "25.00", null, 1)),
+                null, FIXED_NOW.plusSeconds(20));
+        orderSecondPaid.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(20));
+        ShopOrder savedGamma = orders.save(orderSecondPaid);
+
+        ShopOrder otherBuyerOrder = OrderTestFixtures.pendingOrder("ORD-Alpha-999", OWNER_ID, secondMerchantId,
+                List.of(line(null, null, "Twilight Acrylic Stand", "Deluxe_Edition", "39.90", null, 1)),
+                null, FIXED_NOW.plusSeconds(30));
+        orders.save(otherBuyerOrder);
+
+        // Order number (case-insensitive)
+        var byOrderNo = orders.findByBuyer(BUYER_ID, null, "ord-beta", new PageWindow(0, 10));
+        assertThat(byOrderNo.totalElements()).isEqualTo(1);
+        assertThat(byOrderNo.content()).extracting(ShopOrder::id).containsExactly(savedBeta.id());
+
+        // Product title across multi-line order: no duplicate rows, descending id order, pagination preserved
+        var byTitlePage0 = orders.findByBuyer(BUYER_ID, null, "twilight", new PageWindow(0, 1));
+        assertThat(byTitlePage0.totalElements()).isEqualTo(2);
+        assertThat(byTitlePage0.content()).extracting(ShopOrder::id).containsExactly(savedGamma.id());
+        var byTitlePage1 = orders.findByBuyer(BUYER_ID, null, "twilight", new PageWindow(1, 1));
+        assertThat(byTitlePage1.content()).extracting(ShopOrder::id).containsExactly(savedAlpha.id());
+
+        // SKU name (case-insensitive + literal underscore)
+        var bySku = orders.findByBuyer(BUYER_ID, null, "deluxe_edition", new PageWindow(0, 10));
+        assertThat(bySku.totalElements()).isEqualTo(1);
+        assertThat(bySku.content()).extracting(ShopOrder::id).containsExactly(savedAlpha.id());
+        assertThat(orders.findByBuyer(BUYER_ID, null, "deluxeXedition", new PageWindow(0, 10)).content()).isEmpty();
+
+        // Merchant display_name + wildcard escaping (%, _, ! treated literally)
+        var byMerchantWildcards = orders.findByBuyer(BUYER_ID, null, "50%_!shop", new PageWindow(0, 10));
+        assertThat(byMerchantWildcards.totalElements()).isEqualTo(2);
+        assertThat(byMerchantWildcards.content()).extracting(ShopOrder::id)
+                .containsExactly(savedGamma.id(), savedBeta.id());
+        assertThat(orders.findByBuyer(BUYER_ID, null, "%", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedGamma.id(), savedBeta.id());
+        assertThat(orders.findByBuyer(BUYER_ID, null, "100%", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedBeta.id());
+        assertThat(orders.findByBuyer(BUYER_ID, null, "rainbow!special", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedBeta.id());
+
+        // Combined status + keyword
+        var byStatusAndMerchant = orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "celestia", new PageWindow(0, 10));
+        assertThat(byStatusAndMerchant.totalElements()).isEqualTo(1);
+        assertThat(byStatusAndMerchant.content()).extracting(ShopOrder::id).containsExactly(savedGamma.id());
+
+        // Empty / whitespace-only keyword behaves identically to null
+        assertThat(orders.findByBuyer(BUYER_ID, null, "", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
+        assertThat(orders.findByBuyer(BUYER_ID, null, "   ", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
+
+        // Buyer isolation
+        assertThat(orders.findByBuyer(OWNER_ID, null, "twilight", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::orderNo).containsExactly("ORD-Alpha-999");
+        assertThat(orders.findByBuyer(OWNER_ID, null, "ord-beta", new PageWindow(0, 10)).content()).isEmpty();
     }
 
     @Test
@@ -456,10 +528,14 @@ class OrderPersistenceIntegrationTest {
     }
 
     private long insertMerchant(long ownerId) {
+        return insertMerchant(ownerId, "订单测试商户 " + ownerId);
+    }
+
+    private long insertMerchant(long ownerId, String displayName) {
         try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("INSERT INTO commerce.merchant (owner_user_id, display_name)"
-                    + " VALUES (" + ownerId + ", '订单测试商户 " + ownerId + "') RETURNING id");
+                    + " VALUES (" + ownerId + ", '" + displayName.replace("'", "''") + "') RETURNING id");
             try (ResultSet rs = statement.getResultSet()) {
                 rs.next();
                 return rs.getLong(1);

@@ -13,11 +13,16 @@ class MessageIdSerializationTest {
     @Test
     void idsStayExactAcrossHttpAndStompJsonWhileCountersRemainNumbers() throws Exception {
         var mapper = new ObjectMapper().findAndRegisterModules();
-        var chat = ChatMessageDTO.from(new ChatMessageView(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 1, 1, null, null));
+        var recalledAt = java.time.Instant.parse("2026-12-30T01:02:03Z");
+        var chat = ChatMessageDTO.from(new ChatMessageView(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 2, 1,
+                null, null, 9007199254740995L, recalledAt));
         var json = mapper.readTree(mapper.writeValueAsString(chat));
         assertThat(json.get("id").isTextual()).isTrue();
         assertThat(json.get("id").asText()).isEqualTo("9223372036854775807");
         assertThat(json.get("senderId").asText()).isEqualTo("9007199254740993");
+        assertThat(json.get("mediaAssetId").isTextual()).isTrue();
+        assertThat(json.get("mediaAssetId").asText()).isEqualTo("9007199254740995");
+        assertThat(json.get("recalledAt").isNull()).isFalse();
         assertThat(json.get("status").isInt()).isTrue();
         assertThat(mapper.treeToValue(json, ChatMessageDTO.class)).isEqualTo(chat);
         var conversation = new ConversationDTO();

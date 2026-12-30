@@ -31,4 +31,11 @@ public class ChatMessageOutboxAdapter implements ChatMessageEventPort {
         outbox.enqueue("CHAT_CONVERSATION", senderId + ":" + readerId, RealtimeEventConsumer.PRIVATE_CONVERSATION_READ,
                 new RealtimeEventPayloads.ConversationRead(senderId, readerId, readThroughId));
     }
+
+    @Override
+    public void recalled(ChatMessageView message) {
+        outbox.enqueue("CHAT_MESSAGE", String.valueOf(message.id()), RealtimeEventConsumer.PRIVATE_MESSAGE_RECALLED,
+                new RealtimeEventPayloads.PrivateMessageRecalled(
+                        RealtimeEventPayloads.PrivateMessagePayload.from(message)));
+    }
 }

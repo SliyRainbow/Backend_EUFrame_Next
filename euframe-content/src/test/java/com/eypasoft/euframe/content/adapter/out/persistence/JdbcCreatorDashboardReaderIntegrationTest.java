@@ -148,6 +148,30 @@ class JdbcCreatorDashboardReaderIntegrationTest {
         assertEquals("/api/v1/media/" + explicitCoverId + "/content", dashboard.topItems().getFirst().coverUrl());
     }
 
+    @Test
+    void worksFiltersByEscapedCaseInsensitiveKeywordAcrossTitleAndSummary() {
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Alpha 100%_! Guide", 1, stats(10, 1, 0, 0));
+        insertArticle(2, OWNER_ID, "VIDEO", "PUBLISHED", "Alpha 100X Guide", 2, stats(20, 2, 0, 0));
+        insertArticle(3, OWNER_ID, "MUSIC", "DRAFT", "Plain Title", 3, stats(30, 3, 0, 0));
+        jdbc.update("UPDATE content.article SET summary = ? WHERE id = ?",
+                "Contains Special_Token!50% inside summary", ARTICLE_ID_BASE + 3);
+        insertArticle(4, OTHER_OWNER_ID, "VIDEO", "PUBLISHED", "Alpha 100%_! Guide", 4, stats(999, 999, 0, 0));
+
+        var literalWildcard = service.works(OWNER_ID, null, null, "100%_!", WorkSort.UPDATED, 1, 20);
+        assertEquals(1, literalWildcard.totalElements());
+        assertEquals("Alpha 100%_! Guide", literalWildcard.content().getFirst().title());
+
+        var summaryMatch = service.works(OWNER_ID, ArticleType.MUSIC, ArticleStatus.DRAFT,
+                "  special_token!50% ", WorkSort.UPDATED, 1, 20);
+        assertEquals(1, summaryMatch.totalElements());
+        assertEquals("Plain Title", summaryMatch.content().getFirst().title());
+
+        var blankKeyword = service.works(OWNER_ID, ArticleType.VIDEO, ArticleStatus.PUBLISHED,
+                "   ", WorkSort.VIEWS, 1, 20);
+        assertEquals(2, blankKeyword.totalElements());
+        assertEquals("Alpha 100X Guide", blankKeyword.content().getFirst().title());
+    }
+
     private void insertUser(long id) {
         jdbc.update("""
                 INSERT INTO identity.user_account (

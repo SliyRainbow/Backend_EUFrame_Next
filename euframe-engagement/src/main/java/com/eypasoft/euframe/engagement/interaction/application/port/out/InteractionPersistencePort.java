@@ -3,6 +3,7 @@ package com.eypasoft.euframe.engagement.interaction.application.port.out;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface InteractionPersistencePort {
     boolean isArticleLiked(long articleId, long actorId);
@@ -12,8 +13,23 @@ public interface InteractionPersistencePort {
     boolean removeArticleLike(long articleId, long actorId);
     /** hot=true 按 (like_count, id) 倒序 keyset 翻页；否则按 id 倒序。游标为上一页末条根评论 id。 */
     CommentSlice findComments(long articleId, long actorId, Long cursor, int size, boolean hot);
+    default CommentSlice findComments(
+            long articleId, long actorId, Long cursor, int size, boolean hot, Set<Long> excludedAuthorIds
+    ) {
+        return findComments(articleId, actorId, cursor, size, hot);
+    }
     CommentSlice findChildren(long articleId, long rootId, long actorId, Long cursor, int size);
+    default CommentSlice findChildren(
+            long articleId, long rootId, long actorId, Long cursor, int size, Set<Long> excludedAuthorIds
+    ) {
+        return findChildren(articleId, rootId, actorId, cursor, size);
+    }
     Optional<CommentRecord> findThreadContaining(long articleId, long commentId, long actorId);
+    default Optional<CommentRecord> findThreadContaining(
+            long articleId, long commentId, long actorId, Set<Long> excludedAuthorIds
+    ) {
+        return findThreadContaining(articleId, commentId, actorId);
+    }
     Optional<CommentTarget> findVisibleComment(long articleId, long commentId);
     boolean isUserInThread(long articleId, long rootCommentId, long userId);
     default CommentRecord createComment(long articleId, long actorId, Long rootCommentId, Long replyToUserId,

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class JdbcInteractionPersistenceAdapter implements InteractionPersistencePort {
@@ -88,10 +89,22 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     @Transactional(readOnly = true)
     public CommentSlice findComments(long articleId, long actorId, Long cursor, int size, boolean hot) {
-        return findRoots(articleId, actorId, cursor, size, hot, null);
+        return findRoots(articleId, actorId, cursor, size, hot, null, Set.of());
     }
 
-    private CommentSlice findRoots(long articleId, long actorId, Long cursor, int size, boolean hot, Long rootId) {
+    @Override
+    @Transactional(readOnly = true)
+    public CommentSlice findComments(
+            long articleId, long actorId, Long cursor, int size, boolean hot, Set<Long> excludedAuthorIds
+    ) {
+        return findRoots(articleId, actorId, cursor, size, hot, null,
+                excludedAuthorIds == null ? Set.of() : excludedAuthorIds);
+    }
+
+    private CommentSlice findRoots(
+            long articleId, long actorId, Long cursor, int size, boolean hot, Long rootId, Set<Long> excludedAuthorIds
+    ) {
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
         // 置顶根评论始终排在最前；HOT 用 (pinned, like_count, id)、LATEST 用 (pinned, id) 行值比较做 keyset 翻页
         String cursorClause = cursor == null ? "" : hot
                 ? """
@@ -103,6 +116,9 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                       SELECT c2.pinned, c2.id FROM interaction.comment c2 WHERE c2.id = :cursor
                   )\s""";
         if (rootId != null) cursorClause += " AND c.id = :rootId ";
+        if (filterBlocked) {
+            cursorClause += " AND (c.guest_author_name IS NOT NULL OR c.user_id NOT IN (:excludedAuthorIds)) ";
+        }
         String orderClause = hot
                 ? " ORDER BY c.pinned DESC, c.like_count DESC, c.id DESC "
                 : " ORDER BY c.pinned DESC, c.id DESC ";
@@ -112,6 +128,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 .addValue("limit", size + 1);
         if (cursor != null) parameters.addValue("cursor", cursor);
         if (rootId != null) parameters.addValue("rootId", rootId);
+        if (filterBlocked) parameters.addValue("excludedAuthorIds", excludedAuthorIds);
 
         List<CommentRecord> fetched = jdbc.query("""
                 SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at, c.like_count, c.mention_user_ids,
@@ -133,6 +150,13 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
 
         List<Long> rootIds = roots.stream().map(CommentRecord::id).toList();
         Map<Long, List<CommentRecord>> childrenByRoot = new LinkedHashMap<>();
+        String childFilterClause = filterBlocked
+                ? " AND (child.guest_author_name IS NOT NULL OR child.user_id NOT IN (:excludedAuthorIds)) "
+                : "";
+        MapSqlParameterSource childParams = new MapSqlParameterSource()
+                .addValue("rootIds", rootIds)
+                .addValue("actorId", actorId);
+        if (filterBlocked) childParams.addValue("excludedAuthorIds", excludedAuthorIds);
         jdbc.query("""
                 SELECT c.parent_id, c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at, c.like_count, c.mention_user_ids,
                        EXISTS (
@@ -145,11 +169,12 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 CROSS JOIN LATERAL (
                     SELECT child.* FROM interaction.comment child
                     WHERE child.parent_id = root.id AND child.status = 'VISIBLE'
+                    %s
                     ORDER BY child.id LIMIT 3
                 ) c
                 WHERE root.id IN (:rootIds) AND root.status = 'VISIBLE'
                 ORDER BY c.parent_id, c.id ASC
-                """.formatted(COMMENTER_IN_GOOD_STANDING), new MapSqlParameterSource().addValue("rootIds", rootIds).addValue("actorId", actorId), rs -> {
+                """.formatted(COMMENTER_IN_GOOD_STANDING, childFilterClause), childParams, rs -> {
             while (rs.next()) {
                 childrenByRoot.computeIfAbsent(rs.getLong("parent_id"), ignored -> new ArrayList<>())
                         .add(mapComment(rs, 0));
@@ -158,10 +183,15 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         });
 
         Map<Long, Long> childCounts = new LinkedHashMap<>();
+        String countFilterClause = filterBlocked
+                ? " AND (guest_author_name IS NOT NULL OR user_id NOT IN (:excludedAuthorIds)) "
+                : "";
+        MapSqlParameterSource countParams = new MapSqlParameterSource("rootIds", rootIds);
+        if (filterBlocked) countParams.addValue("excludedAuthorIds", excludedAuthorIds);
         jdbc.query("""
                 SELECT parent_id, count(*) AS total FROM interaction.comment
-                WHERE parent_id IN (:rootIds) AND status = 'VISIBLE' GROUP BY parent_id
-                """, Map.of("rootIds", rootIds), rs -> {
+                WHERE parent_id IN (:rootIds) AND status = 'VISIBLE' %s GROUP BY parent_id
+                """.formatted(countFilterClause), countParams, rs -> {
             while (rs.next()) childCounts.put(rs.getLong("parent_id"), rs.getLong("total"));
             return null;
         });
@@ -179,8 +209,21 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     @Transactional(readOnly = true)
     public CommentSlice findChildren(long articleId, long rootId, long actorId, Long cursor, int size) {
+        return findChildren(articleId, rootId, actorId, cursor, size, Set.of());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CommentSlice findChildren(
+            long articleId, long rootId, long actorId, Long cursor, int size, Set<Long> excludedAuthorIds
+    ) {
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
         var parameters = new MapSqlParameterSource().addValue("articleId", articleId).addValue("rootId", rootId)
                 .addValue("actorId", actorId).addValue("cursor", cursor == null ? 0L : cursor).addValue("limit", size + 1);
+        if (filterBlocked) parameters.addValue("excludedAuthorIds", excludedAuthorIds);
+        String blockedClause = filterBlocked
+                ? " AND (c.guest_author_name IS NOT NULL OR c.user_id NOT IN (:excludedAuthorIds)) "
+                : "";
         var rows = jdbc.query("""
                 SELECT c.id, c.user_id, c.reply_to_user_id, c.content_text, c.content_html, c.created_at,
                        c.like_count, c.mention_user_ids, c.guest_author_name, c.guest_reply_to_name,
@@ -191,9 +234,9 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                        %s AS author_in_good_standing
                 FROM interaction.comment c JOIN interaction.comment root ON root.id = c.parent_id
                 WHERE c.article_id = :articleId AND c.parent_id = :rootId AND c.status = 'VISIBLE'
-                  AND root.status = 'VISIBLE' AND c.id > :cursor
+                  AND root.status = 'VISIBLE' AND c.id > :cursor %s
                 ORDER BY c.id LIMIT :limit
-                """.formatted(COMMENTER_IN_GOOD_STANDING), parameters, this::mapComment);
+                """.formatted(COMMENTER_IN_GOOD_STANDING, blockedClause), parameters, this::mapComment);
         boolean hasMore = rows.size() > size;
         var page = List.copyOf(rows.subList(0, Math.min(size, rows.size())));
         return new CommentSlice(page, hasMore ? page.getLast().id() : null, hasMore);
@@ -202,15 +245,29 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     @Transactional(readOnly = true)
     public Optional<CommentRecord> findThreadContaining(long articleId, long commentId, long actorId) {
+        return findThreadContaining(articleId, commentId, actorId, Set.of());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<CommentRecord> findThreadContaining(
+            long articleId, long commentId, long actorId, Set<Long> excludedAuthorIds
+    ) {
+        Set<Long> blocked = excludedAuthorIds == null ? Set.of() : excludedAuthorIds;
         var target = findVisibleComment(articleId, commentId);
         if (target.isEmpty()) return Optional.empty();
+        if (!blocked.isEmpty()
+                && (target.get().guestAuthorName() == null || target.get().guestAuthorName().isBlank())
+                && blocked.contains(target.get().userId())) {
+            return Optional.empty();
+        }
         long rootId = target.get().parentId() == null ? commentId : target.get().parentId();
-        var roots = findRoots(articleId, actorId, null, 1, false, rootId).roots();
+        var roots = findRoots(articleId, actorId, null, 1, false, rootId, blocked).roots();
         if (roots.isEmpty()) return Optional.empty();
         var root = roots.getFirst();
         if (commentId == rootId || root.children().stream().anyMatch(child -> child.id() == commentId)) return Optional.of(root);
         var children = new ArrayList<>(root.children());
-        findChildren(articleId, rootId, actorId, commentId - 1, 1).roots().stream()
+        findChildren(articleId, rootId, actorId, commentId - 1, 1, blocked).roots().stream()
                 .filter(child -> child.id() == commentId).findFirst().ifPresent(children::add);
         return Optional.of(new CommentRecord(root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(),
                 root.createdAt(), root.likeCount(), root.liked(), root.mentionUserIds(), children,
@@ -500,7 +557,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 (rs, rowNum) -> nullableLong(rs, "parent_id"));
         if (updatedParentIds.isEmpty()) return Optional.empty();
         if (updatedParentIds.getFirst() == null) {
-            return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+            return findRoots(articleId, actorId, null, 1, false, commentId, Set.of()).roots().stream().findFirst();
         }
         return findSingleVisibleComment(articleId, commentId, actorId);
     }
@@ -522,7 +579,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 WHERE id = :commentId AND article_id = :articleId AND parent_id IS NULL AND status = 'VISIBLE'
                 """, Map.of("articleId", articleId, "commentId", commentId));
         if (updated == 0) return Optional.empty();
-        return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+        return findRoots(articleId, actorId, null, 1, false, commentId, Set.of()).roots().stream().findFirst();
     }
 
     @Override
@@ -535,7 +592,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 SET pinned = false, pinned_at = NULL, updated_at = CURRENT_TIMESTAMP, version = version + 1
                 WHERE id = :commentId AND article_id = :articleId AND pinned = true
                 """, Map.of("articleId", articleId, "commentId", commentId));
-        return findRoots(articleId, actorId, null, 1, false, commentId).roots().stream().findFirst();
+        return findRoots(articleId, actorId, null, 1, false, commentId, Set.of()).roots().stream().findFirst();
     }
 
     private Optional<CommentRecord> findSingleVisibleComment(long articleId, long commentId, long actorId) {

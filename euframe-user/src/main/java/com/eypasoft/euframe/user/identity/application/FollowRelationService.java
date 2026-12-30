@@ -1,8 +1,10 @@
 package com.eypasoft.euframe.user.identity.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowChangePort;
 import com.eypasoft.euframe.user.identity.application.port.out.FollowPersistencePort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,15 +21,29 @@ import org.springframework.transaction.annotation.Transactional;
 public class FollowRelationService {
     private final FollowPersistencePort follows;
     private final FollowChangePort followChanges;
+    private final UserBlockDirectory userBlocks;
 
     public FollowRelationService(FollowPersistencePort follows, FollowChangePort followChanges) {
+        this(follows, followChanges, UserBlockDirectory.NONE);
+    }
+
+    @Autowired
+    public FollowRelationService(
+            FollowPersistencePort follows,
+            FollowChangePort followChanges,
+            UserBlockDirectory userBlocks
+    ) {
         this.follows = follows;
         this.followChanges = followChanges;
+        this.userBlocks = userBlocks == null ? UserBlockDirectory.NONE : userBlocks;
     }
 
     @Transactional
     public void follow(long followerId, long followingId) {
         if (followerId == followingId) throw new BusinessException("不能关注自己");
+        if (userBlocks.isBlockedBetween(followerId, followingId)) {
+            throw new BusinessException(403, "user.follow_blocked", "存在拉黑关系，无法关注该用户");
+        }
         if (!follows.follow(followerId, followingId)) throw new BusinessException(404, "用户不存在或不能被关注");
         followChanges.followingChanged(followerId);
     }

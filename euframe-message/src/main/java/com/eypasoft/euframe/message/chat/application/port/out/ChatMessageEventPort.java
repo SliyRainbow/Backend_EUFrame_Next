@@ -7,4 +7,5 @@ public interface ChatMessageEventPort {
     void created(ChatMessageView message, long senderId, String clientId);
     void read(long senderId, long messageId);
     void conversationRead(long senderId, long readerId, Long readThroughId);
+    void recalled(ChatMessageView message);
 }

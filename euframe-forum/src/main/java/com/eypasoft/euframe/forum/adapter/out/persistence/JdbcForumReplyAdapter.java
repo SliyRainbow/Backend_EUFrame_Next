@@ -86,43 +86,69 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     @Override
     public List<ReplyRecord> listFloors(long topicId, Long cursorId, int limit,
                                         ForumReplyUseCase.ReplySort sort, Long authorId) {
+        return listFloors(topicId, cursorId, limit, sort, authorId, Set.of());
+    }
+
+    @Override
+    public List<ReplyRecord> listFloors(long topicId, Long cursorId, int limit,
+                                        ForumReplyUseCase.ReplySort sort, Long authorId,
+                                        Set<Long> excludedAuthorIds) {
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
         StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
-                .append(" WHERE topic_id = :topicId AND parent_reply_id IS NULL AND status = 'PUBLISHED'");
+                .append(" WHERE r.topic_id = :topicId AND r.parent_reply_id IS NULL AND r.status = 'PUBLISHED'");
         MapSqlParameterSource params = new MapSqlParameterSource(Map.of("topicId", topicId, "limit", limit));
         if (authorId != null) {
-            sql.append(" AND author_id = :authorId");
+            sql.append(" AND r.author_id = :authorId");
             params.addValue("authorId", authorId);
+        }
+        if (filterBlocked) {
+            sql.append(" AND r.author_id NOT IN (:excludedAuthorIds)");
+            params.addValue("excludedAuthorIds", excludedAuthorIds);
         }
         if (cursorId != null) {
             // HOT 用 (reaction_count, id) 行值比较做 keyset 翻页，游标依旧只传上一页末条的 id
             sql.append(switch (sort) {
-                case OLDEST -> " AND id > :cursorId";
-                case NEWEST -> " AND id < :cursorId";
+                case OLDEST -> " AND r.id > :cursorId";
+                case NEWEST -> " AND r.id < :cursorId";
                 case HOT -> """
-                         AND (reaction_count, id) < (
+                         AND (r.reaction_count, r.id) < (
                             SELECT r2.reaction_count, r2.id FROM forum.reply r2 WHERE r2.id = :cursorId
                         )""";
             });
             params.addValue("cursorId", cursorId);
         }
         sql.append(switch (sort) {
-            case OLDEST -> " ORDER BY id";
-            case NEWEST -> " ORDER BY id DESC";
-            case HOT -> " ORDER BY reaction_count DESC, id DESC";
+            case OLDEST -> " ORDER BY r.id";
+            case NEWEST -> " ORDER BY r.id DESC";
+            case HOT -> " ORDER BY r.reaction_count DESC, r.id DESC";
         }).append(" LIMIT :limit");
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 
     @Override
     public List<ReplyRecord> listChildren(Collection<Long> parentReplyIds, int limitPerParent) {
+        return listChildren(parentReplyIds, limitPerParent, Set.of());
+    }
+
+    @Override
+    public List<ReplyRecord> listChildren(Collection<Long> parentReplyIds, int limitPerParent,
+                                          Set<Long> excludedAuthorIds) {
         if (parentReplyIds == null || parentReplyIds.isEmpty()) return List.of();
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
+        String blockedClause = filterBlocked ? " AND r.author_id NOT IN (:excludedAuthorIds)" : "";
         if (limitPerParent <= 0) {
+            MapSqlParameterSource params = new MapSqlParameterSource("parentIds", parentReplyIds);
+            if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
             return jdbc.query(SELECT_COLUMNS + """
-                    WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'
-                    ORDER BY id
-                    """, Map.of("parentIds", parentReplyIds), ROW_MAPPER);
+                    WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'%s
+                    ORDER BY r.id
+                    """.formatted(blockedClause), params, ROW_MAPPER);
         }
         // 每个主楼只带前 N 条：一个 200 层的楼中楼不该把整页响应撑爆
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("parentIds", parentReplyIds)
+                .addValue("limit", limitPerParent);
+        if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
         return jdbc.query("""
                 SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
                        floor_no, content_html, reaction_count, highlighted, created_at, edited_at,
@@ -130,49 +156,80 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                   FROM (
                        SELECT r.*, row_number() OVER (PARTITION BY r.parent_reply_id ORDER BY r.id) AS rn
                          FROM forum.reply r
-                        WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'
+                        WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'%s
                   ) ranked
                  WHERE rn <= :limit
                  ORDER BY parent_reply_id, id
-                """.formatted(AccountStandingSql.inGoodStanding("ranked.author_id")),
-                Map.of("parentIds", parentReplyIds, "limit", limitPerParent), ROW_MAPPER);
+                """.formatted(AccountStandingSql.inGoodStanding("ranked.author_id"), blockedClause),
+                params, ROW_MAPPER);
     }
 
     @Override
     public Map<Long, Long> countChildren(Collection<Long> parentReplyIds) {
+        return countChildren(parentReplyIds, Set.of());
+    }
+
+    @Override
+    public Map<Long, Long> countChildren(Collection<Long> parentReplyIds, Set<Long> excludedAuthorIds) {
         if (parentReplyIds == null || parentReplyIds.isEmpty()) return Map.of();
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
+        String blockedClause = filterBlocked ? " AND author_id NOT IN (:excludedAuthorIds)" : "";
+        MapSqlParameterSource params = new MapSqlParameterSource("parentIds", parentReplyIds);
+        if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
         Map<Long, Long> counts = new java.util.HashMap<>();
         jdbc.query("""
                 SELECT parent_reply_id, count(*) AS total
                   FROM forum.reply
-                 WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'
+                 WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'%s
                  GROUP BY parent_reply_id
-                """, Map.of("parentIds", parentReplyIds),
+                """.formatted(blockedClause), params,
                 rs -> { counts.put(rs.getLong("parent_reply_id"), rs.getLong("total")); });
         return counts;
     }
 
     @Override
     public List<ReplyRecord> listChildrenPage(long parentReplyId, Long cursorId, int limit) {
+        return listChildrenPage(parentReplyId, cursorId, limit, Set.of());
+    }
+
+    @Override
+    public List<ReplyRecord> listChildrenPage(long parentReplyId, Long cursorId, int limit,
+                                              Set<Long> excludedAuthorIds) {
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
         StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
-                .append(" WHERE parent_reply_id = :parentId AND status = 'PUBLISHED'");
+                .append(" WHERE r.parent_reply_id = :parentId AND r.status = 'PUBLISHED'");
         MapSqlParameterSource params = new MapSqlParameterSource("parentId", parentReplyId)
                 .addValue("limit", limit);
+        if (filterBlocked) {
+            sql.append(" AND r.author_id NOT IN (:excludedAuthorIds)");
+            params.addValue("excludedAuthorIds", excludedAuthorIds);
+        }
         if (cursorId != null) {
-            sql.append(" AND id > :cursorId");
+            sql.append(" AND r.id > :cursorId");
             params.addValue("cursorId", cursorId);
         }
-        sql.append(" ORDER BY id LIMIT :limit");
+        sql.append(" ORDER BY r.id LIMIT :limit");
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 
     @Override
     public List<ReplyRecord> listHighlighted(long topicId, int limit) {
+        return listHighlighted(topicId, limit, Set.of());
+    }
+
+    @Override
+    public List<ReplyRecord> listHighlighted(long topicId, int limit, Set<Long> excludedAuthorIds) {
+        boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
+        String blockedClause = filterBlocked ? " AND r.author_id NOT IN (:excludedAuthorIds)" : "";
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("topicId", topicId)
+                .addValue("limit", limit);
+        if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
         return jdbc.query(SELECT_COLUMNS + """
-                WHERE topic_id = :topicId AND highlighted AND status = 'PUBLISHED'
-                ORDER BY COALESCE(floor_no, 0), id
+                WHERE r.topic_id = :topicId AND r.highlighted AND r.status = 'PUBLISHED'%s
+                ORDER BY COALESCE(r.floor_no, 0), r.id
                 LIMIT :limit
-                """, Map.of("topicId", topicId, "limit", limit), ROW_MAPPER);
+                """.formatted(blockedClause), params, ROW_MAPPER);
     }
 
     @Override

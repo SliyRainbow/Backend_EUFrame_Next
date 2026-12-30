@@ -40,7 +40,12 @@ public interface OrderPersistencePort {
     Optional<ShopOrder> findByIdForUpdate(long orderId);
 
     /** 买家订单列表，新单在前。 */
-    PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window);
+    default PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
+        return findByBuyer(buyerUserId, status, null, window);
+    }
+
+    /** 买家订单列表，新单在前；{@code keyword} 非空时按订单号、商品标题、规格名与店铺名模糊匹配。 */
+    PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window);
 
     /**
      * 商户订单列表，新单在前。{@code status} 为 null 表示不筛选。

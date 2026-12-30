@@ -44,6 +44,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             SELECT s.last_message_id
             FROM message.chat_conversation_summary s
             WHERE s.user_id = :userId
+              AND s.hidden_at IS NULL
             ORDER BY s.last_message_id DESC
             LIMIT :limit OFFSET :offset
         ) recent

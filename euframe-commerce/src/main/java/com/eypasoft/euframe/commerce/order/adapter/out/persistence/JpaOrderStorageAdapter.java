@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -85,12 +86,29 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     @Override
-    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
+    public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
         PageRequest request = PageRequest.of(window.number(), window.size());
-        Page<ShopOrderEntity> page = status == null
-                ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
-                : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
+        String normalized = keyword == null ? "" : keyword.trim();
+        Page<ShopOrderEntity> page;
+        if (normalized.isEmpty()) {
+            page = status == null
+                    ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
+                    : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
+        } else {
+            String pattern = toLikePattern(normalized);
+            page = status == null
+                    ? orders.searchByBuyerOrderByIdDesc(buyerUserId, pattern, request)
+                    : orders.searchByBuyerAndStatusOrderByIdDesc(buyerUserId, status.name(), pattern, request);
+        }
         return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+    }
+
+    private static String toLikePattern(String keyword) {
+        String escaped = keyword.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return "%" + escaped + "%";
     }
 
     @Override

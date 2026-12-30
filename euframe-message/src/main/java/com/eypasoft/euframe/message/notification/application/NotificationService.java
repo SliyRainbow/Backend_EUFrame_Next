@@ -10,6 +10,8 @@ import com.eypasoft.euframe.message.notification.application.query.NotificationU
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import com.eypasoft.euframe.user.api.UserBlockDirectory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -25,15 +28,33 @@ import java.util.stream.Collectors;
  */
 @Service
 public class NotificationService {
+    private static final Set<String> BLOCK_SUPPRESSED_TYPES = Set.of(
+            "ARTICLE_COMMENT",
+            "ARTICLE_COMMENT_REPLY",
+            "ARTICLE_COMMENT_MENTION",
+            "FORUM_REPLY",
+            "FORUM_REPLY_CHILD",
+            "FORUM_MENTION",
+            "FORUM_REPLY_LIKE"
+    );
+
     private final NotificationPersistencePort persistence;
     private final NotificationEventPort events;
     private final IdentityAccountDirectory accounts;
+    private final UserBlockDirectory userBlocks;
 
     public NotificationService(NotificationPersistencePort persistence, NotificationEventPort events,
                                IdentityAccountDirectory accounts) {
+        this(persistence, events, accounts, UserBlockDirectory.NONE);
+    }
+
+    @Autowired
+    public NotificationService(NotificationPersistencePort persistence, NotificationEventPort events,
+                               IdentityAccountDirectory accounts, UserBlockDirectory userBlocks) {
         this.persistence = persistence;
         this.events = events;
         this.accounts = accounts;
+        this.userBlocks = userBlocks == null ? UserBlockDirectory.NONE : userBlocks;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -45,11 +66,24 @@ public class NotificationService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(long userId, String type, Long actorId, String targetType, String targetId,
                        Map<String, String> payload, String dedupeKey) {
+        if (shouldSuppressForBlock(userId, type, actorId)) {
+            return;
+        }
         var inserted = persistence.insertIfAbsent(
                 new NewNotification(userId, type, actorId, targetType, targetId, payload, dedupeKey));
         if (inserted.isEmpty()) return;
         var row = inserted.get();
         events.enqueueCreated(userId, toView(row, resolveActors(List.of(row))));
+    }
+
+    private boolean shouldSuppressForBlock(long recipientId, String type, Long actorId) {
+        if (actorId == null || actorId <= 0 || actorId == recipientId) {
+            return false;
+        }
+        if (type == null || !BLOCK_SUPPRESSED_TYPES.contains(type)) {
+            return false;
+        }
+        return userBlocks.isBlocked(recipientId, actorId);
     }
 
     @Transactional(readOnly = true)

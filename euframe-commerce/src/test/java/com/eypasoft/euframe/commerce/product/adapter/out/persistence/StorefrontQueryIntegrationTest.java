@@ -3,6 +3,8 @@ package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
+import com.eypasoft.euframe.commerce.product.application.StorefrontCurrency;
+import com.eypasoft.euframe.commerce.product.application.StorefrontFilter;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
@@ -396,6 +398,122 @@ class StorefrontQueryIntegrationTest {
         assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
     }
 
+    // ------------------------------------------------------------------
+    // 货币、价格区间、有货筛选与积分排序（真库语义）
+    // ------------------------------------------------------------------
+
+    @Test
+    void currencyTypeFiltersCashAndPointsIndependently() {
+        listed("纯现金", null, null, new BigDecimal("25.00"), null);
+        listed("纯积分", null, null, null, 300L);
+        listed("双货币", null, null, new BigDecimal("49.00"), 600L);
+
+        StorefrontFilter cashOnly = new StorefrontFilter(StorefrontCurrency.CASH, null, null, false);
+        StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
+
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, cashOnly, new PageWindow(0, 20))))
+                .containsExactlyInAnyOrder("纯现金", "双货币");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, cashOnly, new PageWindow(0, 20))))
+                .containsExactlyInAnyOrder("纯现金", "双货币");
+
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, pointsOnly, new PageWindow(0, 20))))
+                .containsExactlyInAnyOrder("纯积分", "双货币");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, pointsOnly, new PageWindow(0, 20))))
+                .containsExactlyInAnyOrder("纯积分", "双货币");
+    }
+
+    @Test
+    void priceBoundsApplyToCashWhenOmittedOrCashAndToPointsWhenPoints() {
+        listed("现金10", null, null, new BigDecimal("10.00"), null);
+        listed("现金50", null, null, new BigDecimal("50.00"), null);
+        listed("现金120", null, null, new BigDecimal("120.00"), null);
+        listed("积分50", null, null, null, 50L);
+        listed("积分500", null, null, null, 500L);
+        listed("积分800", null, null, null, 800L);
+
+        // 未传 currencyType 时，价格区间按现金价比较，绝不混入积分值恰好在区间内的纯积分商品
+        StorefrontFilter omittedCurrencyRange = new StorefrontFilter(null, new BigDecimal("20"), new BigDecimal("100"), false);
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, omittedCurrencyRange, new PageWindow(0, 20))))
+                .containsExactly("现金50");
+
+        StorefrontFilter cashRange = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), false);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, cashRange, new PageWindow(0, 20))))
+                .containsExactly("现金50");
+
+        // currencyType=POINTS 时，价格区间按积分价比较（含小数边界向上/向下取整语义）
+        StorefrontFilter pointsRange = new StorefrontFilter(StorefrontCurrency.POINTS, new BigDecimal("50.5"), new BigDecimal("500.9"), false);
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, pointsRange, new PageWindow(0, 20))))
+                .containsExactly("积分500");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, pointsRange, new PageWindow(0, 20))))
+                .containsExactly("积分500");
+    }
+
+    @Test
+    void inStockOnlyRequiresActiveInStockSkuAndCombinesWithCurrencyAndPriceOnSameSku() {
+        listed("正常有货", null, null, new BigDecimal("40.00"), null);
+        long unlimited = listed("不限量积分", null, null, null, 300L);
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = NULL WHERE product_id = " + unlimited);
+        long soldOut = listed("已售罄", null, null, new BigDecimal("40.00"), null);
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = 0 WHERE product_id = " + soldOut);
+
+        // 多规格商品：SKU1 价格命中但售罄，SKU2 有货但超出价格区间 -> 组合筛选不应误命中
+        Product split = Product.draft(merchantId,
+                new ProductListing("拆开满足的多规格", null, null, null, null), ProductMedia.empty());
+        split.addSku(ProductSku.create(null, "低价售罄", new SkuPricing(new BigDecimal("40.00"), null, null), 10, 0, null));
+        split.addSku(ProductSku.create(null, "高价有货", new SkuPricing(new BigDecimal("200.00"), null, null), 10, 1, null));
+        split.submitForListing(false, FIXED_NOW);
+        long splitId = storage.save(split).id();
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = 0 WHERE product_id = " + splitId
+                + " AND display_name = '低价售罄'");
+
+        // 停用规格即使有货且命中价格也不应让商品命中
+        Product disabledMatch = Product.draft(merchantId,
+                new ProductListing("停用低价规格", null, null, null, null), ProductMedia.empty());
+        disabledMatch.addSku(ProductSku.create(null, "停用低价", new SkuPricing(new BigDecimal("40.00"), null, null), 10, 0, null));
+        disabledMatch.addSku(ProductSku.create(null, "在售高价", new SkuPricing(new BigDecimal("200.00"), null, null), 10, 1, null));
+        disabledMatch.submitForListing(false, FIXED_NOW);
+        long disabledId = storage.save(disabledMatch).id();
+        executeSql("UPDATE commerce.product_sku SET is_active = false WHERE product_id = " + disabledId
+                + " AND display_name = '停用低价'");
+
+        StorefrontFilter inStockAny = new StorefrontFilter(null, null, null, true);
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, inStockAny, new PageWindow(0, 20))))
+                .containsExactlyInAnyOrder("正常有货", "不限量积分", "拆开满足的多规格", "停用低价规格");
+
+        StorefrontFilter combinedCash = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), true);
+        var cashCards = storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, combinedCash, new PageWindow(0, 20));
+        assertThat(cardTitles(cashCards)).containsExactly("正常有货");
+        assertThat(cashCards.totalElements()).isEqualTo(1);
+
+        StorefrontFilter combinedPoints = new StorefrontFilter(StorefrontCurrency.POINTS, null, new BigDecimal("500"), true);
+        var pointsCards = storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, combinedPoints, new PageWindow(0, 20));
+        assertThat(cardTitles(pointsCards)).containsExactly("不限量积分");
+        assertThat(pointsCards.totalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void pointsCurrencySortsPriceAscAndDescByMinActivePointsPrice() {
+        listed("纯现金", null, null, new BigDecimal("5.00"), null);
+        listed("积分500", null, null, null, 500L);
+        listed("积分100", null, null, null, 100L);
+        Product multiPoints = Product.draft(merchantId,
+                new ProductListing("积分多规格250", null, null, null, null), ProductMedia.empty());
+        multiPoints.addSku(sku("高配", null, 900L));
+        multiPoints.addSku(sku("标配", null, 250L));
+        multiPoints.submitForListing(false, FIXED_NOW);
+        storage.save(multiPoints);
+
+        StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("积分100", "积分多规格250", "积分500");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("积分100", "积分多规格250", "积分500");
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("积分500", "积分多规格250", "积分100");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("积分500", "积分多规格250", "积分100");
+    }
+
     private PageResult<Product> storefrontPage(List<Long> categoryIds, String keyword,
                                                StorefrontSort sort, int page, int size) {
         return storage.findListed(categoryIds, keyword, sort, new PageWindow(page, size));
@@ -403,6 +521,10 @@ class StorefrontQueryIntegrationTest {
 
     private static List<String> titles(PageResult<Product> page) {
         return page.content().stream().map(p -> p.listing().title()).toList();
+    }
+
+    private static List<String> cardTitles(PageResult<ProductPersistencePort.ProductCard> page) {
+        return page.content().stream().map(ProductPersistencePort.ProductCard::title).toList();
     }
 
     /** 落一件单规格的在售商品。cash 为 null 时纯积分计价。 */

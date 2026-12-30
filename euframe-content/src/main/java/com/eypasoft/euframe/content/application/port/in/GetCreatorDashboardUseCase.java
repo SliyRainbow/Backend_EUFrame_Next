@@ -8,10 +8,22 @@ import com.eypasoft.euframe.content.api.model.ArticleType;
 public interface GetCreatorDashboardUseCase {
     CreatorDashboardView.Dashboard dashboard(long ownerId);
 
+    default PageResult<CreatorDashboardView.Item> works(
+            long ownerId,
+            ArticleType type,
+            ArticleStatus status,
+            WorkSort sort,
+            int page,
+            int size
+    ) {
+        return works(ownerId, type, status, null, sort, page, size);
+    }
+
     PageResult<CreatorDashboardView.Item> works(
             long ownerId,
             ArticleType type,
             ArticleStatus status,
+            String keyword,
             WorkSort sort,
             int page,
             int size

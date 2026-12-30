@@ -4230,6 +4230,15 @@
             "type" : "string",
             "enum" : [ "PENDING_PAYMENT", "PAID", "SHIPPED", "FULFILLED", "CANCELLED", "REFUNDED" ]
           }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 80,
+            "minLength" : 0
+          }
         } ],
         "responses" : {
           "200" : {
@@ -5212,6 +5221,34 @@
           "schema" : {
             "type" : "string",
             "default" : "latest"
+          }
+        }, {
+          "name" : "currencyType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "minPrice",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "number"
+          }
+        }, {
+          "name" : "maxPrice",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "number"
+          }
+        }, {
+          "name" : "inStockOnly",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
           }
         }, {
           "name" : "page",
@@ -6331,6 +6368,15 @@
             "enum" : [ "DRAFT", "IN_REVIEW", "PUBLISHED", "REJECTED", "ARCHIVED" ]
           }
         }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
+          }
+        }, {
           "name" : "sort",
           "in" : "query",
           "required" : false,
@@ -6368,6 +6414,102 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataPageResultItem"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      }
+    },
+    "/api/v1/content/creator/works/batch/delete" : {
+      "post" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "批量删除创作者本人作品稿件",
+        "operationId" : "CreatorDashboard_batchDeleteWorks",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchDeleteWorksRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchResult"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "content"
+      }
+    },
+    "/api/v1/content/creator/works/batch/status" : {
+      "post" : {
+        "tags" : [ "内容作品与创作" ],
+        "summary" : "批量变更创作者本人作品状态",
+        "operationId" : "CreatorDashboard_batchUpdateWorkStatus",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchStatusWorksRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchResult"
                 }
               }
             }
@@ -11144,6 +11286,15 @@
             "type" : "string",
             "enum" : [ "PENDING_PAYMENT", "PAID", "SHIPPED", "FULFILLED", "CANCELLED", "REFUNDED" ]
           }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 80,
+            "minLength" : 0
+          }
         } ],
         "responses" : {
           "200" : {
@@ -11811,6 +11962,54 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataPage"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "media"
+      }
+    },
+    "/api/v1/media/batch/delete" : {
+      "post" : {
+        "tags" : [ "媒体资源与分片上传" ],
+        "summary" : "批量删除个人媒体库中未被引用的素材",
+        "operationId" : "MediaAssetManagement_batchDelete",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchDeleteRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataBatchDeleteResult"
                 }
               }
             }
@@ -12604,6 +12803,47 @@
         "x-domain" : "messages"
       }
     },
+    "/api/v1/messages/conversations/{otherUserId}" : {
+      "delete" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "仅对当前用户隐藏与指定用户的私信会话",
+        "operationId" : "Message_hideConversation",
+        "parameters" : [ {
+          "name" : "otherUserId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      }
+    },
     "/api/v1/messages/conversations/{otherUserId}/read" : {
       "post" : {
         "tags" : [ "站内私信与系统通知" ],
@@ -12953,6 +13193,54 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiDataMapStringLong"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      }
+    },
+    "/api/v1/messages/{messageId}/recall" : {
+      "post" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "在两分钟内撤回自己发送的单条私信消息",
+        "operationId" : "Message_recallMessage",
+        "parameters" : [ {
+          "name" : "messageId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "exclusiveMinimum" : 0
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataChatMessageDTO"
                 }
               }
             }
@@ -15105,6 +15393,22 @@
           }
         }
       },
+      "ApiDataBatchDeleteResult" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/BatchDeleteResult"
+          }
+        }
+      },
+      "ApiDataBatchResult" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/BatchResult"
+          }
+        }
+      },
       "ApiDataBlockStatus" : {
         "type" : "object",
         "properties" : {
@@ -15158,6 +15462,14 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/ChapterBody"
+          }
+        }
+      },
+      "ApiDataChatMessageDTO" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/ChatMessageDTO"
           }
         }
       },
@@ -16608,6 +16920,101 @@
           }
         }
       },
+      "BatchDeleteRequest" : {
+        "type" : "object",
+        "properties" : {
+          "assetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "assetIds" ]
+      },
+      "BatchDeleteResult" : {
+        "type" : "object",
+        "properties" : {
+          "succeeded" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "failed" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FailedAsset"
+            }
+          }
+        }
+      },
+      "BatchDeleteWorksRequest" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BatchWorkItem"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "items" ]
+      },
+      "BatchResult" : {
+        "type" : "object",
+        "properties" : {
+          "succeeded" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "failed" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FailedItem"
+            }
+          }
+        }
+      },
+      "BatchStatusWorksRequest" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string",
+            "enum" : [ "DRAFT", "IN_REVIEW", "PUBLISHED", "REJECTED", "ARCHIVED" ]
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BatchWorkItem"
+            },
+            "maxItems" : 50,
+            "minItems" : 0
+          }
+        },
+        "required" : [ "items", "status" ]
+      },
+      "BatchWorkItem" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "expectedVersion" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [ "expectedVersion", "id" ]
+      },
       "BlockStatus" : {
         "type" : "object",
         "properties" : {
@@ -16853,6 +17260,14 @@
           },
           "clientId" : {
             "type" : "string"
+          },
+          "mediaAssetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "recalledAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -18002,6 +18417,36 @@
           }
         },
         "required" : [ "articleIds", "batchId" ]
+      },
+      "FailedAsset" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "FailedItem" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
       },
       "FeedbackTargets" : {
         "type" : "object",

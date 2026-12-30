@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.product.application.port.out;
 
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.product.application.StorefrontFilter;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.common.model.PageResult;
@@ -58,19 +59,31 @@ public interface ProductPersistencePort {
      * @param sort        排序方式；价格排序只按现金起价，纯积分商品沉底
      */
     default PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
-        return findListed(null, categoryIds, keyword, sort, window);
+        return findListed(null, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
     }
 
     /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺。 */
-    PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
+    default PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
+        return findListed(merchantId, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
+    }
+
+    /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺；支持货币、价格区间与有货筛选。 */
+    PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
+                                   StorefrontFilter filter, PageWindow window);
 
     /** 店面列表卡片投影：仅加载卡片列与在售规格定价，不查详情正文、图册与参数。 */
     default PageResult<ProductCard> findListedCards(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
-        return findListedCards(null, categoryIds, keyword, sort, window);
+        return findListedCards(null, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
     }
 
     /** merchantId 为空时查询全站卡片目录，否则仅查询指定营业店铺的卡片目录。 */
-    PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window);
+    default PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
+        return findListedCards(merchantId, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
+    }
+
+    /** merchantId 为空时查询全站卡片目录，否则仅查询指定营业店铺的卡片目录；支持货币、价格区间与有货筛选。 */
+    PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
+                                            StorefrontFilter filter, PageWindow window);
 
     /**
      * 顶栏搜索的联想词：在售商品里标题命中关键词的那些，最多 {@code limit} 条。
