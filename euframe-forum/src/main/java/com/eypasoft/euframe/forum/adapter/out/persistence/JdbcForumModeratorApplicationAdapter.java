@@ -64,6 +64,18 @@ public class JdbcForumModeratorApplicationAdapter implements ForumModeratorAppli
     }
 
     @Override
+    public long count(String status) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String sql = "SELECT COUNT(*) FROM forum.moderator_application";
+        if (status != null && !status.isBlank()) {
+            sql += " WHERE status = :status";
+            params.addValue("status", status);
+        }
+        Long total = jdbc.queryForObject(sql, params, Long.class);
+        return total == null ? 0L : total;
+    }
+
+    @Override
     public Optional<ApplicationRow> findById(long id) {
         return jdbc.query(SELECT + " WHERE a.id = :id", Map.of("id", id), ROW_MAPPER).stream().findFirst();
     }

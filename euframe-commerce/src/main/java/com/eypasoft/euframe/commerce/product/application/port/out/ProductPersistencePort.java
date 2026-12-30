@@ -50,6 +50,9 @@ public interface ProductPersistencePort {
     /** 后台按状态取队列（待审、已驳回、已强制下架等）。 */
     PageResult<Product> findByStatus(ProductStatus status, PageWindow window);
 
+    /** 后台按状态统计商品数量，不装配规格、图册与参数。 */
+    long countByStatus(ProductStatus status);
+
     /**
      * 店面浏览：只返回在售商品。
      *

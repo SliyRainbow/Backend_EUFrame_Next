@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -72,6 +73,11 @@ class JpaMerchantApplicationStorageAdapter implements MerchantApplicationPersist
                 .map(JpaMerchantApplicationStorageAdapter::toDomain)
                 .toList();
         return PageResult.of(content, window, page.getTotalElements());
+    }
+
+    @Override
+    public long countByStatus(MerchantApplicationStatus status) {
+        return repository.countByStatus(Objects.requireNonNull(status, "status").name());
     }
 
     private MerchantApplicationEntity newEntity(MerchantApplication application) {

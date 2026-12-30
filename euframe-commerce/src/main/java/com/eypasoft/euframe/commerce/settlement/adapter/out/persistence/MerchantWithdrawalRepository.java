@@ -28,6 +28,9 @@ interface MerchantWithdrawalRepository extends JpaRepository<MerchantWithdrawalE
     /** 同一个索引倒着走。 */
     Page<MerchantWithdrawalEntity> findByStatusOrderByIdDesc(String status, Pageable pageable);
 
+    /** 走 {@code idx_merchant_withdrawal_status (status, id)} 索引计数。 */
+    long countByStatus(String status);
+
     @Query("SELECT COALESCE(SUM(CASE WHEN w.status IN ('REQUESTED', 'PROCESSING') THEN w.amount ELSE 0 END), 0)"
             + " AS withdrawing,"
             + " COALESCE(SUM(CASE WHEN w.status = 'PAID' THEN w.amount ELSE 0 END), 0) AS paid"

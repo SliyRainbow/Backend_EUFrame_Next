@@ -72,6 +72,12 @@ public class PayoutAdministrationService implements ManageMerchantPayoutsUseCase
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public long countWithdrawals(WithdrawalStatus status) {
+        return payouts.countWithdrawalsByStatus(Objects.requireNonNull(status, "status"));
+    }
+
+    @Override
     @Transactional
     public WithdrawalPayout startPayout(long withdrawalId, long adminUserId) {
         MerchantWithdrawal withdrawal = lockWithdrawal(withdrawalId);

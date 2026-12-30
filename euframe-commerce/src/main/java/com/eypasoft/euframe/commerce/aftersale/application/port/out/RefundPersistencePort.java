@@ -32,6 +32,9 @@ public interface RefundPersistencePort {
     /** 按状态（待人工处理的 FAILED、UNKNOWN），先到的在前。 */
     PageResult<Refund> findByStatus(RefundStatus status, PageWindow window);
 
+    /** 按状态统计退款记录数量。 */
+    long countByStatus(RefundStatus status);
+
     /**
      * 没能入账、也从没发起过退款的现金收款（支付尝试 id），先到的在前，至多 {@code limit} 笔。
      *

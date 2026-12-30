@@ -30,6 +30,9 @@ interface RefundRepository extends JpaRepository<RefundEntity, Long> {
     /** 走 {@code idx_refund_status (status, id)}。 */
     Page<RefundEntity> findByStatusOrderByIdAsc(String status, Pageable pageable);
 
+    /** 走 {@code idx_refund_status (status, id)} 索引计数。 */
+    long countByStatus(String status);
+
     List<RefundEntity> findByStatusAndCreatedAtBeforeOrderByIdAsc(String status, Instant before, Limit limit);
 
     @Query("SELECT a.id FROM PaymentAttemptEntity a WHERE a.status = 'UNAPPLIED'"

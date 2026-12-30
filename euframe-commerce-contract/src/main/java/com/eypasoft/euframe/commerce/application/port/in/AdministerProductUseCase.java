@@ -15,6 +15,9 @@ public interface AdministerProductUseCase {
     /** 按状态取队列：待审、已驳回、已强制下架等。 */
     PageResult<ProductView> list(ProductStatus status, PageWindow window);
 
+    /** 按状态统计商品数量，不装配规格、图册或参数。 */
+    long count(ProductStatus status);
+
     ProductView get(long productId);
 
     /** 审核通过，正式上架。仅对 IN_REVIEW 的商品有意义。 */

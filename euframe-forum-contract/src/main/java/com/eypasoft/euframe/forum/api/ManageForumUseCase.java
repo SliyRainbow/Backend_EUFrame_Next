@@ -28,6 +28,8 @@ public interface ManageForumUseCase {
     // ---------- 帖子 ----------
     /** status/boardId/keyword 均可空；status 为空时不含 DELETED（回收站单独按 DELETED 查）。 */
     PageResult<ForumAdministrationView.TopicItem> listTopics(String status, Long boardId, String keyword, int page, int size);
+    /** 按状态统计管理端帖子数量；status 为空时不含 DELETED。 */
+    long countTopics(String status);
     /** 按记录编号倒序读取本帖的处置历史，包含回收站中的帖子。 */
     PageResult<ForumAdministrationView.TopicEvent> listTopicHistory(long topicId, int page, int size);
     /** 审核 PENDING 帖：通过发布 / 驳回（驳回原因回传作者通知）。 */

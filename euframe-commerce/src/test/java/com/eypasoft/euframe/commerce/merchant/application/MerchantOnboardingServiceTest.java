@@ -212,6 +212,13 @@ class MerchantOnboardingServiceTest {
                     .toList();
             return PageResult.of(matched, window, matched.size());
         }
+
+        @Override
+        public long countByStatus(MerchantApplicationStatus status) {
+            return stored.values().stream()
+                    .filter(application -> application.status() == status)
+                    .count();
+        }
     }
 
     private static final class InMemoryMerchants implements MerchantPersistencePort {

@@ -26,6 +26,9 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     /** 审核队列按提交顺序处理。 */
     Page<ProductEntity> findByStatusOrderByCreatedAtAscIdAsc(String status, Pageable pageable);
 
+    /** 走 idx_product_review_queue 索引计数。 */
+    long countByStatus(String status);
+
     @Query("SELECT COUNT(p) > 0 FROM ProductEntity p WHERE p.id = :id AND p.status = :status" + ACTIVE_SHOP)
     boolean existsByIdAndStatus(@Param("id") Long id, @Param("status") String status);
 

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /** 退款执行记录存储端口的 JPA 实现。职责只有实体与领域互转。 */
@@ -65,6 +66,11 @@ class JpaRefundStorageAdapter implements RefundPersistencePort {
                 PageRequest.of(window.number(), window.size()));
         return PageResult.of(page.getContent().stream().map(JpaRefundStorageAdapter::toDomain).toList(),
                 window, page.getTotalElements());
+    }
+
+    @Override
+    public long countByStatus(RefundStatus status) {
+        return refunds.countByStatus(Objects.requireNonNull(status, "status").name());
     }
 
     @Override

@@ -49,6 +49,9 @@ public interface ManageContentUseCase {
 
     ContentAdministrationView.DashboardCounts dashboardCounts();
 
+    /** 待审核总数（含待审新稿与待审修订稿），仅做索引计数，供管理端侧栏角标使用。 */
+    long countPendingReviews();
+
     enum ReviewDecision { APPROVE, REJECT }
 
     /**

@@ -90,6 +90,13 @@ public final class InMemoryAfterSales implements AfterSalePersistencePort {
     }
 
     @Override
+    public long countByStatus(AfterSaleStatus status) {
+        return stored.values().stream()
+                .filter(sale -> status == null || sale.status() == status)
+                .count();
+    }
+
+    @Override
     public List<AfterSale> findOverdue(Instant now, int limit) {
         return stored.values().stream()
                 .filter(sale -> sale.dueAt() != null && !sale.dueAt().isAfter(now))

@@ -156,6 +156,12 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         return new ReportView.Summary(byType.values().stream().mapToLong(Long::longValue).sum(), byType);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public long countOpen() {
+        return reports.count("OPEN", null);
+    }
+
     // ---------- 组装 ----------
 
     private static Map<ReportTargetType, Collection<Long>> groupTargetIds(List<ReportRecord> rows) {

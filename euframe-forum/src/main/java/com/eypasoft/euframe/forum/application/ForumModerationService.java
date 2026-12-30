@@ -194,6 +194,12 @@ public class ForumModerationService implements ManageForumUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public long countTopics(String status) {
+        return topics.countForAdmin(normalizeTopicStatus(status), null, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public PageResult<ForumAdministrationView.TopicEvent> listTopicHistory(long topicId, int page, int size) {
         topics.findStatus(topicId).filter(TOPIC_STATUSES::contains)
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));

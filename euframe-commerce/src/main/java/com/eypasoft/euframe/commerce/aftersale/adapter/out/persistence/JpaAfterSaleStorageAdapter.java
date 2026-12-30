@@ -107,6 +107,11 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
     }
 
     @Override
+    public long countByStatus(AfterSaleStatus status) {
+        return status == null ? afterSales.count() : afterSales.countByStatus(status.name());
+    }
+
+    @Override
     public List<AfterSale> findOverdue(Instant now, int limit) {
         return afterSales.findOverdue(WAITING, now, Limit.of(limit)).stream()
                 .map(JpaAfterSaleStorageAdapter::toDomain).toList();

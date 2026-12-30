@@ -13,6 +13,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.util.Objects;
 import java.util.Optional;
 
 /** 店铺收款账户与提现存储端口的 JPA 实现。职责只有实体与领域互转；存的都是密文与打码。 */
@@ -87,6 +88,11 @@ class JpaPayoutStorageAdapter implements PayoutPersistencePort {
         boolean pending = status == WithdrawalStatus.REQUESTED || status == WithdrawalStatus.PROCESSING;
         return toPage(pending ? withdrawals.findByStatusOrderByIdAsc(status.name(), request(window))
                 : withdrawals.findByStatusOrderByIdDesc(status.name(), request(window)), window);
+    }
+
+    @Override
+    public long countWithdrawalsByStatus(WithdrawalStatus status) {
+        return withdrawals.countByStatus(Objects.requireNonNull(status, "status").name());
     }
 
     @Override

@@ -55,6 +55,12 @@ public class AfterSaleArbitrationService implements ArbitrateAfterSaleUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public long count(AfterSaleStatus status) {
+        return afterSales.countByStatus(status);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public AfterSaleDetail get(long afterSaleId) {
         AfterSale sale = afterSales.findById(afterSaleId).orElseThrow(AfterSaleWorkflow::notFound);
         return views.detail(sale, orderOf(sale));
@@ -103,6 +109,12 @@ public class AfterSaleArbitrationService implements ArbitrateAfterSaleUseCase {
     @Transactional(readOnly = true)
     public PageResult<RefundView> refunds(RefundStatus status, PageWindow window) {
         return views.refundPage(refunds.findByStatus(Objects.requireNonNull(status, "status"), window));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countRefunds(RefundStatus status) {
+        return refunds.countByStatus(Objects.requireNonNull(status, "status"));
     }
 
     @Override
