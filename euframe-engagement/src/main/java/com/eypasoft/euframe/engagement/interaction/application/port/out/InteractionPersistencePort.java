@@ -61,6 +61,37 @@ public interface InteractionPersistencePort {
         throw new UnsupportedOperationException("deleteOwnComment is not implemented");
     }
 
+    /** 读取单条评论的状态与归属信息（不过滤 status），供编辑与置顶前置校验。 */
+    default Optional<CommentState> findCommentState(long articleId, long commentId) {
+        throw new UnsupportedOperationException("findCommentState is not implemented");
+    }
+
+    /** 作者本人编辑评论正文并记录 edited_at，保留原有点赞与子回复。 */
+    default Optional<CommentRecord> updateOwnComment(
+            long articleId, long commentId, long actorId, String contentText, String contentHtml
+    ) {
+        throw new UnsupportedOperationException("updateOwnComment is not implemented");
+    }
+
+    /** 作品作者同事务原子替换置顶根评论：先取消同作品原有置顶，再置顶目标根评论。 */
+    default Optional<CommentRecord> pinComment(long articleId, long commentId, long actorId) {
+        throw new UnsupportedOperationException("pinComment is not implemented");
+    }
+
+    /** 作品作者取消指定评论的置顶状态（幂等）。 */
+    default Optional<CommentRecord> unpinComment(long articleId, long commentId, long actorId) {
+        throw new UnsupportedOperationException("unpinComment is not implemented");
+    }
+
+    record CommentState(
+            long id,
+            long userId,
+            Long parentId,
+            String status,
+            boolean authorInGoodStanding,
+            String guestAuthorName
+    ) { }
+
     /** authorInGoodStanding：评论者未被封禁（AccountStandingSql 判定）；guestAuthorName：历史访客评论保留的游客昵称。 */
     record CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding, String guestAuthorName) {
         public CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding) {
@@ -83,7 +114,8 @@ public interface InteractionPersistencePort {
     record CommentRecord(
             long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
             long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
-            boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName, long childCount
+            boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName, long childCount,
+            boolean pinned, Instant editedAt
     ) {
         public CommentRecord {
             children = List.copyOf(children);
@@ -92,9 +124,16 @@ public interface InteractionPersistencePort {
 
         public CommentRecord(long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
                              long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
+                             boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName, long childCount) {
+            this(id, userId, replyToUserId, content, contentHtml, createdAt, likeCount, liked, mentionUserIds,
+                    children, authorInGoodStanding, guestAuthorName, guestReplyToName, childCount, false, null);
+        }
+
+        public CommentRecord(long id, long userId, Long replyToUserId, String content, String contentHtml, Instant createdAt,
+                             long likeCount, boolean liked, List<Long> mentionUserIds, List<CommentRecord> children,
                              boolean authorInGoodStanding, String guestAuthorName, String guestReplyToName) {
             this(id, userId, replyToUserId, content, contentHtml, createdAt, likeCount, liked, mentionUserIds,
-                    children, authorInGoodStanding, guestAuthorName, guestReplyToName, children.size());
+                    children, authorInGoodStanding, guestAuthorName, guestReplyToName, children.size(), false, null);
         }
     }
     record UserCommentSlice(List<UserCommentRecord> items, long total) {

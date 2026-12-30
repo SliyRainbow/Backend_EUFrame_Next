@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -100,6 +101,19 @@ public class ForumReplyController {
                 .body(new ApiData<>(reply));
     }
 
+    @PatchMapping(value = "/{replyId}", produces = "application/json")
+    public ApiData<ReplyView> editReply(
+            @PathVariable long topicId,
+            @PathVariable long replyId,
+            @Valid @RequestBody EditReplyRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return new ApiData<>(replies.editOwnReply(
+                topicId, replyId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
+                request.content()
+        ));
+    }
+
     @DeleteMapping(value = "/{replyId}", produces = "application/json")
     public ApiData<Boolean> deleteReply(
             @PathVariable long topicId,
@@ -114,6 +128,10 @@ public class ForumReplyController {
             @NotBlank @Size(max = 40_000) String content,
             @Positive Long parentReplyId,
             @Positive Long replyToUserId
+    ) { }
+
+    record EditReplyRequest(
+            @NotBlank @Size(max = 40_000) String content
     ) { }
 
 }

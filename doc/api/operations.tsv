@@ -352,6 +352,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/forum/topics/{topicId}/replies	GET	open-api	PUBLIC	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#listReplies	200	data
 /api/v1/forum/topics/{topicId}/replies	POST	open-api	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#createReply	201	data
 /api/v1/forum/topics/{topicId}/replies/{replyId}	DELETE	open-api	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#deleteReply	200	data
+/api/v1/forum/topics/{topicId}/replies/{replyId}	PATCH	open-api	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#editReply	200	data
 /api/v1/forum/topics/{topicId}/replies/{replyId}/children	GET	open-api	PUBLIC	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#listChildren	200	data
 /api/v1/forum/topics/{topicId}/replies/{replyId}/reactions/like	DELETE	open-api	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#unlikeReply	200	data
 /api/v1/forum/topics/{topicId}/replies/{replyId}/reactions/like	PUT	open-api	USER	-	com.eypasoft.euframe.forum.adapter.in.web.ForumReplyController#likeReply	200	data
@@ -366,6 +367,9 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/interaction/articles/{articleId}/comments	GET	open-api	PUBLIC	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#comments	200	data
 /api/v1/interaction/articles/{articleId}/comments	POST	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#createComment	201	data
 /api/v1/interaction/articles/{articleId}/comments/{commentId}	DELETE	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#deleteComment	200	data
+/api/v1/interaction/articles/{articleId}/comments/{commentId}	PATCH	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#editComment	200	data
+/api/v1/interaction/articles/{articleId}/comments/{commentId}/pin	DELETE	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#unpinComment	200	data
+/api/v1/interaction/articles/{articleId}/comments/{commentId}/pin	PUT	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#pinComment	200	data
 /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like	DELETE	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#unlikeComment	200	data
 /api/v1/interaction/articles/{articleId}/comments/{commentId}/reactions/like	PUT	open-api	USER	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#likeComment	200	data
 /api/v1/interaction/articles/{articleId}/comments/{commentId}/thread	GET	open-api	PUBLIC	-	com.eypasoft.euframe.engagement.interaction.adapter.in.web.ArticleInteractionController#thread	200	data

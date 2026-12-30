@@ -254,6 +254,96 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     }
 
     @Override
+    @Transactional
+    public CommentView editOwnComment(long articleId, long commentId, long actorId, String content) {
+        requireActor(actorId);
+        requireAccessible(articleId, actorId);
+        if (commentId <= 0) {
+            throw new BusinessException(400, "评论参数无效");
+        }
+        SpeechGuard.requireCanSpeak(sanctions, actorId);
+        InteractionPersistencePort.CommentState target = persistence.findCommentState(articleId, commentId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        if ("DELETED".equals(target.status()) || "HIDDEN".equals(target.status())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        if (target.guestAuthorName() != null || target.userId() != actorId) {
+            throw new BusinessException(403, "只能编辑自己的评论");
+        }
+        if (!target.authorInGoodStanding()) {
+            throw new BusinessException(403, "账号已被封禁，无法编辑评论");
+        }
+        if (!"VISIBLE".equals(target.status())) {
+            throw new BusinessException(400, "当前状态的评论不可编辑");
+        }
+        String contentHtml = sanitizer.sanitize(stripControls(content));
+        String contentText = normalizeComment(sanitizer.toText(contentHtml));
+        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(settings).requireClean(contentText, "评论内容");
+        InteractionPersistencePort.CommentRecord updated = persistence
+                .updateOwnComment(articleId, commentId, actorId, contentText, contentHtml)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(updated));
+        return view(updated, directory, false);
+    }
+
+    @Override
+    @Transactional
+    public CommentView pinComment(long articleId, long commentId, long actorId) {
+        requireActor(actorId);
+        requireAccessible(articleId, actorId);
+        if (commentId <= 0) {
+            throw new BusinessException(400, "评论参数无效");
+        }
+        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId)
+                .orElseThrow(() -> new BusinessException(404, "文章不存在"));
+        if (article.authorId() != actorId) {
+            throw new BusinessException(403, "只有作品作者可以置顶评论");
+        }
+        InteractionPersistencePort.CommentState target = persistence.findCommentState(articleId, commentId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        if ("DELETED".equals(target.status()) || "HIDDEN".equals(target.status())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        if ("PENDING".equals(target.status())) {
+            throw new BusinessException(400, "待审核评论不能置顶");
+        }
+        if (target.parentId() != null) {
+            throw new BusinessException(400, "只能置顶一级评论");
+        }
+        InteractionPersistencePort.CommentRecord pinned = persistence.pinComment(articleId, commentId, actorId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(pinned));
+        return view(pinned, directory, false);
+    }
+
+    @Override
+    @Transactional
+    public CommentView unpinComment(long articleId, long commentId, long actorId) {
+        requireActor(actorId);
+        requireAccessible(articleId, actorId);
+        if (commentId <= 0) {
+            throw new BusinessException(400, "评论参数无效");
+        }
+        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId)
+                .orElseThrow(() -> new BusinessException(404, "文章不存在"));
+        if (article.authorId() != actorId) {
+            throw new BusinessException(403, "只有作品作者可以取消置顶评论");
+        }
+        InteractionPersistencePort.CommentState target = persistence.findCommentState(articleId, commentId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        if ("DELETED".equals(target.status()) || "HIDDEN".equals(target.status())) {
+            throw new BusinessException(404, "评论不存在");
+        }
+        if (target.parentId() != null) {
+            throw new BusinessException(400, "只能取消置顶一级评论");
+        }
+        InteractionPersistencePort.CommentRecord unpinned = persistence.unpinComment(articleId, commentId, actorId)
+                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(unpinned));
+        return view(unpinned, directory, false);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public CommentPage getChildren(long articleId, long rootId, Long actorId, Long cursor, int size) {
         requireAccessible(articleId, actorId);
@@ -523,7 +613,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
                 replyToName,
                 masked ? List.of() : mentions(comment, directory),
                 comment.children().stream().map(child -> view(child, directory, false)).toList(),
-                masked, authorGuest, replyToGuest, pending, comment.childCount(), authorLevel
+                masked, authorGuest, replyToGuest, pending, comment.childCount(), authorLevel,
+                comment.pinned(), comment.editedAt()
         );
     }
 

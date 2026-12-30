@@ -20,6 +20,11 @@ public interface ForumReplyUseCase {
     /** 作者删除自己的回复（软删；主楼级联其楼中楼，同步帖子/版块计数）。已采纳回复不可删。 */
     void deleteOwnReply(long topicId, long replyId, long actorId);
 
+    /** 作者编辑自己的回复正文并记录 editedAt。 */
+    default ReplyView editOwnReply(long topicId, long replyId, long actorId, String content) {
+        throw new UnsupportedOperationException("editOwnReply is not implemented");
+    }
+
     enum ReplySort { OLDEST, NEWEST, HOT }
 
     record CreateReply(String content, Long parentReplyId, Long replyToUserId) { }
@@ -45,9 +50,31 @@ public interface ForumReplyUseCase {
             /** 作者账号已被封禁：楼层照留，版主和管理员看到原文与提示 */
             boolean authorBanned,
             /** 这位查看者看到的是屏蔽提示：contentHtml 为空串 */
-            boolean contentMasked
+            boolean contentMasked,
+            Instant editedAt
     ) {
         public ReplyView { children = List.copyOf(children); }
+
+        public ReplyView(
+                String id,
+                Integer floorNo,
+                AuthorView author,
+                String contentHtml,
+                String replyToUserId,
+                String replyToUserName,
+                boolean accepted,
+                long likeCount,
+                boolean liked,
+                boolean highlighted,
+                long childCount,
+                Instant createdAt,
+                List<ReplyView> children,
+                boolean authorBanned,
+                boolean contentMasked
+        ) {
+            this(id, floorNo, author, contentHtml, replyToUserId, replyToUserName, accepted, likeCount, liked,
+                    highlighted, childCount, createdAt, children, authorBanned, contentMasked, null);
+        }
     }
 
     /** 某个主楼下楼中楼的翻页结果。 */

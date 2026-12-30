@@ -62,6 +62,11 @@ public interface ForumReplyPersistencePort {
      */
     Optional<Integer> softDeleteWithChildren(long replyId);
 
+    /** 更新已发布回复的正文并写入 edited_at；回复不存在或非 PUBLISHED 状态时为空。 */
+    default Optional<ReplyRecord> updateContent(long topicId, long replyId, String contentHtml) {
+        throw new UnsupportedOperationException("updateContent is not implemented");
+    }
+
     /** 本帖被标为精彩的回复，按楼层顺序，最多 limit 条。 */
     List<ReplyRecord> listHighlighted(long topicId, int limit);
     default List<ReplyRecord> listHighlighted(long topicId, int limit, Set<Long> excludedAuthorIds) {
@@ -91,8 +96,26 @@ public interface ForumReplyPersistencePort {
             boolean highlighted,
             Instant createdAt,
             /** 作者没被封禁（AccountStandingSql 判定）；封禁作者的楼层照留，内容只有版主和管理员看得到 */
-            boolean authorInGoodStanding
-    ) { }
+            boolean authorInGoodStanding,
+            Instant editedAt
+    ) {
+        public ReplyRecord(
+                long id,
+                long topicId,
+                long authorId,
+                Long parentReplyId,
+                Long replyToUserId,
+                Integer floorNo,
+                String contentHtml,
+                long reactionCount,
+                boolean highlighted,
+                Instant createdAt,
+                boolean authorInGoodStanding
+        ) {
+            this(id, topicId, authorId, parentReplyId, replyToUserId, floorNo, contentHtml, reactionCount,
+                    highlighted, createdAt, authorInGoodStanding, null);
+        }
+    }
 
     record AdminReplyRecord(
             long id,
