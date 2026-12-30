@@ -68,7 +68,9 @@ public class FeatureModuleAccessFilter extends RuntimePolicyFilter {
             ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "自定义界面主题功能暂未开放");
             return false;
         }
-        if (!modules.messages() && (path.startsWith("/api/v1/messages/conversations") || "/api/v1/messages/history".equals(path))) {
+        if (!modules.messages() && (path.startsWith("/api/v1/messages/conversations")
+                || "/api/v1/messages/history".equals(path)
+                || (path.startsWith("/api/v1/messages/") && path.endsWith("/recall")))) {
             ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "站内私信功能暂未开放");
             return false;
         }

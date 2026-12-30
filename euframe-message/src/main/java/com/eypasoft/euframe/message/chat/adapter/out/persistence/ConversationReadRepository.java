@@ -2,6 +2,8 @@ package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Map;
 
 /** One statement snapshot for the read transition and its bounded receipt. */
@@ -26,5 +28,19 @@ public class ConversationReadRepository {
                 """, Map.of("sender", senderId, "receiver", receiverId, "throughId", throughId), (row, index) ->
                 new ReadResult(row.getInt("affected"), row.getObject("read_through", Long.class)));
     }
+
+    public void hideConversation(long userId, long peerId, Instant hiddenAt) {
+        jdbc.update("""
+                UPDATE message.chat_conversation_summary
+                SET hidden_at = :hiddenAt
+                WHERE user_id = :userId AND peer_id = :peerId
+                """, Map.of("hiddenAt", Timestamp.from(hiddenAt), "userId", userId, "peerId", peerId));
+        jdbc.update("""
+                UPDATE message.chat_message
+                SET status = 2
+                WHERE sender_id = :peerId AND receiver_id = :userId AND status < 2
+                """, Map.of("peerId", peerId, "userId", userId));
+    }
+
     public record ReadResult(int affected, Long readThroughId) { }
 }

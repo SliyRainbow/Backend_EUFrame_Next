@@ -14,7 +14,9 @@ public record ChatMessageDTO(
         Integer type,
         Integer status,
         Instant createdAt,
-        String clientId
+        String clientId,
+        @JsonSerialize(using = ToStringSerializer.class) Long mediaAssetId,
+        Instant recalledAt
 ) {
     public static ChatMessageDTO from(ChatMessageView message) {
         return from(message, null);
@@ -29,7 +31,9 @@ public record ChatMessageDTO(
                 message.type(),
                 message.status(),
                 message.createdAt(),
-                message.senderId().equals(viewerId) ? message.clientId() : null
+                message.senderId().equals(viewerId) ? message.clientId() : null,
+                message.mediaAssetId(),
+                message.recalledAt()
         );
     }
 }

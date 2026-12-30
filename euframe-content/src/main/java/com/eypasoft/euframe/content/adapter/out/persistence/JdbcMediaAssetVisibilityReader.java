@@ -93,6 +93,12 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
                           WHERE ev.media_asset_id = :assetId
                             AND (ord.buyer_user_id = :viewerId OR merchant.owner_user_id = :viewerId)
                       )
+                      OR EXISTS (
+                          SELECT 1 FROM message.chat_message msg
+                          WHERE msg.media_asset_id = :assetId
+                            AND msg.recalled_at IS NULL
+                            AND (msg.sender_id = :viewerId OR msg.receiver_id = :viewerId)
+                      )
                   )
                 UNION ALL
                 SELECT a.id, a.author_id,

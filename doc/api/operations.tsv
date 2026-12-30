@@ -429,6 +429,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/media/{assetId}/content	GET	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.MediaAssetContentController#content	200,204,206,304,307	media
 /api/v1/media/{assetId}/grants	POST	open-api	PUBLIC	-	com.eypasoft.euframe.content.adapter.in.web.MediaAccessGrantController#issue	200	data
 /api/v1/messages/conversations	GET	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#getConversations	200	data
+/api/v1/messages/conversations/{otherUserId}	DELETE	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#hideConversation	204	empty
 /api/v1/messages/conversations/{otherUserId}/read	POST	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#markConversationAsRead	200	data
 /api/v1/messages/history	GET	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#getHistory	200	data
 /api/v1/messages/notifications	GET	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#list	200	data
@@ -436,6 +437,7 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/messages/notifications/unread	GET	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#unreadCount	200	data
 /api/v1/messages/notifications/{id}/read	POST	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#markRead	200	data
 /api/v1/messages/unread	GET	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#getUnreadTotal	200	data
+/api/v1/messages/{messageId}/recall	POST	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#recallMessage	200	data
 /api/v1/moderation/reports	POST	open-api	USER	-	com.eypasoft.euframe.moderation.adapter.in.web.ReportController#submit	200	data
 /api/v1/moderation/reports/mine	GET	open-api	USER	-	com.eypasoft.euframe.moderation.adapter.in.web.ReportController#myReports	200	data
 /api/v1/moderation/sanctions/mine	GET	open-api	USER	-	com.eypasoft.euframe.moderation.adapter.in.web.SanctionController#mySanctions	200	data
