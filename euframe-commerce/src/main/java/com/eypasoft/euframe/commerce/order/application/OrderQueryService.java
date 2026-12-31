@@ -32,12 +32,6 @@ public class OrderQueryService implements BuyerOrderQuery {
         this.merchants = merchants;
     }
 
-    /** 我的订单列表，新单在前。 */
-    @Transactional(readOnly = true)
-    public PageResult<OrderView> listMine(long buyerId, OrderStatus status, PageWindow window) {
-        return listMine(buyerId, status, null, window);
-    }
-
     /** 我的订单列表，新单在前；支持按订单号、商品标题、规格名与店铺名模糊搜索。 */
     @Transactional(readOnly = true)
     public PageResult<OrderView> listMine(long buyerId, OrderStatus status, String keyword, PageWindow window) {

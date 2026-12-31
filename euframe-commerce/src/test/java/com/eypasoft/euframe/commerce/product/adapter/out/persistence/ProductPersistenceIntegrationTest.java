@@ -220,8 +220,8 @@ class ProductPersistenceIntegrationTest {
         draft.addSku(sku("标准款", new BigDecimal("39.90"), null, 100));
         storage.save(draft);
 
-        assertThat(storage.findListed(null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content())
-                .extracting(p -> p.listing().title())
+        assertThat(storage.findListedCards(null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content())
+                .extracting(ProductPersistencePort.ProductCard::title)
                 .containsExactly("在售的");
     }
 

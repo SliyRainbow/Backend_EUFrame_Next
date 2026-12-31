@@ -25,10 +25,6 @@ public interface NotificationPersistencePort {
 
     int markRead(long userId, long notificationId);
 
-    default int markAllRead(long userId) {
-        return markAllRead(userId, NotificationCategory.ALL);
-    }
-
     int markAllRead(long userId, NotificationCategory category);
 
     default NotificationPreferences findPreferences(long userId) {

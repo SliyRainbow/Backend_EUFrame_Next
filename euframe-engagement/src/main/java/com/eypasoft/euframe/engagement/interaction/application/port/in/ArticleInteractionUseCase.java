@@ -80,54 +80,6 @@ public interface ArticleInteractionUseCase {
             children = List.copyOf(children);
             mentions = List.copyOf(mentions);
         }
-
-        public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
-                           Instant createdAt, long likes, boolean liked, String replyToUserId, String replyToUser,
-                           List<CommentMention> mentions, List<CommentView> children, boolean authorBanned,
-                           boolean authorGuest, boolean replyToGuest, boolean pending, long childCount,
-                           Integer authorLevel) {
-            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked, replyToUserId,
-                    replyToUser, mentions, children, authorBanned, authorGuest, replyToGuest, pending, childCount,
-                    authorLevel, false, null);
-        }
-
-        public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
-                           Instant createdAt, long likes, boolean liked, String replyToUserId, String replyToUser,
-                           List<CommentMention> mentions, List<CommentView> children, boolean authorBanned,
-                           boolean authorGuest, boolean replyToGuest, boolean pending, long childCount) {
-            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked, replyToUserId,
-                    replyToUser, mentions, children, authorBanned, authorGuest, replyToGuest, pending, childCount, null);
-        }
-
-        public CommentView(String id, String userId, String author, String avatarUrl, String content, String contentHtml,
-                           Instant createdAt, long likes, boolean liked, String replyToUserId, String replyToUser,
-                           List<CommentMention> mentions, List<CommentView> children, boolean authorBanned,
-                           boolean authorGuest, boolean replyToGuest, boolean pending) {
-            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked, replyToUserId, replyToUser,
-                    mentions, children, authorBanned, authorGuest, replyToGuest, pending, children.size());
-        }
-
-        public CommentView(
-                String id,
-                String userId,
-                String author,
-                String avatarUrl,
-                String content,
-                String contentHtml,
-                Instant createdAt,
-                long likes,
-                boolean liked,
-                String replyToUserId,
-                String replyToUser,
-                List<CommentMention> mentions,
-                List<CommentView> children,
-                boolean authorBanned,
-                boolean authorGuest,
-                boolean replyToGuest
-        ) {
-            this(id, userId, author, avatarUrl, content, contentHtml, createdAt, likes, liked,
-                    replyToUserId, replyToUser, mentions, children, authorBanned, authorGuest, replyToGuest, false);
-        }
     }
 
     record UserCommentPage(
@@ -157,17 +109,5 @@ public interface ArticleInteractionUseCase {
             long likeCount,
             String replyToUser,
             String replyExcerpt
-    ) {
-        public UserCommentView(
-                long id,
-                String content,
-                Instant createTime,
-                long articleId,
-                String articleTitle,
-                String articleType,
-                String articleCover
-        ) {
-            this(id, content, createTime, articleId, articleTitle, articleType, articleCover, null, null, 0L, null, null);
-        }
-    }
+    ) { }
 }

@@ -54,27 +54,6 @@ public interface ForumReplyUseCase {
             Instant editedAt
     ) {
         public ReplyView { children = List.copyOf(children); }
-
-        public ReplyView(
-                String id,
-                Integer floorNo,
-                AuthorView author,
-                String contentHtml,
-                String replyToUserId,
-                String replyToUserName,
-                boolean accepted,
-                long likeCount,
-                boolean liked,
-                boolean highlighted,
-                long childCount,
-                Instant createdAt,
-                List<ReplyView> children,
-                boolean authorBanned,
-                boolean contentMasked
-        ) {
-            this(id, floorNo, author, contentHtml, replyToUserId, replyToUserName, accepted, likeCount, liked,
-                    highlighted, childCount, createdAt, children, authorBanned, contentMasked, null);
-        }
     }
 
     /** 某个主楼下楼中楼的翻页结果。 */

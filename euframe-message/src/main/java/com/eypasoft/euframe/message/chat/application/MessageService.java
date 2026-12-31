@@ -60,15 +60,6 @@ public class MessageService implements ChatMessageUseCase {
     public MessageService(ChatMessagePersistencePort messages,
                           IdentityAccountDirectory accounts,
                           ChatMessageEventPort events,
-                          UserSanctionQuery sanctions,
-                          RuntimeSettingsProvider runtimeSettings) {
-        this(messages, accounts, events, sanctions, runtimeSettings,
-                PrivateMessagePolicyPort.ALLOW_ALL, ChatMessageMediaPort.ALLOW_ALL, Clock.systemUTC());
-    }
-
-    public MessageService(ChatMessagePersistencePort messages,
-                          IdentityAccountDirectory accounts,
-                          ChatMessageEventPort events,
                           ChatMessageMediaPort messageMedia,
                           Clock clock) {
         this(messages, accounts, events, null, RuntimeSettingsProvider.DEFAULTS,
@@ -300,9 +291,6 @@ public class MessageService implements ChatMessageUseCase {
     }
 
     private static Integer resolveLastMessageType(ChatMessageView message) {
-        if (message == null) {
-            return null;
-        }
         if (message.mediaAssetId() != null) {
             return MESSAGE_TYPE_IMAGE;
         }
@@ -310,9 +298,6 @@ public class MessageService implements ChatMessageUseCase {
     }
 
     private static String formatConversationPreview(ChatMessageView message, Long currentUserId) {
-        if (message == null) {
-            return null;
-        }
         if (message.recalledAt() != null) {
             return Objects.equals(message.senderId(), currentUserId) ? "你撤回了一条消息" : "对方撤回了一条消息";
         }

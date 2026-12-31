@@ -252,15 +252,15 @@ class StorefrontQueryIntegrationTest {
         storage.save(Product.draft(merchantId,
                 new ProductListing("还没上架的", null, null, null, null), ProductMedia.empty()));
 
-        PageResult<Product> first = storefrontPage(null, null, StorefrontSort.LATEST, 0, 2);
-        PageResult<Product> second = storefrontPage(null, null, StorefrontSort.LATEST, 1, 2);
+        PageResult<ProductPersistencePort.ProductCard> first = storefrontPage(null, null, StorefrontSort.LATEST, 0, 2);
+        PageResult<ProductPersistencePort.ProductCard> second = storefrontPage(null, null, StorefrontSort.LATEST, 1, 2);
 
         assertThat(first.totalElements()).isEqualTo(3);
         assertThat(first.content()).hasSize(2);
         assertThat(second.content()).hasSize(1);
         // 两页合起来不重不漏
-        assertThat(first.content().stream().map(Product::id).toList())
-                .doesNotContainAnyElementsOf(second.content().stream().map(Product::id).toList());
+        assertThat(first.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                .doesNotContainAnyElementsOf(second.content().stream().map(ProductPersistencePort.ProductCard::id).toList());
     }
 
     @Test
@@ -268,15 +268,15 @@ class StorefrontQueryIntegrationTest {
         listed("立牌 A", null, null, new BigDecimal("19.00"), null);
         listed("立牌 B", null, null, new BigDecimal("29.00"), null);
         for (StorefrontSort sort : StorefrontSort.values()) {
-            var first = storage.findListed(merchantId, null, "立牌", sort, new PageWindow(0, 1));
-            var second = storage.findListed(merchantId, null, "立牌", sort, new PageWindow(1, 1));
+            var first = storage.findListedCards(merchantId, null, "立牌", sort, new PageWindow(0, 1));
+            var second = storage.findListedCards(merchantId, null, "立牌", sort, new PageWindow(1, 1));
             assertThat(first.totalElements()).isEqualTo(2);
             assertThat(second.content()).hasSize(1);
             assertThat(first.content().getFirst().id()).isNotEqualTo(second.content().getFirst().id());
-            assertThat(storage.findListed(Long.MAX_VALUE, null, null, sort, new PageWindow(0, 20)).content()).isEmpty();
+            assertThat(storage.findListedCards(Long.MAX_VALUE, null, null, sort, new PageWindow(0, 20)).content()).isEmpty();
         }
         executeSql("UPDATE commerce.merchant SET status = 'SUSPENDED' WHERE id = " + merchantId);
-        assertThat(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content()).isEmpty();
+        assertThat(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 20)).content()).isEmpty();
     }
 
     // ------------------------------------------------------------------
@@ -314,6 +314,7 @@ class StorefrontQueryIntegrationTest {
     @Test
     void cardProjectionsSkipImagesAttributesAndDescriptionOnSixtyProductPage() {
         String longDescription = "超长商品详情说明".repeat(500);
+        List<Long> insertedIds = new ArrayList<>();
         for (int i = 0; i < 60; i++) {
             long cat = i % 3 == 0 ? rootCategoryId : (i % 3 == 1 ? childCategoryId : otherCategoryId);
             Product product = Product.draft(merchantId,
@@ -332,17 +333,12 @@ class StorefrontQueryIntegrationTest {
             product.addSku(disabled);
             product.submitForListing(false, FIXED_NOW.plusSeconds(i));
             Product saved = storage.save(product);
+            insertedIds.add(saved.id());
             executeSql("UPDATE commerce.product_sku SET is_active = false WHERE product_id = " + saved.id()
                     + " AND display_name = '停用款'");
         }
 
-        // 1. 对比完整聚合分页与轻量卡片分页的 SQL 次数、投影列与延迟
-        executedSql.clear();
-        long fullStart = System.nanoTime();
-        PageResult<Product> fullPage = storage.findListed(merchantId, null, null, StorefrontSort.LATEST, new PageWindow(0, 60));
-        long fullDurationMs = (System.nanoTime() - fullStart) / 1_000_000L;
-        List<String> fullSql = List.copyOf(executedSql);
-
+        // 1. 验证轻量卡片分页的 SQL 次数、投影列与最新上架排序
         executedSql.clear();
         long cardStart = System.nanoTime();
         PageResult<ProductPersistencePort.ProductCard> cardPage =
@@ -351,28 +347,28 @@ class StorefrontQueryIntegrationTest {
         List<String> cardSql = List.copyOf(executedSql);
 
         System.out.printf(Locale.ROOT,
-                "Storefront 60-product listing: full=%d queries (%d ms), cards=%d queries (%d ms)%n",
-                fullSql.size(), fullDurationMs, cardSql.size(), cardDurationMs);
+                "Storefront 60-product listing: cards=%d queries (%d ms)%n",
+                cardSql.size(), cardDurationMs);
 
+        List<Long> expectedLatestIds = insertedIds.reversed();
         assertThat(cardPage.totalElements()).isEqualTo(60);
         assertThat(cardPage.content()).hasSize(60);
         assertThat(cardPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
-                .isEqualTo(fullPage.content().stream().map(Product::id).toList());
+                .isEqualTo(expectedLatestIds);
         assertThat(cardPage.content()).allSatisfy(card -> assertThat(card.activeSkus()).hasSize(1));
-        assertThat(cardSql.size()).isLessThan(fullSql.size());
+        assertThat(cardSql.size()).isLessThanOrEqualTo(3);
         assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_image"));
         assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_attribute"));
         assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
         assertThat(cardSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("video_url"));
 
-        // 2. 对比价格排序口径与完整查询一致
-        for (StorefrontSort sort : List.of(StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC)) {
-            var expectedIds = storage.findListed(merchantId, null, null, sort, new PageWindow(0, 20))
-                    .content().stream().map(Product::id).toList();
-            var actualIds = storage.findListedCards(merchantId, null, null, sort, new PageWindow(0, 20))
-                    .content().stream().map(ProductPersistencePort.ProductCard::id).toList();
-            assertThat(actualIds).isEqualTo(expectedIds);
-        }
+        // 2. 验证价格升序与降序仅按在售规格现金价排序（停用款 1.00 不参与）
+        var priceAscIds = storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_ASC, new PageWindow(0, 20))
+                .content().stream().map(ProductPersistencePort.ProductCard::id).toList();
+        assertThat(priceAscIds).isEqualTo(insertedIds.subList(0, 20));
+        var priceDescIds = storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_DESC, new PageWindow(0, 20))
+                .content().stream().map(ProductPersistencePort.ProductCard::id).toList();
+        assertThat(priceDescIds).isEqualTo(expectedLatestIds.subList(0, 20));
 
         // 3. 对比导购合并加载（findAvailableLatestIds + findCategoryPreviews + findListedCardsByIds）
         executedSql.clear();
@@ -416,13 +412,9 @@ class StorefrontQueryIntegrationTest {
         StorefrontFilter cashOnly = new StorefrontFilter(StorefrontCurrency.CASH, null, null, false);
         StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
 
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, cashOnly, new PageWindow(0, 20))))
-                .containsExactlyInAnyOrder("纯现金", "双货币");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, cashOnly, new PageWindow(0, 20))))
                 .containsExactlyInAnyOrder("纯现金", "双货币");
 
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, pointsOnly, new PageWindow(0, 20))))
-                .containsExactlyInAnyOrder("纯积分", "双货币");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, pointsOnly, new PageWindow(0, 20))))
                 .containsExactlyInAnyOrder("纯积分", "双货币");
     }
@@ -438,7 +430,7 @@ class StorefrontQueryIntegrationTest {
 
         // 未传 currencyType 时，价格区间按现金价比较，绝不混入积分值恰好在区间内的纯积分商品
         StorefrontFilter omittedCurrencyRange = new StorefrontFilter(null, new BigDecimal("20"), new BigDecimal("100"), false);
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, omittedCurrencyRange, new PageWindow(0, 20))))
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, omittedCurrencyRange, new PageWindow(0, 20))))
                 .containsExactly("现金50");
 
         StorefrontFilter cashRange = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), false);
@@ -447,8 +439,6 @@ class StorefrontQueryIntegrationTest {
 
         // currencyType=POINTS 时，价格区间按积分价比较（含小数边界向上/向下取整语义）
         StorefrontFilter pointsRange = new StorefrontFilter(StorefrontCurrency.POINTS, new BigDecimal("50.5"), new BigDecimal("500.9"), false);
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, pointsRange, new PageWindow(0, 20))))
-                .containsExactly("积分500");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, pointsRange, new PageWindow(0, 20))))
                 .containsExactly("积分500");
     }
@@ -482,7 +472,7 @@ class StorefrontQueryIntegrationTest {
                 + " AND display_name = '停用低价'");
 
         StorefrontFilter inStockAny = new StorefrontFilter(null, null, null, true);
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.LATEST, inStockAny, new PageWindow(0, 20))))
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.LATEST, inStockAny, new PageWindow(0, 20))))
                 .containsExactlyInAnyOrder("正常有货", "不限量积分", "拆开满足的多规格", "停用低价规格");
 
         StorefrontFilter combinedCash = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), true);
@@ -509,12 +499,8 @@ class StorefrontQueryIntegrationTest {
         storage.save(multiPoints);
 
         StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))))
-                .containsExactly("积分100", "积分多规格250", "积分500");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))))
                 .containsExactly("积分100", "积分多规格250", "积分500");
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
-                .containsExactly("积分500", "积分多规格250", "积分100");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
                 .containsExactly("积分500", "积分多规格250", "积分100");
     }
@@ -556,8 +542,6 @@ class StorefrontQueryIntegrationTest {
 
         List<String> expectedAll = List.of(
                 "积分售罄高销量", "销量最高", "同销量多收藏", "同销量少收藏新", "同销量少收藏旧", "未付款或已退款");
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
-                .containsExactlyElementsOf(expectedAll);
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
                 .containsExactlyElementsOf(expectedAll);
 
@@ -604,8 +588,6 @@ class StorefrontQueryIntegrationTest {
 
         List<String> expected = List.of(
                 "五星双评", "五星单评新", "五星单评旧", "四点五星", "仅被屏蔽评价", "无评价较旧");
-        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.RATING_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
-                .containsExactlyElementsOf(expected);
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
                 .containsExactlyElementsOf(expected);
 
@@ -675,13 +657,13 @@ class StorefrontQueryIntegrationTest {
                 + hiddenAt + ", " + hiddenReason + ")");
     }
 
-    private PageResult<Product> storefrontPage(List<Long> categoryIds, String keyword,
-                                               StorefrontSort sort, int page, int size) {
-        return storage.findListed(categoryIds, keyword, sort, new PageWindow(page, size));
+    private PageResult<ProductPersistencePort.ProductCard> storefrontPage(List<Long> categoryIds, String keyword,
+                                                                          StorefrontSort sort, int page, int size) {
+        return storage.findListedCards(categoryIds, keyword, sort, new PageWindow(page, size));
     }
 
-    private static List<String> titles(PageResult<Product> page) {
-        return page.content().stream().map(p -> p.listing().title()).toList();
+    private static List<String> titles(PageResult<ProductPersistencePort.ProductCard> page) {
+        return cardTitles(page);
     }
 
     private static List<String> cardTitles(PageResult<ProductPersistencePort.ProductCard> page) {

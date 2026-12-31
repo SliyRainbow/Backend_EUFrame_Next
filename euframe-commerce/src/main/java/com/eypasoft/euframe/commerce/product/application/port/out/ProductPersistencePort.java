@@ -56,27 +56,6 @@ public interface ProductPersistencePort {
     /** 统计指定商户在某状态下的商品数量，不装配规格、图册与参数。 */
     long countByMerchantAndStatus(long merchantId, ProductStatus status);
 
-    /**
-     * 店面浏览：只返回在售商品。
-     *
-     * @param categoryIds 为 null 或空时不限分类；根分类的展开（带上启用中的子分类）
-     *                    在应用层完成，端口只认这一份平铺的 id 列表
-     * @param keyword     为 null 时不搜；非 null 时已按标题/副标题的小写模糊匹配拼好通配符
-     * @param sort        排序方式；价格排序只按现金起价，纯积分商品沉底
-     */
-    default PageResult<Product> findListed(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
-        return findListed(null, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
-    }
-
-    /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺。 */
-    default PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
-        return findListed(merchantId, categoryIds, keyword, sort, StorefrontFilter.NONE, window);
-    }
-
-    /** merchantId 为空时查询全站目录，否则仅查询指定营业店铺；支持货币、价格区间与有货筛选。 */
-    PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
-                                   StorefrontFilter filter, PageWindow window);
-
     /** 店面列表卡片投影：仅加载卡片列与在售规格定价，不查详情正文、图册与参数。 */
     default PageResult<ProductCard> findListedCards(List<Long> categoryIds, String keyword, StorefrontSort sort, PageWindow window) {
         return findListedCards(null, categoryIds, keyword, sort, StorefrontFilter.NONE, window);

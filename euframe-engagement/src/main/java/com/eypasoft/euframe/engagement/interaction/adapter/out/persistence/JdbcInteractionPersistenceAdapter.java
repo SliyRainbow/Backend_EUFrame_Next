@@ -520,14 +520,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Transactional(readOnly = true)
     public Optional<CommentState> findCommentState(long articleId, long commentId) {
         return jdbc.query("""
-                SELECT c.id, c.user_id, c.parent_id, c.status, c.guest_author_name,
+                SELECT c.user_id, c.parent_id, c.status, c.guest_author_name,
                        %s AS author_in_good_standing
                 FROM interaction.comment c
                 WHERE c.id = :commentId AND c.article_id = :articleId
                 """.formatted(COMMENTER_IN_GOOD_STANDING),
                 Map.of("articleId", articleId, "commentId", commentId),
                 (rs, rowNum) -> new CommentState(
-                        rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id"),
+                        rs.getLong("user_id"), nullableLong(rs, "parent_id"),
                         rs.getString("status"), rs.getBoolean("author_in_good_standing"),
                         rs.getString("guest_author_name")
                 )).stream().findFirst();

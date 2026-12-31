@@ -14,10 +14,6 @@ public record SendChatMessageRequest(
         String clientId,
         @Positive Long mediaAssetId
 ) {
-    public SendChatMessageRequest(Long receiverId, String content, String clientId) {
-        this(receiverId, content, clientId, null);
-    }
-
     public SendPrivateMessage toCommand() {
         return new SendPrivateMessage(receiverId, content, clientId, mediaAssetId);
     }

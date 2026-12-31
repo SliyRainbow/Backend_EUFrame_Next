@@ -31,7 +31,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -149,44 +148,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
-    public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
-                                          StorefrontFilter filter, PageWindow window) {
-        StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
-        if (effective.minPointsExceedsLongMax()) return PageResult.of(List.of(), window, 0);
-        PageRequest request = PageRequest.of(window.number(), window.size());
-        String listed = ProductStatus.LISTED.name();
-        // 空列表与 null 同义（不限分类）；IN () 在部分数据库上是语法错误，统一归一成 null
-        List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
-        String pattern = toLikePattern(keyword);
-        boolean applySkuFilter = effective.hasSkuPredicates();
-        String currencyType = effective.currencyType() == null ? null : effective.currencyType().name();
-        BigDecimal minCashPrice = effective.isPointsPricing() ? null : effective.minPrice();
-        BigDecimal maxCashPrice = effective.isPointsPricing() ? null : effective.maxPrice();
-        Long minPointsPrice = effective.minPointsBound();
-        Long maxPointsPrice = effective.maxPointsBound();
-        boolean inStockOnly = effective.inStockOnly();
-        if (sort == StorefrontSort.SALES_DESC || sort == StorefrontSort.RATING_DESC) {
-            return findListedByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
-        }
-        Page<ProductEntity> page = switch (sort) {
-            case LATEST -> products.findListedLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                    currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case PRICE_ASC -> effective.isPointsPricing()
-                    ? products.findListedByPointsPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
-                    : products.findListedByPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case PRICE_DESC -> effective.isPointsPricing()
-                    ? products.findListedByPointsPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
-                    : products.findListedByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case SALES_DESC, RATING_DESC -> throw new IllegalStateException("handled above: " + sort);
-        };
-        return toPage(page, window);
-    }
-
-    @Override
     public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
                                                    StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
@@ -221,36 +182,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
             case SALES_DESC, RATING_DESC -> throw new IllegalStateException("handled above: " + sort);
         };
         return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
-    }
-
-    /**
-     * 按销量或评分分页查询完整商品聚合。
-     *
-     * <p>通过 {@code LEFT JOIN LATERAL} 复用 {@code idx_order_line_product}、{@code idx_product_favorite_product}
-     * 与 {@code idx_product_evaluation_product} 索引，仅对命中筛选条件的商品做聚合，避免全表扫描与 N+1。</p>
-     */
-    private PageResult<Product> findListedByMetric(Long merchantId, List<Long> categoryIds, String pattern,
-                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
-        Map<String, Object> params = new HashMap<>();
-        String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
-        long total = countListed(whereClause, params);
-        if (total == 0) return PageResult.of(List.of(), window, 0);
-
-        params.put("limit", window.size());
-        params.put("offset", (long) window.number() * window.size());
-        String sql = "SELECT p.id FROM commerce.product p "
-                + metricJoinAndOrder(sort, whereClause)
-                + " LIMIT :limit OFFSET :offset";
-        List<Long> sortedIds = purchaseJdbc.query(sql, params, (rs, rowNum) -> rs.getLong("id"));
-        if (sortedIds.isEmpty()) return PageResult.of(List.of(), window, total);
-
-        Map<Long, ProductEntity> byId = products.findAllById(sortedIds).stream()
-                .collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
-        List<ProductEntity> ordered = sortedIds.stream()
-                .map(byId::get)
-                .filter(Objects::nonNull)
-                .toList();
-        return PageResult.of(toDomainBatch(ordered), window, total);
     }
 
     /** 按销量或评分分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
