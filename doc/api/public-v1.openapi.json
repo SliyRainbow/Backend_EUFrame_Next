@@ -5220,7 +5220,8 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "default" : "latest"
+            "default" : "latest",
+            "enum" : [ "latest", "price_asc", "price_desc", "sales_desc", "rating_desc" ]
           }
         }, {
           "name" : "currencyType",

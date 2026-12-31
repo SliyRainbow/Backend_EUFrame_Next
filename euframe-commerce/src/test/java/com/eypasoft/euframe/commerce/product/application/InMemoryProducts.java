@@ -45,9 +45,27 @@ public final class InMemoryProducts implements ProductPersistencePort {
     }
 
     private final Map<Long, Product> stored = new LinkedHashMap<>();
+    private final Map<Long, Long> salesQuantity = new LinkedHashMap<>();
+    private final Map<Long, Long> favoriteCounts = new LinkedHashMap<>();
+    private final Map<Long, Double> averageRatings = new LinkedHashMap<>();
+    private final Map<Long, Long> reviewCounts = new LinkedHashMap<>();
     private final AtomicLong productSequence = new AtomicLong();
     private final AtomicLong skuSequence = new AtomicLong();
     private int listedCardsByIdsCalls;
+
+    public void setSalesMetrics(long productId, long soldQuantity, long favorites) {
+        salesQuantity.put(productId, soldQuantity);
+        favoriteCounts.put(productId, favorites);
+    }
+
+    public void setRatingMetrics(long productId, Double averageScore, long reviews) {
+        if (averageScore == null) {
+            averageRatings.remove(productId);
+        } else {
+            averageRatings.put(productId, averageScore);
+        }
+        reviewCounts.put(productId, reviews);
+    }
 
     @Override
     public Product save(Product product) {
@@ -159,11 +177,12 @@ public final class InMemoryProducts implements ProductPersistencePort {
         return filter.maxPrice() == null || (cash != null && cash.compareTo(filter.maxPrice()) <= 0);
     }
 
-    private static Comparator<Product> orderFor(StorefrontSort sort, boolean pointsPricing) {
+    private Comparator<Product> orderFor(StorefrontSort sort, boolean pointsPricing) {
+        Comparator<Product> newest = Comparator.comparing(Product::listedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(Comparator.comparingLong(Product::id).reversed());
         return switch (sort) {
-            case LATEST -> Comparator.comparing(Product::listedAt,
-                            Comparator.nullsLast(Comparator.reverseOrder()))
-                    .thenComparing(Comparator.comparingLong(Product::id).reversed());
+            case LATEST -> newest;
             case PRICE_ASC -> pointsPricing
                     ? Comparator.comparing(InMemoryProducts::minPointsPrice,
                                     Comparator.nullsLast(Comparator.naturalOrder()))
@@ -178,6 +197,16 @@ public final class InMemoryProducts implements ProductPersistencePort {
                     : Comparator.comparing(InMemoryProducts::minCashPrice,
                                     Comparator.nullsLast(Comparator.reverseOrder()))
                             .thenComparingLong(Product::id);
+            case SALES_DESC -> Comparator.comparingLong((Product p) -> salesQuantity.getOrDefault(p.id(), 0L))
+                    .reversed()
+                    .thenComparing(Comparator.comparingLong((Product p) -> favoriteCounts.getOrDefault(p.id(), 0L))
+                            .reversed())
+                    .thenComparing(newest);
+            case RATING_DESC -> Comparator.comparing((Product p) -> averageRatings.get(p.id()),
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(Comparator.comparingLong((Product p) -> reviewCounts.getOrDefault(p.id(), 0L))
+                            .reversed())
+                    .thenComparing(newest);
         };
     }
 

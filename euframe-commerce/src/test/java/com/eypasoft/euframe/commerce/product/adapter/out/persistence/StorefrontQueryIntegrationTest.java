@@ -107,7 +107,12 @@ class StorefrontQueryIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        // 顺序即依赖方向：图册、参数、规格引用商品、商品引用商户与分类、子分类引用父分类、商户引用账号。
+        // 顺序即依赖方向：评价/收藏/订单引用商品与商户，图册/参数/规格引用商品，商品引用商户与分类，子分类引用父分类，商户引用账号。
+        executeSql("DELETE FROM commerce.product_evaluation WHERE product_id IN"
+                + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
+        executeSql("DELETE FROM commerce.product_favorite WHERE product_id IN"
+                + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
+        executeSql("DELETE FROM commerce.shop_order WHERE merchant_id = " + merchantId);
         executeSql("DELETE FROM commerce.product_image WHERE product_id IN"
                 + " (SELECT id FROM commerce.product WHERE merchant_id = " + merchantId + ")");
         executeSql("DELETE FROM commerce.product_attribute WHERE product_id IN"
@@ -118,7 +123,7 @@ class StorefrontQueryIntegrationTest {
         executeSql("DELETE FROM commerce.product_category WHERE slug LIKE 'it-%' AND parent_id IS NOT NULL");
         executeSql("DELETE FROM commerce.product_category WHERE slug LIKE 'it-%'");
         executeSql("DELETE FROM commerce.merchant WHERE owner_user_id = " + OWNER_ID);
-        executeSql("DELETE FROM identity.user_account WHERE id = " + OWNER_ID);
+        executeSql("DELETE FROM identity.user_account WHERE id IN (" + OWNER_ID + ", 9952, 9953, 9954)");
         entityManagerFactory.close();
     }
 
@@ -512,6 +517,162 @@ class StorefrontQueryIntegrationTest {
                 .containsExactly("积分500", "积分多规格250", "积分100");
         assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
                 .containsExactly("积分500", "积分多规格250", "积分100");
+    }
+
+    @Test
+    void salesDescOrdersByPaidAndFulfilledQuantityWithFavoritesAndNewestTieBreakers() {
+        insertProbeUser(9952L);
+        insertProbeUser(9953L);
+
+        long topSeller = listedAt("销量最高", null, rootCategoryId, new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(400));
+        long tiedMoreFav = listedAt("同销量多收藏", null, rootCategoryId, new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(300));
+        long tiedLessFavNewer = listedAt("同销量少收藏新", null, rootCategoryId, new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(100));
+        long tiedLessFavOlder = listedAt("同销量少收藏旧", null, rootCategoryId, new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(200));
+        long unpaidOrRefunded = listedAt("未付款或已退款", null, rootCategoryId, new BigDecimal("49.00"), null, FIXED_NOW);
+        long soldOutPoints = listedAt("积分售罄高销量", null, otherCategoryId, null, 300L, FIXED_NOW.minusSeconds(50));
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = 0 WHERE product_id = " + soldOutPoints);
+
+        // PAID + SHIPPED + FULFILLED 累计销量：topSeller = 2 + 3 + 4 = 9
+        insertOrderLine("IT-S-1", "PAID", topSeller, 2);
+        insertOrderLine("IT-S-2", "SHIPPED", topSeller, 3);
+        insertOrderLine("IT-S-3", "FULFILLED", topSeller, 4);
+
+        // 三件同为销量 5，按收藏数（2 vs 1 vs 1）再按最新上架时间决胜
+        insertOrderLine("IT-S-4", "FULFILLED", tiedMoreFav, 5);
+        insertOrderLine("IT-S-5", "PAID", tiedLessFavNewer, 5);
+        insertOrderLine("IT-S-6", "SHIPPED", tiedLessFavOlder, 5);
+        insertFavorite(OWNER_ID, tiedMoreFav);
+        insertFavorite(9952L, tiedMoreFav);
+        insertFavorite(OWNER_ID, tiedLessFavNewer);
+        insertFavorite(OWNER_ID, tiedLessFavOlder);
+
+        // PENDING_PAYMENT / CANCELLED / REFUNDED 不计入销量
+        insertOrderLine("IT-S-7", "PENDING_PAYMENT", unpaidOrRefunded, 50);
+        insertOrderLine("IT-S-8", "CANCELLED", unpaidOrRefunded, 50);
+        insertOrderLine("IT-S-9", "REFUNDED", unpaidOrRefunded, 50);
+
+        // 另一分类且售罄的积分商品，销量最高（20），用来验证与筛选条件组合
+        insertOrderLine("IT-S-10", "FULFILLED", soldOutPoints, 20);
+
+        List<String> expectedAll = List.of(
+                "积分售罄高销量", "销量最高", "同销量多收藏", "同销量少收藏新", "同销量少收藏旧", "未付款或已退款");
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactlyElementsOf(expectedAll);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactlyElementsOf(expectedAll);
+
+        // 分页不重不漏
+        var page0 = storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 2));
+        var page1 = storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(1, 2));
+        assertThat(page0.totalElements()).isEqualTo(6);
+        assertThat(cardTitles(page0)).containsExactly("积分售罄高销量", "销量最高");
+        assertThat(cardTitles(page1)).containsExactly("同销量多收藏", "同销量少收藏新");
+
+        // 组合筛选：CASH + 价格区间 + 有货 + 分类
+        StorefrontFilter cashInStock = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("100"), true);
+        assertThat(cardTitles(storage.findListedCards(
+                merchantId, List.of(rootCategoryId), null, StorefrontSort.SALES_DESC, cashInStock, new PageWindow(0, 20))))
+                .containsExactly("销量最高", "同销量多收藏", "同销量少收藏新", "同销量少收藏旧", "未付款或已退款");
+    }
+
+    @Test
+    void ratingDescOrdersByVisibleAverageScoreWithReviewCountAndNewestTieBreakers() {
+        insertProbeUser(9952L);
+        insertProbeUser(9953L);
+        insertProbeUser(9954L);
+
+        long fiveStarTwoReviews = listedAt("五星双评", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(500));
+        long fiveStarOneReviewNew = listedAt("五星单评新", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(100));
+        long fiveStarOneReviewOld = listedAt("五星单评旧", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(200));
+        long fourPointFive = listedAt("四点五星", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(300));
+        long onlyHiddenReview = listedAt("仅被屏蔽评价", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW);
+        long unratedOlder = listedAt("无评价较旧", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(50));
+
+        insertEvaluation(fiveStarTwoReviews, OWNER_ID, 5, false);
+        insertEvaluation(fiveStarTwoReviews, 9952L, 5, false);
+        // 屏蔽掉一条 1 星差评：公开均分仍应是 5.0
+        insertEvaluation(fiveStarTwoReviews, 9953L, 1, true);
+
+        insertEvaluation(fiveStarOneReviewNew, OWNER_ID, 5, false);
+        insertEvaluation(fiveStarOneReviewOld, OWNER_ID, 5, false);
+
+        insertEvaluation(fourPointFive, OWNER_ID, 5, false);
+        insertEvaluation(fourPointFive, 9952L, 4, false);
+
+        // 唯一评价被屏蔽，应视作无评价沉底（并按最新上架时间排在 unratedOlder 前面）
+        insertEvaluation(onlyHiddenReview, 9954L, 5, true);
+
+        List<String> expected = List.of(
+                "五星双评", "五星单评新", "五星单评旧", "四点五星", "仅被屏蔽评价", "无评价较旧");
+        assertThat(titles(storage.findListed(merchantId, null, null, StorefrontSort.RATING_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactlyElementsOf(expected);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactlyElementsOf(expected);
+
+        // 与筛选条件组合（现金范围 + 有货）
+        StorefrontFilter cashFilter = new StorefrontFilter(StorefrontCurrency.CASH, new BigDecimal("10"), new BigDecimal("50"), true);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC, cashFilter, new PageWindow(0, 3))))
+                .containsExactly("五星双评", "五星单评新", "五星单评旧");
+    }
+
+    private long listedAt(String title, String subtitle, Long categoryId, BigDecimal cash, Long points, Instant listedAt) {
+        Product product = Product.draft(merchantId,
+                new ProductListing(title, subtitle, null, null, categoryId), ProductMedia.empty());
+        product.addSku(ProductSku.create(null, "标准款", new SkuPricing(cash, points, null), 100, 0, null));
+        product.submitForListing(false, listedAt);
+        return storage.save(product).id();
+    }
+
+    private void insertProbeUser(long userId) {
+        executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
+                + " updated_at, username, version, token_version)"
+                + " VALUES (" + userId + ", 'x', 'USER', 1, now(), now(), 'storefront_probe_" + userId + "', 0, 1)");
+    }
+
+    private void insertOrderLine(String orderNo, String status, long productId, int quantity) {
+        String paidAt = switch (status) {
+            case "PAID", "SHIPPED", "FULFILLED", "REFUNDED" -> "now()";
+            default -> "NULL";
+        };
+        String paymentMethod = switch (status) {
+            case "PAID", "SHIPPED", "FULFILLED", "REFUNDED" -> "'BALANCE'";
+            default -> "NULL";
+        };
+        String cancelledAt = "CANCELLED".equals(status) ? "now()" : "NULL";
+        String cancelReason = "CANCELLED".equals(status) ? "'test cancel'" : "NULL";
+        long orderId;
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.shop_order"
+                    + " (order_no, buyer_user_id, merchant_id, status, total_amount, total_points,"
+                    + " payment_method, paid_at, cancelled_at, cancel_reason)"
+                    + " VALUES ('" + orderNo + "', " + OWNER_ID + ", " + merchantId + ", '" + status + "',"
+                    + " " + (10 * quantity) + ".00, 0, " + paymentMethod + ", " + paidAt + ", " + cancelledAt + ", "
+                    + cancelReason + ") RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                orderId = rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+        executeSql("INSERT INTO commerce.order_line"
+                + " (order_id, product_id, product_title, sku_name, unit_price_amount, quantity, line_total_amount, line_total_points)"
+                + " VALUES (" + orderId + ", " + productId + ", '测试商品', '标准款', 10.00, " + quantity + ", "
+                + (10 * quantity) + ".00, 0)");
+    }
+
+    private void insertFavorite(long userId, long productId) {
+        executeSql("INSERT INTO commerce.product_favorite (user_id, product_id) VALUES (" + userId + ", " + productId + ")");
+    }
+
+    private void insertEvaluation(long productId, long authorUserId, int score, boolean hidden) {
+        String hiddenAt = hidden ? "now()" : "NULL";
+        String hiddenReason = hidden ? "'moderated'" : "NULL";
+        executeSql("INSERT INTO commerce.product_evaluation"
+                + " (product_id, author_user_id, score, content, is_anonymous, is_system_default, hidden_at, hidden_reason)"
+                + " VALUES (" + productId + ", " + authorUserId + ", " + score + ", '评价正文', false, false, "
+                + hiddenAt + ", " + hiddenReason + ")");
     }
 
     private PageResult<Product> storefrontPage(List<Long> categoryIds, String keyword,

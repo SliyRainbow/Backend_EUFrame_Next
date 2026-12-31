@@ -17,5 +17,11 @@ public enum StorefrontSort {
     PRICE_ASC,
 
     /** 按对应货币起价从高到低，无该货币定价的商品沉底。 */
-    PRICE_DESC
+    PRICE_DESC,
+
+    /** 按已支付/已履约订单的成交件数从高到低，同销量按收藏数与最新上架时间倒序。 */
+    SALES_DESC,
+
+    /** 按公开评价平均分从高到低，无评价商品沉底，同分按评价数与最新上架时间倒序。 */
+    RATING_DESC
 }

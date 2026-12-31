@@ -78,6 +78,38 @@ class StorefrontFilterHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertBadRequest("/api/v1/commerce/storefront/products?minPrice=-1", "commerce.storefront.invalid_price_range");
         assertBadRequest("/api/v1/commerce/storefront/products?maxPrice=-0.5", "commerce.storefront.invalid_price_range");
         assertBadRequest("/api/v1/commerce/storefront/products?minPrice=100&maxPrice=50", "commerce.storefront.invalid_price_range");
+        assertBadRequest("/api/v1/commerce/storefront/products?sort=unknown", "commerce.storefront.invalid_sort");
+
+        // 6. sales_desc 与 rating_desc 排序（含筛选组合与大小写不敏感）
+        long buyerId = register("storefrontsortbuyer", auth);
+        insertPaidOrderLine(jdbc, "HTTP-SORT-1", buyerId, merchantId, cashExpensive, 8);
+        insertPaidOrderLine(jdbc, "HTTP-SORT-2", buyerId, merchantId, cashInRange, 3);
+        jdbc.update("INSERT INTO commerce.product_evaluation(product_id, author_user_id, score, content) VALUES (?, ?, 5, '好评')",
+                cashInRange, buyerId);
+        jdbc.update("INSERT INTO commerce.product_evaluation(product_id, author_user_id, score, content) VALUES (?, ?, 4, '不错')",
+                cashExpensive, buyerId);
+
+        JsonNode salesSorted = getData("/api/v1/commerce/storefront/products?merchantId=" + merchantId
+                + "&currencyType=CASH&inStockOnly=true&sort=sales_desc");
+        assertThat(titles(salesSorted)).containsExactly("现金180有货", "现金50有货");
+
+        JsonNode ratingSorted = getData("/api/v1/commerce/storefront/products?merchantId=" + merchantId
+                + "&currencyType=CASH&inStockOnly=true&sort=RATING_DESC");
+        assertThat(titles(ratingSorted)).containsExactly("现金50有货", "现金180有货");
+    }
+
+    private static void insertPaidOrderLine(JdbcTemplate jdbc, String orderNo, long buyerId, long merchantId,
+                                            long productId, int quantity) {
+        long orderId = jdbc.queryForObject("""
+                INSERT INTO commerce.shop_order(order_no, buyer_user_id, merchant_id, status, total_amount, total_points,
+                    payment_method, paid_at)
+                VALUES (?, ?, ?, 'FULFILLED', ?, 0, 'BALANCE', now()) RETURNING id
+                """, Long.class, orderNo, buyerId, merchantId, BigDecimal.valueOf(10L * quantity));
+        jdbc.update("""
+                INSERT INTO commerce.order_line(order_id, product_id, product_title, sku_name, unit_price_amount, quantity,
+                    line_total_amount, line_total_points)
+                VALUES (?, ?, '测试商品', '标准款', 10.00, ?, ?, 0)
+                """, orderId, productId, quantity, BigDecimal.valueOf(10L * quantity));
     }
 
     private void assertBadRequest(String path, String expectedCode) throws Exception {
