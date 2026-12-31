@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.common.model.PageWindow;
 
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase.WorkSort;
 import com.eypasoft.euframe.content.application.port.out.CreatorDashboardReader;
@@ -154,10 +155,10 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             parameters.addValue("status", status.name());
         }
         if (keyword != null && !keyword.isBlank()) {
-            predicate.append(" AND (LOWER(COALESCE(a.title, '')) LIKE :keywordPattern ESCAPE '!' ")
-                    .append("OR LOWER(COALESCE(a.summary, '')) LIKE :keywordPattern ESCAPE '!') ");
+            predicate.append(" AND (LOWER(COALESCE(a.title, '')) LIKE :keywordPattern ESCAPE '\\' ")
+                    .append("OR LOWER(COALESCE(a.summary, '')) LIKE :keywordPattern ESCAPE '\\') ");
             parameters.addValue("keywordPattern",
-                    "%" + JdbcOwnedMediaAssetReader.escapeLike(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
+                    "%" + SqlLikePatterns.escape(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
         }
         String order = switch (sort) {
             case VIEWS -> " COALESCE(s.view_count, 0) DESC, a.id DESC ";

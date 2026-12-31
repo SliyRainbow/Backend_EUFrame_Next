@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
 import com.eypasoft.euframe.recommendation.history.application.port.out.ViewHistoryPort;
@@ -70,7 +71,7 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
         }
         if (normalizedKeyword != null) {
             sql.append(" AND a.title ILIKE :keywordPattern ESCAPE '\\'");
-            parameters.addValue("keywordPattern", "%" + escapeLike(normalizedKeyword) + "%");
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
         }
         sql.append("\nORDER BY vh.last_viewed_at DESC, vh.article_id DESC\nLIMIT :limit");
 
@@ -79,18 +80,6 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
                         rs.getLong("article_id"),
                         rs.getObject("last_viewed_at", OffsetDateTime.class).toInstant(),
                         rs.getInt("view_days")));
-    }
-
-    static String escapeLike(String raw) {
-        StringBuilder escaped = new StringBuilder(raw.length() + 8);
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (ch == '\\' || ch == '%' || ch == '_') {
-                escaped.append('\\');
-            }
-            escaped.append(ch);
-        }
-        return escaped.toString();
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.api.ForumImageCatalog;
 import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
@@ -150,8 +151,8 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
     private List<SummaryRow> fetchPage(StringBuilder sql, MapSqlParameterSource parameters,
                                        String keyword, Cursor cursor) {
         if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND LOWER(COALESCE(asset.original_filename, '')) LIKE :keywordPattern ESCAPE '!' ");
-            parameters.addValue("keywordPattern", "%" + escapeLike(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
+            sql.append(" AND LOWER(COALESCE(asset.original_filename, '')) LIKE :keywordPattern ESCAPE '\\' ");
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
         }
         if (cursor != null) {
             sql.append(" AND (asset.created_at, asset.id) < (:cursorCreatedAt, :cursorId) ");
@@ -175,18 +176,6 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
             result.put(row.id(), row);
         }
         return Map.copyOf(result);
-    }
-
-    static String escapeLike(String raw) {
-        StringBuilder escaped = new StringBuilder(raw.length() + 8);
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (ch == '!' || ch == '%' || ch == '_') {
-                escaped.append('!');
-            }
-            escaped.append(ch);
-        }
-        return escaped.toString();
     }
 
     private SummaryRow mapSummary(ResultSet rs, int rowNumber) throws SQLException {

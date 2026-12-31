@@ -11,6 +11,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
@@ -108,16 +109,14 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                     : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
             return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
         }
+        String statusName = status == null ? null : status.name();
         String pattern = toLikePattern(normalized);
-        List<ShopOrderRepository.OrderSearchHit> hits = status == null
-                ? orders.searchByBuyerWindowed(buyerUserId, pattern, window.size(), window.offset())
-                : orders.searchByBuyerAndStatusWindowed(buyerUserId, status.name(), pattern, window.size(), window.offset());
+        List<ShopOrderRepository.OrderSearchHit> hits =
+                orders.searchByBuyerWindowed(buyerUserId, statusName, pattern, window.size(), window.offset());
         if (hits.isEmpty()) {
             long total = window.number() == 0
                     ? 0L
-                    : (status == null
-                            ? orders.countSearchByBuyer(buyerUserId, pattern)
-                            : orders.countSearchByBuyerAndStatus(buyerUserId, status.name(), pattern));
+                    : orders.countSearchByBuyer(buyerUserId, statusName, pattern);
             return PageResult.of(List.of(), window, total);
         }
         long total = hits.getFirst().getTotalCount();
@@ -132,11 +131,7 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     private static String toLikePattern(String keyword) {
-        String escaped = keyword.toLowerCase(Locale.ROOT)
-                .replace("!", "!!")
-                .replace("%", "!%")
-                .replace("_", "!_");
-        return "%" + escaped + "%";
+        return "%" + SqlLikePatterns.escape(keyword.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override

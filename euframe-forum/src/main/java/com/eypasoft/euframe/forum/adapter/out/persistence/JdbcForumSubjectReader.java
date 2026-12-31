@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.forum.application.port.in.ForumSubjectUseCase.Subject;
 import com.eypasoft.euframe.forum.application.port.out.ForumSubjectReader;
 import com.eypasoft.euframe.forum.application.port.out.ForumSubjectSummaryPort;
@@ -176,7 +177,7 @@ public class JdbcForumSubjectReader implements ForumSubjectReader, ForumSubjectS
     }
 
     private static String likePattern(String query) {
-        return "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        return "%" + SqlLikePatterns.escape(query) + "%";
     }
 
     private static MapSqlParameterSource viewer(Long id, boolean vip) {
