@@ -212,6 +212,145 @@ class JdbcForumTopicTimelineIntegrationTest {
         }
     }
 
+    @Test
+    void relatedTopicsReturnEmptyWhenLimitIsNotPositive() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.plusSeconds(10));
+
+        assertThat(adapter.listRelated(PUBLIC_BOARD, current, 0)).isEmpty();
+        assertThat(adapter.listRelated(PUBLIC_BOARD, current, -5)).isEmpty();
+    }
+
+    @Test
+    void relatedTopicsFallbackOrdersUntaggedSourceByLastReplyAndIdDesc() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long oldest = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(30));
+        long tiedFirst = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T);
+        long tiedSecond = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T);
+        long newest = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(30));
+        long otherBoard = seedTopic(SIGNIN_BOARD, BOB, "PUBLISHED", T.plusSeconds(60));
+        setLastReplyAt(current, T.plusSeconds(90));
+        setLastReplyAt(oldest, T.minusSeconds(30));
+        setLastReplyAt(tiedFirst, T);
+        setLastReplyAt(tiedSecond, T);
+        setLastReplyAt(newest, T.plusSeconds(30));
+        setLastReplyAt(otherBoard, T.plusSeconds(60));
+
+        assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 3)))
+                .containsExactly(newest, tiedSecond, tiedFirst);
+    }
+
+    @Test
+    void relatedTopicsFillPartialTagMatchesWithRecentUnrelatedWithoutDuplicates() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long twoShared = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(200));
+        long oneShared = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(100));
+        long olderUnrelated = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(10));
+        long newerUnrelated = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(60));
+        long otherBoardShared = seedTopic(SIGNIN_BOARD, BOB, "PUBLISHED", T.plusSeconds(90));
+        setLastReplyAt(twoShared, T.minusSeconds(200));
+        setLastReplyAt(oneShared, T.minusSeconds(100));
+        setLastReplyAt(olderUnrelated, T.plusSeconds(10));
+        setLastReplyAt(newerUnrelated, T.plusSeconds(60));
+        setLastReplyAt(otherBoardShared, T.plusSeconds(90));
+
+        long tagA = seedTag("related-a-" + current, ALICE);
+        long tagB = seedTag("related-b-" + current, ALICE);
+        try {
+            attachTag(current, tagA);
+            attachTag(current, tagB);
+            attachTag(twoShared, tagA);
+            attachTag(twoShared, tagB);
+            attachTag(oneShared, tagA);
+            attachTag(otherBoardShared, tagA);
+            attachTag(otherBoardShared, tagB);
+
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 3)))
+                    .containsExactly(twoShared, oneShared, newerUnrelated)
+                    .doesNotHaveDuplicates();
+        } finally {
+            deleteTag(tagA);
+            deleteTag(tagB);
+        }
+    }
+
+    @Test
+    void relatedTopicsSkipUnrelatedFallbackWhenTaggedMatchesReachLimit() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long taggedOlder = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(120));
+        long taggedNewer = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(60));
+        long newestUnrelated = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(120));
+        setLastReplyAt(taggedOlder, T.minusSeconds(120));
+        setLastReplyAt(taggedNewer, T.minusSeconds(60));
+        setLastReplyAt(newestUnrelated, T.plusSeconds(120));
+
+        long tagId = seedTag("related-full-" + current, ALICE);
+        try {
+            attachTag(current, tagId);
+            attachTag(taggedOlder, tagId);
+            attachTag(taggedNewer, tagId);
+
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 2)))
+                    .containsExactly(taggedNewer, taggedOlder);
+        } finally {
+            deleteTag(tagId);
+        }
+    }
+
+    @Test
+    void relatedTopicsExcludeUnpublishedAndBannedAuthorTopicsSharingTags() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long draftTopic = seedTopic(PUBLIC_BOARD, ALICE, "DRAFT", null);
+        long pendingTopic = seedTopic(PUBLIC_BOARD, ALICE, "PENDING", null);
+        long rejectedTopic = seedTopic(PUBLIC_BOARD, ALICE, "REJECTED", T.plusSeconds(20));
+        long deletedTopic = seedTopic(PUBLIC_BOARD, ALICE, "DELETED", T.plusSeconds(10));
+        long bannedAuthorTopic = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.plusSeconds(30));
+        long visibleTagged = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T.minusSeconds(60));
+        long visibleFallback = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(40));
+        setLastReplyAt(draftTopic, T.plusSeconds(10));
+        setLastReplyAt(pendingTopic, T.plusSeconds(15));
+        setLastReplyAt(rejectedTopic, T.plusSeconds(20));
+        setLastReplyAt(deletedTopic, T.plusSeconds(10));
+        setLastReplyAt(bannedAuthorTopic, T.plusSeconds(30));
+        setLastReplyAt(visibleTagged, T.minusSeconds(60));
+        setLastReplyAt(visibleFallback, T.plusSeconds(40));
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", BOB);
+
+        long tagId = seedTag("related-vis-" + current, ALICE);
+        try {
+            for (long topicId : List.of(current, draftTopic, pendingTopic, rejectedTopic,
+                    deletedTopic, bannedAuthorTopic, visibleTagged)) {
+                attachTag(topicId, tagId);
+            }
+
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 5)))
+                    .containsExactly(visibleTagged, visibleFallback);
+        } finally {
+            deleteTag(tagId);
+        }
+    }
+
+    private void setLastReplyAt(long topicId, Instant lastReplyAt) {
+        jdbc.update("UPDATE forum.topic SET last_reply_at = ? WHERE id = ?", Timestamp.from(lastReplyAt), topicId);
+    }
+
+    private long seedTag(String name, long createdBy) {
+        return jdbc.queryForObject("""
+                INSERT INTO forum.tag (kind, name, created_by)
+                VALUES ('TAG', ?, ?)
+                RETURNING id
+                """, Long.class, name, createdBy);
+    }
+
+    private void attachTag(long topicId, long tagId) {
+        jdbc.update("INSERT INTO forum.topic_tag (topic_id, tag_id) VALUES (?, ?)", topicId, tagId);
+    }
+
+    private void deleteTag(long tagId) {
+        jdbc.update("DELETE FROM forum.topic_tag WHERE tag_id = ?", tagId);
+        jdbc.update("DELETE FROM forum.tag WHERE id = ?", tagId);
+    }
+
     private static NewTopic topic(long authorId, String status) {
         return new NewTopic(PUBLIC_BOARD, authorId, "DISCUSSION", "时间线测试帖", "<p>正文</p>", "", status, "PUBLIC");
     }
