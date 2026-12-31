@@ -1,18 +1,32 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
+import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
+import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+import com.eypasoft.euframe.content.application.query.ContentSearchQueryService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 class JdbcContentTrendingTagsIntegrationTest {
     private static final long AUTHOR_ID = 9_620_001L;
@@ -24,12 +38,16 @@ class JdbcContentTrendingTagsIntegrationTest {
     private static final long ARTICLE_ADULT = 9_620_104L;
     private static final long ARTICLE_UNLISTED = 9_620_105L;
     private static final long ARTICLE_BANNED = 9_620_106L;
+    private static final long ARTICLE_TIE_A = 9_620_107L;
+    private static final long ARTICLE_TIE_B = 9_620_108L;
 
     private static final long TAG_GENERAL_HOT = 9_620_201L;
     private static final long TAG_GENERAL_FALLBACK = 9_620_202L;
     private static final long TAG_TEEN_ONLY = 9_620_203L;
     private static final long TAG_ADULT_ONLY = 9_620_204L;
     private static final long TAG_HIDDEN = 9_620_205L;
+    private static final long TAG_TIE_LOW_ID = 9_620_206L;
+    private static final long TAG_TIE_HIGH_ID = 9_620_207L;
 
     private JdbcTemplate jdbc;
     private JdbcContentSearchReader search;
@@ -100,6 +118,125 @@ class JdbcContentTrendingTagsIntegrationTest {
                 .containsExactly("TrendingHotTag");
     }
 
+    @Test
+    void preservesExactTieBreakingByScoreCountAndTagId() {
+        tag(TAG_TIE_LOW_ID, "TieLowIdTag", "tielowidtag");
+        tag(TAG_TIE_HIGH_ID, "TieHighIdTag", "tiehighidtag");
+        article(ARTICLE_TIE_A, AUTHOR_ID, "PUBLISHED", "PUBLIC", "GENERAL", 10, 0);
+        article(ARTICLE_TIE_B, AUTHOR_ID, "PUBLISHED", "PUBLIC", "GENERAL", 10, 0);
+        trendingScore(ARTICLE_TIE_A, 50.0, true);
+        trendingScore(ARTICLE_TIE_B, 50.0, true);
+        attachTag(ARTICLE_TIE_A, TAG_TIE_LOW_ID);
+        attachTag(ARTICLE_TIE_B, TAG_TIE_HIGH_ID);
+
+        List<ContentSearchReader.TrendingTagRow> rows = search.trendingTags(10, ContentRating.GENERAL);
+        assertThat(rows).extracting(ContentSearchReader.TrendingTagRow::name)
+                .startsWith("TieLowIdTag", "TieHighIdTag", "TrendingHotTag", "FallbackPublicTag");
+    }
+
+    @Test
+    void cachesCanonicalTop20InQueryServiceAcrossLimitsAndEnabledTypes() {
+        AtomicReference<RuntimeSettingsProvider.FeatureModules> modules =
+                new AtomicReference<>(RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        RuntimeSettingsProvider settings = new RuntimeSettingsProvider() {
+            @Override public boolean allowRegistration() { return true; }
+            @Override public boolean requireEmailVerification() { return false; }
+            @Override public String siteName() { return "EUFrame"; }
+            @Override public String defaultAvatarUrl() { return ""; }
+            @Override public boolean allowComments() { return true; }
+            @Override public boolean allowDanmaku() { return true; }
+            @Override public boolean requireReviewBeforePublish() { return true; }
+            @Override public boolean mallEnabled() { return true; }
+            @Override public boolean allowPointsPayment() { return true; }
+            @Override public boolean requireProductReview() { return true; }
+            @Override public java.math.BigDecimal minWithdrawAmount() { return java.math.BigDecimal.TEN; }
+            @Override public QqOAuthSettings qqOAuth() { return RuntimeSettingsProvider.DEFAULTS.qqOAuth(); }
+            @Override public String siteUrl() { return ""; }
+            @Override public EpaySettings epay() { return RuntimeSettingsProvider.DEFAULTS.epay(); }
+            @Override public DownloadPolicy downloadPolicy() { return RuntimeSettingsProvider.DEFAULTS.downloadPolicy(); }
+            @Override public com.eypasoft.euframe.common.model.UploadPolicy uploadPolicy() {
+                return RuntimeSettingsProvider.DEFAULTS.uploadPolicy();
+            }
+            @Override public FeatureModules featureModules() { return modules.get(); }
+        };
+        ContentAccessPolicy policy = Mockito.mock(ContentAccessPolicy.class, call -> {
+            if ("enabledTypes".equals(call.getMethod().getName())) {
+                return Arrays.stream(ArticleType.values())
+                        .filter(type -> modules.get().allowsArticleType(type.name()))
+                        .map(Enum::name)
+                        .toList();
+            }
+            return Mockito.RETURNS_DEFAULTS.answer(call);
+        });
+        JdbcContentSearchReader realReader = new JdbcContentSearchReader(
+                new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()),
+                policy
+        );
+        AtomicInteger dbCalls = new AtomicInteger();
+        ContentSearchReader countingReader = new ContentSearchReader() {
+            @Override
+            public List<TrendingTagRow> trendingTags(int limit, ContentRating viewerRating) {
+                dbCalls.incrementAndGet();
+                assertThat(limit).isEqualTo(20);
+                return realReader.trendingTags(limit, viewerRating);
+            }
+            @Override public List<String> suggestions(String keyword, int size, ContentRating viewerRating) { return List.of(); }
+            @Override public java.util.Map<ArticleType, com.eypasoft.euframe.common.model.PageResult<SearchRow>> overview(
+                    String keyword, int size, ContentRating viewerRating) { return java.util.Map.of(); }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> search(
+                    String keyword, ArticleType type, com.eypasoft.euframe.common.model.PageWindow pageable,
+                    boolean popularFirst, ContentRating viewerRating) { throw new UnsupportedOperationException(); }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> search(
+                    com.eypasoft.euframe.content.api.query.ContentSearchCriteria criteria,
+                    com.eypasoft.euframe.common.model.PageWindow pageable, ContentRating viewerRating) {
+                throw new UnsupportedOperationException();
+            }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> findByTag(
+                    String tag, String keyword, ArticleType type, com.eypasoft.euframe.common.model.PageWindow pageable,
+                    ContentRating viewerRating) { throw new UnsupportedOperationException(); }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> findByAuthor(
+                    long authorId, ArticleType type, com.eypasoft.euframe.content.api.query.AuthorWorkSort sort,
+                    String keyword, com.eypasoft.euframe.common.model.PageWindow pageable, ContentRating viewerRating) {
+                throw new UnsupportedOperationException();
+            }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> findOwned(
+                    long ownerId, ArticleType type, com.eypasoft.euframe.common.model.PageWindow pageable) {
+                throw new UnsupportedOperationException();
+            }
+            @Override public com.eypasoft.euframe.common.model.PageResult<SearchRow> findFavorites(
+                    long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword,
+                    com.eypasoft.euframe.common.model.PageWindow pageable, ContentRating viewerRating) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        ContentSearchQueryService service = new ContentSearchQueryService(
+                countingReader,
+                mock(MediaAssetReader.class),
+                PreviewMediaDelivery.of(asset -> new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
+                        "https://cdn.example/" + asset.storageKey(), Instant.EPOCH)),
+                Optional.empty(),
+                settings
+        );
+
+        List<ContentSearchView.TrendingTag> generalTop1 = service.trendingTags(1, ContentRating.GENERAL);
+        List<ContentSearchView.TrendingTag> generalTop10 = service.trendingTags(10, ContentRating.GENERAL);
+        assertThat(dbCalls.get()).isEqualTo(1);
+        assertThat(generalTop1).extracting(ContentSearchView.TrendingTag::name).containsExactly("TrendingHotTag");
+        assertThat(generalTop10).extracting(ContentSearchView.TrendingTag::name)
+                .containsExactly("TrendingHotTag", "FallbackPublicTag");
+
+        List<ContentSearchView.TrendingTag> adultTop10 = service.trendingTags(10, ContentRating.ADULT);
+        assertThat(dbCalls.get()).isEqualTo(2);
+        assertThat(adultTop10).extracting(ContentSearchView.TrendingTag::name)
+                .containsExactly("AdultOnlyTag", "TrendingHotTag", "TeenOnlyTag", "FallbackPublicTag");
+
+        // Disabling LITERATURE invalidates the cache key so disabled content types never leak.
+        modules.set(new RuntimeSettingsProvider.FeatureModules(true, true, true, false, true, true, true, true));
+        List<ContentSearchView.TrendingTag> disabledGeneral = service.trendingTags(10, ContentRating.GENERAL);
+        assertThat(dbCalls.get()).isEqualTo(3);
+        assertThat(disabledGeneral).isEmpty();
+    }
+
     private void user(long id, int status) {
         jdbc.update("""
                 INSERT INTO identity.user_account (
@@ -147,11 +284,12 @@ class JdbcContentTrendingTagsIntegrationTest {
 
     private void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?, ?, ?, ?)",
+        jdbc.update("DELETE FROM content.article WHERE id IN (?, ?, ?, ?, ?, ?, ?, ?)",
                 ARTICLE_GENERAL_HOT, ARTICLE_GENERAL_FALLBACK, ARTICLE_TEEN, ARTICLE_ADULT,
-                ARTICLE_UNLISTED, ARTICLE_BANNED);
-        jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?, ?, ?, ?)",
-                TAG_GENERAL_HOT, TAG_GENERAL_FALLBACK, TAG_TEEN_ONLY, TAG_ADULT_ONLY, TAG_HIDDEN);
+                ARTICLE_UNLISTED, ARTICLE_BANNED, ARTICLE_TIE_A, ARTICLE_TIE_B);
+        jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?, ?, ?, ?, ?, ?)",
+                TAG_GENERAL_HOT, TAG_GENERAL_FALLBACK, TAG_TEEN_ONLY, TAG_ADULT_ONLY, TAG_HIDDEN,
+                TAG_TIE_LOW_ID, TAG_TIE_HIGH_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_ID, BANNED_AUTHOR_ID);
     }
 }

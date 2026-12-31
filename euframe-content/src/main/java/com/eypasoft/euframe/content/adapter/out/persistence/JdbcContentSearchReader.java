@@ -52,6 +52,8 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     /** 综合搜索分组展示的全部作品品类。 */
     private static final List<ArticleType> OVERVIEW_TYPES = List.of(ArticleType.values());
+    /** 热门标签聚合单路候选作品上限：先按近期热度与最新发布走索引截断，避免全语料五表扫描。 */
+    private static final int TRENDING_TAG_CANDIDATE_LIMIT = 1000;
 
     private static final String SEARCH_SELECT = """
                 SELECT a.id, a.author_id, a.title, a.summary, a.article_type, a.status, a.content_rating,
@@ -249,29 +251,58 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         if (limit <= 0) return List.of();
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("viewerRatings", ratingNames(viewerRating))
+                .addValue("candidateLimit", TRENDING_TAG_CANDIDATE_LIMIT)
                 .addValue("limit", Math.min(limit, 20));
         String visibility = ContentVisibilitySql.VISIBLE_TO_VIEWER
                 + ContentVisibilitySql.enabledTypes(access, parameters);
         String sql = """
-                SELECT t.id AS tag_id,
-                       t.name AS tag_name,
-                       COUNT(DISTINCT a.id) AS article_count,
-                       COALESCE(SUM(
+                WITH candidate_ids AS (
+                    (
+                        SELECT a.id
+                        FROM content.article_trending_score ts
+                        JOIN content.article a ON a.id = ts.article_id
+                        WHERE ts.has_recent_views = TRUE
+                          AND %s
+                        ORDER BY ts.recent_trending_score DESC, ts.article_id DESC
+                        LIMIT :candidateLimit
+                    )
+                    UNION
+                    (
+                        SELECT a.id
+                        FROM content.article a
+                        WHERE %s
+                        ORDER BY a.published_at DESC, a.id DESC
+                        LIMIT :candidateLimit
+                    )
+                ),
+                scored_articles AS (
+                    SELECT c.id AS article_id,
                            CASE
                                WHEN ts.has_recent_views THEN GREATEST(ts.recent_trending_score, 0::float8) + 1.0
                                ELSE 1.0 + ln((1 + %s)::float8) * 0.25
-                           END
-                       ), 0::float8) AS trend_score
-                FROM content.article_tag at
-                JOIN content.tag t ON t.id = at.tag_id
-                JOIN content.article a ON a.id = at.article_id
-                LEFT JOIN content.article_trending_score ts ON ts.article_id = a.id
-                LEFT JOIN content.article_stat s ON s.article_id = a.id
-                WHERE %s
-                GROUP BY t.id, t.name
-                ORDER BY trend_score DESC, article_count DESC, t.id ASC
-                LIMIT :limit
-                """.formatted(ContentEngagementSql.ENGAGEMENT, visibility);
+                           END AS article_score
+                    FROM candidate_ids c
+                    LEFT JOIN content.article_trending_score ts ON ts.article_id = c.id
+                    LEFT JOIN content.article_stat s ON s.article_id = c.id
+                ),
+                top_tags AS (
+                    SELECT at.tag_id,
+                           COUNT(*) AS article_count,
+                           COALESCE(SUM(sa.article_score), 0::float8) AS trend_score
+                    FROM scored_articles sa
+                    JOIN content.article_tag at ON at.article_id = sa.article_id
+                    GROUP BY at.tag_id
+                    ORDER BY trend_score DESC, article_count DESC, at.tag_id ASC
+                    LIMIT :limit
+                )
+                SELECT t.id AS tag_id,
+                       t.name AS tag_name,
+                       top_tags.article_count,
+                       top_tags.trend_score
+                FROM top_tags
+                JOIN content.tag t ON t.id = top_tags.tag_id
+                ORDER BY top_tags.trend_score DESC, top_tags.article_count DESC, t.id ASC
+                """.formatted(visibility, visibility, ContentEngagementSql.ENGAGEMENT);
         return jdbc.query(sql, parameters, (rs, rowNum) -> new TrendingTagRow(
                 rs.getLong("tag_id"),
                 rs.getString("tag_name"),
