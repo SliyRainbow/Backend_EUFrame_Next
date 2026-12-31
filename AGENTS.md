@@ -62,7 +62,7 @@ mvn -B --no-transfer-progress checkstyle:check
 This repository uses [Lefthook](https://github.com/evilmartians/lefthook) (`lefthook.yml`) for fast local pre-commit checks on Linux, macOS, and Windows:
 
 - Runs `mvn -B --no-transfer-progress checkstyle:check` when staged `*.java` or `config/checkstyle/checkstyle.xml` files change.
-- Runs `node --test tools/dependency-exposure.test.mjs` when staged `tools/**` files change.
+- Runs `node --test tools/dependency-exposure.test.mjs` when staged `tools/**` or `config/dependency-exposure.json` files change.
 - Slow suites (such as full Testcontainers `mvn verify`) stay out of `pre-commit` and should be run before pushing/opening a PR.
 
 Install hooks once after cloning:
