@@ -3,6 +3,7 @@ package com.eypasoft.euframe.commerce.order.application.port.out;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
+import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
@@ -38,6 +39,31 @@ public interface OrderPersistencePort {
      * 而不是各自读到「还是待支付」再都往下走。锁顺序固定为「先订单、后支付尝试与钱包」，避免死锁。</p>
      */
     Optional<ShopOrder> findByIdForUpdate(long orderId);
+
+    /**
+     * Batch-locks and loads all requested orders in ascending {@code id} order ({@code ORDER BY id ASC FOR UPDATE})
+     * to guarantee deadlock-safe multi-order locking in a single query.
+     */
+    default List<ShopOrder> findAllByIdInOrderByIdAscForUpdate(List<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return orderIds.stream()
+                .distinct()
+                .sorted()
+                .map(this::findByIdForUpdate)
+                .flatMap(Optional::stream)
+                .toList();
+    }
+
+    /** Bulk-transitions locked pending orders to PAID in a single database update. */
+    default void markAllPaid(Collection<Long> orderIds, PaymentMethod paymentMethod, Instant paidAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        for (ShopOrder order : findAllByIds(orderIds)) {
+            if (order.isPendingPayment()) {
+                order.markPaid(paymentMethod, paidAt);
+                save(order);
+            }
+        }
+    }
 
     /** 买家订单列表，新单在前。 */
     default PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, PageWindow window) {
@@ -89,6 +115,14 @@ public interface OrderPersistencePort {
     void appendEvent(long orderId, OrderStatus from, OrderStatus to, OrderActor actor,
                      Long actorId, String note);
 
+    /** Batch-appends order transition events in a single database write. */
+    default void appendEvents(List<NewOrderEvent> events) {
+        if (events == null || events.isEmpty()) return;
+        for (NewOrderEvent event : events) {
+            appendEvent(event.orderId(), event.from(), event.to(), event.actor(), event.actorId(), event.note());
+        }
+    }
+
     /** 一张订单的全部事件，按发生顺序。 */
     List<OrderEventRecord> findEvents(long orderId);
 
@@ -99,6 +133,10 @@ public interface OrderPersistencePort {
      * 评价表因此不再复制一份，读时来这里批量取。查不到的 id 不出现在结果里。</p>
      */
     Map<Long, String> findSkuNamesByLineIds(Collection<Long> lineIds);
+
+    /** Pending order event payload for batch appends. */
+    record NewOrderEvent(long orderId, OrderStatus from, OrderStatus to, OrderActor actor,
+                         Long actorId, String note) { }
 
     /** 事件行（审计轨迹的只读形态，不属于聚合）。 */
     record OrderEventRecord(OrderStatus from, OrderStatus to, OrderActor actor,

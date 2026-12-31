@@ -26,6 +26,8 @@ import com.eypasoft.euframe.testsupport.PaymentTestKeys;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.WalletPayment;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,7 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,6 +98,7 @@ class PaymentGroupTransactionalIntegrationTest {
                 ShopOrderEntity.class.getPackageName(),
                 PaymentAttemptEntity.class.getPackageName());
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setJpaPropertyMap(Map.of("hibernate.generate_statistics", "true"));
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
@@ -234,6 +238,83 @@ class PaymentGroupTransactionalIntegrationTest {
         assertThat(unchanged.notifyCount()).isEqualTo(1);
         assertThat(orders.findById(orderA.id()).orElseThrow().status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(orders.findById(orderB.id()).orElseThrow().status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void batchInitiationAndSettlementRunConstantSqlStatementsForMultiOrderCartInPostgres() {
+        int orderCount = 25;
+        List<ShopOrder> cartOrders = new ArrayList<>(orderCount);
+        BigDecimal expectedTotal = BigDecimal.ZERO;
+        for (int i = 0; i < orderCount; i++) {
+            long merchantId = (i % 2 == 0) ? merchantAId : merchantBId;
+            long productId = (i % 2 == 0) ? productAId : productBId;
+            String amount = String.format("%d.50", 10 + i);
+            expectedTotal = expectedTotal.add(new BigDecimal(amount));
+            cartOrders.add(savePendingCashOrder(
+                    String.format("2026100210%02d", i), merchantId, productId, amount));
+        }
+        List<Long> orderIds = cartOrders.stream().map(ShopOrder::id).toList();
+
+        // Create pre-existing open single-order attempts and an overlapping open group
+        for (int i = 0; i < 5; i++) {
+            paymentService.initiateCash(BUYER_ID, orderIds.get(i), OnlinePaymentChannel.ALIPAY);
+        }
+        var priorGroup = paymentService.initiateBatchCash(
+                BUYER_ID, orderIds.subList(0, 5), OnlinePaymentChannel.ALIPAY, null);
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
+
+        var batch = paymentService.initiateBatchCash(BUYER_ID, orderIds, OnlinePaymentChannel.ALIPAY, null);
+        long initiationStatements = stats.getPrepareStatementCount();
+        assertThat(batch.totalAmount()).isEqualByComparingTo(expectedTotal);
+        assertThat(batch.orderIds()).containsExactlyElementsOf(orderIds);
+        // O(1) batch reads/locks/inserts instead of 8N-12N (200-300+ for 25 orders)
+        assertThat(initiationStatements).isLessThanOrEqualTo(25L);
+
+        stats.clear();
+        Map<String, String> notify = signedNotify(
+                batch.outTradeNo(), expectedTotal.toPlainString(), TRADE_NO, "TRADE_SUCCESS");
+        assertThat(paymentService.handleNotify(notify)).isEqualTo("success");
+        long settlementStatements = stats.getPrepareStatementCount();
+        // O(1) ordered FOR UPDATE lock + bulk settlement writes instead of 200-300+ statements
+        assertThat(settlementStatements).isLessThanOrEqualTo(20L);
+
+        PaymentGroup settledGroup = paymentGroups.findById(batch.groupId()).orElseThrow();
+        assertThat(settledGroup.status()).isEqualTo(PaymentGroupStatus.PAID);
+        assertThat(settledGroup.channelTradeNo()).isEqualTo(TRADE_NO);
+        assertThat(paymentGroups.findById(priorGroup.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CANCELLED);
+
+        List<ShopOrder> reloadedOrders = orders.findAllByIds(orderIds);
+        assertThat(reloadedOrders).hasSize(orderCount);
+        for (ShopOrder order : reloadedOrders) {
+            assertThat(order.status()).isEqualTo(OrderStatus.PAID);
+            assertThat(order.paymentMethod()).isEqualTo(PaymentMethod.CASH);
+            assertThat(order.paidAt()).isEqualTo(FIXED_NOW);
+            List<PaymentAttempt> orderAttempts = attempts.findByOrder(order.id());
+            assertThat(orderAttempts)
+                    .filteredOn(a -> a.status() == PaymentAttemptStatus.PAID)
+                    .singleElement()
+                    .satisfies(paid -> {
+                        assertThat(paid.amount()).isEqualByComparingTo(order.totalAmount());
+                        assertThat(paid.channelTradeNo()).isEqualTo(TRADE_NO);
+                    });
+            assertThat(orderAttempts)
+                    .filteredOn(a -> a.status() == PaymentAttemptStatus.CREATED)
+                    .isEmpty();
+            assertThat(orders.findEvents(order.id())).hasSize(1);
+        }
+
+        // Second callback with a different tradeNo records duplicate-receipt events in O(1) statements
+        stats.clear();
+        assertThat(paymentService.handleNotify(signedNotify(
+                batch.outTradeNo(), expectedTotal.toPlainString(), "2026092122001499999", "TRADE_SUCCESS")))
+                .isEqualTo("success");
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(15L);
+        for (Long orderId : orderIds) {
+            assertThat(orders.findEvents(orderId)).hasSize(2);
+        }
     }
 
     private ShopOrder savePendingCashOrder(String orderNo, long merchantId, long productId, String amount) {

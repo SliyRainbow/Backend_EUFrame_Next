@@ -263,4 +263,47 @@ class PaymentGroupServiceTest {
         assertThat(synced.orders()).extracting(o -> o.status())
                 .containsExactly(OrderStatus.PAID, OrderStatus.PAID);
     }
+
+    @Test
+    void initiateBatchCashDeduplicatesOpenGroupQueriesAndCancelsCrowdedOutGroups() {
+        ShopOrder first = cashOrder("202610010061", BUYER, MERCHANT_A, "15.00");
+        ShopOrder second = cashOrder("202610010062", BUYER, MERCHANT_B, "25.00");
+        ShopOrder third = cashOrder("202610010063", BUYER, MERCHANT_A, "35.00");
+        List<Long> ids = List.of(first.id(), second.id(), third.id());
+
+        var g1 = service.initiateBatchCash(BUYER, ids, OnlinePaymentChannel.ALIPAY, null);
+        var g2 = service.initiateBatchCash(BUYER, ids, OnlinePaymentChannel.ALIPAY, null);
+        // g1 spans 3 orders, but Epay should only be queried once for g1
+        assertThat(channel.queried()).containsExactly(g1.outTradeNo());
+
+        var g3 = service.initiateBatchCash(BUYER, ids, OnlinePaymentChannel.ALIPAY, null);
+        var g4 = service.initiateBatchCash(BUYER, ids, OnlinePaymentChannel.ALIPAY, null);
+
+        // Opening a 4th group crowds out g1 (MAX_OPEN_ATTEMPTS = 3) while keeping g2, g3, g4 open
+        assertThat(paymentGroups.findById(g1.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CANCELLED);
+        assertThat(paymentGroups.findById(g2.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CREATED);
+        assertThat(paymentGroups.findById(g3.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CREATED);
+        assertThat(paymentGroups.findById(g4.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CREATED);
+        // Total queries: g1 (1) + g2,g1 (2) + g3,g2,g1 (3) = 6 (never multiplied by 3 orders)
+        assertThat(channel.queries()).isEqualTo(6);
+
+        // Settling g4 cancels g2 and g3 and leaves each order with one PAID attempt
+        assertThat(service.handleNotify(signedNotify(g4.outTradeNo(), "75.00", TRADE_NO, "TRADE_SUCCESS")))
+                .isEqualTo("success");
+        assertThat(paymentGroups.findById(g2.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CANCELLED);
+        assertThat(paymentGroups.findById(g3.groupId()).orElseThrow().status())
+                .isEqualTo(PaymentGroupStatus.CANCELLED);
+
+        // A second callback with a different tradeNo appends duplicate-receipt events on all member orders
+        assertThat(service.handleNotify(signedNotify(g4.outTradeNo(), "75.00", "TRADE_SECOND_001", "TRADE_SUCCESS")))
+                .isEqualTo("success");
+        for (Long id : ids) {
+            assertThat(orders.findEvents(id)).hasSize(2);
+        }
+    }
 }

@@ -86,6 +86,18 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     @Override
+    public List<ShopOrder> findAllByIdInOrderByIdAscForUpdate(List<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return toDomainBatch(orders.findAllByIdInOrderByIdAscForUpdate(orderIds));
+    }
+
+    @Override
+    public void markAllPaid(Collection<Long> orderIds, PaymentMethod paymentMethod, Instant paidAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        orders.markAllPaid(orderIds, OrderStatus.PAID.name(), paymentMethod.name(), paidAt, clock.instant());
+    }
+
+    @Override
     public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
         PageRequest request = PageRequest.of(window.number(), window.size());
         String normalized = keyword == null ? "" : keyword.trim();
@@ -183,6 +195,28 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                             Long actorId, String note) {
         events.save(new OrderEventEntity(orderId,
                 from == null ? null : from.name(), to.name(), actor.name(), actorId, note));
+    }
+
+    @Override
+    public void appendEvents(List<NewOrderEvent> batch) {
+        if (batch == null || batch.isEmpty()) return;
+        int size = batch.size();
+        Long[] orderIds = new Long[size];
+        String[] fromStatuses = new String[size];
+        String[] toStatuses = new String[size];
+        String[] actorTypes = new String[size];
+        Long[] actorIds = new Long[size];
+        String[] notes = new String[size];
+        for (int i = 0; i < size; i++) {
+            NewOrderEvent event = batch.get(i);
+            orderIds[i] = event.orderId();
+            fromStatuses[i] = event.from() == null ? null : event.from().name();
+            toStatuses[i] = event.to().name();
+            actorTypes[i] = event.actor().name();
+            actorIds[i] = event.actorId();
+            notes[i] = event.note();
+        }
+        events.insertBatch(orderIds, fromStatuses, toStatuses, actorTypes, actorIds, notes);
     }
 
     @Override
