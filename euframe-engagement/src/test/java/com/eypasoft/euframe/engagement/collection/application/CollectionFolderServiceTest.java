@@ -16,6 +16,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -99,5 +101,35 @@ class CollectionFolderServiceTest {
         assertThat(service.removeArticle(OWNER_ID, FOLDER_ID, ARTICLE_ID)).isFalse();
         assertThat(service.removeArticle(OWNER_ID, FOLDER_ID, ARTICLE_ID)).isFalse();
         assertThat(changed).containsExactly(OWNER_ID, OWNER_ID);
+    }
+
+    @Test
+    void listMineReturnsImmediatelyWhenDefaultFolderAlreadyExists() {
+        var persistence = mock(CollectionPersistencePort.class);
+        var service = new CollectionFolderService(persistence, mock(ArticleCollectionAccessPort.class), owner -> { });
+
+        var defaultFolder = new CollectionFolder(1L, "默认收藏夹", null, CollectionVisibility.PRIVATE, true, 0, NOW, NOW);
+        var customFolder = new CollectionFolder(FOLDER_ID, "Music", null, CollectionVisibility.PUBLIC, false, 2, NOW, NOW);
+        when(persistence.listFolders(OWNER_ID, false)).thenReturn(List.of(defaultFolder, customFolder));
+
+        assertThat(service.listMine(OWNER_ID)).containsExactly(defaultFolder, customFolder);
+        verify(persistence, never()).ensureDefaultCollection(OWNER_ID);
+        verify(persistence, times(1)).listFolders(OWNER_ID, false);
+    }
+
+    @Test
+    void listMineLazilyCreatesDefaultFolderAndRereadsWhenMissing() {
+        var persistence = mock(CollectionPersistencePort.class);
+        var service = new CollectionFolderService(persistence, mock(ArticleCollectionAccessPort.class), owner -> { });
+
+        var customFolder = new CollectionFolder(FOLDER_ID, "Music", null, CollectionVisibility.PUBLIC, false, 0, NOW, NOW);
+        var defaultFolder = new CollectionFolder(1L, "默认收藏夹", null, CollectionVisibility.PRIVATE, true, 0, NOW, NOW);
+        when(persistence.listFolders(OWNER_ID, false))
+                .thenReturn(List.of(customFolder))
+                .thenReturn(List.of(defaultFolder, customFolder));
+
+        assertThat(service.listMine(OWNER_ID)).containsExactly(defaultFolder, customFolder);
+        verify(persistence, times(1)).ensureDefaultCollection(OWNER_ID);
+        verify(persistence, times(2)).listFolders(OWNER_ID, false);
     }
 }
