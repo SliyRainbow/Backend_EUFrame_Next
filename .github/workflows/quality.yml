@@ -2,15 +2,20 @@ name: quality
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+    branches-ignore:
+      - stitch/pr-assets
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # 同一分支的新推送取消尚未跑完的旧任务，避免排队堆积
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # 仅在 pull_request 触发时取消同一 PR 的旧任务；main 分支构建绝不取消
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -19,10 +24,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -35,7 +42,7 @@ jobs:
         run: mvn -B --no-transfer-progress verify
 
       - name: Set up Node.js for dependency audit
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -48,24 +55,65 @@ jobs:
       - name: Audit Maven dependencies against OSV
         run: node tools/audit-maven-sbom.mjs
 
-      - name: Preserve dependency audit evidence
+      - name: Write dependency audit summary
         if: always()
-        # The audit step controls the quality gate. Upload quota only affects report retention.
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
+        shell: bash
+        run: |
+          if [ ! -f target/osv-audit.json ]; then
+            {
+              echo "### Maven Dependency Audit (OSV)"
+              echo ""
+              echo "- Status: Audit report not generated (an earlier build or audit step failed)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("target/osv-audit.json", "utf8"));
+            const matches = Array.isArray(report.matches) ? report.matches : [];
+            const notAffected = Array.isArray(report.notAffected) ? report.notAffected : [];
+            const blocking = Array.isArray(report.blocking) ? report.blocking : [];
+            const lines = [
+              "### Maven Dependency Audit (OSV)",
+              "",
+              `| Metric | Count |`,
+              `| --- | ---: |`,
+              `| External Maven components checked | ${report.components ?? 0} |`,
+              `| Affected components | ${matches.length} |`,
+              `| Verified not-affected assessments | ${notAffected.length} |`,
+              `| Blocking advisories | ${blocking.length} |`,
+            ];
+            if (blocking.length > 0) {
+              lines.push("", "#### Blocking Advisories", "");
+              for (const item of blocking) {
+                const component = item.component || "unknown";
+                const id = item.id || (Array.isArray(item.vulnerabilities) ? item.vulnerabilities.map(v => v.id).join(", ") : "unknown");
+                lines.push(`- \`${component}\`: ${id}`);
+              }
+            }
+            lines.push("");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
+
+      - name: Preserve dependency audit evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-audit
           path: |
             target/bom.json
             target/osv-audit.json
-          retention-days: 14
+          retention-days: 3
+          compression-level: 9
           if-no-files-found: ignore
 
       - name: Upload test reports on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: surefire-reports
           path: '**/target/surefire-reports/**'
-          retention-days: 7
+          retention-days: 3
+          compression-level: 9
           if-no-files-found: ignore
