@@ -91,6 +91,17 @@ public class UserProfileResponse {
     private long gameCount;
     private long literatureCount;
 
+    /** 创作者当前对外开放营业的店铺摘要；未开店或店铺未公开营业时为空。 */
+    private StorefrontSummary storefront;
+
+    public record StorefrontSummary(String merchantId, String shopName, long activeProductCount) {
+        public static StorefrontSummary from(
+                com.eypasoft.euframe.user.identity.application.query.UserProfileView.StorefrontSummary view) {
+            if (view == null) return null;
+            return new StorefrontSummary(Long.toString(view.merchantId()), view.shopName(), view.activeProductCount());
+        }
+    }
+
     public static UserProfileResponse from(com.eypasoft.euframe.user.identity.application.query.UserProfileView view) {
         if (view == null) return null;
         UserProfileResponse response = new UserProfileResponse();
@@ -138,6 +149,7 @@ public class UserProfileResponse {
         response.setGalleryCount(view.getGalleryCount());
         response.setGameCount(view.getGameCount());
         response.setLiteratureCount(view.getLiteratureCount());
+        response.setStorefront(StorefrontSummary.from(view.getStorefront()));
         return response;
     }
 }

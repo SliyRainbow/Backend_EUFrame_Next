@@ -88,4 +88,10 @@ public class UserProfileView {
     private long galleryCount;
     private long gameCount;
     private long literatureCount;
+
+    /** 创作者当前对外开放营业的店铺摘要；未开店或店铺未公开营业时为空。 */
+    private StorefrontSummary storefront;
+
+    /** 公开个人资料上展示的创作者店铺摘要。 */
+    public record StorefrontSummary(long merchantId, String shopName, long activeProductCount) { }
 }

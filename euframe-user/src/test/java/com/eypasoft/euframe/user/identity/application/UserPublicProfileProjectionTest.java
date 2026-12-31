@@ -122,6 +122,47 @@ class UserPublicProfileProjectionTest {
     }
 
     @Test
+    void activeCreatorStorefrontMetadataIsExposedToVisitorsAndOwner() {
+        var commerce = mock(com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider.class);
+        var profiles = new UserService(users, follows, mock(UserWalletService.class), growth, noDecorations(),
+                themes, externalAccounts, mock(PasswordEncoder.class), mock(TokenBlacklistService.class),
+                604800000L, Optional.empty(), Optional.empty(), Optional.of(commerce), privacySettings);
+        when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
+        when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
+        when(commerce.publicStorefront(7L)).thenReturn(Optional.of(
+                new com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider.StorefrontSummary(9007199254740993L, "星光小铺", 12L)));
+
+        UserProfileView visitor = profiles.getUserProfile(7L, 99L);
+        assertThat(visitor.getStorefront()).isEqualTo(
+                new UserProfileView.StorefrontSummary(9007199254740993L, "星光小铺", 12L));
+
+        UserProfileView owner = profiles.getUserProfile(7L, 7L);
+        assertThat(owner.getStorefront()).isEqualTo(
+                new UserProfileView.StorefrontSummary(9007199254740993L, "星光小铺", 12L));
+    }
+
+    @Test
+    void nonMerchantAndInactiveAccountsKeepStorefrontNull() {
+        var commerce = mock(com.eypasoft.euframe.user.api.UserCommerceStatisticsProvider.class);
+        var profiles = new UserService(users, follows, mock(UserWalletService.class), growth, noDecorations(),
+                themes, externalAccounts, mock(PasswordEncoder.class), mock(TokenBlacklistService.class),
+                604800000L, Optional.empty(), Optional.empty(), Optional.of(commerce), privacySettings);
+        when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
+        when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
+        when(commerce.publicStorefront(7L)).thenReturn(Optional.empty());
+
+        assertThat(profiles.getUserProfile(7L, 99L).getStorefront()).isNull();
+
+        IdentityAccount banned = sensitiveUser(8L, "PUBLIC");
+        banned.setStatus(AccountStatus.BANNED.code());
+        when(users.findById(8L)).thenReturn(Optional.of(banned));
+        when(growth.getAccountSnapshot(8L)).thenReturn(GrowthAccountSnapshot.empty());
+
+        assertThat(profiles.getUserProfile(8L, 99L).getStorefront()).isNull();
+        verify(commerce, never()).publicStorefront(8L);
+    }
+
+    @Test
     void publicProfileNeverLeaksCredentialsContactOrWalletFields() {
         when(users.findById(7L)).thenReturn(Optional.of(sensitiveUser(7L, "PUBLIC")));
         when(growth.getAccountSnapshot(7L)).thenReturn(GrowthAccountSnapshot.empty());
