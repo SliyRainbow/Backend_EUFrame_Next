@@ -30,13 +30,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check whether to run cross-repo audit
+        id: gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$ACTOR" = "dependabot[bot]" ] || [ "$PR_AUTHOR" = "dependabot[bot]" ]; }; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out backend revision
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: backend
           persist-credentials: false
 
       - name: Check out frontend revision
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SliyRainbow/Frontend_EUFrame_Next
@@ -46,6 +62,7 @@ jobs:
           path: frontend
 
       - name: Set up Node.js 24
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -53,15 +70,18 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Record both source revisions
+        if: steps.gate.outputs.skip != 'true'
         run: |
           git -C backend rev-parse HEAD
           git -C frontend rev-parse HEAD
 
       - name: Install frontend dependencies
+        if: steps.gate.outputs.skip != 'true'
         working-directory: frontend
         run: npm ci
 
       - name: Audit frontend API callers against backend contracts
+        if: steps.gate.outputs.skip != 'true'
         working-directory: backend
         shell: bash
         run: |
@@ -72,7 +92,18 @@ jobs:
       - name: Write API contract audit summary
         if: always()
         shell: bash
+        env:
+          AUDIT_SKIP: ${{ steps.gate.outputs.skip }}
         run: |
+          if [ "$AUDIT_SKIP" = "true" ]; then
+            {
+              echo "### API Contract Caller Audit"
+              echo ""
+              echo "- Status: Skipped for Dependabot pull request (\`dependabot[bot]\` does not have access to \`CROSS_REPO_CHECKOUT_TOKEN\`). Full cross-repo verification runs on \`push\` to \`main\` after merge."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           if [ ! -s backend/target/api-caller-audit.json ]; then
             {
               echo "### API Contract Caller Audit"
