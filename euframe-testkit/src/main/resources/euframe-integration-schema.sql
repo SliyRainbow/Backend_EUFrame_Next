@@ -143,6 +143,374 @@ COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching
 
 
 --
+-- Name: apply_product_storefront_metrics_delta(bigint, bigint, bigint, bigint, bigint); Type: FUNCTION; Schema: commerce; Owner: -
+--
+
+CREATE FUNCTION commerce.apply_product_storefront_metrics_delta(p_product_id bigint, p_sold_delta bigint, p_favorite_delta bigint, p_review_count_delta bigint, p_score_sum_delta bigint) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF p_product_id IS NULL THEN
+        RETURN;
+    END IF;
+    IF p_sold_delta = 0
+       AND p_favorite_delta = 0
+       AND p_review_count_delta = 0
+       AND p_score_sum_delta = 0 THEN
+        RETURN;
+    END IF;
+
+    IF p_sold_delta <= 0
+       AND p_favorite_delta <= 0
+       AND p_review_count_delta <= 0
+       AND p_score_sum_delta <= 0 THEN
+        UPDATE commerce.product_storefront_metrics
+        SET sold_qty = GREATEST(0, sold_qty + p_sold_delta),
+            favorite_count = GREATEST(0, favorite_count + p_favorite_delta),
+            visible_review_count = GREATEST(0, visible_review_count + p_review_count_delta),
+            visible_score_sum = CASE
+                WHEN GREATEST(0, visible_review_count + p_review_count_delta) = 0 THEN 0
+                ELSE GREATEST(0, visible_score_sum + p_score_sum_delta)
+            END,
+            avg_score = CASE
+                WHEN GREATEST(0, visible_review_count + p_review_count_delta) > 0
+                    THEN GREATEST(0, visible_score_sum + p_score_sum_delta)::numeric
+                         / GREATEST(0, visible_review_count + p_review_count_delta)
+                ELSE NULL
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE product_id = p_product_id;
+        RETURN;
+    END IF;
+
+    INSERT INTO commerce.product_storefront_metrics (
+        product_id,
+        sold_qty,
+        favorite_count,
+        visible_review_count,
+        visible_score_sum,
+        avg_score,
+        updated_at
+    )
+    VALUES (
+        p_product_id,
+        GREATEST(0, p_sold_delta),
+        GREATEST(0, p_favorite_delta),
+        GREATEST(0, p_review_count_delta),
+        CASE
+            WHEN GREATEST(0, p_review_count_delta) = 0 THEN 0
+            ELSE GREATEST(0, p_score_sum_delta)
+        END,
+        CASE
+            WHEN GREATEST(0, p_review_count_delta) > 0
+                THEN GREATEST(0, p_score_sum_delta)::numeric / GREATEST(0, p_review_count_delta)
+            ELSE NULL
+        END,
+        CURRENT_TIMESTAMP
+    )
+    ON CONFLICT (product_id) DO UPDATE SET
+        sold_qty = GREATEST(0, commerce.product_storefront_metrics.sold_qty + p_sold_delta),
+        favorite_count = GREATEST(0, commerce.product_storefront_metrics.favorite_count + p_favorite_delta),
+        visible_review_count = GREATEST(0, commerce.product_storefront_metrics.visible_review_count + p_review_count_delta),
+        visible_score_sum = CASE
+            WHEN GREATEST(0, commerce.product_storefront_metrics.visible_review_count + p_review_count_delta) = 0 THEN 0
+            ELSE GREATEST(0, commerce.product_storefront_metrics.visible_score_sum + p_score_sum_delta)
+        END,
+        avg_score = CASE
+            WHEN GREATEST(0, commerce.product_storefront_metrics.visible_review_count + p_review_count_delta) > 0
+                THEN GREATEST(0, commerce.product_storefront_metrics.visible_score_sum + p_score_sum_delta)::numeric
+                     / GREATEST(0, commerce.product_storefront_metrics.visible_review_count + p_review_count_delta)
+            ELSE NULL
+        END,
+        updated_at = CURRENT_TIMESTAMP;
+END;
+$$;
+
+
+--
+-- Name: trg_sync_metrics_on_order_line(); Type: FUNCTION; Schema: commerce; Owner: -
+--
+
+CREATE FUNCTION commerce.trg_sync_metrics_on_order_line() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_old_counted boolean := false;
+    v_new_counted boolean := false;
+    v_delta       bigint;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.product_id IS NULL THEN
+            RETURN NULL;
+        END IF;
+        SELECT o.status IN ('PAID', 'SHIPPED', 'FULFILLED')
+        INTO v_new_counted
+        FROM commerce.shop_order o
+        WHERE o.id = NEW.order_id;
+        IF COALESCE(v_new_counted, false) THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                NEW.product_id, NEW.quantity::bigint, 0, 0, 0
+            );
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.product_id IS NULL THEN
+            RETURN NULL;
+        END IF;
+        SELECT o.status IN ('PAID', 'SHIPPED', 'FULFILLED')
+        INTO v_old_counted
+        FROM commerce.shop_order o
+        WHERE o.id = OLD.order_id;
+        IF COALESCE(v_old_counted, false) THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                OLD.product_id, -OLD.quantity::bigint, 0, 0, 0
+            );
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    IF OLD.order_id = NEW.order_id
+       AND OLD.product_id IS NOT DISTINCT FROM NEW.product_id
+       AND OLD.quantity = NEW.quantity THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT COALESCE(o.status IN ('PAID', 'SHIPPED', 'FULFILLED'), false)
+    INTO v_old_counted
+    FROM commerce.shop_order o
+    WHERE o.id = OLD.order_id;
+
+    IF NEW.order_id = OLD.order_id THEN
+        v_new_counted := v_old_counted;
+    ELSE
+        SELECT COALESCE(o.status IN ('PAID', 'SHIPPED', 'FULFILLED'), false)
+        INTO v_new_counted
+        FROM commerce.shop_order o
+        WHERE o.id = NEW.order_id;
+    END IF;
+
+    IF OLD.product_id IS NOT DISTINCT FROM NEW.product_id THEN
+        IF NEW.product_id IS NOT NULL THEN
+            v_delta := (CASE WHEN v_new_counted THEN NEW.quantity::bigint ELSE 0 END)
+                     - (CASE WHEN v_old_counted THEN OLD.quantity::bigint ELSE 0 END);
+            IF v_delta <> 0 THEN
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    NEW.product_id, v_delta, 0, 0, 0
+                );
+            END IF;
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    IF OLD.product_id IS NOT NULL AND NEW.product_id IS NOT NULL THEN
+        IF OLD.product_id < NEW.product_id THEN
+            IF v_old_counted THEN
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    OLD.product_id, -OLD.quantity::bigint, 0, 0, 0
+                );
+            END IF;
+            IF v_new_counted THEN
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    NEW.product_id, NEW.quantity::bigint, 0, 0, 0
+                );
+            END IF;
+        ELSE
+            IF v_new_counted THEN
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    NEW.product_id, NEW.quantity::bigint, 0, 0, 0
+                );
+            END IF;
+            IF v_old_counted THEN
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    OLD.product_id, -OLD.quantity::bigint, 0, 0, 0
+                );
+            END IF;
+        END IF;
+    ELSIF OLD.product_id IS NOT NULL AND v_old_counted THEN
+        PERFORM commerce.apply_product_storefront_metrics_delta(
+            OLD.product_id, -OLD.quantity::bigint, 0, 0, 0
+        );
+    ELSIF NEW.product_id IS NOT NULL AND v_new_counted THEN
+        PERFORM commerce.apply_product_storefront_metrics_delta(
+            NEW.product_id, NEW.quantity::bigint, 0, 0, 0
+        );
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_sync_metrics_on_product_evaluation(); Type: FUNCTION; Schema: commerce; Owner: -
+--
+
+CREATE FUNCTION commerce.trg_sync_metrics_on_product_evaluation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_was_visible boolean;
+    v_is_visible  boolean;
+    v_count_delta bigint;
+    v_score_delta bigint;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.hidden_at IS NULL THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                NEW.product_id, 0, 0, 1, NEW.score::bigint
+            );
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.hidden_at IS NULL THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                OLD.product_id, 0, 0, -1, -OLD.score::bigint
+            );
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    v_was_visible := OLD.hidden_at IS NULL;
+    v_is_visible := NEW.hidden_at IS NULL;
+
+    IF OLD.product_id = NEW.product_id THEN
+        v_count_delta := (CASE WHEN v_is_visible THEN 1 ELSE 0 END)
+                       - (CASE WHEN v_was_visible THEN 1 ELSE 0 END);
+        v_score_delta := (CASE WHEN v_is_visible THEN NEW.score::bigint ELSE 0 END)
+                       - (CASE WHEN v_was_visible THEN OLD.score::bigint ELSE 0 END);
+        IF v_count_delta <> 0 OR v_score_delta <> 0 THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                NEW.product_id, 0, 0, v_count_delta, v_score_delta
+            );
+        END IF;
+        RETURN NULL;
+    END IF;
+
+    IF OLD.product_id < NEW.product_id THEN
+        IF v_was_visible THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                OLD.product_id, 0, 0, -1, -OLD.score::bigint
+            );
+        END IF;
+        IF v_is_visible THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                NEW.product_id, 0, 0, 1, NEW.score::bigint
+            );
+        END IF;
+    ELSE
+        IF v_is_visible THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                NEW.product_id, 0, 0, 1, NEW.score::bigint
+            );
+        END IF;
+        IF v_was_visible THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(
+                OLD.product_id, 0, 0, -1, -OLD.score::bigint
+            );
+        END IF;
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_sync_metrics_on_product_favorite(); Type: FUNCTION; Schema: commerce; Owner: -
+--
+
+CREATE FUNCTION commerce.trg_sync_metrics_on_product_favorite() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM commerce.apply_product_storefront_metrics_delta(NEW.product_id, 0, 1, 0, 0);
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        PERFORM commerce.apply_product_storefront_metrics_delta(OLD.product_id, 0, -1, 0, 0);
+        RETURN NULL;
+    END IF;
+
+    IF OLD.product_id IS DISTINCT FROM NEW.product_id THEN
+        IF OLD.product_id < NEW.product_id THEN
+            PERFORM commerce.apply_product_storefront_metrics_delta(OLD.product_id, 0, -1, 0, 0);
+            PERFORM commerce.apply_product_storefront_metrics_delta(NEW.product_id, 0, 1, 0, 0);
+        ELSE
+            PERFORM commerce.apply_product_storefront_metrics_delta(NEW.product_id, 0, 1, 0, 0);
+            PERFORM commerce.apply_product_storefront_metrics_delta(OLD.product_id, 0, -1, 0, 0);
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_sync_metrics_on_shop_order(); Type: FUNCTION; Schema: commerce; Owner: -
+--
+
+CREATE FUNCTION commerce.trg_sync_metrics_on_shop_order() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    v_was_counted boolean;
+    v_is_counted  boolean;
+    v_sign        bigint;
+    v_row         record;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.status IN ('PAID', 'SHIPPED', 'FULFILLED') THEN
+            FOR v_row IN
+                SELECT ol.product_id, SUM(ol.quantity)::bigint AS qty
+                FROM commerce.order_line ol
+                WHERE ol.order_id = OLD.id
+                  AND ol.product_id IS NOT NULL
+                GROUP BY ol.product_id
+                ORDER BY ol.product_id ASC
+            LOOP
+                PERFORM commerce.apply_product_storefront_metrics_delta(
+                    v_row.product_id, -v_row.qty, 0, 0, 0
+                );
+            END LOOP;
+        END IF;
+        RETURN OLD;
+    END IF;
+
+    v_was_counted := OLD.status IN ('PAID', 'SHIPPED', 'FULFILLED');
+    v_is_counted := NEW.status IN ('PAID', 'SHIPPED', 'FULFILLED');
+    IF v_was_counted = v_is_counted THEN
+        RETURN NULL;
+    END IF;
+
+    v_sign := CASE WHEN v_is_counted THEN 1 ELSE -1 END;
+    FOR v_row IN
+        SELECT ol.product_id, SUM(ol.quantity)::bigint AS qty
+        FROM commerce.order_line ol
+        WHERE ol.order_id = NEW.id
+          AND ol.product_id IS NOT NULL
+        GROUP BY ol.product_id
+        ORDER BY ol.product_id ASC
+    LOOP
+        PERFORM commerce.apply_product_storefront_metrics_delta(
+            v_row.product_id, v_sign * v_row.qty, 0, 0, 0
+        );
+    END LOOP;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: bare_title(text); Type: FUNCTION; Schema: content; Owner: -
 --
 
@@ -1121,15 +1489,15 @@ CREATE TABLE commerce.after_sale (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     closed_at timestamp with time zone,
     version bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_after_sale_awaiting_receiver CHECK ((((status)::text <> ALL ((ARRAY['AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying])::text[])) OR (return_receiver_name IS NOT NULL))),
-    CONSTRAINT ck_after_sale_closed CHECK ((((status)::text = ANY ((ARRAY['REFUNDED'::character varying, 'WITHDRAWN'::character varying, 'CLOSED'::character varying])::text[])) = (closed_at IS NOT NULL))),
-    CONSTRAINT ck_after_sale_due CHECK ((((status)::text <> ALL ((ARRAY['REQUESTED'::character varying, 'REJECTED'::character varying, 'AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying])::text[])) OR (due_at IS NOT NULL))),
+    CONSTRAINT ck_after_sale_awaiting_receiver CHECK ((((status)::text <> ALL (ARRAY[('AWAITING_RETURN'::character varying)::text, ('RETURN_SHIPPED'::character varying)::text])) OR (return_receiver_name IS NOT NULL))),
+    CONSTRAINT ck_after_sale_closed CHECK ((((status)::text = ANY (ARRAY[('REFUNDED'::character varying)::text, ('WITHDRAWN'::character varying)::text, ('CLOSED'::character varying)::text])) = (closed_at IS NOT NULL))),
+    CONSTRAINT ck_after_sale_due CHECK ((((status)::text <> ALL (ARRAY[('REQUESTED'::character varying)::text, ('REJECTED'::character varying)::text, ('AWAITING_RETURN'::character varying)::text, ('RETURN_SHIPPED'::character varying)::text])) OR (due_at IS NOT NULL))),
     CONSTRAINT ck_after_sale_reason CHECK ((length(btrim((reason)::text)) > 0)),
     CONSTRAINT ck_after_sale_rejected CHECK ((((status)::text <> 'REJECTED'::text) OR ((resolution_note IS NOT NULL) AND (length(btrim((resolution_note)::text)) > 0)))),
     CONSTRAINT ck_after_sale_return_receiver CHECK ((((return_receiver_name IS NULL) AND (return_receiver_phone IS NULL) AND (return_receiver_address IS NULL)) OR (((type)::text = 'RETURN_AND_REFUND'::text) AND (return_receiver_name IS NOT NULL) AND (return_receiver_phone IS NOT NULL) AND (return_receiver_address IS NOT NULL)))),
     CONSTRAINT ck_after_sale_return_shipped CHECK ((((return_carrier IS NULL) AND (return_tracking_no IS NULL) AND (return_shipped_at IS NULL)) OR ((return_carrier IS NOT NULL) AND (return_tracking_no IS NOT NULL) AND (return_shipped_at IS NOT NULL) AND (length(btrim((return_carrier)::text)) > 0) AND (length(btrim((return_tracking_no)::text)) > 0)))),
-    CONSTRAINT ck_after_sale_status CHECK (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'REJECTED'::character varying, 'ESCALATED'::character varying, 'AWAITING_RETURN'::character varying, 'RETURN_SHIPPED'::character varying, 'REFUNDING'::character varying, 'REFUNDED'::character varying, 'WITHDRAWN'::character varying, 'CLOSED'::character varying])::text[]))),
-    CONSTRAINT ck_after_sale_type CHECK (((type)::text = ANY ((ARRAY['REFUND_ONLY'::character varying, 'RETURN_AND_REFUND'::character varying])::text[])))
+    CONSTRAINT ck_after_sale_status CHECK (((status)::text = ANY (ARRAY[('REQUESTED'::character varying)::text, ('REJECTED'::character varying)::text, ('ESCALATED'::character varying)::text, ('AWAITING_RETURN'::character varying)::text, ('RETURN_SHIPPED'::character varying)::text, ('REFUNDING'::character varying)::text, ('REFUNDED'::character varying)::text, ('WITHDRAWN'::character varying)::text, ('CLOSED'::character varying)::text]))),
+    CONSTRAINT ck_after_sale_type CHECK (((type)::text = ANY (ARRAY[('REFUND_ONLY'::character varying)::text, ('RETURN_AND_REFUND'::character varying)::text])))
 );
 
 
@@ -1161,8 +1529,8 @@ CREATE TABLE commerce.after_sale_event (
     note character varying(500),
     refund_progress character varying(16),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_after_sale_event_actor CHECK (((actor_type)::text = ANY ((ARRAY['BUYER'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'SYSTEM'::character varying])::text[]))),
-    CONSTRAINT ck_after_sale_event_refund_progress CHECK ((((refund_progress IS NOT NULL) = ((NOT ((from_status)::text IS DISTINCT FROM 'REFUNDING'::text)) AND ((to_status)::text = 'REFUNDING'::text))) AND ((refund_progress IS NULL) OR ((refund_progress)::text = ANY ((ARRAY['RETRIED'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying])::text[])))))
+    CONSTRAINT ck_after_sale_event_actor CHECK (((actor_type)::text = ANY (ARRAY[('BUYER'::character varying)::text, ('MERCHANT'::character varying)::text, ('ADMIN'::character varying)::text, ('SYSTEM'::character varying)::text]))),
+    CONSTRAINT ck_after_sale_event_refund_progress CHECK ((((refund_progress IS NOT NULL) = ((NOT ((from_status)::text IS DISTINCT FROM 'REFUNDING'::text)) AND ((to_status)::text = 'REFUNDING'::text))) AND ((refund_progress IS NULL) OR ((refund_progress)::text = ANY (ARRAY[('RETRIED'::character varying)::text, ('FAILED'::character varying)::text, ('UNKNOWN'::character varying)::text])))))
 );
 
 
@@ -1285,7 +1653,7 @@ CREATE TABLE commerce.merchant (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_merchant_name CHECK ((length(btrim((display_name)::text)) > 0)),
-    CONSTRAINT ck_merchant_status CHECK (((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying, 'CLOSED'::character varying])::text[])))
+    CONSTRAINT ck_merchant_status CHECK (((status)::text = ANY (ARRAY[('ACTIVE'::character varying)::text, ('SUSPENDED'::character varying)::text, ('CLOSED'::character varying)::text])))
 );
 
 
@@ -1326,9 +1694,9 @@ CREATE TABLE commerce.merchant_application (
     CONSTRAINT ck_merchant_application_form_version CHECK ((form_version >= 1)),
     CONSTRAINT ck_merchant_application_merchant_link CHECK (((((status)::text = 'APPROVED'::text) AND (merchant_id IS NOT NULL)) OR (((status)::text <> 'APPROVED'::text) AND (merchant_id IS NULL)))),
     CONSTRAINT ck_merchant_application_products CHECK ((length(btrim((intended_products)::text)) > 0)),
-    CONSTRAINT ck_merchant_application_reviewed CHECK (((((status)::text = ANY ((ARRAY['PENDING'::character varying, 'WITHDRAWN'::character varying])::text[])) AND (reviewed_at IS NULL) AND (reviewer_user_id IS NULL)) OR (((status)::text = ANY ((ARRAY['APPROVED'::character varying, 'REJECTED'::character varying])::text[])) AND (reviewed_at IS NOT NULL) AND (reviewer_user_id IS NOT NULL)))),
+    CONSTRAINT ck_merchant_application_reviewed CHECK (((((status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('WITHDRAWN'::character varying)::text])) AND (reviewed_at IS NULL) AND (reviewer_user_id IS NULL)) OR (((status)::text = ANY (ARRAY[('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text])) AND (reviewed_at IS NOT NULL) AND (reviewer_user_id IS NOT NULL)))),
     CONSTRAINT ck_merchant_application_shop_name CHECK ((length(btrim((shop_name)::text)) > 0)),
-    CONSTRAINT ck_merchant_application_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'WITHDRAWN'::character varying])::text[])))
+    CONSTRAINT ck_merchant_application_status CHECK (((status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text, ('WITHDRAWN'::character varying)::text])))
 );
 
 
@@ -1373,10 +1741,10 @@ CREATE TABLE commerce.merchant_event (
     actor_user_id bigint NOT NULL,
     reason character varying(500),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_merchant_event_action CHECK (((action)::text = ANY ((ARRAY['SUSPEND'::character varying, 'REACTIVATE'::character varying, 'CLOSE'::character varying, 'CHANGE_TIER'::character varying])::text[]))),
+    CONSTRAINT ck_merchant_event_action CHECK (((action)::text = ANY (ARRAY[('SUSPEND'::character varying)::text, ('REACTIVATE'::character varying)::text, ('CLOSE'::character varying)::text, ('CHANGE_TIER'::character varying)::text]))),
     CONSTRAINT ck_merchant_event_changed CHECK (((from_value)::text <> (to_value)::text)),
-    CONSTRAINT ck_merchant_event_reason CHECK ((((action)::text <> ALL ((ARRAY['SUSPEND'::character varying, 'CLOSE'::character varying])::text[])) OR ((reason IS NOT NULL) AND (length(btrim((reason)::text)) > 0)))),
-    CONSTRAINT ck_merchant_event_status CHECK ((((action)::text = 'CHANGE_TIER'::text) OR (((action)::text = 'SUSPEND'::text) AND ((from_value)::text = 'ACTIVE'::text) AND ((to_value)::text = 'SUSPENDED'::text)) OR (((action)::text = 'REACTIVATE'::text) AND ((from_value)::text = 'SUSPENDED'::text) AND ((to_value)::text = 'ACTIVE'::text)) OR (((action)::text = 'CLOSE'::text) AND ((from_value)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying])::text[])) AND ((to_value)::text = 'CLOSED'::text))))
+    CONSTRAINT ck_merchant_event_reason CHECK ((((action)::text <> ALL (ARRAY[('SUSPEND'::character varying)::text, ('CLOSE'::character varying)::text])) OR ((reason IS NOT NULL) AND (length(btrim((reason)::text)) > 0)))),
+    CONSTRAINT ck_merchant_event_status CHECK ((((action)::text = 'CHANGE_TIER'::text) OR (((action)::text = 'SUSPEND'::text) AND ((from_value)::text = 'ACTIVE'::text) AND ((to_value)::text = 'SUSPENDED'::text)) OR (((action)::text = 'REACTIVATE'::text) AND ((from_value)::text = 'SUSPENDED'::text) AND ((to_value)::text = 'ACTIVE'::text)) OR (((action)::text = 'CLOSE'::text) AND ((from_value)::text = ANY (ARRAY[('ACTIVE'::character varying)::text, ('SUSPENDED'::character varying)::text])) AND ((to_value)::text = 'CLOSED'::text))))
 );
 
 
@@ -1437,7 +1805,7 @@ CREATE TABLE commerce.merchant_payout_account (
     CONSTRAINT ck_merchant_payout_account_bank CHECK ((((method)::text <> 'BANK_CARD'::text) OR ((bank_name IS NOT NULL) AND (length(btrim((bank_name)::text)) > 0)))),
     CONSTRAINT ck_merchant_payout_account_cipher CHECK ((length(account_cipher) > 0)),
     CONSTRAINT ck_merchant_payout_account_mask CHECK ((length(btrim((account_mask)::text)) > 0)),
-    CONSTRAINT ck_merchant_payout_account_method CHECK (((method)::text = ANY ((ARRAY['ALIPAY'::character varying, 'BANK_CARD'::character varying])::text[])))
+    CONSTRAINT ck_merchant_payout_account_method CHECK (((method)::text = ANY (ARRAY[('ALIPAY'::character varying)::text, ('BANK_CARD'::character varying)::text])))
 );
 
 
@@ -1490,8 +1858,8 @@ CREATE TABLE commerce.merchant_settlement (
     net_amount numeric(19,2),
     points bigint,
     settled_at timestamp with time zone NOT NULL,
-    CONSTRAINT ck_merchant_settlement_method CHECK (((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[]))),
-    CONSTRAINT ck_merchant_settlement_value CHECK (((((payment_method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (gross_amount IS NULL) AND (shipping_amount IS NULL) AND (commission_rate IS NULL) AND (commission_amount IS NULL) AND (net_amount IS NULL)) OR (((payment_method)::text = ANY ((ARRAY['BALANCE'::character varying, 'CASH'::character varying])::text[])) AND (points IS NULL) AND (gross_amount IS NOT NULL) AND (gross_amount > (0)::numeric) AND (shipping_amount IS NOT NULL) AND (shipping_amount >= (0)::numeric) AND (shipping_amount < gross_amount) AND (commission_rate IS NOT NULL) AND (commission_rate >= (0)::numeric) AND (commission_rate < (1)::numeric) AND (commission_amount IS NOT NULL) AND (commission_amount = round(((gross_amount - shipping_amount) * commission_rate), 2)) AND (net_amount IS NOT NULL) AND (net_amount = (gross_amount - commission_amount)))))
+    CONSTRAINT ck_merchant_settlement_method CHECK (((payment_method)::text = ANY (ARRAY[('POINTS'::character varying)::text, ('BALANCE'::character varying)::text, ('CASH'::character varying)::text]))),
+    CONSTRAINT ck_merchant_settlement_value CHECK (((((payment_method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (gross_amount IS NULL) AND (shipping_amount IS NULL) AND (commission_rate IS NULL) AND (commission_amount IS NULL) AND (net_amount IS NULL)) OR (((payment_method)::text = ANY (ARRAY[('BALANCE'::character varying)::text, ('CASH'::character varying)::text])) AND (points IS NULL) AND (gross_amount IS NOT NULL) AND (gross_amount > (0)::numeric) AND (shipping_amount IS NOT NULL) AND (shipping_amount >= (0)::numeric) AND (shipping_amount < gross_amount) AND (commission_rate IS NOT NULL) AND (commission_rate >= (0)::numeric) AND (commission_rate < (1)::numeric) AND (commission_amount IS NOT NULL) AND (commission_amount = round(((gross_amount - shipping_amount) * commission_rate), 2)) AND (net_amount IS NOT NULL) AND (net_amount = (gross_amount - commission_amount)))))
 );
 
 
@@ -1596,13 +1964,13 @@ CREATE TABLE commerce.merchant_withdrawal (
     reject_reason character varying(300),
     version bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_merchant_withdrawal_amount CHECK ((amount > (0)::numeric)),
-    CONSTRAINT ck_merchant_withdrawal_closed CHECK ((((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PROCESSING'::character varying])::text[])) = (closed_at IS NULL))),
-    CONSTRAINT ck_merchant_withdrawal_handler CHECK ((((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'CANCELLED'::character varying])::text[])) = (handled_by IS NULL))),
-    CONSTRAINT ck_merchant_withdrawal_method CHECK (((payout_method)::text = ANY ((ARRAY['ALIPAY'::character varying, 'BANK_CARD'::character varying])::text[]))),
-    CONSTRAINT ck_merchant_withdrawal_processing CHECK ((((status)::text = 'REJECTED'::text) OR (((status)::text = ANY ((ARRAY['PROCESSING'::character varying, 'PAID'::character varying])::text[])) AND (processing_at IS NOT NULL)) OR (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'CANCELLED'::character varying])::text[])) AND (processing_at IS NULL)))),
+    CONSTRAINT ck_merchant_withdrawal_closed CHECK ((((status)::text = ANY (ARRAY[('REQUESTED'::character varying)::text, ('PROCESSING'::character varying)::text])) = (closed_at IS NULL))),
+    CONSTRAINT ck_merchant_withdrawal_handler CHECK ((((status)::text = ANY (ARRAY[('REQUESTED'::character varying)::text, ('CANCELLED'::character varying)::text])) = (handled_by IS NULL))),
+    CONSTRAINT ck_merchant_withdrawal_method CHECK (((payout_method)::text = ANY (ARRAY[('ALIPAY'::character varying)::text, ('BANK_CARD'::character varying)::text]))),
+    CONSTRAINT ck_merchant_withdrawal_processing CHECK ((((status)::text = 'REJECTED'::text) OR (((status)::text = ANY (ARRAY[('PROCESSING'::character varying)::text, ('PAID'::character varying)::text])) AND (processing_at IS NOT NULL)) OR (((status)::text = ANY (ARRAY[('REQUESTED'::character varying)::text, ('CANCELLED'::character varying)::text])) AND (processing_at IS NULL)))),
     CONSTRAINT ck_merchant_withdrawal_reference CHECK (((((status)::text = 'PAID'::text) = (payment_reference IS NOT NULL)) AND ((payment_reference IS NULL) OR (length(btrim((payment_reference)::text)) > 0)))),
     CONSTRAINT ck_merchant_withdrawal_reject_reason CHECK (((((status)::text = 'REJECTED'::text) = (reject_reason IS NOT NULL)) AND ((reject_reason IS NULL) OR (length(btrim((reject_reason)::text)) > 0)))),
-    CONSTRAINT ck_merchant_withdrawal_status CHECK (((status)::text = ANY ((ARRAY['REQUESTED'::character varying, 'PROCESSING'::character varying, 'PAID'::character varying, 'REJECTED'::character varying, 'CANCELLED'::character varying])::text[])))
+    CONSTRAINT ck_merchant_withdrawal_status CHECK (((status)::text = ANY (ARRAY[('REQUESTED'::character varying)::text, ('PROCESSING'::character varying)::text, ('PAID'::character varying)::text, ('REJECTED'::character varying)::text, ('CANCELLED'::character varying)::text])))
 );
 
 
@@ -1640,9 +2008,9 @@ CREATE TABLE commerce.order_event (
     actor_id bigint,
     note character varying(300),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_order_event_actor CHECK (((actor_type)::text = ANY ((ARRAY['BUYER'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'SYSTEM'::character varying])::text[]))),
-    CONSTRAINT ck_order_event_from CHECK (((from_status IS NULL) OR ((from_status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[])))),
-    CONSTRAINT ck_order_event_to CHECK (((to_status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[])))
+    CONSTRAINT ck_order_event_actor CHECK (((actor_type)::text = ANY (ARRAY[('BUYER'::character varying)::text, ('MERCHANT'::character varying)::text, ('ADMIN'::character varying)::text, ('SYSTEM'::character varying)::text]))),
+    CONSTRAINT ck_order_event_from CHECK (((from_status IS NULL) OR ((from_status)::text = ANY (ARRAY[('PENDING_PAYMENT'::character varying)::text, ('PAID'::character varying)::text, ('SHIPPED'::character varying)::text, ('FULFILLED'::character varying)::text, ('CANCELLED'::character varying)::text, ('REFUNDED'::character varying)::text])))),
+    CONSTRAINT ck_order_event_to CHECK (((to_status)::text = ANY (ARRAY[('PENDING_PAYMENT'::character varying)::text, ('PAID'::character varying)::text, ('SHIPPED'::character varying)::text, ('FULFILLED'::character varying)::text, ('CANCELLED'::character varying)::text, ('REFUNDED'::character varying)::text])))
 );
 
 
@@ -1765,7 +2133,7 @@ CREATE TABLE commerce.order_shipment (
     version bigint DEFAULT 0 NOT NULL,
     delivery_method character varying(16) DEFAULT 'EXPRESS'::character varying NOT NULL,
     CONSTRAINT ck_order_shipment_confirmed CHECK (((confirmed_at IS NULL) OR (shipped_at IS NOT NULL))),
-    CONSTRAINT ck_order_shipment_delivery_method CHECK (((delivery_method)::text = ANY ((ARRAY['EXPRESS'::character varying, 'OFFLINE'::character varying, 'UNKNOWN'::character varying])::text[]))),
+    CONSTRAINT ck_order_shipment_delivery_method CHECK (((delivery_method)::text = ANY (ARRAY[('EXPRESS'::character varying)::text, ('OFFLINE'::character varying)::text, ('UNKNOWN'::character varying)::text]))),
     CONSTRAINT ck_order_shipment_detail CHECK ((length(btrim((detail)::text)) > 0)),
     CONSTRAINT ck_order_shipment_receiver_name CHECK ((length(btrim((receiver_name)::text)) > 0)),
     CONSTRAINT ck_order_shipment_receiver_phone CHECK ((length(btrim((receiver_phone)::text)) > 0)),
@@ -1807,9 +2175,9 @@ CREATE TABLE commerce.payment_attempt (
     import_batch_id character varying(80),
     CONSTRAINT ck_payment_attempt_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_payment_attempt_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
-    CONSTRAINT ck_payment_attempt_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[])) = (paid_at IS NOT NULL))),
-    CONSTRAINT ck_payment_attempt_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying, 'CLOSED'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[]))),
-    CONSTRAINT ck_payment_attempt_trade_no CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying, 'RETURNED'::character varying])::text[])) = (channel_trade_no IS NOT NULL)))
+    CONSTRAINT ck_payment_attempt_paid CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('UNAPPLIED'::character varying)::text, ('RETURNED'::character varying)::text])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_payment_attempt_status CHECK (((status)::text = ANY (ARRAY[('CREATED'::character varying)::text, ('PAID'::character varying)::text, ('CLOSED'::character varying)::text, ('UNAPPLIED'::character varying)::text, ('RETURNED'::character varying)::text]))),
+    CONSTRAINT ck_payment_attempt_trade_no CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('UNAPPLIED'::character varying)::text, ('RETURNED'::character varying)::text])) = (channel_trade_no IS NOT NULL)))
 );
 
 
@@ -1869,9 +2237,9 @@ CREATE TABLE commerce.payment_group (
     CONSTRAINT ck_payment_group_amount CHECK ((total_amount > (0)::numeric)),
     CONSTRAINT ck_payment_group_cancelled CHECK ((((status)::text = 'CANCELLED'::text) = (cancelled_at IS NOT NULL))),
     CONSTRAINT ck_payment_group_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
-    CONSTRAINT ck_payment_group_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying])::text[])) = (paid_at IS NOT NULL))),
-    CONSTRAINT ck_payment_group_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying, 'CANCELLED'::character varying, 'UNAPPLIED'::character varying])::text[]))),
-    CONSTRAINT ck_payment_group_trade_no CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'UNAPPLIED'::character varying])::text[])) = (channel_trade_no IS NOT NULL)))
+    CONSTRAINT ck_payment_group_paid CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('UNAPPLIED'::character varying)::text])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_payment_group_status CHECK (((status)::text = ANY (ARRAY[('CREATED'::character varying)::text, ('PAID'::character varying)::text, ('CANCELLED'::character varying)::text, ('UNAPPLIED'::character varying)::text]))),
+    CONSTRAINT ck_payment_group_trade_no CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('UNAPPLIED'::character varying)::text])) = (channel_trade_no IS NOT NULL)))
 );
 
 
@@ -1937,8 +2305,8 @@ CREATE TABLE commerce.product (
     version bigint DEFAULT 0 NOT NULL,
     video_url character varying(500),
     CONSTRAINT ck_product_listed_at CHECK ((((status)::text <> 'LISTED'::text) OR (listed_at IS NOT NULL))),
-    CONSTRAINT ck_product_reviewed CHECK ((((status)::text <> ALL ((ARRAY['REJECTED'::character varying, 'SUSPENDED'::character varying])::text[])) OR ((reviewer_user_id IS NOT NULL) AND (reviewed_at IS NOT NULL) AND (review_note IS NOT NULL) AND (length(btrim((review_note)::text)) > 0)))),
-    CONSTRAINT ck_product_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'IN_REVIEW'::character varying, 'LISTED'::character varying, 'REJECTED'::character varying, 'DELISTED'::character varying, 'SUSPENDED'::character varying])::text[]))),
+    CONSTRAINT ck_product_reviewed CHECK ((((status)::text <> ALL (ARRAY[('REJECTED'::character varying)::text, ('SUSPENDED'::character varying)::text])) OR ((reviewer_user_id IS NOT NULL) AND (reviewed_at IS NOT NULL) AND (review_note IS NOT NULL) AND (length(btrim((review_note)::text)) > 0)))),
+    CONSTRAINT ck_product_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('IN_REVIEW'::character varying)::text, ('LISTED'::character varying)::text, ('REJECTED'::character varying)::text, ('DELISTED'::character varying)::text, ('SUSPENDED'::character varying)::text]))),
     CONSTRAINT ck_product_title CHECK ((length(btrim((title)::text)) > 0)),
     CONSTRAINT ck_product_video_url CHECK (((video_url IS NULL) OR (length(btrim((video_url)::text)) > 0)))
 );
@@ -2371,6 +2739,33 @@ ALTER TABLE commerce.product_sku ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDE
 
 
 --
+-- Name: product_storefront_metrics; Type: TABLE; Schema: commerce; Owner: -
+--
+
+CREATE TABLE commerce.product_storefront_metrics (
+    product_id bigint NOT NULL,
+    sold_qty bigint DEFAULT 0 NOT NULL,
+    favorite_count bigint DEFAULT 0 NOT NULL,
+    visible_review_count bigint DEFAULT 0 NOT NULL,
+    visible_score_sum bigint DEFAULT 0 NOT NULL,
+    avg_score numeric,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT ck_product_storefront_metrics_avg_score CHECK ((((visible_review_count = 0) AND (visible_score_sum = 0) AND (avg_score IS NULL)) OR ((visible_review_count > 0) AND (avg_score IS NOT NULL)))),
+    CONSTRAINT ck_product_storefront_metrics_favorite_count CHECK ((favorite_count >= 0)),
+    CONSTRAINT ck_product_storefront_metrics_sold_qty CHECK ((sold_qty >= 0)),
+    CONSTRAINT ck_product_storefront_metrics_visible_review_count CHECK ((visible_review_count >= 0)),
+    CONSTRAINT ck_product_storefront_metrics_visible_score_sum CHECK ((visible_score_sum >= 0))
+);
+
+
+--
+-- Name: TABLE product_storefront_metrics; Type: COMMENT; Schema: commerce; Owner: -
+--
+
+COMMENT ON TABLE commerce.product_storefront_metrics IS '商品货架排序指标投影表：同步维护成交销量、收藏数与公开评价统计，避免列表分页扫描全量历史交易与评价表。';
+
+
+--
 -- Name: refund; Type: TABLE; Schema: commerce; Owner: -
 --
 
@@ -2391,12 +2786,12 @@ CREATE TABLE commerce.refund (
     version bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_refund_cash_attempt CHECK ((((method)::text = 'CASH'::text) = (payment_attempt_id IS NOT NULL))),
     CONSTRAINT ck_refund_failure CHECK ((((status)::text <> 'FAILED'::text) OR ((failure_reason IS NOT NULL) AND (length(btrim((failure_reason)::text)) > 0)))),
-    CONSTRAINT ck_refund_finished CHECK ((((status)::text = ANY ((ARRAY['SUCCEEDED'::character varying, 'FAILED'::character varying])::text[])) = (finished_at IS NOT NULL))),
-    CONSTRAINT ck_refund_method CHECK (((method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[]))),
+    CONSTRAINT ck_refund_finished CHECK ((((status)::text = ANY (ARRAY[('SUCCEEDED'::character varying)::text, ('FAILED'::character varying)::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT ck_refund_method CHECK (((method)::text = ANY (ARRAY[('POINTS'::character varying)::text, ('BALANCE'::character varying)::text, ('CASH'::character varying)::text]))),
     CONSTRAINT ck_refund_response_object CHECK (((channel_response IS NULL) OR (jsonb_typeof(channel_response) = 'object'::text))),
     CONSTRAINT ck_refund_source CHECK (((after_sale_id IS NOT NULL) OR ((method)::text = 'CASH'::text))),
-    CONSTRAINT ck_refund_status CHECK (((status)::text = ANY ((ARRAY['PROCESSING'::character varying, 'SUCCEEDED'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying])::text[]))),
-    CONSTRAINT ck_refund_value CHECK (((((method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (amount IS NULL)) OR (((method)::text = ANY ((ARRAY['BALANCE'::character varying, 'CASH'::character varying])::text[])) AND (amount IS NOT NULL) AND (amount > (0)::numeric) AND (points IS NULL))))
+    CONSTRAINT ck_refund_status CHECK (((status)::text = ANY (ARRAY[('PROCESSING'::character varying)::text, ('SUCCEEDED'::character varying)::text, ('FAILED'::character varying)::text, ('UNKNOWN'::character varying)::text]))),
+    CONSTRAINT ck_refund_value CHECK (((((method)::text = 'POINTS'::text) AND (points IS NOT NULL) AND (points > 0) AND (amount IS NULL)) OR (((method)::text = ANY (ARRAY[('BALANCE'::character varying)::text, ('CASH'::character varying)::text])) AND (amount IS NOT NULL) AND (amount > (0)::numeric) AND (points IS NULL))))
 );
 
 
@@ -2504,13 +2899,13 @@ CREATE TABLE commerce.shop_order (
     CONSTRAINT ck_shop_order_cancelled CHECK ((((status)::text <> 'CANCELLED'::text) OR ((cancelled_at IS NOT NULL) AND (cancel_reason IS NOT NULL) AND (length(btrim((cancel_reason)::text)) > 0)))),
     CONSTRAINT ck_shop_order_discount CHECK ((discount_amount >= (0)::numeric)),
     CONSTRAINT ck_shop_order_external_settlement CHECK ((((settlement_mode)::text <> 'EXTERNAL'::text) OR (settled_at IS NULL))),
-    CONSTRAINT ck_shop_order_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'REFUNDED'::character varying])::text[])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_shop_order_paid CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('SHIPPED'::character varying)::text, ('FULFILLED'::character varying)::text, ('REFUNDED'::character varying)::text])) = (paid_at IS NOT NULL))),
     CONSTRAINT ck_shop_order_paid_method CHECK (((paid_at IS NOT NULL) = (payment_method IS NOT NULL))),
-    CONSTRAINT ck_shop_order_payment_method CHECK (((payment_method IS NULL) OR ((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying, 'CASH'::character varying])::text[])))),
+    CONSTRAINT ck_shop_order_payment_method CHECK (((payment_method IS NULL) OR ((payment_method)::text = ANY (ARRAY[('POINTS'::character varying)::text, ('BALANCE'::character varying)::text, ('CASH'::character varying)::text])))),
     CONSTRAINT ck_shop_order_settled CHECK (((settled_at IS NULL) OR ((status)::text = 'FULFILLED'::text))),
-    CONSTRAINT ck_shop_order_settlement_mode CHECK (((settlement_mode)::text = ANY ((ARRAY['AUTOMATIC'::character varying, 'EXTERNAL'::character varying])::text[]))),
+    CONSTRAINT ck_shop_order_settlement_mode CHECK (((settlement_mode)::text = ANY (ARRAY[('AUTOMATIC'::character varying)::text, ('EXTERNAL'::character varying)::text]))),
     CONSTRAINT ck_shop_order_shipping CHECK (((shipping_amount >= (0)::numeric) AND (shipping_points >= 0) AND (shipping_amount <= total_amount) AND (shipping_points <= total_points))),
-    CONSTRAINT ck_shop_order_status CHECK (((status)::text = ANY ((ARRAY['PENDING_PAYMENT'::character varying, 'PAID'::character varying, 'SHIPPED'::character varying, 'FULFILLED'::character varying, 'CANCELLED'::character varying, 'REFUNDED'::character varying])::text[]))),
+    CONSTRAINT ck_shop_order_status CHECK (((status)::text = ANY (ARRAY[('PENDING_PAYMENT'::character varying)::text, ('PAID'::character varying)::text, ('SHIPPED'::character varying)::text, ('FULFILLED'::character varying)::text, ('CANCELLED'::character varying)::text, ('REFUNDED'::character varying)::text]))),
     CONSTRAINT ck_shop_order_total_amount CHECK ((total_amount >= (0)::numeric)),
     CONSTRAINT ck_shop_order_total_points CHECK ((total_points >= 0))
 );
@@ -2626,8 +3021,8 @@ CREATE TABLE commerce.wallet_recharge (
     CONSTRAINT ck_wallet_recharge_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_wallet_recharge_channel CHECK ((length(btrim((channel)::text)) > 0)),
     CONSTRAINT ck_wallet_recharge_notify_object CHECK (((raw_notify IS NULL) OR (jsonb_typeof(raw_notify) = 'object'::text))),
-    CONSTRAINT ck_wallet_recharge_paid CHECK ((((status)::text = ANY ((ARRAY['PAID'::character varying, 'REFUNDED'::character varying])::text[])) = (paid_at IS NOT NULL))),
-    CONSTRAINT ck_wallet_recharge_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'PAID'::character varying, 'REFUNDED'::character varying, 'CLOSED'::character varying])::text[])))
+    CONSTRAINT ck_wallet_recharge_paid CHECK ((((status)::text = ANY (ARRAY[('PAID'::character varying)::text, ('REFUNDED'::character varying)::text])) = (paid_at IS NOT NULL))),
+    CONSTRAINT ck_wallet_recharge_status CHECK (((status)::text = ANY (ARRAY[('CREATED'::character varying)::text, ('PAID'::character varying)::text, ('REFUNDED'::character varying)::text, ('CLOSED'::character varying)::text])))
 );
 
 
@@ -2679,7 +3074,7 @@ CREATE TABLE content.article (
     search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, search_text)) STORED,
     editor_recommendation character varying(300),
     CONSTRAINT ck_article_publish_time CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
-    CONSTRAINT ck_article_rating CHECK (((content_rating)::text = ANY ((ARRAY['GENERAL'::character varying, 'TEEN'::character varying, 'ADULT'::character varying])::text[]))),
+    CONSTRAINT ck_article_rating CHECK (((content_rating)::text = ANY (ARRAY[('GENERAL'::character varying)::text, ('TEEN'::character varying)::text, ('ADULT'::character varying)::text]))),
     CONSTRAINT ck_article_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('IN_REVIEW'::character varying)::text, ('PUBLISHED'::character varying)::text, ('REJECTED'::character varying)::text, ('ARCHIVED'::character varying)::text]))),
     CONSTRAINT ck_article_title CHECK ((length(btrim((title)::text)) > 0)),
     CONSTRAINT ck_article_type CHECK (((article_type)::text = ANY (ARRAY[('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('LITERATURE'::character varying)::text, ('GALLERY'::character varying)::text, ('GAME'::character varying)::text]))),
@@ -2714,7 +3109,7 @@ CREATE TABLE content.article_asset (
     caption character varying(500),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_article_asset_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_article_asset_role CHECK (((asset_role)::text = ANY ((ARRAY['ATTACHMENT'::character varying, 'PROMOTION'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'BODY_IMAGE'::character varying])::text[])))
+    CONSTRAINT ck_article_asset_role CHECK (((asset_role)::text = ANY (ARRAY[('ATTACHMENT'::character varying)::text, ('PROMOTION'::character varying)::text, ('SOURCE'::character varying)::text, ('DOWNLOAD'::character varying)::text, ('BODY_IMAGE'::character varying)::text])))
 );
 
 
@@ -2781,7 +3176,7 @@ CREATE TABLE content.article_credit (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT article_credit_position_check CHECK (("position" >= 0)),
     CONSTRAINT ck_article_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
-    CONSTRAINT ck_article_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_article_credit_role CHECK (((role)::text = ANY (ARRAY[('AUTHOR'::character varying)::text, ('ILLUSTRATOR'::character varying)::text, ('COMPOSER'::character varying)::text, ('ARRANGER'::character varying)::text, ('PERFORMER'::character varying)::text, ('LYRICIST'::character varying)::text, ('TRANSLATOR'::character varying)::text, ('VOICE_ACTOR'::character varying)::text, ('DEVELOPER'::character varying)::text, ('PUBLISHER'::character varying)::text, ('SUBTITLER'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_article_credit_source CHECK ((((source_field)::text = 'MANUAL'::text) OR (((source_field)::text = 'ALBUM_ARTIST'::text) AND (contributor_id IS NULL) AND ((role)::text = 'OTHER'::text)) OR (((source_field)::text = 'GAME_DEVELOPER'::text) AND (contributor_id IS NULL) AND ((role)::text = 'DEVELOPER'::text))))
 );
 
@@ -2817,7 +3212,7 @@ CREATE TABLE content.article_download (
     asset_id bigint NOT NULL,
     policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
     "position" integer DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_article_download_policy CHECK (((policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[]))),
+    CONSTRAINT ck_article_download_policy CHECK (((policy)::text = ANY (ARRAY[('ALLOW'::character varying)::text, ('DISABLED'::character varying)::text, ('SIGNIN'::character varying)::text, ('REPLY'::character varying)::text, ('PASS'::character varying)::text]))),
     CONSTRAINT ck_article_download_position CHECK (("position" >= 0))
 );
 
@@ -2870,9 +3265,9 @@ CREATE TABLE content.article_media (
     "position" integer DEFAULT 0 NOT NULL,
     caption character varying(500),
     CONSTRAINT ck_article_media_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_article_media_role CHECK (((role)::text = ANY ((ARRAY['COVER'::character varying, 'ATTACHMENT'::character varying, 'SOURCE'::character varying, 'DOWNLOAD'::character varying, 'PROMOTION'::character varying, 'BODY_IMAGE'::character varying, 'VIDEO'::character varying, 'POSTER'::character varying, 'SUBTITLE'::character varying, 'AUDIO'::character varying, 'TRACK_COVER'::character varying, 'LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GALLERY_THUMBNAIL'::character varying, 'GAME_PACKAGE'::character varying])::text[]))),
+    CONSTRAINT ck_article_media_role CHECK (((role)::text = ANY (ARRAY[('COVER'::character varying)::text, ('ATTACHMENT'::character varying)::text, ('SOURCE'::character varying)::text, ('DOWNLOAD'::character varying)::text, ('PROMOTION'::character varying)::text, ('BODY_IMAGE'::character varying)::text, ('VIDEO'::character varying)::text, ('POSTER'::character varying)::text, ('SUBTITLE'::character varying)::text, ('AUDIO'::character varying)::text, ('TRACK_COVER'::character varying)::text, ('LYRICS'::character varying)::text, ('GALLERY_IMAGE'::character varying)::text, ('GALLERY_THUMBNAIL'::character varying)::text, ('GAME_PACKAGE'::character varying)::text]))),
     CONSTRAINT ck_article_media_source_id CHECK ((source_id >= 0)),
-    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY ((ARRAY['ARTICLE_COVER'::character varying, 'ARTICLE_ASSET'::character varying, 'VIDEO_EPISODE'::character varying, 'VIDEO_SUBTITLE'::character varying, 'MUSIC_TRACK'::character varying, 'MUSIC_LYRICS'::character varying, 'GALLERY_IMAGE'::character varying, 'GAME_PACKAGE'::character varying, 'LITERATURE_CHAPTER_IMAGE'::character varying, 'ARTICLE_DOWNLOAD'::character varying])::text[])))
+    CONSTRAINT ck_article_media_source_kind CHECK (((source_kind)::text = ANY (ARRAY[('ARTICLE_COVER'::character varying)::text, ('ARTICLE_ASSET'::character varying)::text, ('VIDEO_EPISODE'::character varying)::text, ('VIDEO_SUBTITLE'::character varying)::text, ('MUSIC_TRACK'::character varying)::text, ('MUSIC_LYRICS'::character varying)::text, ('GALLERY_IMAGE'::character varying)::text, ('GAME_PACKAGE'::character varying)::text, ('LITERATURE_CHAPTER_IMAGE'::character varying)::text, ('ARTICLE_DOWNLOAD'::character varying)::text])))
 );
 
 
@@ -2913,8 +3308,8 @@ CREATE TABLE content.article_review_event (
     internal_note character varying(1000),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     target character varying(16) DEFAULT 'ARTICLE'::character varying NOT NULL,
-    CONSTRAINT ck_article_review_event_action CHECK (((action)::text = ANY ((ARRAY['APPROVE'::character varying, 'REJECT'::character varying, 'REVISE'::character varying, 'TAKE_DOWN'::character varying, 'DELETE'::character varying])::text[]))),
-    CONSTRAINT ck_article_review_event_target CHECK (((target)::text = ANY ((ARRAY['ARTICLE'::character varying, 'REVISION'::character varying])::text[])))
+    CONSTRAINT ck_article_review_event_action CHECK (((action)::text = ANY (ARRAY[('APPROVE'::character varying)::text, ('REJECT'::character varying)::text, ('REVISE'::character varying)::text, ('TAKE_DOWN'::character varying)::text, ('DELETE'::character varying)::text]))),
+    CONSTRAINT ck_article_review_event_target CHECK (((target)::text = ANY (ARRAY[('ARTICLE'::character varying)::text, ('REVISION'::character varying)::text])))
 );
 
 
@@ -2946,7 +3341,7 @@ CREATE TABLE content.article_revision (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_article_revision_content CHECK ((jsonb_typeof(content) = 'object'::text)),
     CONSTRAINT ck_article_revision_rejection CHECK ((((status)::text = 'REJECTED'::text) = (rejection_reason IS NOT NULL))),
-    CONSTRAINT ck_article_revision_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'IN_REVIEW'::character varying, 'REJECTED'::character varying])::text[]))),
+    CONSTRAINT ck_article_revision_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('IN_REVIEW'::character varying)::text, ('REJECTED'::character varying)::text]))),
     CONSTRAINT ck_article_revision_submitted CHECK ((((status)::text <> 'IN_REVIEW'::text) OR (submitted_at IS NOT NULL)))
 );
 
@@ -2999,7 +3394,7 @@ CREATE TABLE content.article_taxonomy (
     "position" integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_article_taxonomy_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_article_taxonomy_type CHECK (((article_type)::text = ANY ((ARRAY['VIDEO'::character varying, 'MUSIC'::character varying, 'LITERATURE'::character varying, 'GAME'::character varying, 'GALLERY'::character varying])::text[])))
+    CONSTRAINT ck_article_taxonomy_type CHECK (((article_type)::text = ANY (ARRAY[('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('LITERATURE'::character varying)::text, ('GAME'::character varying)::text, ('GALLERY'::character varying)::text])))
 );
 
 
@@ -3080,7 +3475,7 @@ CREATE TABLE content.contributor (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_contributor_kind CHECK (((kind)::text = ANY ((ARRAY['PERSON'::character varying, 'GROUP'::character varying, 'UNKNOWN'::character varying])::text[]))),
+    CONSTRAINT ck_contributor_kind CHECK (((kind)::text = ANY (ARRAY[('PERSON'::character varying)::text, ('GROUP'::character varying)::text, ('UNKNOWN'::character varying)::text]))),
     CONSTRAINT ck_contributor_name CHECK ((length((normalized_name)::text) > 0))
 );
 
@@ -3136,7 +3531,7 @@ CREATE TABLE content.document (
     CONSTRAINT ck_document_publication CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
     CONSTRAINT document_position_check CHECK (("position" >= 0)),
     CONSTRAINT document_slug_check CHECK (((slug)::text ~ '^[a-z0-9]+(-[a-z0-9]+)*$'::text)),
-    CONSTRAINT document_status_check CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'ARCHIVED'::character varying])::text[]))),
+    CONSTRAINT document_status_check CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('PUBLISHED'::character varying)::text, ('ARCHIVED'::character varying)::text]))),
     CONSTRAINT document_title_check CHECK ((length(TRIM(BOTH FROM title)) > 0)),
     CONSTRAINT document_version_check CHECK ((version >= 0))
 );
@@ -3289,10 +3684,10 @@ CREATE TABLE content.game_download_link (
     download_policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
     CONSTRAINT ck_game_download_link_code CHECK (((extraction_code IS NULL) OR (btrim((extraction_code)::text) <> ''::text))),
     CONSTRAINT ck_game_download_link_label CHECK ((btrim((label)::text) <> ''::text)),
-    CONSTRAINT ck_game_download_link_platform CHECK (((platform)::text = ANY ((ARRAY['WINDOWS'::character varying, 'MACOS'::character varying, 'LINUX'::character varying, 'ANDROID'::character varying, 'IOS'::character varying, 'WEB'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_game_download_link_platform CHECK (((platform)::text = ANY (ARRAY[('WINDOWS'::character varying)::text, ('MACOS'::character varying)::text, ('LINUX'::character varying)::text, ('ANDROID'::character varying)::text, ('IOS'::character varying)::text, ('WEB'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_game_download_link_position CHECK (("position" >= 0)),
     CONSTRAINT ck_game_download_link_url CHECK (((url)::text ~ '^https://[^/?#@[:space:]]+'::text)),
-    CONSTRAINT ck_game_link_download_policy CHECK (((download_policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[])))
+    CONSTRAINT ck_game_link_download_policy CHECK (((download_policy)::text = ANY (ARRAY[('ALLOW'::character varying)::text, ('DISABLED'::character varying)::text, ('SIGNIN'::character varying)::text, ('REPLY'::character varying)::text, ('PASS'::character varying)::text])))
 );
 
 
@@ -3324,7 +3719,7 @@ CREATE TABLE content.game_package (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     release_id bigint NOT NULL,
     label character varying(100),
-    CONSTRAINT ck_game_package_architecture CHECK (((architecture)::text = ANY ((ARRAY['ANY'::character varying, 'X86'::character varying, 'X64'::character varying, 'ARM'::character varying, 'ARM64'::character varying])::text[]))),
+    CONSTRAINT ck_game_package_architecture CHECK (((architecture)::text = ANY (ARRAY[('ANY'::character varying)::text, ('X86'::character varying)::text, ('X64'::character varying)::text, ('ARM'::character varying)::text, ('ARM64'::character varying)::text]))),
     CONSTRAINT ck_game_package_label CHECK (((label IS NULL) OR (btrim((label)::text) <> ''::text))),
     CONSTRAINT ck_game_package_platform CHECK (((platform)::text = ANY (ARRAY[('WINDOWS'::character varying)::text, ('MACOS'::character varying)::text, ('LINUX'::character varying)::text, ('ANDROID'::character varying)::text, ('IOS'::character varying)::text, ('WEB'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_game_package_position CHECK (("position" >= 0))
@@ -3407,7 +3802,7 @@ CREATE TABLE content.hero_pick_channel (
     version bigint DEFAULT 0 NOT NULL,
     updated_by bigint,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_hero_pick_channel_type CHECK (((article_type)::text = ANY ((ARRAY['VIDEO'::character varying, 'MUSIC'::character varying, 'LITERATURE'::character varying, 'GALLERY'::character varying, 'GAME'::character varying])::text[]))),
+    CONSTRAINT ck_hero_pick_channel_type CHECK (((article_type)::text = ANY (ARRAY[('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('LITERATURE'::character varying)::text, ('GALLERY'::character varying)::text, ('GAME'::character varying)::text]))),
     CONSTRAINT ck_hero_pick_channel_version CHECK ((version >= 0))
 );
 
@@ -3429,7 +3824,7 @@ CREATE TABLE content.literature_article (
     reading_minutes integer DEFAULT 0 NOT NULL,
     download_policy character varying(16) DEFAULT 'ALLOW'::character varying NOT NULL,
     CONSTRAINT ck_literature_counts CHECK (((word_count >= 0) AND (reading_minutes >= 0))),
-    CONSTRAINT ck_literature_download_policy CHECK (((download_policy)::text = ANY ((ARRAY['ALLOW'::character varying, 'DISABLED'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'PASS'::character varying])::text[])))
+    CONSTRAINT ck_literature_download_policy CHECK (((download_policy)::text = ANY (ARRAY[('ALLOW'::character varying)::text, ('DISABLED'::character varying)::text, ('SIGNIN'::character varying)::text, ('REPLY'::character varying)::text, ('PASS'::character varying)::text])))
 );
 
 
@@ -3530,7 +3925,7 @@ CREATE TABLE content.lyrics_credit (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_lyrics_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
-    CONSTRAINT ck_lyrics_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_lyrics_credit_role CHECK (((role)::text = ANY (ARRAY[('AUTHOR'::character varying)::text, ('ILLUSTRATOR'::character varying)::text, ('COMPOSER'::character varying)::text, ('ARRANGER'::character varying)::text, ('PERFORMER'::character varying)::text, ('LYRICIST'::character varying)::text, ('TRANSLATOR'::character varying)::text, ('VOICE_ACTOR'::character varying)::text, ('DEVELOPER'::character varying)::text, ('PUBLISHER'::character varying)::text, ('SUBTITLER'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT lyrics_credit_position_check CHECK (("position" >= 0))
 );
 
@@ -3711,10 +4106,10 @@ CREATE TABLE content.media_upload_session (
     CONSTRAINT ck_media_upload_expiry CHECK ((expires_at > created_at)),
     CONSTRAINT ck_media_upload_kind CHECK (((media_kind)::text = ANY (ARRAY[('IMAGE'::character varying)::text, ('VIDEO'::character varying)::text, ('AUDIO'::character varying)::text, ('SUBTITLE'::character varying)::text, ('LYRICS'::character varying)::text, ('ARCHIVE'::character varying)::text, ('DOCUMENT'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_media_upload_location_code CHECK (((storage_location_code)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
-    CONSTRAINT ck_media_upload_part_layout CHECK ((((upload_strategy IS NULL) AND (part_size IS NULL) AND (total_parts IS NULL)) OR (((upload_strategy)::text = ANY ((ARRAY['DIRECT_MULTIPART'::character varying, 'PROXY_MULTIPART'::character varying, 'MANAGED_MULTIPART'::character varying])::text[])) AND (part_size > 0) AND (total_parts > 0) AND (total_parts <= 10000) AND ((part_size * (total_parts - 1)) < expected_size) AND ((part_size * total_parts) >= expected_size)))),
-    CONSTRAINT ck_media_upload_session_purpose CHECK (((purpose)::text = ANY ((ARRAY['WORK'::character varying, 'PUBLIC_IMAGE'::character varying, 'PRIVATE_IMAGE'::character varying])::text[]))),
+    CONSTRAINT ck_media_upload_part_layout CHECK ((((upload_strategy IS NULL) AND (part_size IS NULL) AND (total_parts IS NULL)) OR (((upload_strategy)::text = ANY (ARRAY[('DIRECT_MULTIPART'::character varying)::text, ('PROXY_MULTIPART'::character varying)::text, ('MANAGED_MULTIPART'::character varying)::text])) AND (part_size > 0) AND (total_parts > 0) AND (total_parts <= 10000) AND ((part_size * (total_parts - 1)) < expected_size) AND ((part_size * total_parts) >= expected_size)))),
+    CONSTRAINT ck_media_upload_session_purpose CHECK (((purpose)::text = ANY (ARRAY[('WORK'::character varying)::text, ('PUBLIC_IMAGE'::character varying)::text, ('PRIVATE_IMAGE'::character varying)::text]))),
     CONSTRAINT ck_media_upload_size CHECK ((expected_size > 0)),
-    CONSTRAINT ck_media_upload_status CHECK (((status)::text = ANY ((ARRAY['CREATED'::character varying, 'UPLOADING'::character varying, 'UPLOADED'::character varying, 'COMPLETING'::character varying, 'COMPLETED'::character varying, 'EXPIRED'::character varying, 'FAILED'::character varying, 'ABORTED'::character varying])::text[])))
+    CONSTRAINT ck_media_upload_status CHECK (((status)::text = ANY (ARRAY[('CREATED'::character varying)::text, ('UPLOADING'::character varying)::text, ('UPLOADED'::character varying)::text, ('COMPLETING'::character varying)::text, ('COMPLETED'::character varying)::text, ('EXPIRED'::character varying)::text, ('FAILED'::character varying)::text, ('ABORTED'::character varying)::text])))
 );
 
 
@@ -3756,7 +4151,7 @@ CREATE TABLE content.media_upload_work (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_media_work_lease CHECK (((token IS NULL) = (lease_until IS NULL))),
-    CONSTRAINT media_upload_work_action_check CHECK (((action)::text = ANY ((ARRAY['COMPLETE'::character varying, 'CLEANUP'::character varying, 'CONFIRM'::character varying])::text[]))),
+    CONSTRAINT media_upload_work_action_check CHECK (((action)::text = ANY (ARRAY[('COMPLETE'::character varying)::text, ('CLEANUP'::character varying)::text, ('CONFIRM'::character varying)::text]))),
     CONSTRAINT media_upload_work_attempts_check CHECK ((attempts >= 0))
 );
 
@@ -3802,7 +4197,7 @@ CREATE TABLE content.music_lyrics (
     is_default boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_music_lyrics_format CHECK (((lyrics_format)::text = ANY ((ARRAY['PLAIN'::character varying, 'LRC'::character varying])::text[]))),
+    CONSTRAINT ck_music_lyrics_format CHECK (((lyrics_format)::text = ANY (ARRAY[('PLAIN'::character varying)::text, ('LRC'::character varying)::text]))),
     CONSTRAINT ck_music_lyrics_source CHECK (((content_text IS NOT NULL) OR (source_asset_id IS NOT NULL)))
 );
 
@@ -3892,7 +4287,7 @@ CREATE TABLE content.subtitle_credit (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_subtitle_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
-    CONSTRAINT ck_subtitle_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_subtitle_credit_role CHECK (((role)::text = ANY (ARRAY[('AUTHOR'::character varying)::text, ('ILLUSTRATOR'::character varying)::text, ('COMPOSER'::character varying)::text, ('ARRANGER'::character varying)::text, ('PERFORMER'::character varying)::text, ('LYRICIST'::character varying)::text, ('TRANSLATOR'::character varying)::text, ('VOICE_ACTOR'::character varying)::text, ('DEVELOPER'::character varying)::text, ('PUBLISHER'::character varying)::text, ('SUBTITLER'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT subtitle_credit_position_check CHECK (("position" >= 0))
 );
 
@@ -4019,7 +4414,7 @@ CREATE TABLE content.taxonomy_term (
     CONSTRAINT ck_content_taxonomy_term_icon CHECK (((icon IS NULL) OR ((icon)::text ~ '^i-[a-z0-9-]+$'::text))),
     CONSTRAINT ck_taxonomy_term_key CHECK (((term_key)::text ~ '^[a-z0-9]+([_-][a-z0-9]+)*$'::text)),
     CONSTRAINT ck_taxonomy_term_position CHECK (("position" >= 0)),
-    CONSTRAINT ck_taxonomy_term_type CHECK (((article_type)::text = ANY ((ARRAY['VIDEO'::character varying, 'MUSIC'::character varying, 'LITERATURE'::character varying, 'GAME'::character varying, 'GALLERY'::character varying])::text[])))
+    CONSTRAINT ck_taxonomy_term_type CHECK (((article_type)::text = ANY (ARRAY[('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('LITERATURE'::character varying)::text, ('GAME'::character varying)::text, ('GALLERY'::character varying)::text])))
 );
 
 
@@ -4060,7 +4455,7 @@ CREATE TABLE content.track_credit (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_track_credit_name CHECK ((length(btrim(regexp_replace((credited_name)::text, '\s+'::text, ' '::text, 'g'::text))) > 0)),
-    CONSTRAINT ck_track_credit_role CHECK (((role)::text = ANY ((ARRAY['AUTHOR'::character varying, 'ILLUSTRATOR'::character varying, 'COMPOSER'::character varying, 'ARRANGER'::character varying, 'PERFORMER'::character varying, 'LYRICIST'::character varying, 'TRANSLATOR'::character varying, 'VOICE_ACTOR'::character varying, 'DEVELOPER'::character varying, 'PUBLISHER'::character varying, 'SUBTITLER'::character varying, 'OTHER'::character varying])::text[]))),
+    CONSTRAINT ck_track_credit_role CHECK (((role)::text = ANY (ARRAY[('AUTHOR'::character varying)::text, ('ILLUSTRATOR'::character varying)::text, ('COMPOSER'::character varying)::text, ('ARRANGER'::character varying)::text, ('PERFORMER'::character varying)::text, ('LYRICIST'::character varying)::text, ('TRANSLATOR'::character varying)::text, ('VOICE_ACTOR'::character varying)::text, ('DEVELOPER'::character varying)::text, ('PUBLISHER'::character varying)::text, ('SUBTITLER'::character varying)::text, ('OTHER'::character varying)::text]))),
     CONSTRAINT ck_track_credit_source CHECK ((((source_field)::text = 'MANUAL'::text) OR (((source_field)::text = 'TRACK_ARTIST'::text) AND (contributor_id IS NULL) AND ((role)::text = 'OTHER'::text)))),
     CONSTRAINT track_credit_position_check CHECK (("position" >= 0))
 );
@@ -4145,7 +4540,7 @@ CREATE TABLE content.video_subtitle (
     is_default boolean DEFAULT false NOT NULL,
     "position" smallint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_video_subtitle_format CHECK (((subtitle_format)::text = ANY ((ARRAY['VTT'::character varying, 'SRT'::character varying, 'ASS'::character varying, 'SSA'::character varying])::text[]))),
+    CONSTRAINT ck_video_subtitle_format CHECK (((subtitle_format)::text = ANY (ARRAY[('VTT'::character varying)::text, ('SRT'::character varying)::text, ('ASS'::character varying)::text, ('SSA'::character varying)::text]))),
     CONSTRAINT ck_video_subtitle_position CHECK (("position" >= 0))
 );
 
@@ -4187,7 +4582,7 @@ CREATE TABLE decoration.catalog_item (
     CONSTRAINT ck_catalog_item_color CHECK (((color IS NULL) OR ((color)::text ~ '^#[0-9a-f]{6}$'::text))),
     CONSTRAINT ck_catalog_item_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
     CONSTRAINT ck_catalog_item_image_url CHECK (((image_url IS NULL) OR ((image_url)::text ~ '^https://[^[:space:]/@]+/'::text) OR ((image_url)::text ~ '^/api/v1/media/[1-9][0-9]{0,17}/content$'::text))),
-    CONSTRAINT ck_catalog_item_kind CHECK (((kind)::text = ANY ((ARRAY['AVATAR_FRAME'::character varying, 'USER_TITLE'::character varying])::text[]))),
+    CONSTRAINT ck_catalog_item_kind CHECK (((kind)::text = ANY (ARRAY[('AVATAR_FRAME'::character varying)::text, ('USER_TITLE'::character varying)::text]))),
     CONSTRAINT ck_catalog_item_look CHECK (((((kind)::text = 'AVATAR_FRAME'::text) AND (image_url IS NOT NULL) AND (title_text IS NULL) AND (color IS NULL)) OR (((kind)::text = 'USER_TITLE'::text) AND (image_url IS NULL) AND (title_text IS NOT NULL) AND (color IS NOT NULL)))),
     CONSTRAINT ck_catalog_item_name CHECK ((length(btrim((name)::text)) > 0)),
     CONSTRAINT ck_catalog_item_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
@@ -4324,10 +4719,10 @@ CREATE TABLE forum.board (
     post_access character varying(16) DEFAULT 'SIGNIN'::character varying NOT NULL,
     CONSTRAINT ck_forum_board_counts CHECK (((topic_count >= 0) AND (reply_count >= 0))),
     CONSTRAINT ck_forum_board_follow_count CHECK ((follow_count >= 0)),
-    CONSTRAINT ck_forum_board_post_access CHECK (((post_access)::text = ANY ((ARRAY['ALL'::character varying, 'SIGNIN'::character varying, 'VIP'::character varying, 'MODERATOR'::character varying])::text[]))),
+    CONSTRAINT ck_forum_board_post_access CHECK (((post_access)::text = ANY (ARRAY[('ALL'::character varying)::text, ('SIGNIN'::character varying)::text, ('VIP'::character varying)::text, ('MODERATOR'::character varying)::text]))),
     CONSTRAINT ck_forum_board_slug CHECK (((slug)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
-    CONSTRAINT ck_forum_board_status CHECK (((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'HIDDEN'::character varying])::text[]))),
-    CONSTRAINT ck_forum_board_view_access CHECK (((view_access)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'VIP'::character varying])::text[])))
+    CONSTRAINT ck_forum_board_status CHECK (((status)::text = ANY (ARRAY[('ACTIVE'::character varying)::text, ('HIDDEN'::character varying)::text]))),
+    CONSTRAINT ck_forum_board_view_access CHECK (((view_access)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('SIGNIN'::character varying)::text, ('VIP'::character varying)::text])))
 );
 
 
@@ -4499,7 +4894,7 @@ CREATE TABLE forum.moderation_event (
     action character varying(24) NOT NULL,
     detail character varying(500) DEFAULT ''::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY ((ARRAY['TOPIC'::character varying, 'REPLY'::character varying, 'BOARD'::character varying, 'CATEGORY'::character varying, 'TAG'::character varying])::text[])))
+    CONSTRAINT ck_forum_moderation_target CHECK (((target_type)::text = ANY (ARRAY[('TOPIC'::character varying)::text, ('REPLY'::character varying)::text, ('BOARD'::character varying)::text, ('CATEGORY'::character varying)::text, ('TAG'::character varying)::text])))
 );
 
 
@@ -4545,7 +4940,7 @@ CREATE TABLE forum.moderator_application (
     handled_at timestamp with time zone,
     handled_note character varying(500),
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_moderator_application_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[])))
+    CONSTRAINT ck_forum_moderator_application_status CHECK (((status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text])))
 );
 
 
@@ -4581,7 +4976,7 @@ CREATE TABLE forum.poll (
     end_at timestamp with time zone,
     voter_count bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_forum_poll_kind CHECK (((kind)::text = ANY ((ARRAY['SINGLE'::character varying, 'MULTIPLE'::character varying, 'PK'::character varying])::text[]))),
+    CONSTRAINT ck_forum_poll_kind CHECK (((kind)::text = ANY (ARRAY[('SINGLE'::character varying)::text, ('MULTIPLE'::character varying)::text, ('PK'::character varying)::text]))),
     CONSTRAINT ck_forum_poll_voter_count CHECK ((voter_count >= 0))
 );
 
@@ -4675,7 +5070,7 @@ CREATE TABLE forum.reply (
     edited_at timestamp with time zone,
     CONSTRAINT ck_forum_reply_content CHECK (((length(content_html) >= 1) AND (length(content_html) <= 50000))),
     CONSTRAINT ck_forum_reply_floor CHECK (((parent_reply_id IS NULL) = (floor_no IS NOT NULL))),
-    CONSTRAINT ck_forum_reply_status CHECK (((status)::text = ANY ((ARRAY['PUBLISHED'::character varying, 'HIDDEN'::character varying, 'DELETED'::character varying])::text[])))
+    CONSTRAINT ck_forum_reply_status CHECK (((status)::text = ANY (ARRAY[('PUBLISHED'::character varying)::text, ('HIDDEN'::character varying)::text, ('DELETED'::character varying)::text])))
 );
 
 
@@ -4731,7 +5126,7 @@ CREATE TABLE forum.subject_discovery_summary (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT ck_forum_subject_discovery_summary_hot_score_sum CHECK ((hot_score_sum >= 0)),
     CONSTRAINT ck_forum_subject_discovery_summary_post_count CHECK ((post_count >= 0)),
-    CONSTRAINT ck_forum_subject_discovery_summary_tier CHECK (((visibility_tier)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'VIP'::character varying])::text[])))
+    CONSTRAINT ck_forum_subject_discovery_summary_tier CHECK (((visibility_tier)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('SIGNIN'::character varying)::text, ('VIP'::character varying)::text])))
 );
 
 
@@ -4754,7 +5149,7 @@ CREATE TABLE forum.tag (
     created_by bigint,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     pinned boolean DEFAULT false NOT NULL,
-    CONSTRAINT ck_forum_tag_kind CHECK (((kind)::text = ANY ((ARRAY['TOPIC'::character varying, 'TAG'::character varying])::text[]))),
+    CONSTRAINT ck_forum_tag_kind CHECK (((kind)::text = ANY (ARRAY[('TOPIC'::character varying)::text, ('TAG'::character varying)::text]))),
     CONSTRAINT ck_forum_tag_name CHECK (((length(btrim((name)::text)) >= 1) AND (length(btrim((name)::text)) <= 24))),
     CONSTRAINT ck_forum_tag_pinned_kind CHECK (((NOT pinned) OR ((kind)::text = 'TOPIC'::text))),
     CONSTRAINT ck_forum_tag_usage CHECK ((usage_count >= 0))
@@ -4823,13 +5218,13 @@ CREATE TABLE forum.topic (
     preview_images text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT ck_forum_topic_content CHECK (((length(content_html) >= 1) AND (length(content_html) <= 300000))),
     CONSTRAINT ck_forum_topic_favorite_count CHECK ((favorite_count >= 0)),
-    CONSTRAINT ck_forum_topic_pinned CHECK (((pinned_scope)::text = ANY ((ARRAY['NONE'::character varying, 'BOARD'::character varying, 'GLOBAL'::character varying])::text[]))),
+    CONSTRAINT ck_forum_topic_pinned CHECK (((pinned_scope)::text = ANY (ARRAY[('NONE'::character varying)::text, ('BOARD'::character varying)::text, ('GLOBAL'::character varying)::text]))),
     CONSTRAINT ck_forum_topic_preview_images CHECK ((cardinality(preview_images) <= 9)),
     CONSTRAINT ck_forum_topic_published_at CHECK ((((status)::text <> 'PUBLISHED'::text) OR (published_at IS NOT NULL))),
-    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying, 'DELETED'::character varying])::text[]))),
+    CONSTRAINT ck_forum_topic_status CHECK (((status)::text = ANY (ARRAY[('DRAFT'::character varying)::text, ('PUBLISHED'::character varying)::text, ('PENDING'::character varying)::text, ('REJECTED'::character varying)::text, ('DELETED'::character varying)::text]))),
     CONSTRAINT ck_forum_topic_title CHECK (((length(btrim((title)::text)) >= 2) AND (length(btrim((title)::text)) <= 120))),
-    CONSTRAINT ck_forum_topic_type CHECK (((type)::text = ANY ((ARRAY['DISCUSSION'::character varying, 'QUESTION'::character varying])::text[]))),
-    CONSTRAINT ck_forum_topic_view_access CHECK (((view_access)::text = ANY ((ARRAY['PUBLIC'::character varying, 'SIGNIN'::character varying, 'REPLY'::character varying, 'VIP'::character varying])::text[])))
+    CONSTRAINT ck_forum_topic_type CHECK (((type)::text = ANY (ARRAY[('DISCUSSION'::character varying)::text, ('QUESTION'::character varying)::text]))),
+    CONSTRAINT ck_forum_topic_view_access CHECK (((view_access)::text = ANY (ARRAY[('PUBLIC'::character varying)::text, ('SIGNIN'::character varying)::text, ('REPLY'::character varying)::text, ('VIP'::character varying)::text])))
 );
 
 
@@ -5245,7 +5640,7 @@ CREATE TABLE identity.auth_session (
     replaced_by_id bigint,
     client_channel character varying(16) DEFAULT 'WEB'::character varying NOT NULL,
     application_id uuid,
-    CONSTRAINT auth_session_client_channel_check CHECK (((client_channel)::text = ANY ((ARRAY['WEB'::character varying, 'NATIVE'::character varying])::text[]))),
+    CONSTRAINT auth_session_client_channel_check CHECK (((client_channel)::text = ANY (ARRAY[('WEB'::character varying)::text, ('NATIVE'::character varying)::text]))),
     CONSTRAINT ck_auth_session_application_channel CHECK (((application_id IS NULL) OR ((client_channel)::text = 'NATIVE'::text))),
     CONSTRAINT ck_auth_session_revocation CHECK (((revoked_at IS NULL) OR (expires_at > revoked_at))),
     CONSTRAINT ck_auth_session_rotation CHECK ((((rotated_at IS NULL) AND (replaced_by_id IS NULL)) OR ((rotated_at IS NOT NULL) AND (replaced_by_id IS NOT NULL))))
@@ -5303,8 +5698,8 @@ CREATE TABLE identity.content_access_pass (
     revoked_by bigint,
     note character varying(500),
     CONSTRAINT ck_content_access_pass_expiry CHECK (((expires_at IS NULL) OR (expires_at > granted_at))),
-    CONSTRAINT ck_content_access_pass_method CHECK (((method)::text = ANY ((ARRAY['LEGACY_VIP'::character varying, 'ADMIN_GRANT'::character varying, 'PURCHASE'::character varying])::text[]))),
-    CONSTRAINT ck_content_access_pass_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'ADULT'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_method CHECK (((method)::text = ANY (ARRAY[('LEGACY_VIP'::character varying)::text, ('ADMIN_GRANT'::character varying)::text, ('PURCHASE'::character varying)::text]))),
+    CONSTRAINT ck_content_access_pass_rating CHECK (((max_rating)::text = ANY (ARRAY[('TEEN'::character varying)::text, ('ADULT'::character varying)::text]))),
     CONSTRAINT ck_content_access_pass_revocation CHECK (((revoked_at IS NULL) OR (revoked_at >= granted_at)))
 );
 
@@ -5347,11 +5742,11 @@ CREATE TABLE identity.content_access_pass_plan (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT ck_content_access_pass_plan_catalogue CHECK (((NOT listed) OR (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'ADULT'::character varying])::text[])) AND ((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))))),
+    CONSTRAINT ck_content_access_pass_plan_catalogue CHECK (((NOT listed) OR (((max_rating)::text = ANY (ARRAY[('TEEN'::character varying)::text, ('ADULT'::character varying)::text])) AND ((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))))),
     CONSTRAINT ck_content_access_pass_plan_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
     CONSTRAINT ck_content_access_pass_plan_name CHECK ((length(btrim((name)::text)) > 0)),
     CONSTRAINT ck_content_access_pass_plan_price CHECK ((((price_points IS NOT NULL) OR (price_amount IS NOT NULL)) AND ((price_points IS NULL) OR (price_points > 0)) AND ((price_amount IS NULL) OR (price_amount > (0)::numeric)))),
-    CONSTRAINT ck_content_access_pass_plan_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'ADULT'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_plan_rating CHECK (((max_rating)::text = ANY (ARRAY[('TEEN'::character varying)::text, ('ADULT'::character varying)::text]))),
     CONSTRAINT ck_content_access_pass_plan_sort_order CHECK ((sort_order >= 0))
 );
 
@@ -5400,14 +5795,14 @@ CREATE TABLE identity.content_access_pass_purchase (
     expiry_known boolean DEFAULT true NOT NULL,
     import_batch_id character varying(80),
     CONSTRAINT ck_content_access_pass_purchase_age CHECK ((((max_rating)::text = 'TEEN'::text) OR (age_attested IS TRUE) OR ((import_batch_id IS NOT NULL) AND (age_attested IS NULL)))),
-    CONSTRAINT ck_content_access_pass_purchase_change CHECK (((pass_change)::text = ANY ((ARRAY['GRANT'::character varying, 'EXTEND'::character varying, 'UPGRADE'::character varying, 'UNKNOWN'::character varying])::text[]))),
+    CONSTRAINT ck_content_access_pass_purchase_change CHECK (((pass_change)::text = ANY (ARRAY[('GRANT'::character varying)::text, ('EXTEND'::character varying)::text, ('UPGRADE'::character varying)::text, ('UNKNOWN'::character varying)::text]))),
     CONSTRAINT ck_content_access_pass_purchase_duration CHECK (((duration_days IS NULL) OR ((duration_days >= 1) AND (duration_days <= 3650)))),
-    CONSTRAINT ck_content_access_pass_purchase_evidence CHECK (((import_batch_id IS NOT NULL) OR ((plan_id IS NOT NULL) AND expiry_known AND (age_attested IS NOT NULL) AND ((payment_method)::text = ANY ((ARRAY['POINTS'::character varying, 'BALANCE'::character varying])::text[])) AND ((pass_change)::text <> 'UNKNOWN'::text)))),
+    CONSTRAINT ck_content_access_pass_purchase_evidence CHECK (((import_batch_id IS NOT NULL) OR ((plan_id IS NOT NULL) AND expiry_known AND (age_attested IS NOT NULL) AND ((payment_method)::text = ANY (ARRAY[('POINTS'::character varying)::text, ('BALANCE'::character varying)::text])) AND ((pass_change)::text <> 'UNKNOWN'::text)))),
     CONSTRAINT ck_content_access_pass_purchase_expiry CHECK ((expiry_known OR (expires_at IS NULL))),
     CONSTRAINT ck_content_access_pass_purchase_key CHECK ((length(btrim((idempotency_key)::text)) > 0)),
     CONSTRAINT ck_content_access_pass_purchase_name CHECK ((length(btrim((plan_name)::text)) > 0)),
     CONSTRAINT ck_content_access_pass_purchase_paid CHECK (((((payment_method)::text = 'POINTS'::text) AND (paid_points IS NOT NULL) AND (paid_points > 0) AND (paid_amount IS NULL)) OR (((payment_method)::text = 'BALANCE'::text) AND (paid_amount IS NOT NULL) AND (paid_amount > (0)::numeric) AND (paid_points IS NULL)) OR (((payment_method)::text = 'REDEMPTION'::text) AND (paid_amount IS NULL) AND (paid_points IS NULL) AND (import_batch_id IS NOT NULL)))),
-    CONSTRAINT ck_content_access_pass_purchase_rating CHECK (((max_rating)::text = ANY ((ARRAY['TEEN'::character varying, 'ADULT'::character varying])::text[])))
+    CONSTRAINT ck_content_access_pass_purchase_rating CHECK (((max_rating)::text = ANY (ARRAY[('TEEN'::character varying)::text, ('ADULT'::character varying)::text])))
 );
 
 
@@ -5471,7 +5866,7 @@ CREATE TABLE identity.email_verification (
     CONSTRAINT ck_email_verification_digest CHECK ((code_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT ck_email_verification_email CHECK ((((email_normalized)::text <> ''::text) AND ((email_normalized)::text = lower(btrim((email_normalized)::text))))),
     CONSTRAINT ck_email_verification_owner CHECK ((((purpose)::text = 'REGISTER'::text) = (user_id IS NULL))),
-    CONSTRAINT ck_email_verification_purpose CHECK (((purpose)::text = ANY ((ARRAY['REGISTER'::character varying, 'RESET_PASSWORD'::character varying, 'CHANGE_EMAIL'::character varying])::text[]))),
+    CONSTRAINT ck_email_verification_purpose CHECK (((purpose)::text = ANY (ARRAY[('REGISTER'::character varying)::text, ('RESET_PASSWORD'::character varying)::text, ('CHANGE_EMAIL'::character varying)::text]))),
     CONSTRAINT ck_email_verification_window CHECK ((expires_at > created_at))
 );
 
@@ -5654,7 +6049,7 @@ CREATE TABLE identity.user_account (
     token_version bigint DEFAULT 0 NOT NULL,
     username_normalized character varying(64) GENERATED ALWAYS AS (lower(btrim((username)::text))) STORED,
     email_normalized character varying(254) GENERATED ALWAYS AS (NULLIF(lower(btrim((email)::text)), ''::text)) STORED,
-    CONSTRAINT ck_tb_user_role CHECK (((role IS NULL) OR ((role)::text = ANY ((ARRAY['USER'::character varying, 'EDITOR'::character varying, 'MERCHANT'::character varying, 'ADMIN'::character varying, 'VIP'::character varying])::text[])))),
+    CONSTRAINT ck_tb_user_role CHECK (((role IS NULL) OR ((role)::text = ANY (ARRAY[('USER'::character varying)::text, ('EDITOR'::character varying)::text, ('MERCHANT'::character varying)::text, ('ADMIN'::character varying)::text, ('VIP'::character varying)::text])))),
     CONSTRAINT ck_user_account_email_length CHECK (((email_normalized IS NULL) OR (char_length((email_normalized)::text) <= 254))),
     CONSTRAINT ck_user_account_status CHECK ((status = ANY (ARRAY[0, 1, 2]))),
     CONSTRAINT ck_user_account_username_length CHECK (((char_length((username_normalized)::text) >= 1) AND (char_length((username_normalized)::text) <= 64)))
@@ -5740,7 +6135,7 @@ CREATE TABLE identity.user_privacy_settings (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     direct_message_policy character varying(16) DEFAULT 'ALL'::character varying NOT NULL,
-    CONSTRAINT ck_user_privacy_dm_policy CHECK (((direct_message_policy)::text = ANY ((ARRAY['ALL'::character varying, 'FOLLOWING_ONLY'::character varying, 'MUTUAL_FOLLOW'::character varying, 'NONE'::character varying])::text[])))
+    CONSTRAINT ck_user_privacy_dm_policy CHECK (((direct_message_policy)::text = ANY (ARRAY[('ALL'::character varying)::text, ('FOLLOWING_ONLY'::character varying)::text, ('MUTUAL_FOLLOW'::character varying)::text, ('NONE'::character varying)::text])))
 );
 
 
@@ -6164,8 +6559,8 @@ CREATE TABLE moderation.report (
     handled_note character varying(500) DEFAULT ''::character varying NOT NULL,
     handled_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_moderation_report_status CHECK (((status)::text = ANY ((ARRAY['OPEN'::character varying, 'RESOLVED'::character varying, 'DISMISSED'::character varying])::text[]))),
-    CONSTRAINT ck_moderation_report_target CHECK (((target_type)::text = ANY ((ARRAY['ARTICLE'::character varying, 'TOPIC'::character varying, 'REPLY'::character varying, 'COMMENT'::character varying, 'USER'::character varying])::text[])))
+    CONSTRAINT ck_moderation_report_status CHECK (((status)::text = ANY (ARRAY[('OPEN'::character varying)::text, ('RESOLVED'::character varying)::text, ('DISMISSED'::character varying)::text]))),
+    CONSTRAINT ck_moderation_report_target CHECK (((target_type)::text = ANY (ARRAY[('ARTICLE'::character varying)::text, ('TOPIC'::character varying)::text, ('REPLY'::character varying)::text, ('COMMENT'::character varying)::text, ('USER'::character varying)::text])))
 );
 
 
@@ -6204,8 +6599,8 @@ CREATE TABLE moderation.sanction_appeal (
     review_note character varying(500) DEFAULT ''::character varying NOT NULL,
     reviewed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT ck_sanction_appeal_review CHECK (((((status)::text = 'PENDING'::text) AND (reviewed_at IS NULL) AND (reviewed_by IS NULL)) OR (((status)::text = ANY ((ARRAY['APPROVED'::character varying, 'REJECTED'::character varying])::text[])) AND (reviewed_at IS NOT NULL)))),
-    CONSTRAINT ck_sanction_appeal_status CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying])::text[])))
+    CONSTRAINT ck_sanction_appeal_review CHECK (((((status)::text = 'PENDING'::text) AND (reviewed_at IS NULL) AND (reviewed_by IS NULL)) OR (((status)::text = ANY (ARRAY[('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text])) AND (reviewed_at IS NOT NULL)))),
+    CONSTRAINT ck_sanction_appeal_status CHECK (((status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('APPROVED'::character varying)::text, ('REJECTED'::character varying)::text])))
 );
 
 
@@ -6305,8 +6700,8 @@ CREATE TABLE recommendation.home_feed_daily_stat (
     clicks bigint DEFAULT 0 NOT NULL,
     scope_type character varying(16) DEFAULT 'LEGACY'::character varying NOT NULL,
     CONSTRAINT ck_home_feed_daily_stat_counts CHECK (((impressions >= 0) AND (clicks >= 0))),
-    CONSTRAINT ck_home_feed_daily_stat_reason CHECK (((reason)::text = ANY ((ARRAY['FOLLOWING'::character varying, 'INTEREST'::character varying, 'SIMILAR'::character varying, 'TITLE'::character varying, 'TRENDING'::character varying, 'FRESH'::character varying, 'DISCOVERY'::character varying])::text[]))),
-    CONSTRAINT ck_home_feed_daily_stat_scope CHECK (((scope_type)::text = ANY ((ARRAY['LEGACY'::character varying, 'HOME'::character varying, 'VIDEO'::character varying, 'MUSIC'::character varying, 'GALLERY'::character varying, 'LITERATURE'::character varying, 'GAME'::character varying])::text[])))
+    CONSTRAINT ck_home_feed_daily_stat_reason CHECK (((reason)::text = ANY (ARRAY[('FOLLOWING'::character varying)::text, ('INTEREST'::character varying)::text, ('SIMILAR'::character varying)::text, ('TITLE'::character varying)::text, ('TRENDING'::character varying)::text, ('FRESH'::character varying)::text, ('DISCOVERY'::character varying)::text]))),
+    CONSTRAINT ck_home_feed_daily_stat_scope CHECK (((scope_type)::text = ANY (ARRAY[('LEGACY'::character varying)::text, ('HOME'::character varying)::text, ('VIDEO'::character varying)::text, ('MUSIC'::character varying)::text, ('GALLERY'::character varying)::text, ('LITERATURE'::character varying)::text, ('GAME'::character varying)::text])))
 );
 
 
@@ -6505,7 +6900,7 @@ CREATE TABLE system.search_index_dirty (
     scope character varying(16) NOT NULL,
     target_id bigint NOT NULL,
     revision_seq bigint DEFAULT nextval('system.search_index_dirty_seq'::regclass) NOT NULL,
-    CONSTRAINT ck_search_index_dirty_scope CHECK (((scope)::text = ANY ((ARRAY['ARTICLE'::character varying, 'FORUM_TOPIC'::character varying, 'SYNONYMS'::character varying])::text[])))
+    CONSTRAINT ck_search_index_dirty_scope CHECK (((scope)::text = ANY (ARRAY[('ARTICLE'::character varying)::text, ('FORUM_TOPIC'::character varying)::text, ('SYNONYMS'::character varying)::text])))
 );
 
 
@@ -6535,7 +6930,7 @@ CREATE TABLE system.storage_location (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     binding_locked_at timestamp with time zone,
     CONSTRAINT ck_storage_location_code CHECK (((location_code)::text ~ '^[a-z][a-z0-9-]{1,62}$'::text)),
-    CONSTRAINT ck_storage_location_delivery_mode CHECK (((delivery_mode)::text = ANY ((ARRAY['application-stream'::character varying, 'provider-presign'::character varying, 'worker-gateway'::character varying])::text[]))),
+    CONSTRAINT ck_storage_location_delivery_mode CHECK (((delivery_mode)::text = ANY (ARRAY[('application-stream'::character varying)::text, ('provider-presign'::character varying)::text, ('worker-gateway'::character varying)::text]))),
     CONSTRAINT ck_storage_location_settings_json CHECK ((settings_json IS JSON OBJECT))
 );
 
@@ -6789,6 +7184,14 @@ ALTER TABLE ONLY commerce.payment_group_order
 
 ALTER TABLE ONLY commerce.payment_group
     ADD CONSTRAINT payment_group_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_storefront_metrics pk_product_storefront_metrics; Type: CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_storefront_metrics
+    ADD CONSTRAINT pk_product_storefront_metrics PRIMARY KEY (product_id);
 
 
 --
@@ -8891,6 +9294,27 @@ CREATE INDEX idx_product_storefront ON commerce.product USING btree (status, cat
 
 
 --
+-- Name: idx_product_storefront_metrics_rating; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_storefront_metrics_rating ON commerce.product_storefront_metrics USING btree (avg_score DESC NULLS LAST, visible_review_count DESC, product_id DESC);
+
+
+--
+-- Name: idx_product_storefront_metrics_sales; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_storefront_metrics_sales ON commerce.product_storefront_metrics USING btree (sold_qty DESC, favorite_count DESC, product_id DESC);
+
+
+--
+-- Name: idx_product_subtitle_lower_trgm; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_subtitle_lower_trgm ON commerce.product USING gin (lower((subtitle)::text) public.gin_trgm_ops);
+
+
+--
 -- Name: idx_product_title_lower_trgm; Type: INDEX; Schema: commerce; Owner: -
 --
 
@@ -10809,6 +11233,13 @@ CREATE UNIQUE INDEX uk_storage_location_default_upload ON system.storage_locatio
 
 
 --
+-- Name: order_line trg_order_line_sync_product_metrics; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_order_line_sync_product_metrics AFTER INSERT OR DELETE OR UPDATE ON commerce.order_line FOR EACH ROW EXECUTE FUNCTION commerce.trg_sync_metrics_on_order_line();
+
+
+--
 -- Name: product_description_image trg_product_description_live_asset; Type: TRIGGER; Schema: commerce; Owner: -
 --
 
@@ -10816,10 +11247,38 @@ CREATE TRIGGER trg_product_description_live_asset BEFORE INSERT OR UPDATE OF ass
 
 
 --
+-- Name: product_evaluation trg_product_evaluation_sync_product_metrics; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_product_evaluation_sync_product_metrics AFTER INSERT OR DELETE OR UPDATE ON commerce.product_evaluation FOR EACH ROW EXECUTE FUNCTION commerce.trg_sync_metrics_on_product_evaluation();
+
+
+--
+-- Name: product_favorite trg_product_favorite_sync_product_metrics; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_product_favorite_sync_product_metrics AFTER INSERT OR DELETE OR UPDATE ON commerce.product_favorite FOR EACH ROW EXECUTE FUNCTION commerce.trg_sync_metrics_on_product_favorite();
+
+
+--
 -- Name: product_media_asset trg_product_media_live_asset; Type: TRIGGER; Schema: commerce; Owner: -
 --
 
 CREATE TRIGGER trg_product_media_live_asset BEFORE INSERT OR UPDATE OF asset_id ON commerce.product_media_asset FOR EACH ROW EXECUTE FUNCTION content.guard_live_media_reference();
+
+
+--
+-- Name: shop_order trg_shop_order_delete_sync_product_metrics; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_shop_order_delete_sync_product_metrics BEFORE DELETE ON commerce.shop_order FOR EACH ROW EXECUTE FUNCTION commerce.trg_sync_metrics_on_shop_order();
+
+
+--
+-- Name: shop_order trg_shop_order_sync_product_metrics; Type: TRIGGER; Schema: commerce; Owner: -
+--
+
+CREATE TRIGGER trg_shop_order_sync_product_metrics AFTER INSERT OR UPDATE ON commerce.shop_order FOR EACH ROW EXECUTE FUNCTION commerce.trg_sync_metrics_on_shop_order();
 
 
 --
@@ -11820,6 +12279,14 @@ ALTER TABLE ONLY commerce.product
 
 ALTER TABLE ONLY commerce.product_sku
     ADD CONSTRAINT fk_product_sku_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_storefront_metrics fk_product_storefront_metrics_product; Type: FK CONSTRAINT; Schema: commerce; Owner: -
+--
+
+ALTER TABLE ONLY commerce.product_storefront_metrics
+    ADD CONSTRAINT fk_product_storefront_metrics_product FOREIGN KEY (product_id) REFERENCES commerce.product(id) ON DELETE CASCADE;
 
 
 --
@@ -13724,9 +14191,9 @@ INSERT INTO identity.content_access_pass_plan (id, name, description, max_rating
 -- Data for Name: cache_revision; Type: TABLE DATA; Schema: system; Owner: -
 --
 
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 91);
-INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 91);
 INSERT INTO system.cache_revision (cache_name, revision) VALUES ('system-config', 5);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-article', 92);
+INSERT INTO system.cache_revision (cache_name, revision) VALUES ('content-feed', 92);
 
 
 --
