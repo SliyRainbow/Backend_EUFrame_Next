@@ -349,14 +349,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
-    public Map<Long, String> findTitles(Collection<Long> productIds) {
-        if (productIds == null || productIds.isEmpty()) return Map.of();
-        return products.findTitlesByIdIn(productIds).stream()
-                .collect(Collectors.toUnmodifiableMap(
-                        ProductRepository.ProductTitle::getId, ProductRepository.ProductTitle::getTitle));
-    }
-
-    @Override
     public Map<Long, ProductBrief> findBriefs(Collection<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return Map.of();
         return products.findBriefsByIdIn(productIds).stream()

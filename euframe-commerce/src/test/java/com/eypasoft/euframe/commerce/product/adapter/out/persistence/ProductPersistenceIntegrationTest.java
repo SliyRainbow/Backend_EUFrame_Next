@@ -310,14 +310,20 @@ class ProductPersistenceIntegrationTest {
     }
 
     @Test
-    void findsTitlesRegardlessOfStatusAndAnswersIsListedCheaply() {
-        Product draft = Product.draft(merchantId, listing("还没上架的立牌"), ProductMedia.empty());
+    void findsBriefsRegardlessOfStatusAndAnswersIsListedCheaply() {
+        Product draft = Product.draft(
+                merchantId,
+                new ProductListing("还没上架的立牌", null, null, "https://example.test/draft-cover.png", null),
+                ProductMedia.empty());
         draft.addSku(sku("默认", new BigDecimal("10.00"), null, 1));
         Product saved = storage.save(draft);
 
-        // 后台列评价要标注"评的是哪件"，下架/草稿的商品也要取得到标题
-        assertThat(storage.findTitles(List.of(saved.id(), 987_654_321L)))
-                .containsOnly(entry(saved.id(), "还没上架的立牌"));
+        // 后台列评价要标注"评的是哪件"，下架/草稿的商品也要取得到标题与封面
+        assertThat(storage.findBriefs(List.of(saved.id(), 987_654_321L)))
+                .containsOnly(entry(saved.id(), new ProductPersistencePort.ProductBrief(
+                        "还没上架的立牌", "https://example.test/draft-cover.png")));
+        assertThat(storage.findBriefs(List.of())).isEmpty();
+        assertThat(storage.findBriefs(null)).isEmpty();
         assertThat(storage.isListed(saved.id())).isFalse();
         assertThat(storage.isListed(987_654_321L)).isFalse();
     }

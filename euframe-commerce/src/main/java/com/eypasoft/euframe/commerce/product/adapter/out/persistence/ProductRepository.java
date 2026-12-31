@@ -224,19 +224,9 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     List<String> suggestListedTitles(@Param("status") String status,
                                      @Param("keyword") String keyword, Pageable pageable);
 
-    /** 仅投影商品主键与标题，供管理后台评价列表轻量关联商品名称。 */
-    @Query("SELECT p.id AS id, p.title AS title FROM ProductEntity p WHERE p.id IN :ids")
-    List<ProductTitle> findTitlesByIdIn(@Param("ids") Collection<Long> ids);
-
+    /** 仅投影商品主键、标题与封面，供评价列表轻量关联商品摘要。 */
     @Query("SELECT p.id AS id, p.title AS title, p.coverUrl AS coverUrl FROM ProductEntity p WHERE p.id IN :ids")
     List<ProductBriefRow> findBriefsByIdIn(@Param("ids") Collection<Long> ids);
-
-    /** {@link #findTitlesByIdIn} 的投影。 */
-    interface ProductTitle {
-        Long getId();
-
-        String getTitle();
-    }
 
     /** {@link #findBriefsByIdIn} 的投影。 */
     interface ProductBriefRow {
