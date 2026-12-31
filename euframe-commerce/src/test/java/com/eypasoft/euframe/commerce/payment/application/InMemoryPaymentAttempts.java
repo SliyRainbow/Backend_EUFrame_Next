@@ -65,6 +65,28 @@ public final class InMemoryPaymentAttempts implements PaymentAttemptPersistenceP
     }
 
     @Override
+    public List<PaymentAttempt> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        Set<Long> idSet = Set.copyOf(orderIds);
+        return stored.values().stream()
+                .filter(a -> idSet.contains(a.orderId()) && a.status() == PaymentAttemptStatus.CREATED)
+                .sorted(Comparator.comparingLong(PaymentAttempt::id).reversed())
+                .toList();
+    }
+
+    @Override
+    public void closeOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        Set<Long> idSet = Set.copyOf(orderIds);
+        for (PaymentAttempt attempt : List.copyOf(stored.values())) {
+            if (idSet.contains(attempt.orderId()) && attempt.status() == PaymentAttemptStatus.CREATED) {
+                attempt.close();
+                save(attempt);
+            }
+        }
+    }
+
+    @Override
     public List<PaymentAttempt> findUnpaidByOrder(long orderId, int limit) {
         return newestFirst(orderId, UNPAID, limit);
     }

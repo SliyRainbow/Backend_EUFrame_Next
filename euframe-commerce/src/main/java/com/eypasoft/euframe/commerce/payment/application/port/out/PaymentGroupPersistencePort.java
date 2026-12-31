@@ -2,7 +2,11 @@ package com.eypasoft.euframe.commerce.payment.application.port.out;
 
 import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
 
+import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -19,6 +23,43 @@ public interface PaymentGroupPersistencePort {
 
     /** Open ({@code CREATED}) payment groups that include {@code orderId}, newest first. */
     List<PaymentGroup> findOpenByOrder(long orderId);
+
+    /** Batch-loads distinct open ({@code CREATED}) payment groups including any of {@code orderIds}, newest first. */
+    default List<PaymentGroup> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        Map<Long, PaymentGroup> byId = new LinkedHashMap<>();
+        for (Long orderId : orderIds) {
+            for (PaymentGroup group : findOpenByOrder(orderId)) {
+                byId.putIfAbsent(group.id(), group);
+            }
+        }
+        return List.copyOf(byId.values());
+    }
+
+    /** Bulk-cancels open payment groups covering any of {@code orderIds}, optionally excluding {@code excludeGroupId}. */
+    default void cancelOpenByOrderIds(Collection<Long> orderIds, Long excludeGroupId, Instant cancelledAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        for (PaymentGroup open : findOpenByOrderIds(orderIds)) {
+            if (excludeGroupId != null && open.id() == excludeGroupId) {
+                continue;
+            }
+            open.cancel(cancelledAt);
+            save(open);
+        }
+    }
+
+    /** Bulk-cancels the specified open payment group IDs in a single update. */
+    default void cancelByIds(Collection<Long> groupIds, Instant cancelledAt) {
+        if (groupIds == null || groupIds.isEmpty()) return;
+        for (Long groupId : groupIds) {
+            findById(groupId).ifPresent(group -> {
+                if (group.isOpen()) {
+                    group.cancel(cancelledAt);
+                    save(group);
+                }
+            });
+        }
+    }
 
     /** Unpaid ({@code CREATED} or {@code CANCELLED}) payment groups that include {@code orderId}, newest first. */
     List<PaymentGroup> findUnpaidByOrder(long orderId, int limit);
@@ -44,6 +85,21 @@ public interface PaymentGroupPersistencePort {
             @Override
             public List<PaymentGroup> findOpenByOrder(long orderId) {
                 return List.of();
+            }
+
+            @Override
+            public List<PaymentGroup> findOpenByOrderIds(Collection<Long> orderIds) {
+                return List.of();
+            }
+
+            @Override
+            public void cancelOpenByOrderIds(Collection<Long> orderIds, Long excludeGroupId, Instant cancelledAt) {
+                // no-op
+            }
+
+            @Override
+            public void cancelByIds(Collection<Long> groupIds, Instant cancelledAt) {
+                // no-op
             }
 
             @Override

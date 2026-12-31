@@ -28,6 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -246,10 +247,14 @@ class CashPaymentSettlement implements CashPaymentPort {
             if (group.hasReceivedMoney()) {
                 log.error("epay group payment received twice outTradeNo={} recordedTradeNo={} tradeNo={}",
                         group.outTradeNo(), group.channelTradeNo(), tradeNo);
+                String duplicateNote = "合并支付单 " + group.outTradeNo() + " 重复收到现金支付（渠道流水号 " + tradeNo
+                        + "），款项未入账，需退款";
+                List<OrderPersistencePort.NewOrderEvent> duplicateEvents = new ArrayList<>(lockedOrders.size());
                 for (ShopOrder order : lockedOrders.values()) {
-                    orders.appendEvent(order.id(), order.status(), order.status(), OrderActor.SYSTEM, null,
-                            "合并支付单 " + group.outTradeNo() + " 重复收到现金支付（渠道流水号 " + tradeNo + "），款项未入账，需退款");
+                    duplicateEvents.add(new OrderPersistencePort.NewOrderEvent(
+                            order.id(), order.status(), order.status(), OrderActor.SYSTEM, null, duplicateNote));
                 }
+                orders.appendEvents(duplicateEvents);
                 return;
             }
             Instant now = clock.instant();
@@ -258,19 +263,32 @@ class CashPaymentSettlement implements CashPaymentPort {
             if (allPending) {
                 group.settle(tradeNo, raw, now);
                 paymentGroups.save(group);
-                for (PaymentGroupOrder member : group.orders()) {
+                List<PaymentGroupOrder> members = group.orders();
+                List<Long> memberOrderIds = new ArrayList<>(members.size());
+                List<PaymentAttempt> shareAttempts = new ArrayList<>(members.size());
+                List<ShopOrder> settledOrders = new ArrayList<>(members.size());
+                List<OrderPersistencePort.NewOrderEvent> settledEvents = new ArrayList<>(members.size());
+                String settledNote = "渠道 " + group.channel() + " 合并支付单 " + group.outTradeNo()
+                        + " 流水号 " + tradeNo;
+                for (PaymentGroupOrder member : members) {
                     ShopOrder order = lockedOrders.get(member.orderId());
+                    order.markPaid(PaymentMethod.CASH, now);
                     PaymentAttempt shareAttempt = PaymentAttempt.create(
                             sharePayNo(group, order.id()), order.id(), member.shareAmount());
                     shareAttempt.settle(tradeNo, raw, now);
-                    attempts.save(shareAttempt);
-                    order.markPaid(PaymentMethod.CASH, now);
-                    orders.save(order);
-                    closeOpenAttempts(order.id());
-                    cancelOpenGroups(order.id(), group.id(), now);
-                    orders.appendEvent(order.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.PAID,
-                            OrderActor.SYSTEM, null,
-                            "渠道 " + group.channel() + " 合并支付单 " + group.outTradeNo() + " 流水号 " + tradeNo);
+                    memberOrderIds.add(order.id());
+                    shareAttempts.add(shareAttempt);
+                    settledOrders.add(order);
+                    settledEvents.add(new OrderPersistencePort.NewOrderEvent(
+                            order.id(), OrderStatus.PENDING_PAYMENT, OrderStatus.PAID,
+                            OrderActor.SYSTEM, null, settledNote));
+                }
+                attempts.closeOpenByOrderIds(memberOrderIds);
+                attempts.saveAllSettled(shareAttempts);
+                orders.markAllPaid(memberOrderIds, PaymentMethod.CASH, now);
+                paymentGroups.cancelOpenByOrderIds(memberOrderIds, group.id(), now);
+                orders.appendEvents(settledEvents);
+                for (ShopOrder order : settledOrders) {
                     notifier.paid(order);
                 }
                 return;
@@ -278,10 +296,16 @@ class CashPaymentSettlement implements CashPaymentPort {
             group.recordUnapplied(tradeNo, raw, now);
             paymentGroups.save(group);
             log.warn("epay group payment unapplied outTradeNo={} groupStatus={}", group.outTradeNo(), snapshot.status());
+            String unappliedNote = "合并支付单 " + group.outTradeNo() + " 收到现金支付 "
+                    + group.totalAmount().toPlainString() + " 元（渠道流水号 " + tradeNo
+                    + "），因支付单已失效或包含非待支付订单，款项未入账，需退款";
+            List<OrderPersistencePort.NewOrderEvent> unappliedEvents = new ArrayList<>(lockedOrders.size());
             for (ShopOrder order : lockedOrders.values()) {
-                orders.appendEvent(order.id(), order.status(), order.status(), OrderActor.SYSTEM, null,
-                        "合并支付单 " + group.outTradeNo() + " 收到现金支付 " + group.totalAmount().toPlainString()
-                                + " 元（渠道流水号 " + tradeNo + "），因支付单已失效或包含非待支付订单，款项未入账，需退款");
+                unappliedEvents.add(new OrderPersistencePort.NewOrderEvent(
+                        order.id(), order.status(), order.status(), OrderActor.SYSTEM, null, unappliedNote));
+            }
+            orders.appendEvents(unappliedEvents);
+            for (ShopOrder order : lockedOrders.values()) {
                 notifier.paymentUnapplied(order, group.totalAmount(), tradeNo);
             }
         });
@@ -305,10 +329,16 @@ class CashPaymentSettlement implements CashPaymentPort {
 
     private Map<Long, ShopOrder> lockOrdersInOrder(List<Long> orderIds) {
         List<Long> sorted = orderIds.stream().distinct().sorted(Comparator.naturalOrder()).toList();
+        Map<Long, ShopOrder> fetched = new LinkedHashMap<>(sorted.size());
+        for (ShopOrder order : orders.findAllByIdInOrderByIdAscForUpdate(sorted)) {
+            fetched.put(order.id(), order);
+        }
         Map<Long, ShopOrder> locked = new LinkedHashMap<>(sorted.size());
         for (Long orderId : sorted) {
-            ShopOrder order = orders.findByIdForUpdate(orderId).orElseThrow(() ->
-                    new IllegalStateException("order disappeared for payment group: " + orderId));
+            ShopOrder order = fetched.get(orderId);
+            if (order == null) {
+                throw new IllegalStateException("order disappeared for payment group: " + orderId);
+            }
             locked.put(orderId, order);
         }
         return locked;

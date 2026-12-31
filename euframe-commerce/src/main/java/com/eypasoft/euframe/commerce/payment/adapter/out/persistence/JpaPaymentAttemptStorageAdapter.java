@@ -5,19 +5,24 @@ import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** 支付尝试存储端口的 JPA 实现。职责只有实体与领域互转。 */
 @Component
 class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final List<String> OPEN = List.of(PaymentAttemptStatus.CREATED.name());
     private static final List<String> UNPAID =
             List.of(PaymentAttemptStatus.CREATED.name(), PaymentAttemptStatus.CLOSED.name());
@@ -64,6 +69,46 @@ class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
     }
 
     @Override
+    public List<PaymentAttempt> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return attempts.findByOrderIdInAndStatusInOrderByIdDesc(orderIds, OPEN).stream()
+                .map(JpaPaymentAttemptStorageAdapter::toDomain)
+                .toList();
+    }
+
+    @Override
+    public void closeOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        attempts.closeOpenByOrderIds(orderIds, PaymentAttemptStatus.CREATED.name(), PaymentAttemptStatus.CLOSED.name());
+    }
+
+    @Override
+    public void saveAllSettled(List<PaymentAttempt> settledAttempts) {
+        if (settledAttempts == null || settledAttempts.isEmpty()) return;
+        int size = settledAttempts.size();
+        String[] payNos = new String[size];
+        Long[] orderIds = new Long[size];
+        BigDecimal[] amounts = new BigDecimal[size];
+        for (int i = 0; i < size; i++) {
+            PaymentAttempt attempt = settledAttempts.get(i);
+            payNos[i] = attempt.payNo();
+            orderIds[i] = attempt.orderId();
+            amounts[i] = attempt.amount();
+        }
+        PaymentAttempt first = settledAttempts.getFirst();
+        attempts.insertBatchSettled(
+                payNos,
+                orderIds,
+                amounts,
+                first.channel(),
+                first.status().name(),
+                first.channelTradeNo(),
+                toJson(first.rawNotify()),
+                first.notifyCount(),
+                first.paidAt());
+    }
+
+    @Override
     public List<PaymentAttempt> findUnpaidByOrder(long orderId, int limit) {
         return findByOrder(orderId, UNPAID, Limit.of(limit));
     }
@@ -92,6 +137,15 @@ class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
     private PaymentAttemptEntity loadForUpdate(long id) {
         return attempts.findById(id).orElseThrow(() ->
                 new IllegalStateException("payment attempt disappeared before save: " + id));
+    }
+
+    private static String toJson(Map<String, Object> rawNotify) {
+        if (rawNotify == null) return "";
+        try {
+            return JSON.writeValueAsString(rawNotify);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("failed to serialize rawNotify for batch payment attempt insert", ex);
+        }
     }
 
     private static PaymentAttempt toDomain(PaymentAttemptEntity entity) {

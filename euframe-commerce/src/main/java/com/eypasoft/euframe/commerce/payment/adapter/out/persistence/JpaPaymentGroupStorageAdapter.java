@@ -7,7 +7,10 @@ import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupStatus;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,11 +48,17 @@ class JpaPaymentGroupStorageAdapter implements PaymentGroupPersistencePort {
         entity.setCancelledAt(group.cancelledAt());
         PaymentGroupEntity saved = groups.save(entity);
         if (isNew) {
-            List<PaymentGroupOrderEntity> rows = group.orders().stream()
-                    .map(item -> new PaymentGroupOrderEntity(saved.getId(), item.orderId(), item.shareAmount()))
-                    .toList();
-            groupOrders.saveAll(rows);
-            return toDomain(saved, group.orders());
+            List<PaymentGroupOrder> items = group.orders();
+            int size = items.size();
+            Long[] orderIds = new Long[size];
+            BigDecimal[] shareAmounts = new BigDecimal[size];
+            for (int i = 0; i < size; i++) {
+                PaymentGroupOrder item = items.get(i);
+                orderIds[i] = item.orderId();
+                shareAmounts[i] = item.shareAmount();
+            }
+            groupOrders.insertBatch(saved.getId(), orderIds, shareAmounts);
+            return toDomain(saved, items);
         }
         return toDomain(saved, loadOrders(saved.getId()));
     }
@@ -67,6 +76,31 @@ class JpaPaymentGroupStorageAdapter implements PaymentGroupPersistencePort {
     @Override
     public List<PaymentGroup> findOpenByOrder(long orderId) {
         return hydrateAll(groups.findByOrderIdAndStatusInOrderByIdDesc(orderId, OPEN, Limit.unlimited()));
+    }
+
+    @Override
+    public List<PaymentGroup> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return hydrateAll(groups.findByOrderIdInAndStatusInOrderByIdDesc(orderIds, OPEN));
+    }
+
+    @Override
+    public void cancelOpenByOrderIds(Collection<Long> orderIds, Long excludeGroupId, Instant cancelledAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        if (excludeGroupId == null) {
+            groups.cancelOpenByOrderIds(orderIds, PaymentGroupStatus.CREATED.name(),
+                    PaymentGroupStatus.CANCELLED.name(), cancelledAt);
+        } else {
+            groups.cancelOpenByOrderIdsExcluding(orderIds, excludeGroupId, PaymentGroupStatus.CREATED.name(),
+                    PaymentGroupStatus.CANCELLED.name(), cancelledAt);
+        }
+    }
+
+    @Override
+    public void cancelByIds(Collection<Long> groupIds, Instant cancelledAt) {
+        if (groupIds == null || groupIds.isEmpty()) return;
+        groups.cancelByIds(groupIds, PaymentGroupStatus.CREATED.name(),
+                PaymentGroupStatus.CANCELLED.name(), cancelledAt);
     }
 
     @Override

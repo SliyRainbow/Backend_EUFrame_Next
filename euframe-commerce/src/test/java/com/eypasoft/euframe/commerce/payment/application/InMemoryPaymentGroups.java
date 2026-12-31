@@ -5,6 +5,8 @@ import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupStatus;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +55,41 @@ public final class InMemoryPaymentGroups implements PaymentGroupPersistencePort 
     @Override
     public List<PaymentGroup> findOpenByOrder(long orderId) {
         return newestFirst(orderId, Set.of(PaymentGroupStatus.CREATED), Integer.MAX_VALUE);
+    }
+
+    @Override
+    public List<PaymentGroup> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        Set<Long> idSet = Set.copyOf(orderIds);
+        return stored.values().stream()
+                .filter(g -> g.status() == PaymentGroupStatus.CREATED
+                        && g.orderIds().stream().anyMatch(idSet::contains))
+                .sorted(Comparator.comparingLong(PaymentGroup::id).reversed())
+                .toList();
+    }
+
+    @Override
+    public void cancelOpenByOrderIds(Collection<Long> orderIds, Long excludeGroupId, Instant cancelledAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        for (PaymentGroup open : findOpenByOrderIds(orderIds)) {
+            if (excludeGroupId != null && open.id() == excludeGroupId) {
+                continue;
+            }
+            open.cancel(cancelledAt);
+            save(open);
+        }
+    }
+
+    @Override
+    public void cancelByIds(Collection<Long> groupIds, Instant cancelledAt) {
+        if (groupIds == null || groupIds.isEmpty()) return;
+        Set<Long> idSet = Set.copyOf(groupIds);
+        for (PaymentGroup group : List.copyOf(stored.values())) {
+            if (idSet.contains(group.id()) && group.isOpen()) {
+                group.cancel(cancelledAt);
+                save(group);
+            }
+        }
     }
 
     @Override

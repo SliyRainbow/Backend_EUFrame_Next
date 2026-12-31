@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,28 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from ShopOrderEntity o where o.id = :id")
     Optional<ShopOrderEntity> findByIdForUpdate(@Param("id") Long id);
+
+    /** Batch-locks multiple orders in ascending primary-key order ({@code ORDER BY id ASC FOR UPDATE}). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from ShopOrderEntity o where o.id in :ids order by o.id asc")
+    List<ShopOrderEntity> findAllByIdInOrderByIdAscForUpdate(@Param("ids") Collection<Long> ids);
+
+    /** Bulk-marks locked pending orders as PAID in a single UPDATE statement. */
+    @Modifying
+    @Query("""
+            UPDATE ShopOrderEntity o
+            SET o.status = :status,
+                o.paymentMethod = :paymentMethod,
+                o.paidAt = :paidAt,
+                o.updatedAt = :updatedAt,
+                o.version = o.version + 1
+            WHERE o.id IN :ids
+            """)
+    int markAllPaid(@Param("ids") Collection<Long> ids,
+                    @Param("status") String status,
+                    @Param("paymentMethod") String paymentMethod,
+                    @Param("paidAt") Instant paidAt,
+                    @Param("updatedAt") Instant updatedAt);
 
     Page<ShopOrderEntity> findByBuyerUserIdOrderByIdDesc(Long buyerUserId, Pageable pageable);
 

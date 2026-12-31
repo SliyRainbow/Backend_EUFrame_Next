@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
+import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
@@ -88,6 +89,33 @@ public final class InMemoryOrders implements OrderPersistencePort {
     public Optional<ShopOrder> findByIdForUpdate(long orderId) {
         lockedOrderIds.add(orderId);
         return findById(orderId);
+    }
+
+    @Override
+    public List<ShopOrder> findAllByIdInOrderByIdAscForUpdate(List<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return orderIds.stream()
+                .distinct()
+                .sorted(Comparator.naturalOrder())
+                .peek(lockedOrderIds::add)
+                .map(stored::get)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+    }
+
+    @Override
+    public void markAllPaid(Collection<Long> orderIds, PaymentMethod paymentMethod, Instant paidAt) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        for (Long id : orderIds) {
+            ShopOrder existing = stored.get(id);
+            if (existing == null) continue;
+            stored.put(id, ShopOrder.rehydrate(
+                    existing.id(), existing.orderNo(), existing.buyerUserId(), existing.merchantId(),
+                    existing.idempotencyKey(), existing.lines(), OrderStatus.PAID, paymentMethod, paidAt,
+                    existing.cancelledAt(), existing.cancelReason(), existing.createdAt(),
+                    existing.shipment(), existing.settledAt(), existing.charges(),
+                    existing.automaticSettlement()));
+        }
     }
 
     /** 测「状态迁移前先锁了订单」的用例用：哪些订单被锁过。 */

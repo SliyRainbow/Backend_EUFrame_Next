@@ -33,6 +33,32 @@ public interface PaymentAttemptPersistencePort {
      */
     List<PaymentAttempt> findOpenByOrder(long orderId);
 
+    /** Batch-loads open ({@code CREATED}) attempts for all {@code orderIds}, newest first. */
+    default List<PaymentAttempt> findOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return List.of();
+        return orderIds.stream()
+                .distinct()
+                .flatMap(orderId -> findOpenByOrder(orderId).stream())
+                .toList();
+    }
+
+    /** Bulk-closes all open ({@code CREATED}) attempts for {@code orderIds} in a single update. */
+    default void closeOpenByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return;
+        for (PaymentAttempt open : findOpenByOrderIds(orderIds)) {
+            open.close();
+            save(open);
+        }
+    }
+
+    /** Bulk-inserts newly settled ({@code PAID}) per-order share attempts in a single database write. */
+    default void saveAllSettled(List<PaymentAttempt> settledAttempts) {
+        if (settledAttempts == null || settledAttempts.isEmpty()) return;
+        for (PaymentAttempt attempt : settledAttempts) {
+            save(attempt);
+        }
+    }
+
     /**
      * 订单还没收到过钱的尝试（进行中与已关闭），新的在前，至多 {@code limit} 笔。
      *

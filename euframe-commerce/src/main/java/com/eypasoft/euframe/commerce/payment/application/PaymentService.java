@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.order.application.OrderViews;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -35,9 +36,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -150,8 +153,16 @@ public class PaymentService {
     public BatchCashPaymentInitiation initiateBatchCash(long buyerId, List<Long> orderIds,
                                                         OnlinePaymentChannel channel, String returnTarget) {
         List<Long> validatedIds = validateBatchOrderIds(orderIds);
+        Map<Long, ShopOrder> ordersById = new LinkedHashMap<>(validatedIds.size());
+        for (ShopOrder order : orders.findAllByIds(validatedIds)) {
+            ordersById.put(order.id(), order);
+        }
         for (Long orderId : validatedIds) {
-            requireCashPayable(findOwned(buyerId, orderId));
+            ShopOrder order = ordersById.get(orderId);
+            if (order == null || order.buyerUserId() != buyerId) {
+                throw orderNotFound();
+            }
+            requireCashPayable(order);
         }
         EpaySettings settings = runtimeSettings.epay();
         String siteUrl = runtimeSettings.siteUrl();
@@ -161,14 +172,16 @@ public class PaymentService {
         EpayPaymentForms.requireChannel(settings, channel);
         PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
 
+        Map<String, PaymentAttempt> openAttemptsToCheck = new LinkedHashMap<>();
+        for (PaymentAttempt open : attempts.findOpenByOrderIds(validatedIds)) {
+            openAttemptsToCheck.putIfAbsent(open.payNo(), open);
+        }
         Map<Long, PaymentGroup> openGroupsToCheck = new LinkedHashMap<>();
-        for (Long orderId : validatedIds) {
-            for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
-                settlement.syncWithChannel(open);
-            }
-            for (PaymentGroup openGroup : paymentGroups.findOpenByOrder(orderId)) {
-                openGroupsToCheck.putIfAbsent(openGroup.id(), openGroup);
-            }
+        for (PaymentGroup openGroup : paymentGroups.findOpenByOrderIds(validatedIds)) {
+            openGroupsToCheck.putIfAbsent(openGroup.id(), openGroup);
+        }
+        for (PaymentAttempt open : openAttemptsToCheck.values()) {
+            settlement.syncWithChannel(open);
         }
         for (PaymentGroup openGroup : openGroupsToCheck.values()) {
             settlement.syncGroupWithChannel(openGroup);
@@ -176,7 +189,7 @@ public class PaymentService {
 
         OpenedGroup opened = Objects.requireNonNull(
                 transactions.execute(status -> openPaymentGroup(buyerId, validatedIds)));
-        List<OrderView> orderViews = opened.orders().stream().map(this::toView).toList();
+        List<OrderView> orderViews = toViews(opened.orders());
         return new BatchCashPaymentInitiation(
                 opened.group().id(),
                 opened.group().outTradeNo(),
@@ -200,11 +213,11 @@ public class PaymentService {
         for (ShopOrder order : orders.findAllByIds(latest.orderIds())) {
             ordersById.put(order.id(), order);
         }
-        List<OrderView> orderViews = latest.orderIds().stream()
+        List<ShopOrder> ordered = latest.orderIds().stream()
                 .map(ordersById::get)
                 .filter(Objects::nonNull)
-                .map(this::toView)
                 .toList();
+        List<OrderView> orderViews = toViews(ordered);
         return new PaymentGroupSyncResult(
                 latest.id(),
                 latest.outTradeNo(),
@@ -312,19 +325,39 @@ public class PaymentService {
     private OpenedGroup openPaymentGroup(long buyerId, List<Long> requestedOrderIds) {
         List<Long> sortedIds = requestedOrderIds.stream().sorted(Comparator.naturalOrder()).toList();
         Map<Long, ShopOrder> lockedById = new LinkedHashMap<>(sortedIds.size());
+        for (ShopOrder locked : orders.findAllByIdInOrderByIdAscForUpdate(sortedIds)) {
+            lockedById.put(locked.id(), locked);
+        }
         for (Long orderId : sortedIds) {
-            ShopOrder locked = orders.findByIdForUpdate(orderId)
-                    .filter(candidate -> candidate.buyerUserId() == buyerId)
-                    .orElseThrow(PaymentService::orderNotFound);
+            ShopOrder locked = lockedById.get(orderId);
+            if (locked == null || locked.buyerUserId() != buyerId) {
+                throw orderNotFound();
+            }
             requireCashPayable(locked);
-            lockedById.put(orderId, locked);
         }
         Instant now = clock.instant();
-        for (Long orderId : sortedIds) {
-            List<PaymentGroup> open = paymentGroups.findOpenByOrder(orderId);
-            for (PaymentGroup crowdedOut : open.subList(Math.min(open.size(), MAX_OPEN_ATTEMPTS - 1), open.size())) {
-                crowdedOut.cancel(now);
-                paymentGroups.save(crowdedOut);
+        List<PaymentGroup> openGroups = paymentGroups.findOpenByOrderIds(sortedIds);
+        if (!openGroups.isEmpty()) {
+            Map<Long, List<PaymentGroup>> openByOrder = new LinkedHashMap<>(sortedIds.size());
+            for (PaymentGroup group : openGroups) {
+                for (Long memberOrderId : group.orderIds()) {
+                    if (lockedById.containsKey(memberOrderId)) {
+                        openByOrder.computeIfAbsent(memberOrderId, ignored -> new ArrayList<>()).add(group);
+                    }
+                }
+            }
+            Set<Long> crowdedOutIds = new LinkedHashSet<>();
+            for (Long orderId : sortedIds) {
+                List<PaymentGroup> remaining = openByOrder.getOrDefault(orderId, List.of()).stream()
+                        .filter(candidate -> !crowdedOutIds.contains(candidate.id()))
+                        .toList();
+                for (PaymentGroup crowdedOut : remaining.subList(
+                        Math.min(remaining.size(), MAX_OPEN_ATTEMPTS - 1), remaining.size())) {
+                    crowdedOutIds.add(crowdedOut.id());
+                }
+            }
+            if (!crowdedOutIds.isEmpty()) {
+                paymentGroups.cancelByIds(crowdedOutIds, now);
             }
         }
         List<ShopOrder> ordered = new ArrayList<>(sortedIds.size());
@@ -455,6 +488,18 @@ public class PaymentService {
 
     private OrderView toView(ShopOrder order) {
         return OrderViews.of(order, merchants.summaryOf(order.merchantId()).orElse(null));
+    }
+
+    private List<OrderView> toViews(List<ShopOrder> orderList) {
+        if (orderList.isEmpty()) return List.of();
+        Set<Long> merchantIds = new LinkedHashSet<>();
+        for (ShopOrder order : orderList) {
+            merchantIds.add(order.merchantId());
+        }
+        Map<Long, MerchantSummary> summaries = merchants.summariesOf(merchantIds);
+        return orderList.stream()
+                .map(order -> OrderViews.of(order, summaries.get(order.merchantId())))
+                .toList();
     }
 
     private record OpenedAttempt(ShopOrder order, PaymentAttempt attempt) { }
