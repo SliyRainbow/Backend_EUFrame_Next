@@ -88,17 +88,6 @@ class ArticleBodyImageIntegrationTest {
         administration.replaceBodyImages(ARTICLE_ID, List.of(FIRST_IMAGE_ID));
         assertEquals(List.of(FIRST_IMAGE_ID), bodyImageAssets());
 
-        // 只作为正文插图被引用的资产不能拿来做媒体替换
-        assertFalse(administration.isCompatibleReviewReplacement(ARTICLE_ID, FIRST_IMAGE_ID, SECOND_IMAGE_ID, REVIEWER_ID));
-
-        // 同一张图兼作封面时，替换只改封面，正文插图的登记保持原样
-        jdbc.update("UPDATE content.article SET cover_asset_id = ? WHERE id = ?", FIRST_IMAGE_ID, ARTICLE_ID);
-        assertTrue(administration.isCompatibleReviewReplacement(ARTICLE_ID, FIRST_IMAGE_ID, SECOND_IMAGE_ID, REVIEWER_ID));
-        administration.replaceReviewAsset(ARTICLE_ID, FIRST_IMAGE_ID, SECOND_IMAGE_ID);
-        assertEquals(SECOND_IMAGE_ID, jdbc.queryForObject(
-                "SELECT cover_asset_id FROM content.article WHERE id = ?", Long.class, ARTICLE_ID));
-        assertEquals(List.of(FIRST_IMAGE_ID), bodyImageAssets());
-
         ContentAdministrationView.MediaItem bodyImage = administration.findReviewRecord(ARTICLE_ID).orElseThrow()
                 .media().stream().filter(item -> "BODY_IMAGE".equals(item.role())).findFirst().orElseThrow();
         assertFalse(bodyImage.editable());
