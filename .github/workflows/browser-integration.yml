@@ -26,24 +26,24 @@ jobs:
         spec: [commerce-lifecycle.spec.ts, content-review-regression.spec.ts, content-publication.spec.ts]
     steps:
       - name: Check out the selected backend revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: backend
           persist-credentials: false
       - name: Check out the selected frontend revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SliyRainbow/Frontend_EUFrame_Next
           ref: ${{ inputs.frontend_ref }}
           token: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
           persist-credentials: false
           path: frontend
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -65,8 +65,8 @@ jobs:
           -Deuframe.frontend="$GITHUB_WORKSPACE/frontend"
           -Deuframe.browser-spec=${{ matrix.spec }}
       - name: Preserve browser and backend evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: user-flow-evidence-${{ matrix.spec }}
           path: |
@@ -76,4 +76,6 @@ jobs:
             frontend/target/live-finance-results.json
             frontend/test-results/
             backend/**/target/surefire-reports/
-          retention-days: 7
+          retention-days: 3
+          compression-level: 9
+          if-no-files-found: ignore
