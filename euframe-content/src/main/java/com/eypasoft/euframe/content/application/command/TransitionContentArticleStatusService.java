@@ -47,7 +47,7 @@ public class TransitionContentArticleStatusService {
         }
     }
 
-    private static void validateTransition(ArticleStatus current, ArticleStatus target) {
+    static void validateTransition(ArticleStatus current, ArticleStatus target) {
         if (current == target) {
             throw new BusinessException(409, "文章已处于目标状态");
         }
