@@ -34,10 +34,15 @@ public interface ContentSearchReader {
     PageResult<SearchRow> findOwned(long ownerId, ArticleType type, PageWindow pageable);
 
     default PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, PageWindow pageable, ContentRating viewerRating) {
-        return findFavorites(ownerId, viewerId, null, pageable, viewerRating);
+        return findFavorites(ownerId, viewerId, null, null, null, pageable, viewerRating);
     }
 
-    PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating);
+    default PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating) {
+        return findFavorites(ownerId, viewerId, collectionId, null, null, pageable, viewerRating);
+    }
+
+    PageResult<SearchRow> findFavorites(
+            long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword, PageWindow pageable, ContentRating viewerRating);
 
     record TrendingTagRow(long tagId, String name, long articleCount, double score) {
     }

@@ -366,8 +366,11 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     }
 
     @Override
-    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating) {
-        return fallback.findFavorites(ownerId, viewerId, collectionId, pageable, viewerRating);
+    public PageResult<SearchRow> findFavorites(
+            long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword,
+            PageWindow pageable, ContentRating viewerRating
+    ) {
+        return fallback.findFavorites(ownerId, viewerId, collectionId, type, keyword, pageable, viewerRating);
     }
 
     @Override

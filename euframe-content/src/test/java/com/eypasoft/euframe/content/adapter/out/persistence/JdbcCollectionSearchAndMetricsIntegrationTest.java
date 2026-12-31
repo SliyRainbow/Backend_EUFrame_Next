@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
+import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
@@ -91,6 +92,85 @@ class JdbcCollectionSearchAndMetricsIntegrationTest {
     }
 
     @Test
+    void findFavoritesFiltersByTypeKeywordTitleTagAndCombinedCriteria() {
+        long videoWork = 9_610_104L;
+        long musicWork = 9_610_105L;
+        long tagId = 9_610_201L;
+        long percentTagId = 9_610_202L;
+        try {
+            article(videoWork, "Starlight Melody PV", ArticleType.VIDEO);
+            article(musicWork, "Nightfall Piano Suite", ArticleType.MUSIC);
+            jdbc.update("INSERT INTO content.tag (id, name, normalized_name) VALUES (?, ?, ?)",
+                    tagId, "Orchestral", "orchestral");
+            jdbc.update("INSERT INTO content.tag (id, name, normalized_name) VALUES (?, ?, ?)",
+                    percentTagId, "100%_Live", "100%_live");
+            jdbc.update("INSERT INTO content.article_tag (article_id, tag_id, position) VALUES (?, ?, 0)",
+                    musicWork, tagId);
+            jdbc.update("INSERT INTO content.article_tag (article_id, tag_id, position) VALUES (?, ?, 1)",
+                    musicWork, percentTagId);
+
+            collect(publicFolderA, videoWork, "2026-09-06T00:00:00Z");
+            collect(publicFolderB, musicWork, "2026-09-07T00:00:00Z");
+            collect(privateFolder, videoWork, "2026-09-08T00:00:00Z");
+
+            // Type filter alone
+            var videosOnly = search.findFavorites(OWNER_ID, VISITOR_ID, null, ArticleType.VIDEO, null,
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(videosOnly.totalElements()).isEqualTo(1);
+            assertThat(videosOnly.content()).extracting(row -> row.id()).containsExactly(videoWork);
+
+            // Keyword matches title case-insensitively
+            var titleMatch = search.findFavorites(OWNER_ID, VISITOR_ID, null, null, "melody",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(titleMatch.totalElements()).isEqualTo(1);
+            assertThat(titleMatch.content()).extracting(row -> row.id()).containsExactly(videoWork);
+
+            // Keyword matches tag name case-insensitively
+            var tagMatch = search.findFavorites(OWNER_ID, VISITOR_ID, null, null, "orchest",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(tagMatch.totalElements()).isEqualTo(1);
+            assertThat(tagMatch.content()).extracting(row -> row.id()).containsExactly(musicWork);
+
+            // LIKE wildcards (% and _) are escaped literally
+            var wildcardLiteralMatch = search.findFavorites(OWNER_ID, VISITOR_ID, null, null, "100%_",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(wildcardLiteralMatch.totalElements()).isEqualTo(1);
+            assertThat(wildcardLiteralMatch.content()).extracting(row -> row.id()).containsExactly(musicWork);
+
+            var wildcardNonMatch = search.findFavorites(OWNER_ID, VISITOR_ID, null, null, "Work%One",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(wildcardNonMatch.totalElements()).isZero();
+
+            // Combined collectionId + type + keyword
+            var combinedMatch = search.findFavorites(OWNER_ID, VISITOR_ID, publicFolderA, ArticleType.VIDEO, "starlight",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(combinedMatch.totalElements()).isEqualTo(1);
+            assertThat(combinedMatch.content()).extracting(row -> row.id()).containsExactly(videoWork);
+
+            var combinedMismatchFolder = search.findFavorites(OWNER_ID, VISITOR_ID, publicFolderB, ArticleType.VIDEO, "starlight",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(combinedMismatchFolder.totalElements()).isZero();
+
+            var combinedMismatchType = search.findFavorites(OWNER_ID, VISITOR_ID, null, ArticleType.LITERATURE, "orchestral",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(combinedMismatchType.totalElements()).isZero();
+
+            // Visibility still enforced when keyword matches private-only article
+            var visitorPrivateKeyword = search.findFavorites(OWNER_ID, VISITOR_ID, null, null, "Three",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(visitorPrivateKeyword.totalElements()).isZero();
+
+            var ownerPrivateKeyword = search.findFavorites(OWNER_ID, OWNER_ID, null, null, "Three",
+                    new PageWindow(0, 20), ContentRating.GENERAL);
+            assertThat(ownerPrivateKeyword.totalElements()).isEqualTo(1);
+            assertThat(ownerPrivateKeyword.content()).extracting(row -> row.id()).containsExactly(ARTICLE_THREE);
+        } finally {
+            jdbc.update("DELETE FROM content.article WHERE id IN (?, ?)", videoWork, musicWork);
+            jdbc.update("DELETE FROM content.tag WHERE id IN (?, ?)", tagId, percentTagId);
+        }
+    }
+
+    @Test
     void metricsCountsDistinctCollectedArticlesAcrossFolders() {
         // 5 total rows in collection_article across 3 folders, but only 3 distinct article_ids
         assertThat(metrics.getUserMetrics(OWNER_ID).favoriteCount()).isEqualTo(3L);
@@ -146,12 +226,20 @@ class JdbcCollectionSearchAndMetricsIntegrationTest {
     }
 
     private void article(long id, String title) {
+        article(id, title, ArticleType.LITERATURE);
+    }
+
+    private void article(long id, String title, ArticleType type) {
         jdbc.update("""
                 INSERT INTO content.article (
                     id, author_id, article_type, status, visibility, title, body_html, content_rating, published_at
-                ) VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', ?, '', 'GENERAL', CURRENT_TIMESTAMP)
-                """, id, OWNER_ID, title);
-        jdbc.update("INSERT INTO content.literature_article (article_id) VALUES (?)", id);
+                ) VALUES (?, ?, ?, 'PUBLISHED', 'PUBLIC', ?, '', 'GENERAL', CURRENT_TIMESTAMP)
+                """, id, OWNER_ID, type.name(), title);
+        if (type == ArticleType.LITERATURE) {
+            jdbc.update("INSERT INTO content.literature_article (article_id) VALUES (?)", id);
+        } else if (type == ArticleType.MUSIC) {
+            jdbc.update("INSERT INTO content.music_article (article_id) VALUES (?)", id);
+        }
         jdbc.update("INSERT INTO content.article_stat (article_id) VALUES (?)", id);
     }
 
