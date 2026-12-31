@@ -26,6 +26,7 @@ import com.eypasoft.euframe.user.ledger.domain.WalletHistoryEntry;
 import com.eypasoft.euframe.user.theme.application.ThemeService;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -171,8 +172,9 @@ public class UserService implements UserProfileUseCase {
         resp.setPrivacy(user.getPrivacy());
         resp.setLocation(user.getLocation());
         // 三方绑定状态
-        resp.setQqBound(externalAccounts.isBound(userId, "QQ"));
-        resp.setWxBound(externalAccounts.isBound(userId, "WECHAT"));
+        Set<String> boundProviders = externalAccounts.boundProviders(userId);
+        resp.setQqBound(boundProviders != null && boundProviders.contains("QQ"));
+        resp.setWxBound(boundProviders != null && boundProviders.contains("WECHAT"));
         return resp;
     }
 
@@ -202,11 +204,15 @@ public class UserService implements UserProfileUseCase {
         if (user.getBirthday() != null && (isSelf || disclosure.birthdayPublic())) {
             resp.setBirthdayMonthDay(user.getBirthday().format(java.time.format.DateTimeFormatter.ofPattern("MM-dd")));
         }
+        FollowQueryPort.ProfileFollowSummary followSummary = follows.profileSummary(targetUserId, currentUserId);
+        if (followSummary == null) {
+            followSummary = FollowQueryPort.ProfileFollowSummary.EMPTY;
+        }
         boolean profileVisible;
         if ("PUBLIC".equals(privacy) || isSelf) {
             profileVisible = true;
         } else if ("FRIENDS".equals(privacy)) {
-            profileVisible = currentUserId != null && areMutualFollowers(currentUserId, targetUserId);
+            profileVisible = currentUserId != null && followSummary.isMutual();
         } else {
             profileVisible = false; // PRIVATE 或未知值兜底
         }
@@ -221,20 +227,13 @@ public class UserService implements UserProfileUseCase {
         if (isSelf) resp.setTheme(themeService.activeThemeOf(targetUserId).orElse(null));
 
         // 基础计数
-        long fCount = follows.followerCount(targetUserId);
-        long fingCount = follows.followingCount(targetUserId);
-        resp.setFollowerCount(fCount);
-        resp.setFollowingCount(fingCount);
-
-        boolean isFollowing = false;
-        if (currentUserId != null && !currentUserId.equals(targetUserId)) {
-            isFollowing = follows.isFollowing(currentUserId, targetUserId);
-        }
-        resp.setFollowed(isFollowing);
+        resp.setFollowerCount(followSummary.followerCount());
+        resp.setFollowingCount(followSummary.followingCount());
+        resp.setFollowed(followSummary.viewerFollowsTarget());
 
         if (contentStatisticsProvider.isPresent()) {
             UserContentStatisticsProvider.UserContentStatistics stats =
-                    contentStatisticsProvider.get().getStatistics(targetUserId);
+                    contentStatisticsProvider.get().getStatistics(targetUserId, isSelf);
             resp.setContentCount(stats.contentCount());
             resp.setVideoCount(stats.videoCount());
             resp.setMusicCount(stats.musicCount());
@@ -248,8 +247,12 @@ public class UserService implements UserProfileUseCase {
         }
         // 帖子数以论坛域为准（content 的 POST 类型是历史遗留，个人主页帖子 tab 已接论坛）
         forumStatisticsProvider.ifPresent(provider -> {
-            resp.setPostCount(provider.publishedTopicCount(targetUserId));
-            if (isSelf) resp.setFavoriteTopicCount(provider.favoriteTopicCount(targetUserId));
+            UserForumStatisticsProvider.UserForumStatistics forumStats =
+                    provider.getStatistics(targetUserId, isSelf);
+            if (forumStats != null) {
+                resp.setPostCount(forumStats.publishedTopicCount());
+                if (isSelf) resp.setFavoriteTopicCount(forumStats.favoriteTopicCount());
+            }
         });
         // 未装配商城统计服务时，资料页的收藏商品数使用默认值 0。
         if (isSelf) commerceStatisticsProvider.ifPresent(provider ->
@@ -402,16 +405,5 @@ public class UserService implements UserProfileUseCase {
     @Override
     public PageResult<WalletHistoryEntry> getWalletHistory(Long userId, String type, int page, int size) {
         return walletService.getHistory(userId, type, page, size);
-    }
-
-    /**
-     * 双向关注判定：A 关注 B 且 B 关注 A 才算"互关"。FRIENDS 隐私级别专用。
-     * 用两次 exists 查询而不是 join，因为 follows 已有这个索引覆盖的方法、
-     * 且 FRIENDS 隐私是相对低频路径，没必要新增 join 查询方法。
-     */
-    private boolean areMutualFollowers(Long a, Long b) {
-        if (a == null || b == null || a.equals(b)) return false;
-        return follows.isFollowing(a, b)
-                && follows.isFollowing(b, a);
     }
 }

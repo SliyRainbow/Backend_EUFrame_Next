@@ -52,11 +52,12 @@ class UserProfileTransactionIntegrationTest {
             user.setNickname("snapshot-" + jdbc.queryForObject("SELECT value FROM public.profile_tx_probe", Integer.class));
             return Optional.of(user);
         });
-        when(follows.followerCount(7L)).thenAnswer(call -> {
+        when(follows.profileSummary(7L, null)).thenAnswer(call -> {
             try (var connection = source.getConnection(); var statement = connection.createStatement()) {
                 statement.executeUpdate("UPDATE public.profile_tx_probe SET value = 2");
             }
-            return jdbc.queryForObject("SELECT value FROM public.profile_tx_probe", Long.class);
+            long count = jdbc.queryForObject("SELECT value FROM public.profile_tx_probe", Long.class);
+            return new FollowQueryPort.ProfileFollowSummary(count, 0L, false, false);
         });
         var privacy = mock(com.eypasoft.euframe.user.identity.application.port.in.ManageUserPrivacyUseCase.class);
         when(privacy.get(7L)).thenReturn(new com.eypasoft.euframe.user.identity.application.privacy.UserPrivacySettings(

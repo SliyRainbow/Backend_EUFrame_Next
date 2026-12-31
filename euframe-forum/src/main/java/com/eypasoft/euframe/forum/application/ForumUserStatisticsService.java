@@ -27,4 +27,12 @@ public class ForumUserStatisticsService implements UserForumStatisticsProvider {
         if (userId == null || userId <= 0) return 0;
         return topics.countFavoritesByUser(userId);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserForumStatistics getStatistics(Long userId, boolean includeFavorites) {
+        if (userId == null || userId <= 0) return new UserForumStatistics(0L, 0L);
+        ForumTopicPersistencePort.UserTopicCounts counts = topics.countUserTopics(userId, includeFavorites);
+        return new UserForumStatistics(counts.publishedCount(), counts.favoriteCount());
+    }
 }

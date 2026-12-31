@@ -4,8 +4,10 @@ import com.eypasoft.euframe.user.api.AccountStandingSql;
 import com.eypasoft.euframe.user.api.DecorationKind;
 import com.eypasoft.euframe.user.decoration.application.port.out.WardrobePersistencePort;
 import com.eypasoft.euframe.user.decoration.domain.CatalogItem;
+import com.eypasoft.euframe.user.decoration.domain.DecorationLook;
 import com.eypasoft.euframe.user.decoration.domain.OwnedItem;
 import com.eypasoft.euframe.user.decoration.domain.WardrobeEntry;
+import com.eypasoft.euframe.user.ledger.domain.WalletPrice;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -39,9 +41,22 @@ class JpaWardrobeStorageAdapter implements WardrobePersistencePort {
      * 穿戴表按主键 (user_id, kind) 的前缀取，拥有表按主键回查到期时刻。
      */
     private static final String WORN_SQL = """
-            SELECT e.user_id, e.item_id
+            SELECT e.user_id,
+                   c.id,
+                   c.kind,
+                   c.name,
+                   c.description,
+                   c.image_url,
+                   c.title_text,
+                   c.color,
+                   c.price_points,
+                   c.price_amount,
+                   c.duration_days,
+                   c.listed,
+                   c.sort_order
             FROM decoration.equipped_item e
             JOIN decoration.owned_item o ON o.user_id = e.user_id AND o.item_id = e.item_id
+            JOIN decoration.catalog_item c ON c.id = e.item_id
             WHERE e.user_id IN (:userIds)
               AND (o.expires_at IS NULL OR o.expires_at > :now)
               AND %s
@@ -127,14 +142,25 @@ class JpaWardrobeStorageAdapter implements WardrobePersistencePort {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userIds", userIds.stream().distinct().toList())
                 .addValue("now", Timestamp.from(now));
-        List<WornItem> rows = jdbc.query(WORN_SQL, params,
-                (rs, rowNum) -> new WornItem(rs.getLong("user_id"), rs.getLong("item_id")));
-        if (rows.isEmpty()) return Map.of();
-        Map<Long, CatalogItem> catalog = itemsById(rows.stream().map(WornItem::itemId).distinct().toList());
         Map<Long, List<CatalogItem>> worn = new HashMap<>();
-        for (WornItem row : rows) {
-            worn.computeIfAbsent(row.userId(), userId -> new ArrayList<>()).add(catalog.get(row.itemId()));
-        }
+        jdbc.query(WORN_SQL, params, rs -> {
+            long userId = rs.getLong("user_id");
+            DecorationKind kind = DecorationKind.valueOf(rs.getString("kind"));
+            Long pricePoints = rs.getObject("price_points", Long.class);
+            Integer durationDays = rs.getObject("duration_days", Integer.class);
+            CatalogItem item = new CatalogItem(
+                    rs.getLong("id"),
+                    kind,
+                    rs.getString("name"),
+                    rs.getString("description"),
+                    DecorationLook.of(kind, rs.getString("image_url"), rs.getString("title_text"), rs.getString("color")),
+                    new WalletPrice(pricePoints, rs.getBigDecimal("price_amount")),
+                    durationDays,
+                    rs.getBoolean("listed"),
+                    rs.getInt("sort_order")
+            );
+            worn.computeIfAbsent(userId, id -> new ArrayList<>()).add(item);
+        });
         return worn;
     }
 
@@ -142,6 +168,4 @@ class JpaWardrobeStorageAdapter implements WardrobePersistencePort {
         return items.findAllById(itemIds).stream()
                 .collect(Collectors.toMap(CatalogItemEntity::getId, CatalogItemEntity::toDomain, (left, right) -> left));
     }
-
-    private record WornItem(long userId, long itemId) { }
 }

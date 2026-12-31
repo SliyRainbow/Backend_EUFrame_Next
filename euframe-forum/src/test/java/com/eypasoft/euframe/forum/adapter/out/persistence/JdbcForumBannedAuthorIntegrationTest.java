@@ -100,6 +100,10 @@ class JdbcForumBannedAuthorIntegrationTest {
                 .containsExactly(otherTopic);
         assertThat(topics.countFavoritesByUser(COLLECTOR)).isEqualTo(1);
         assertThat(topics.countPublishedByAuthor(AUTHOR)).isZero();
+        assertThat(topics.countUserTopics(COLLECTOR, true))
+                .isEqualTo(new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.UserTopicCounts(0, 1));
+        assertThat(topics.countUserTopics(AUTHOR, false))
+                .isEqualTo(new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.UserTopicCounts(0, 0));
         assertThat(ids(topics.searchPublished(KEYWORD, 0, 20, ANONYMOUS))).containsExactly(otherTopic);
         assertThat(topics.countPublishedByKeyword(KEYWORD, ANONYMOUS)).isEqualTo(1);
         assertThat(scores.sumByAuthor(AUTHOR)).isZero();
@@ -131,8 +135,50 @@ class JdbcForumBannedAuthorIntegrationTest {
         assertThat(ids(topics.listPinned(BOARD, StreamFilter.ALL, null, false))).contains(bannedPinned);
         assertThat(topics.countPublishedByAuthor(AUTHOR)).isEqualTo(2);
         assertThat(topics.countFavoritesByUser(COLLECTOR)).isEqualTo(2);
+        assertThat(topics.countUserTopics(AUTHOR, true))
+                .isEqualTo(new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.UserTopicCounts(2, 0));
+        assertThat(topics.countUserTopics(COLLECTOR, true))
+                .isEqualTo(new com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.UserTopicCounts(0, 2));
         assertThat(scores.sumByAuthor(AUTHOR)).isEqualTo(5);
         assertThat(replies.findPublishedById(bannedFloor).orElseThrow().authorInGoodStanding()).isTrue();
+    }
+
+    @Test
+    void countUserTopicsRunsOneStatementAndSkipsFavoritesTableWhenDisabled() {
+        java.util.List<String> executedSql = new java.util.ArrayList<>();
+        javax.sql.DataSource raw = PostgresIntegrationDatabase.dataSource();
+        javax.sql.DataSource recording = (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(
+                javax.sql.DataSource.class.getClassLoader(),
+                new Class<?>[]{javax.sql.DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(raw, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof java.sql.Connection conn) {
+                        return java.lang.reflect.Proxy.newProxyInstance(
+                                java.sql.Connection.class.getClassLoader(),
+                                new Class<?>[]{java.sql.Connection.class},
+                                (cProxy, cMethod, cArgs) -> {
+                                    if ("prepareStatement".equals(cMethod.getName()) && cArgs != null && cArgs.length > 0 && cArgs[0] instanceof String sql) {
+                                        executedSql.add(sql);
+                                    }
+                                    return cMethod.invoke(conn, cArgs);
+                                });
+                    }
+                    return result;
+                });
+        var countingTopics = new JdbcForumTopicAdapter(new NamedParameterJdbcTemplate(recording), new JsoupForumContentSanitizer());
+
+        var selfCounts = countingTopics.countUserTopics(COLLECTOR, true);
+        assertThat(selfCounts.publishedCount()).isZero();
+        assertThat(selfCounts.favoriteCount()).isEqualTo(2L);
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql.getFirst()).contains("forum.topic_favorite");
+
+        executedSql.clear();
+        var publicCounts = countingTopics.countUserTopics(AUTHOR, false);
+        assertThat(publicCounts.publishedCount()).isEqualTo(2L);
+        assertThat(publicCounts.favoriteCount()).isZero();
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql.getFirst()).doesNotContain("forum.topic_favorite");
     }
 
     private static List<Long> ids(List<TopicRecord> records) {
