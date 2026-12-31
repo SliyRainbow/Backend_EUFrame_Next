@@ -126,6 +126,76 @@ class ContentTrendingFeedIntegrationTest {
     }
 
     @Test
+    void bandBoundaryPaginationProducesIdenticalOrderAcrossDifferentPageSizes() {
+        jdbc.update("""
+                INSERT INTO content.article(id, author_id, article_type, status, visibility, title, summary, body_html, content_rating, published_at)
+                SELECT 9742000 + n, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'Band ' || n, '', '', 'GENERAL', ?
+                FROM generate_series(1, 230) n
+                """, AUTHOR, Timestamp.from(T0.minusSeconds(800 * 86400L)));
+        refreshScores();
+
+        List<Long> by37 = collectAll(37, 1337L);
+        List<Long> by50 = collectAll(50, 1337L);
+        List<Long> by25 = collectAll(25, 1337L);
+
+        assertThat(by37).hasSize(234).doesNotHaveDuplicates();
+        assertThat(by50).isEqualTo(by37);
+        assertThat(by25).isEqualTo(by37);
+    }
+
+    @Test
+    void exactBandSizeCatalogTerminatesCleanlyWithoutEmptyTrailingPage() {
+        // 4 existing GENERAL articles + 196 = 200 (exact SHUFFLE_BAND_SIZE)
+        jdbc.update("""
+                INSERT INTO content.article(id, author_id, article_type, status, visibility, title, summary, body_html, content_rating, published_at)
+                SELECT 9743000 + n, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', 'ExactBand ' || n, '', '', 'GENERAL', ?
+                FROM generate_series(1, 196) n
+                """, AUTHOR, Timestamp.from(T0.minusSeconds(800 * 86400L)));
+        refreshScores();
+
+        List<Long> visited = new ArrayList<>();
+        ContentFeedView.Page current = page("trending", null, 50, ContentRating.GENERAL, 99L);
+        int pages = 0;
+        while (true) {
+            pages++;
+            assertThat(current.items()).isNotEmpty();
+            visited.addAll(ids(current));
+            if (!current.hasMore()) break;
+            current = page("trending", current.nextCursor(), 50, ContentRating.GENERAL, null);
+        }
+        assertThat(pages).isEqualTo(4);
+        assertThat(current.nextCursor()).isNull();
+        assertThat(visited).hasSize(200).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void legacyT2TrendingCursorsAndMalformedBandCursorsAreRejected() {
+        String legacyT2 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ("t2|ALL|none|-1.25|42|" + RECENT + "|" + FeedTestClock.INSTANCE.today())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> page("trending", legacyT2, 20, ContentRating.GENERAL, null))
+                .isInstanceOf(BusinessException.class);
+
+        String halfBandT3 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ("t3|ALL|none|-1.25|42|" + RECENT + "|" + FeedTestClock.INSTANCE.today() + "|5.5|none")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> page("trending", halfBandT3, 20, ContentRating.GENERAL, null))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    private List<Long> collectAll(int pageSize, long seed) {
+        List<Long> visited = new ArrayList<>();
+        ContentFeedView.Page current = page("trending", null, pageSize, ContentRating.GENERAL, seed);
+        for (int guard = 0; guard < 30; guard++) {
+            visited.addAll(ids(current));
+            if (!current.hasMore()) break;
+            current = page("trending", current.nextCursor(), pageSize, ContentRating.GENERAL, null);
+        }
+        assertThat(current.hasMore()).isFalse();
+        return visited;
+    }
+
+    @Test
     void latestCursorKeepsTheDatabaseTimestampPrecision() {
         Timestamp published = Timestamp.from(Instant.parse("2026-06-20T12:34:56.123456Z"));
         jdbc.update("UPDATE content.article SET published_at = ? WHERE id IN (?, ?)", published, RECENT, BRAND_NEW);

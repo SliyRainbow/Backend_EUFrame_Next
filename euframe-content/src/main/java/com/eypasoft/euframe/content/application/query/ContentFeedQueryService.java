@@ -48,8 +48,8 @@ import org.springframework.cache.annotation.CacheConfig;
 public class ContentFeedQueryService implements GetContentFeedUseCase, ListContentByAuthorsUseCase, ListContentByIdsUseCase {
     /** 发布时间游标协议版本号（保留完整时间戳精度）。 */
     private static final String CURSOR_VERSION = "3";
-    /** 热度排序游标协议版本号（包含热度排序键、随机种子与基准业务日期）。 */
-    private static final String TRENDING_CURSOR_VERSION = "t2";
+    /** 热度排序游标协议版本号（包含热度排序键、随机种子、作品 ID、基准业务日期与分带边界）。 */
+    private static final String TRENDING_CURSOR_VERSION = "t3";
 
     private final ContentFeedReader reader;
     private final MediaAssetReader assets;
@@ -334,13 +334,15 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
     private record Anchor(ContentFeedReader.FeedCursor cursor, Long seed, LocalDate rankingDay) { }
 
     /**
-     * 编码热度排序游标：封装作品类型、分类标识、排序键值、随机种子、作品 ID 与基准业务日期，
+     * 编码热度排序游标：封装作品类型、分类标识、排序键值、随机种子、作品 ID、基准业务日期与分带边界，
      * 使后续分页请求无需重复传递首页随机种子即可沿同一确定性序列继续翻页。
      */
     private static String encodeTrendingCursor(ArticleType type, String category, Long seed, LocalDate day, ContentFeedReader.FeedRow row) {
         String payload = String.join("|", TRENDING_CURSOR_VERSION, type == null ? "ALL" : type.name(),
                 category == null ? "none" : category, Double.toString(row.rankKey()),
-                seed == null ? "none" : Long.toString(seed), Long.toString(row.id()), day.toString());
+                seed == null ? "none" : Long.toString(seed), Long.toString(row.id()), day.toString(),
+                row.bandStartScore() == null ? "none" : Double.toString(row.bandStartScore()),
+                row.bandStartId() == null ? "none" : Long.toString(row.bandStartId()));
         return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -349,7 +351,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         try {
             String payload = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
             String[] parts = payload.split("\\|", -1);
-            if (parts.length != 7 || !TRENDING_CURSOR_VERSION.equals(parts[0])
+            if (parts.length != 9 || !TRENDING_CURSOR_VERSION.equals(parts[0])
                     || !(type == null ? "ALL" : type.name()).equals(parts[1])
                     || !(category == null ? "none" : category).equals(parts[2])) {
                 throw new BusinessException("内容游标与当前查询不匹配");
@@ -363,7 +365,14 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
             }
             LocalDate day = LocalDate.parse(parts[6]);
             if (day.isAfter(clock.today()) || day.isBefore(clock.today().minusDays(30))) throw new BusinessException("内容游标已过期，请刷新");
-            return new Anchor(ContentFeedReader.FeedCursor.trending(rankKey, id), seed, day);
+            Double bandStartScore = "none".equals(parts[7]) ? null : Double.parseDouble(parts[7]);
+            Long bandStartId = "none".equals(parts[8]) ? null : Long.parseLong(parts[8]);
+            if ((bandStartScore == null) != (bandStartId == null)
+                    || (bandStartScore != null && (!Double.isFinite(bandStartScore) || bandStartId <= 0))
+                    || (seed == null && bandStartScore != null)) {
+                throw new BusinessException("内容游标无效");
+            }
+            return new Anchor(ContentFeedReader.FeedCursor.trending(rankKey, id, bandStartScore, bandStartId), seed, day);
         } catch (BusinessException exception) {
             throw exception;
         } catch (IllegalArgumentException | DateTimeException exception) {

@@ -20,9 +20,8 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
 import com.eypasoft.euframe.recommendation.engine.domain.SessionPosition;
 import com.eypasoft.euframe.recommendation.privacy.application.port.in.ManagePrivacySettingUseCase;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.Cacheable;
 
 import java.util.HashMap;
 import java.util.ArrayList;
@@ -41,7 +40,6 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>会话失效后使用原种子重算，从新批次的第一页返回；客户端依据批次标识清理旧分页。</p>
  */
 @Service
-@CacheConfig(cacheResolver = "revisionCacheResolver")
 public class RecommendationService implements GetRecommendationsUseCase {
     /** 一次会话排多少部：每页 20 条是 15 页。 */
     static final int SESSION_SIZE = 300;
@@ -56,7 +54,7 @@ public class RecommendationService implements GetRecommendationsUseCase {
     private final RecommendationReasons reasons;
     private final BusinessClock clock;
     private final ContentFeatureQuery scopedFeatures;
-    private final RuntimeSettingsProvider settings;
+    private final DailyDiscoveryFeedCache dailyDiscoveryCache;
 
     public RecommendationService(GetContentFeedUseCase contentFeed,
                                  ListContentByIdsUseCase contentCards,
@@ -67,6 +65,20 @@ public class RecommendationService implements GetRecommendationsUseCase {
                                  RecommendationReasons reasons,
                                  BusinessClock clock, ContentFeatureQuery scopedFeatures,
                                  RuntimeSettingsProvider settings) {
+        this(contentFeed, contentCards, privacy, signals, pipeline, sessions, reasons, clock, scopedFeatures,
+                new DailyDiscoveryFeedCache(contentFeed, clock, settings));
+    }
+
+    @Autowired
+    public RecommendationService(GetContentFeedUseCase contentFeed,
+                                 ListContentByIdsUseCase contentCards,
+                                 ManagePrivacySettingUseCase privacy,
+                                 SignalCollector signals,
+                                 RecommendationPipeline pipeline,
+                                 RecommendationSessionStore sessions,
+                                 RecommendationReasons reasons,
+                                 BusinessClock clock, ContentFeatureQuery scopedFeatures,
+                                 DailyDiscoveryFeedCache dailyDiscoveryCache) {
         this.contentFeed = contentFeed;
         this.contentCards = contentCards;
         this.privacy = privacy;
@@ -76,31 +88,25 @@ public class RecommendationService implements GetRecommendationsUseCase {
         this.reasons = reasons;
         this.clock = clock;
         this.scopedFeatures = scopedFeatures;
-        this.settings = settings;
+        this.dailyDiscoveryCache = dailyDiscoveryCache;
     }
 
     @Override
-    @Cacheable(cacheNames = "content-feed",
-            key = "'discovery|' + #scope.key() + '|' + #size + '|' + #viewer.contentRating() + '|' + #root.target.contentMask()",
-            condition = "#viewer.isGuest() && (#cursor == null || #cursor.isBlank()) && #seed == null",
-            sync = true)
     public RecommendationPage page(RecommendationViewer viewer, String cursor, int size, Long seed, ContentScope scope) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         if (viewer.isGuest() || !privacy.settingOf(viewer.userId()).personalizedEnabled()) {
-            Long discoverySeed = seed != null ? seed : cursor == null || cursor.isBlank()
-                    ? Math.floorMod(31 * clock.today().toEpochDay() + scope.key().hashCode(), Integer.MAX_VALUE - 1L) + 1 : null;
+            boolean blankCursor = cursor == null || cursor.isBlank();
+            if (blankCursor && seed == null) {
+                return dailyDiscoveryCache.firstPage(scope, pageSize, viewer.contentRating());
+            }
             ContentFeedView.Page trending = contentFeed.getFeed(
                     scope.type() == null ? null : scope.type().name(), TRENDING_SORT, cursor, pageSize,
-                    viewer.contentRating(), scope.category(), discoverySeed);
+                    viewer.contentRating(), scope.category(), seed);
             // 带回请求里的种子：前端据此重新验证第一页，拿到的还是这一个打乱顺序
             return new RecommendationPage(trending.items(), trending.nextCursor(), trending.hasMore(), pageSize,
-                    discoverySeed, false, List.of());
+                    seed, false, List.of());
         }
         return personalized(viewer.userId(), viewer.contentRating(), cursor, pageSize, seed, scope);
-    }
-
-    public String contentMask() {
-        return RuntimeSettingsProvider.FeatureModules.of(settings).contentMask();
     }
 
     private RecommendationPage personalized(long userId, ContentRating rating, String cursor, int pageSize, Long seed, ContentScope scope) {
