@@ -18,6 +18,9 @@ public interface ManageForumModeratorsUseCase {
     /** 版主申请收件箱；status 为空取全部。 */
     List<ApplicationEntry> listApplications(String status);
 
+    /** 按状态统计版主申请数量；status 为空统计全部。 */
+    long countApplications(String status);
+
     /** 批准申请：授权 + 标记申请已处理。 */
     void approveApplication(long applicationId, long operatorId, String note);
 

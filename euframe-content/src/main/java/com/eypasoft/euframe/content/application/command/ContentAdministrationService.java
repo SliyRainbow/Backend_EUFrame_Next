@@ -909,6 +909,12 @@ public class ContentAdministrationService implements ManageContentUseCase {
         return content.dashboardCounts();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public long countPendingReviews() {
+        return content.countReviewQueue();
+    }
+
     private ContentDownloadSettings normalizeDownloads(
             long articleId,
             long reviewerId,

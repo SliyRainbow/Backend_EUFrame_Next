@@ -82,6 +82,13 @@ public final class InMemoryPayouts implements PayoutPersistencePort {
     }
 
     @Override
+    public long countWithdrawalsByStatus(WithdrawalStatus status) {
+        return withdrawals.values().stream()
+                .filter(withdrawal -> withdrawal.status() == status)
+                .count();
+    }
+
+    @Override
     public WithdrawalTotals withdrawalTotalsOf(long merchantId) {
         return new WithdrawalTotals(sum(merchantId, PENDING), sum(merchantId, Set.of(WithdrawalStatus.PAID)));
     }

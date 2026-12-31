@@ -17,4 +17,7 @@ interface MerchantApplicationRepository extends JpaRepository<MerchantApplicatio
 
     /** 审核队列按提交顺序处理；排序键与 idx_merchant_application_queue 对齐，避免额外排序。 */
     Page<MerchantApplicationEntity> findByStatusOrderByCreatedAtAscIdAsc(String status, Pageable pageable);
+
+    /** 走 idx_merchant_application_queue 索引计数。 */
+    long countByStatus(String status);
 }

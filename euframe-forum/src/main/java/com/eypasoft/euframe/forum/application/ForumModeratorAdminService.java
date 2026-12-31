@@ -124,6 +124,12 @@ public class ForumModeratorAdminService implements ManageForumModeratorsUseCase 
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public long countApplications(String status) {
+        return applications.count(normalizeStatus(status));
+    }
+
+    @Override
     @Transactional
     public void approveApplication(long applicationId, long operatorId, String note) {
         ApplicationRow row = requirePending(applicationId);

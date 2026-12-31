@@ -20,4 +20,7 @@ public interface ManageReportsUseCase {
 
     /** 各目标类型的待处置数量，供管理端概览与侧栏角标。 */
     ReportView.Summary summary();
+
+    /** 当前待处置（OPEN）举报总数，仅做计数，供管理端侧栏角标使用。 */
+    long countOpen();
 }

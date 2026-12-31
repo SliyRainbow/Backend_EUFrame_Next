@@ -135,6 +135,11 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
+    public long countByStatus(ProductStatus status) {
+        return products.countByStatus(java.util.Objects.requireNonNull(status, "status").name());
+    }
+
+    @Override
     public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
                                           StorefrontFilter filter, PageWindow window) {
         StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;

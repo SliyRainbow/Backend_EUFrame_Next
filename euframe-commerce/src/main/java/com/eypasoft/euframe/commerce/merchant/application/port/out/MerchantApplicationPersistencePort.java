@@ -35,4 +35,7 @@ public interface MerchantApplicationPersistencePort {
 
     /** 后台审核队列：按状态取，先提交的排在前面。 */
     PageResult<MerchantApplication> findByStatus(MerchantApplicationStatus status, PageWindow window);
+
+    /** 按状态统计入驻申请数量。 */
+    long countByStatus(MerchantApplicationStatus status);
 }

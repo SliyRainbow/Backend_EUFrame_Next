@@ -34,6 +34,9 @@ public interface PayoutPersistencePort {
      */
     PageResult<MerchantWithdrawal> findWithdrawalsByStatus(WithdrawalStatus status, PageWindow window);
 
+    /** 按状态统计提现数量。走 {@code idx_merchant_withdrawal_status}。 */
+    long countWithdrawalsByStatus(WithdrawalStatus status);
+
     /** 店铺占着余额的提现：还没办结的（排队与打款中）、已经打出去的。 */
     WithdrawalTotals withdrawalTotalsOf(long merchantId);
 

@@ -18,6 +18,9 @@ public interface ModerateCommentsUseCase {
     /** 最新的在前；关键词按评论文字模糊匹配 */
     PageResult<Item> list(Query query, PageWindow page);
 
+    /** 按条件仅统计评论数量，不拉取行记录或关联作者。 */
+    long count(Query query);
+
     /** 审核通过一条处于待审核（{@code PENDING}）状态的评论并递增所属作品评论数。 */
     Approval approve(long commentId, long moderatorId);
 

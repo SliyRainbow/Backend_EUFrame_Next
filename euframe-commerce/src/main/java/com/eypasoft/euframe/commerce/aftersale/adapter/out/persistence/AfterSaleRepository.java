@@ -49,6 +49,9 @@ interface AfterSaleRepository extends JpaRepository<AfterSaleEntity, Long> {
     /** 走 {@code idx_after_sale_status (status, id)}。 */
     Page<AfterSaleEntity> findByStatusOrderByIdDesc(String status, Pageable pageable);
 
+    /** 走 {@code idx_after_sale_status (status, id)} 索引计数。 */
+    long countByStatus(String status);
+
     /** 走 {@code idx_after_sale_due (status, due_at, id)}。 */
     @Query("SELECT a FROM AfterSaleEntity a WHERE a.status IN :statuses AND a.dueAt IS NOT NULL AND a.dueAt <= :now"
             + " ORDER BY a.dueAt ASC, a.id ASC")

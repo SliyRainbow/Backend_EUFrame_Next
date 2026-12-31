@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -109,6 +110,12 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
     @Transactional(readOnly = true)
     public PageResult<MerchantApplicationView> list(MerchantApplicationStatus status, PageWindow window) {
         return applications.findByStatus(status, window).map(MerchantOnboardingService::toView);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long count(MerchantApplicationStatus status) {
+        return applications.countByStatus(Objects.requireNonNull(status, "status"));
     }
 
     @Override

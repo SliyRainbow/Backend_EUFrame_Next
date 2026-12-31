@@ -19,6 +19,9 @@ public interface ReviewMerchantApplicationUseCase {
     /** 审核队列。按状态筛选，先提交的排前面。 */
     PageResult<MerchantApplicationView> list(MerchantApplicationStatus status, PageWindow window);
 
+    /** 按状态统计入驻申请数量，仅做索引计数。 */
+    long count(MerchantApplicationStatus status);
+
     MerchantApplicationView get(long applicationId);
 
     /**

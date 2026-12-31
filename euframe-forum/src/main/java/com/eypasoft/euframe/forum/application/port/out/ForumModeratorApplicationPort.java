@@ -16,6 +16,9 @@ public interface ForumModeratorApplicationPort {
     /** status 为空时取全部；按提交时间正序（先到先处理）。 */
     List<ApplicationRow> list(String status, int limit);
 
+    /** status 为空时统计全部；按状态走 idx_forum_moderator_application_status 索引计数。 */
+    long count(String status);
+
     Optional<ApplicationRow> findById(long id);
 
     /** 只有仍处于 PENDING 的申请能被处置，返回是否命中。 */

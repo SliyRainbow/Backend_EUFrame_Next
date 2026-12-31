@@ -18,6 +18,9 @@ public interface ArbitrateAfterSaleUseCase {
     /** 售后单，新的在前；status 为 null 时不过滤（平台介入的待办是 ESCALATED）。 */
     PageResult<AfterSaleView> list(AfterSaleStatus status, PageWindow window);
 
+    /** 按状态统计售后单数量（status 为 null 时统计全部），不装配订单与商户视图。 */
+    long count(AfterSaleStatus status);
+
     AfterSaleDetail get(long afterSaleId);
 
     /** 一张订单的售后，新的在前。后台订单详情用。 */
@@ -37,6 +40,9 @@ public interface ArbitrateAfterSaleUseCase {
 
     /** 待人工处理的退款：FAILED（钱没动，可修好原因后重退）与 UNKNOWN（结果不明，要到通道后台核对），先到的在前。 */
     PageResult<RefundView> refunds(RefundStatus status, PageWindow window);
+
+    /** 按状态统计退款记录数量，不装配订单、商户或支付尝试视图。 */
+    long countRefunds(RefundStatus status);
 
     /**
      * 人工核对的结论。到通道后台看过：退了（或已在通道后台手工退掉）就记已退，售后与订单随之办结；

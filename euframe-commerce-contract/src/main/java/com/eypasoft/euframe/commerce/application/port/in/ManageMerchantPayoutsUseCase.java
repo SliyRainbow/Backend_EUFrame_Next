@@ -18,6 +18,9 @@ public interface ManageMerchantPayoutsUseCase {
     /** 提现，按状态（排队的是 REQUESTED，打款中的是 PROCESSING）：没办结的先申请的在前，办结的新的在前。 */
     PageResult<WithdrawalAdminView> withdrawals(WithdrawalStatus status, PageWindow window);
 
+    /** 按状态统计提现申请数量，不装配店铺摘要视图。 */
+    long countWithdrawals(WithdrawalStatus status);
+
     /**
      * 开始打款：认领这笔提现（此后店主不能撤回，只有这位管理员能登记打款或驳回），
      * 并取出去打款要用的收款账户明文（户名与完整账号）。每次取用都记日志：谁、哪一笔。

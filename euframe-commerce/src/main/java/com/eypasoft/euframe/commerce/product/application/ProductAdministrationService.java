@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.Objects;
 
 /**
  * 商品的平台处置编排层：取出聚合、调用一次意图方法、写回。
@@ -74,6 +75,12 @@ public class ProductAdministrationService implements AdministerProductUseCase {
     @Transactional(readOnly = true)
     public PageResult<ProductView> list(ProductStatus status, PageWindow window) {
         return products.findByStatus(status, window).map(ProductViews::of);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long count(ProductStatus status) {
+        return products.countByStatus(Objects.requireNonNull(status, "status"));
     }
 
     @Override

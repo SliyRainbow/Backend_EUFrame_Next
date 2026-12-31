@@ -40,6 +40,9 @@ public interface AfterSalePersistencePort {
     /** 平台：按状态（比如等裁定的 ESCALATED），新的在前；status 为 null 时不过滤。 */
     PageResult<AfterSale> findByStatus(AfterSaleStatus status, PageWindow window);
 
+    /** 平台：按状态统计售后单数量；status 为 null 时统计全部。 */
+    long countByStatus(AfterSaleStatus status);
+
     /** 当前这一步已过期限、等系统推进的，先到期的在前。走 {@code idx_after_sale_due}。 */
     List<AfterSale> findOverdue(Instant now, int limit);
 

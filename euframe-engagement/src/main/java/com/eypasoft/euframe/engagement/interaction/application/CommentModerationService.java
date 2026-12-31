@@ -78,6 +78,15 @@ public class CommentModerationService implements ModerateCommentsUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public long count(Query query) {
+        Query effective = query == null ? new Query(null, null, null, null) : query;
+        Query normalized = new Query(normalizeKeyword(effective.keyword()), positiveOrNull(effective.articleId()),
+                positiveOrNull(effective.userId()), effective.status());
+        return comments.count(normalized);
+    }
+
+    @Override
     @Transactional
     @CacheEvict(cacheNames = "content-article", key = "#result.articleId()")
     public Approval approve(long commentId, long moderatorId) {

@@ -87,6 +87,13 @@ final class InMemoryRefunds implements RefundPersistencePort {
     }
 
     @Override
+    public long countByStatus(RefundStatus status) {
+        return stored.values().stream()
+                .filter(refund -> refund.status() == status)
+                .count();
+    }
+
+    @Override
     public List<Long> findUnappliedPaymentsNeverRefunded(int limit) {
         return attempts.findByStatus(PaymentAttemptStatus.UNAPPLIED, new PageWindow(0, 1000)).content().stream()
                 .map(PaymentAttempt::id)
