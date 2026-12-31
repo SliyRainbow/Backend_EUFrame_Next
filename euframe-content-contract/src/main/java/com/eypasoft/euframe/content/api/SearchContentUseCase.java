@@ -28,8 +28,13 @@ public interface SearchContentUseCase {
     PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size);
     default PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, int page, int size, ContentRating viewerRating) {
-        return favorites(ownerId, viewerId, null, page, size, viewerRating);
+        return favorites(ownerId, viewerId, null, null, null, page, size, viewerRating);
     }
 
-    PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, Long collectionId, int page, int size, ContentRating viewerRating);
+    default PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, Long collectionId, int page, int size, ContentRating viewerRating) {
+        return favorites(ownerId, viewerId, collectionId, null, null, page, size, viewerRating);
+    }
+
+    PageResult<ContentSearchView.Item> favorites(
+            long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword, int page, int size, ContentRating viewerRating);
 }

@@ -138,6 +138,29 @@ class ContentSearchQueryServiceTest {
     }
 
     @Test
+    void forwardsTypeAndTrimmedKeywordOnFavoritesQuery() {
+        var service = serviceWith(Map.of(9L, new AuthorSummary(9, "阿绫", "https://cdn.example/a.png")));
+        when(reader.findFavorites(7L, 7L, 55L, ArticleType.VIDEO, "starlight", new PageWindow(0, 20), ContentRating.GENERAL))
+                .thenReturn(page(List.of(row(1, 9))));
+
+        var items = service.favorites(7, 7L, 55L, ArticleType.VIDEO, "  starlight  ", 1, 20, ContentRating.GENERAL).content();
+
+        assertEquals(1, items.size());
+        assertEquals("阿绫", items.getFirst().authorNickname());
+    }
+
+    @Test
+    void treatsBlankFavoritesKeywordAsUnfiltered() {
+        var service = serviceWith(Map.of(9L, new AuthorSummary(9, "阿绫", null)));
+        when(reader.findFavorites(7L, null, 55L, new PageWindow(0, 20), ContentRating.GENERAL))
+                .thenReturn(page(List.of(row(1, 9))));
+
+        var items = service.favorites(7, null, 55L, null, "   ", 1, 20, ContentRating.GENERAL).content();
+
+        assertEquals(1, items.size());
+    }
+
+    @Test
     void staysUsableWithoutTheUserModule() {
         // 用户模块可以整个不部署：作者信息留空，查询本身照常
         when(assets.findAllById(any())).thenReturn(Map.of());

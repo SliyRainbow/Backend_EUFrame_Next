@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
@@ -484,7 +485,10 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     @Override
-    public PageResult<SearchRow> findFavorites(long ownerId, Long viewerId, Long collectionId, PageWindow pageable, ContentRating viewerRating) {
+    public PageResult<SearchRow> findFavorites(
+            long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword,
+            PageWindow pageable, ContentRating viewerRating
+    ) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
                 .addValue("viewerId", viewerId == null ? -1L : viewerId)
@@ -500,11 +504,36 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             collectionPredicate = " AND collection.id = :collectionId ";
             parameters.addValue("collectionId", collectionId);
         }
+        String typePredicate = "";
+        if (type != null) {
+            typePredicate = " AND a.article_type = :articleType ";
+            parameters.addValue("articleType", type.name());
+        }
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
+            normalizedKeyword = null;
+        }
+        String keywordPredicate = "";
+        if (normalizedKeyword != null) {
+            keywordPredicate = """
+                     AND (
+                        a.title ILIKE :keywordPattern ESCAPE '\\'
+                        OR EXISTS (
+                            SELECT 1
+                            FROM content.article_tag at
+                            JOIN content.tag t ON t.id = at.tag_id
+                            WHERE at.article_id = a.id
+                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
+                        )
+                    )
+                    """;
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
+        }
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
-                """ + collectionPredicate
+                """ + collectionPredicate + typePredicate + keywordPredicate
                 + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
         String pageSql = """

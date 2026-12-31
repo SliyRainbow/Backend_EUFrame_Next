@@ -104,6 +104,29 @@ class CollectionFoldersHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(totalElements(owner, articlesBase)).isEqualTo(2);
         assertThat(totalElements(owner, articlesBase + "?collectionId=" + privateFolderId)).isEqualTo(2);
 
+        // Optional keyword & type query parameters filter collection articles and preserve backward compatibility
+        long musicArticle = jdbc.queryForObject("""
+                INSERT INTO content.article(author_id,article_type,status,visibility,title,body_html,content_rating,published_at)
+                VALUES (?, 'MUSIC','PUBLISHED','PUBLIC','Twilight Acoustic', '', 'GENERAL',CURRENT_TIMESTAMP) RETURNING id
+                """, Long.class, ownerId);
+        jdbc.update("INSERT INTO content.music_article(article_id) VALUES (?)", musicArticle);
+        jdbc.update("INSERT INTO content.article_stat(article_id) VALUES (?)", musicArticle);
+        long tagId = jdbc.queryForObject("""
+                INSERT INTO content.tag(name, normalized_name) VALUES ('AmbientMix', 'ambientmix') RETURNING id
+                """, Long.class);
+        jdbc.update("INSERT INTO content.article_tag(article_id, tag_id, position) VALUES (?, ?, 0)", musicArticle, tagId);
+        assertThat(request(owner, "PUT", "/api/v1/collections/" + publicFolderId + "/articles/" + musicArticle, "{}").statusCode()).isEqualTo(200);
+
+        assertThat(totalElements(guest, articlesBase)).isEqualTo(2);
+        assertThat(totalElements(guest, articlesBase + "?type=MUSIC")).isEqualTo(1);
+        assertThat(totalElements(guest, articlesBase + "?type=all")).isEqualTo(2);
+        assertThat(totalElements(guest, articlesBase + "?keyword=Acoustic")).isEqualTo(1);
+        assertThat(totalElements(guest, articlesBase + "?keyword=ambient")).isEqualTo(1);
+        assertThat(totalElements(guest, articlesBase + "?collectionId=" + publicFolderId + "&type=MUSIC&keyword=ambient")).isEqualTo(1);
+        assertThat(totalElements(guest, articlesBase + "?collectionId=" + publicFolderId + "&type=VIDEO&keyword=ambient")).isZero();
+        assertThat(request(guest, "GET", articlesBase + "?type=INVALID", null).statusCode()).isEqualTo(400);
+        assertThat(request(owner, "DELETE", "/api/v1/collections/" + publicFolderId + "/articles/" + musicArticle, null).statusCode()).isEqualTo(200);
+
         // PATCH /api/v1/collections/{id} renames and toggles visibility independently
         var patchRes = request(owner, "PATCH", "/api/v1/collections/" + privateFolderId,
                 "{\"name\":\"Shared Art\",\"visibility\":\"PUBLIC\"}");

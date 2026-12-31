@@ -148,11 +148,22 @@ public class ContentSearchQueryService implements SearchContentUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, Long collectionId, int page, int size, ContentRating viewerRating) {
+    public PageResult<ContentSearchView.Item> favorites(
+            long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword,
+            int page, int size, ContentRating viewerRating
+    ) {
         PageWindow pageable = pageRequest(page, size);
-        return map(collectionId == null
-                ? reader.findFavorites(ownerId, viewerId, pageable, viewerRating)
-                : reader.findFavorites(ownerId, viewerId, collectionId, pageable, viewerRating));
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
+            normalizedKeyword = null;
+        }
+        if (collectionId == null && type == null && normalizedKeyword == null) {
+            return map(reader.findFavorites(ownerId, viewerId, pageable, viewerRating));
+        }
+        if (type == null && normalizedKeyword == null) {
+            return map(reader.findFavorites(ownerId, viewerId, collectionId, pageable, viewerRating));
+        }
+        return map(reader.findFavorites(ownerId, viewerId, collectionId, type, normalizedKeyword, pageable, viewerRating));
     }
 
     private PageWindow pageRequest(int page, int size) {
