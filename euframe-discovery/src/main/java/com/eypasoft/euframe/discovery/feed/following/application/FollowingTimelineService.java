@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.discovery.feed.following.application;
 
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.TimelineBound;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -17,12 +18,16 @@ import com.eypasoft.euframe.forum.application.query.ForumTopicCardView;
 import com.eypasoft.euframe.engagement.api.ArticleLikeQuery;
 import com.eypasoft.euframe.user.api.FollowDirectory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * 拉模式的关注动态：每次请求现取关注的人在两个来源里的最新记录，在内存里按
@@ -44,13 +49,23 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
     private final ArticleLikeQuery likes;
     private final TopicFavoriteQuery favorites;
     private final RuntimeSettingsProvider runtimeSettings;
+    private final Executor readExecutor;
 
     public FollowingTimelineService(FollowDirectory follows,
                                     ListContentByAuthorsUseCase contents,
                                     ListTopicsByAuthorsUseCase topics,
                                     ArticleLikeQuery likes,
                                     TopicFavoriteQuery favorites) {
-        this(follows, contents, topics, likes, favorites, RuntimeSettingsProvider.DEFAULTS);
+        this(follows, contents, topics, likes, favorites, RuntimeSettingsProvider.DEFAULTS, Runnable::run);
+    }
+
+    public FollowingTimelineService(FollowDirectory follows,
+                                    ListContentByAuthorsUseCase contents,
+                                    ListTopicsByAuthorsUseCase topics,
+                                    ArticleLikeQuery likes,
+                                    TopicFavoriteQuery favorites,
+                                    RuntimeSettingsProvider runtimeSettings) {
+        this(follows, contents, topics, likes, favorites, runtimeSettings, Runnable::run);
     }
 
     @Autowired
@@ -59,13 +74,15 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
                                     ListTopicsByAuthorsUseCase topics,
                                     ArticleLikeQuery likes,
                                     TopicFavoriteQuery favorites,
-                                    RuntimeSettingsProvider runtimeSettings) {
+                                    RuntimeSettingsProvider runtimeSettings,
+                                    @Qualifier(FollowingTimelineReadExecutorConfig.BEAN_NAME) Executor readExecutor) {
         this.follows = follows;
         this.contents = contents;
         this.topics = topics;
         this.likes = likes;
         this.favorites = favorites;
         this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.readExecutor = Objects.requireNonNull(readExecutor, "readExecutor");
     }
 
     @Override
@@ -81,25 +98,51 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
 
         RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         int perSource = pageSize + 1;
-        List<Candidate> merged = new ArrayList<>(perSource * 2);
-        if (effective.includes(TimelineSource.CONTENT) && !"00000".equals(modules.contentMask())) {
-            for (ContentFeedView.Item item : contents.listPublishedBy(
-                    authorIds, boundFor(after, TimelineSource.CONTENT), perSource, viewer.contentRating())) {
-                if (item.type() != null && !modules.allowsArticleType(item.type().name())) {
-                    continue;
-                }
-                merged.add(new Candidate(
-                        new TimelinePosition(item.publishedAt(), TimelineSource.CONTENT, Long.parseLong(item.id())),
-                        item, null));
+        boolean fetchContent = effective.includes(TimelineSource.CONTENT) && !"00000".equals(modules.contentMask());
+        boolean fetchTopics = effective.includes(TimelineSource.FORUM_TOPIC) && modules.community();
+
+        List<ContentFeedView.Item> contentItems = List.of();
+        List<ForumTopicCardView> topicItems = List.of();
+        if (fetchContent && fetchTopics) {
+            CompletableFuture<List<ContentFeedView.Item>> contentFuture = null;
+            CompletableFuture<List<ForumTopicCardView>> topicsFuture;
+            try {
+                contentFuture = ParallelReads.supply(
+                        () -> contents.listPublishedBy(
+                                authorIds, boundFor(after, TimelineSource.CONTENT), perSource, viewer.contentRating()),
+                        readExecutor);
+                topicsFuture = ParallelReads.supply(
+                        () -> topics.listPublishedBy(
+                                authorIds, boundFor(after, TimelineSource.FORUM_TOPIC), perSource, viewer.forumViewer()),
+                        readExecutor);
+            } catch (RuntimeException | Error ex) {
+                ParallelReads.cancelAll(contentFuture);
+                throw ex;
             }
+            ParallelReads.awaitAll(contentFuture, topicsFuture);
+            contentItems = contentFuture.join();
+            topicItems = topicsFuture.join();
+        } else if (fetchContent) {
+            contentItems = contents.listPublishedBy(
+                    authorIds, boundFor(after, TimelineSource.CONTENT), perSource, viewer.contentRating());
+        } else if (fetchTopics) {
+            topicItems = topics.listPublishedBy(
+                    authorIds, boundFor(after, TimelineSource.FORUM_TOPIC), perSource, viewer.forumViewer());
         }
-        if (effective.includes(TimelineSource.FORUM_TOPIC) && modules.community()) {
-            for (ForumTopicCardView topic : topics.listPublishedBy(
-                    authorIds, boundFor(after, TimelineSource.FORUM_TOPIC), perSource, viewer.forumViewer())) {
-                merged.add(new Candidate(
-                        new TimelinePosition(topic.publishedAt(), TimelineSource.FORUM_TOPIC, Long.parseLong(topic.id())),
-                        null, topic));
+
+        List<Candidate> merged = new ArrayList<>(perSource * 2);
+        for (ContentFeedView.Item item : contentItems) {
+            if (item.type() != null && !modules.allowsArticleType(item.type().name())) {
+                continue;
             }
+            merged.add(new Candidate(
+                    new TimelinePosition(item.publishedAt(), TimelineSource.CONTENT, Long.parseLong(item.id())),
+                    item, null));
+        }
+        for (ForumTopicCardView topic : topicItems) {
+            merged.add(new Candidate(
+                    new TimelinePosition(topic.publishedAt(), TimelineSource.FORUM_TOPIC, Long.parseLong(topic.id())),
+                    null, topic));
         }
         merged.sort(Comparator.comparing(Candidate::position));
 
@@ -124,8 +167,26 @@ public class FollowingTimelineService implements GetFollowingTimelineUseCase {
     private List<FollowingTimelineView.Entry> withViewerState(long viewerId, List<Candidate> page) {
         List<Long> contentIds = idsOf(page, TimelineSource.CONTENT);
         List<Long> topicIds = idsOf(page, TimelineSource.FORUM_TOPIC);
-        Set<Long> liked = contentIds.isEmpty() ? Set.of() : likes.likedArticleIds(viewerId, contentIds);
-        Set<Long> favorited = topicIds.isEmpty() ? Set.of() : favorites.favoritedTopicIds(viewerId, topicIds);
+        Set<Long> liked;
+        Set<Long> favorited;
+        if (!contentIds.isEmpty() && !topicIds.isEmpty()) {
+            CompletableFuture<Set<Long>> likedFuture = null;
+            CompletableFuture<Set<Long>> favoritedFuture;
+            try {
+                likedFuture = ParallelReads.supply(() -> likes.likedArticleIds(viewerId, contentIds), readExecutor);
+                favoritedFuture = ParallelReads.supply(
+                        () -> favorites.favoritedTopicIds(viewerId, topicIds), readExecutor);
+            } catch (RuntimeException | Error ex) {
+                ParallelReads.cancelAll(likedFuture);
+                throw ex;
+            }
+            ParallelReads.awaitAll(likedFuture, favoritedFuture);
+            liked = likedFuture.join();
+            favorited = favoritedFuture.join();
+        } else {
+            liked = contentIds.isEmpty() ? Set.of() : likes.likedArticleIds(viewerId, contentIds);
+            favorited = topicIds.isEmpty() ? Set.of() : favorites.favoritedTopicIds(viewerId, topicIds);
+        }
         return page.stream()
                 .map(candidate -> candidate.content() != null
                         ? FollowingTimelineView.Entry.ofContent(candidate.content(), liked.contains(candidate.position().id()))
