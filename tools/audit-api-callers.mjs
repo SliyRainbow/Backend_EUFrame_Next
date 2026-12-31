@@ -4,8 +4,33 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 const backend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const frontend = path.resolve(process.argv[2] ?? path.join(backend, '..', '[Frontend]euframe-community'))
-const ts = createRequire(path.join(frontend, 'package.json'))('typescript')
+const configuredFrontend = process.argv[2]?.trim() || process.env.FRONTEND_REPO_DIR?.trim()
+const frontend = path.resolve(configuredFrontend || path.join(backend, '..', 'Frontend_EUFrame_Next'))
+if (!fs.existsSync(frontend) || !fs.statSync(frontend).isDirectory()) {
+  console.error(
+    `Frontend repository directory not found: ${frontend}\n` +
+    'Pass the frontend path as an argument, set FRONTEND_REPO_DIR, or check out Frontend_EUFrame_Next next to Backend_EUFrame_Next.'
+  )
+  process.exit(1)
+}
+const typescriptDir = path.join(frontend, 'node_modules', 'typescript')
+if (!fs.existsSync(typescriptDir)) {
+  console.error(
+    `Missing TypeScript dependency in frontend repository: ${typescriptDir}\n` +
+    'Install frontend dependencies (e.g. `npm ci` in the frontend repository) or set FRONTEND_REPO_DIR to a frontend checkout with installed dependencies.'
+  )
+  process.exit(1)
+}
+let ts
+try {
+  ts = createRequire(path.join(frontend, 'package.json'))('typescript')
+} catch (error) {
+  console.error(
+    `Failed to load TypeScript from frontend repository (${frontend}): ${error?.message ?? error}\n` +
+    'Install frontend dependencies (e.g. `npm ci` in the frontend repository) or set FRONTEND_REPO_DIR to a frontend checkout with installed dependencies.'
+  )
+  process.exit(1)
+}
 const contracts = path.join(backend, 'doc', 'api')
 const rows = fs.readFileSync(path.join(contracts, 'operations.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
 const operations = rows.map(row => {
