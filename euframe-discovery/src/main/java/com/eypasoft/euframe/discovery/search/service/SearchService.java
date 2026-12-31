@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.discovery.search.service;
 
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
@@ -28,7 +29,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 
 @Service
@@ -145,24 +145,24 @@ public class SearchService {
         CompletableFuture<PageResult<IdentityAccountView>> usersFuture;
         try {
             if (contentEnabled) {
-                contentFuture = CompletableFuture.supplyAsync(
+                contentFuture = ParallelReads.supply(
                         () -> content.overview(keyword, OVERVIEW_SIZE, viewerRating), readExecutor);
                 submitted.add(contentFuture);
             }
             if (canViewForum) {
-                forumFuture = CompletableFuture.supplyAsync(
+                forumFuture = ParallelReads.supply(
                         () -> forum.search(keyword, 1, OVERVIEW_SIZE, viewer), readExecutor);
                 submitted.add(forumFuture);
             }
-            usersFuture = CompletableFuture.supplyAsync(
+            usersFuture = ParallelReads.supply(
                     () -> accounts.searchPublic(keyword, 0, OVERVIEW_SIZE), readExecutor);
             submitted.add(usersFuture);
         } catch (RuntimeException | Error ex) {
-            cancelAll(submitted.toArray(CompletableFuture[]::new));
+            ParallelReads.cancelAll(submitted.toArray(CompletableFuture[]::new));
             throw ex;
         }
 
-        awaitAll(submitted.toArray(CompletableFuture[]::new));
+        ParallelReads.awaitAll(submitted.toArray(CompletableFuture[]::new));
 
         SearchResponse response = new SearchResponse();
         var grouped = contentFuture != null
@@ -341,58 +341,5 @@ public class SearchService {
                 item.viewCount(), item.likeCount(), item.createdAt(), item.updatedAt(),
                 item.coverWidth(), item.coverHeight(), item.preview(), item.commentCount(), item.favoriteCount(), item.publishedAt()
         ));
-    }
-
-    static void awaitAll(CompletableFuture<?>... futures) {
-        if (futures.length == 0) {
-            return;
-        }
-        CompletableFuture<Void> all = CompletableFuture.allOf(futures);
-        CompletableFuture<Void> failFast = new CompletableFuture<>();
-        for (CompletableFuture<?> future : futures) {
-            future.whenComplete((value, error) -> {
-                if (error != null && failFast.completeExceptionally(error)) {
-                    cancelAll(futures);
-                }
-            });
-        }
-        all.whenComplete((ignored, error) -> {
-            if (error == null) {
-                failFast.complete(null);
-            } else if (failFast.completeExceptionally(error)) {
-                cancelAll(futures);
-            }
-        });
-        try {
-            failFast.join();
-        } catch (CompletionException ex) {
-            cancelAll(futures);
-            throw unwrap(ex);
-        } catch (RuntimeException | Error ex) {
-            cancelAll(futures);
-            throw ex;
-        }
-    }
-
-    private static void cancelAll(CompletableFuture<?>... futures) {
-        for (CompletableFuture<?> future : futures) {
-            if (future != null && !future.isDone()) {
-                future.cancel(true);
-            }
-        }
-    }
-
-    private static RuntimeException unwrap(Throwable ex) {
-        Throwable current = ex;
-        while (current instanceof CompletionException && current.getCause() != null) {
-            current = current.getCause();
-        }
-        if (current instanceof RuntimeException runtime) {
-            return runtime;
-        }
-        if (current instanceof Error error) {
-            throw error;
-        }
-        return new CompletionException(current);
     }
 }

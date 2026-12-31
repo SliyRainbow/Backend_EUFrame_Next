@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.engagement.api.CollectedArticleQuery;
 import com.eypasoft.euframe.engagement.api.ArticleEngagementQuery;
 import com.eypasoft.euframe.engagement.api.ArticleEngagementQuery.EngagementKind;

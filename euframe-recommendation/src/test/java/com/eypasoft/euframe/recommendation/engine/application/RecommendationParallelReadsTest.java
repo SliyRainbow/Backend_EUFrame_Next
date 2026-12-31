@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.common.concurrent.BoundedReadExecutors;
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.api.ContentCandidateQuery;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
@@ -39,7 +41,7 @@ import com.eypasoft.euframe.user.api.FollowDirectory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
@@ -55,6 +57,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,7 +71,7 @@ class RecommendationParallelReadsTest {
     private static final Instant NOW = Instant.parse("2026-09-25T00:00:00Z");
     private static final long USER = 7L;
 
-    private ThreadPoolTaskExecutor executor;
+    private ExecutorService executor;
 
     @BeforeEach
     void setUp() {
@@ -331,7 +334,7 @@ class RecommendationParallelReadsTest {
         assertThat(parallelRanked).isEqualTo(sequentialRanked).isNotEmpty();
 
         // Stress test concurrent callers on a 4-thread pool to prove no thread-pool starvation deadlock.
-        ThreadPoolTaskExecutor smallPool = new RecommendationReadExecutorConfig().recommendationReadExecutor(4, 16);
+        ExecutorService smallPool = new RecommendationReadExecutorConfig().recommendationReadExecutor(4, 16);
         try {
             CandidateRecall smallRecall = new CandidateRecall(seqCandidates, new EmptyEngagementQuery(), (s, v, p) -> List.of(), smallPool);
             RelatedContentCandidates smallRelated = new RelatedContentCandidates(
@@ -392,6 +395,31 @@ class RecommendationParallelReadsTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("上游不可用");
         assertThat(sibling.isCancelled()).isTrue();
+    }
+
+    @Test
+    void springConfigBindsRecommendationReadExecutorPropertiesAndShutsDownOnClose() {
+        BoundedReadExecutors.BoundedReadExecutor[] captured = new BoundedReadExecutors.BoundedReadExecutor[1];
+        new ApplicationContextRunner()
+                .withUserConfiguration(RecommendationReadExecutorConfig.class)
+                .withPropertyValues(
+                        "app.recommendation.read-pool.size=4",
+                        "app.recommendation.read-pool.queue-capacity=8")
+                .run(context -> {
+                    assertThat(context).hasBean(RecommendationReadExecutorConfig.BEAN_NAME);
+                    ExecutorService bean = context.getBean(RecommendationReadExecutorConfig.BEAN_NAME, ExecutorService.class);
+                    assertThat(bean).isInstanceOf(BoundedReadExecutors.BoundedReadExecutor.class);
+                    BoundedReadExecutors.BoundedReadExecutor pool = (BoundedReadExecutors.BoundedReadExecutor) bean;
+                    captured[0] = pool;
+                    assertThat(pool.getCorePoolSize()).isEqualTo(4);
+                    assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
+                    assertThat(pool.getQueueCapacity()).isEqualTo(8);
+                    assertThat(pool.getThreadNamePrefix()).isEqualTo("recommendation-read-");
+                    assertThat(pool.getRejectedExecutionHandler())
+                            .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
+                });
+        assertThat(captured[0]).isNotNull();
+        assertThat(captured[0].isShutdown()).isTrue();
     }
 
     @Test

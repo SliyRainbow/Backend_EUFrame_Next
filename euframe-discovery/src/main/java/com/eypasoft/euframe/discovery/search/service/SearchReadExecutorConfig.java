@@ -1,11 +1,11 @@
 package com.eypasoft.euframe.discovery.search.service;
 
+import com.eypasoft.euframe.common.concurrent.BoundedReadExecutors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ExecutorService;
 
 /**
  * 全站搜索概览只读扇出的专用有界线程池。
@@ -20,21 +20,10 @@ public class SearchReadExecutorConfig {
     static final int DEFAULT_POOL_SIZE = 6;
     static final int DEFAULT_QUEUE_CAPACITY = 16;
 
-    @Bean(name = BEAN_NAME)
-    public ThreadPoolTaskExecutor searchReadExecutor(
+    @Bean(name = BEAN_NAME, destroyMethod = "shutdownGracefully")
+    public ExecutorService searchReadExecutor(
             @Value("${app.search.read-pool.size:" + DEFAULT_POOL_SIZE + "}") int poolSize,
             @Value("${app.search.read-pool.queue-capacity:" + DEFAULT_QUEUE_CAPACITY + "}") int queueCapacity) {
-        int boundedPoolSize = Math.max(1, poolSize);
-        int boundedQueueCapacity = Math.max(0, queueCapacity);
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(boundedPoolSize);
-        executor.setMaxPoolSize(boundedPoolSize);
-        executor.setQueueCapacity(boundedQueueCapacity);
-        executor.setThreadNamePrefix("search-read-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
-        executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(10);
-        executor.initialize();
-        return executor;
+        return BoundedReadExecutors.create("search-read-", poolSize, queueCapacity);
     }
 }
