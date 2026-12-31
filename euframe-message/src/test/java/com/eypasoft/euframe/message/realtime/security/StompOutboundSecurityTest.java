@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.message.realtime.security;
 
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -8,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.support.MessageBuilder;
+import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -90,5 +93,53 @@ class StompOutboundSecurityTest {
         Thread.sleep(60L);
         assertThat(security.preSend(msg1, null)).isNull();
         org.mockito.Mockito.verify(gate, org.mockito.Mockito.times(2)).canAccess(null, 99L);
+    }
+
+    @Test
+    void disablingMessagesModuleDropsOutboundDirectMessagesWhileKeepingNotificationsAndErrors() {
+        var registry = new RealtimeSessionRegistry();
+        registry.register("socket", 42L, 10L, 2L);
+        var sessions = mock(AccessSessionVerifier.class);
+        when(sessions.authenticate(42L, 10L, 2L)).thenReturn(Optional.of(new com.eypasoft.euframe.common.security.AuthenticatedSession(
+                new IdentityAccountView(42L, "u", "U", null, null, "USER", 1, 2L, null), 10L)));
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        var security = new StompOutboundSecurity(registry, sessions, Optional.empty(), Duration.ZERO, settings);
+
+        var initialHeaders = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        initialHeaders.setSessionId("socket");
+        initialHeaders.setDestination("/user/exchange/amq.direct/messages");
+        var initialMsg = MessageBuilder.createMessage(new byte[0], initialHeaders.getMessageHeaders());
+        assertThat(security.preSend(initialMsg, null)).isSameAs(initialMsg);
+
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true, true, true, true, true, true, false));
+
+        for (String dmDest : List.of(
+                "/exchange/amq.direct/messages",
+                "/exchange/amq.direct/read",
+                "/exchange/amq.direct/read-bulk",
+                "/user/exchange/amq.direct/messages",
+                "/user/exchange/amq.direct/read",
+                "/user/exchange/amq.direct/read-bulk",
+                "/exchange/amq.direct/messages-usersocket")) {
+            var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+            headers.setSessionId("socket");
+            headers.setDestination(dmDest);
+            var msg = MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+            assertThat(security.preSend(msg, null)).as(dmDest).isNull();
+        }
+
+        for (String allowedDest : List.of(
+                "/exchange/amq.direct/notifications",
+                "/user/exchange/amq.direct/notifications",
+                "/exchange/amq.direct/errors",
+                "/user/exchange/amq.direct/errors")) {
+            var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+            headers.setSessionId("socket");
+            headers.setDestination(allowedDest);
+            var msg = MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+            assertThat(security.preSend(msg, null)).as(allowedDest).isSameAs(msg);
+        }
     }
 }

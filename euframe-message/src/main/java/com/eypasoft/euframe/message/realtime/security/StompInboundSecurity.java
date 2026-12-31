@@ -45,10 +45,11 @@ public class StompInboundSecurity implements ChannelInterceptor {
 
     /** 用户队列异常断线后的兜底回收时间（毫秒），与前端重连窗口匹配。 */
     static final String USER_QUEUE_EXPIRES_MS = "600000";
-    private static final Set<String> USER_DESTINATIONS = Set.of(
+    private static final Set<String> DM_USER_DESTINATIONS = Set.of(
             "/user/exchange/amq.direct/messages", "/user/exchange/amq.direct/read",
-            "/user/exchange/amq.direct/read-bulk", "/user/exchange/amq.direct/notifications",
-            "/user/exchange/amq.direct/errors");
+            "/user/exchange/amq.direct/read-bulk");
+    private static final Set<String> GENERAL_USER_DESTINATIONS = Set.of(
+            "/user/exchange/amq.direct/notifications", "/user/exchange/amq.direct/errors");
     private static final Set<String> ADMIN_DESTINATIONS = Set.of("/topic/admin.reports");
     private static final Set<String> CHAT_DESTINATIONS = Set.of("/app/private-message", "/app/ack");
 
@@ -192,7 +193,15 @@ public class StompInboundSecurity implements ChannelInterceptor {
             return false;
         }
 
-        if (USER_DESTINATIONS.contains(dest)) {
+        if (DM_USER_DESTINATIONS.contains(dest)) {
+            if (principal == null) {
+                log.warn("Reject SUBSCRIBE {}: missing principal (anon user)", dest);
+                return false;
+            }
+            return RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages();
+        }
+
+        if (GENERAL_USER_DESTINATIONS.contains(dest)) {
             if (principal == null) {
                 log.warn("Reject SUBSCRIBE {}: missing principal (anon user)", dest);
                 return false;
@@ -264,6 +273,9 @@ public class StompInboundSecurity implements ChannelInterceptor {
         }
 
         if (CHAT_DESTINATIONS.contains(dest)) {
+            if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages()) {
+                return false;
+            }
             try {
                 // ACKs are more frequent than messages when a history page is opened.
                 boolean acknowledgement = "/app/ack".equals(dest);

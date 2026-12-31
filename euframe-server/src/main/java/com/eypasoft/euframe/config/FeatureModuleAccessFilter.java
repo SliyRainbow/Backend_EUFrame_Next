@@ -70,6 +70,7 @@ public class FeatureModuleAccessFilter extends RuntimePolicyFilter {
         }
         if (!modules.messages() && (path.startsWith("/api/v1/messages/conversations")
                 || "/api/v1/messages/history".equals(path)
+                || "/api/v1/messages/unread".equals(path)
                 || (path.startsWith("/api/v1/messages/") && path.endsWith("/recall")))) {
             ApiErrorResponses.write(request, response, FailureReason.MODULE_DISABLED, "站内私信功能暂未开放");
             return false;

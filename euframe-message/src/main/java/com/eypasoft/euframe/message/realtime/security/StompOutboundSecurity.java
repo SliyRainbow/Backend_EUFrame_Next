@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.realtime.security;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeAccessGuard;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,21 +31,30 @@ public class StompOutboundSecurity implements ChannelInterceptor {
     private final AccessSessionVerifier sessions;
     private final Optional<VideoEpisodeAccessGuard> episodes;
     private final long episodeCacheTtlNanos;
+    private final RuntimeSettingsProvider runtimeSettings;
     private final ConcurrentHashMap<EpisodeKey, CachedAccess> episodeCache = new ConcurrentHashMap<>();
 
     public StompOutboundSecurity(RealtimeSessionRegistry registry, AccessSessionVerifier sessions,
                                  Optional<VideoEpisodeAccessGuard> episodes) {
-        this(registry, sessions, episodes, Duration.ZERO);
+        this(registry, sessions, episodes, Duration.ZERO, RuntimeSettingsProvider.DEFAULTS);
+    }
+
+    public StompOutboundSecurity(RealtimeSessionRegistry registry, AccessSessionVerifier sessions,
+                                 Optional<VideoEpisodeAccessGuard> episodes,
+                                 Duration episodeCacheTtl) {
+        this(registry, sessions, episodes, episodeCacheTtl, RuntimeSettingsProvider.DEFAULTS);
     }
 
     @Autowired
     public StompOutboundSecurity(RealtimeSessionRegistry registry, AccessSessionVerifier sessions,
                                  Optional<VideoEpisodeAccessGuard> episodes,
-                                 @Value("${app.messaging.outbound-episode-cache-ttl:500ms}") Duration episodeCacheTtl) {
+                                 @Value("${app.messaging.outbound-episode-cache-ttl:500ms}") Duration episodeCacheTtl,
+                                 RuntimeSettingsProvider runtimeSettings) {
         this.registry = registry;
         this.sessions = sessions;
         this.episodes = episodes;
         this.episodeCacheTtlNanos = episodeCacheTtl == null || episodeCacheTtl.isNegative() ? 0L : episodeCacheTtl.toNanos();
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
     }
 
     @Override
@@ -71,10 +81,25 @@ public class StompOutboundSecurity implements ChannelInterceptor {
             if (destination.startsWith("/topic/admin")) {
                 return "ADMIN".equals(role) || "EDITOR".equals(role) ? message : null;
             }
+            if (isDirectMessageDestination(destination)) {
+                return session.userId() != null
+                        && RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages()
+                        ? message : null;
+            }
             return session.userId() != null ? message : null;
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    private static boolean isDirectMessageDestination(String destination) {
+        String normalized = destination.startsWith("/user/") ? destination.substring(5) : destination;
+        return "/exchange/amq.direct/messages".equals(normalized)
+                || normalized.startsWith("/exchange/amq.direct/messages-user")
+                || "/exchange/amq.direct/read".equals(normalized)
+                || normalized.startsWith("/exchange/amq.direct/read-user")
+                || "/exchange/amq.direct/read-bulk".equals(normalized)
+                || normalized.startsWith("/exchange/amq.direct/read-bulk-user");
     }
 
     private boolean resolveEpisodeAccess(Long userId, long episodeId) {

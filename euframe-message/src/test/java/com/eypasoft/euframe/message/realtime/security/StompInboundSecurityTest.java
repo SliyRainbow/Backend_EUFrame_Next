@@ -340,4 +340,43 @@ class StompInboundSecurityTest {
         assertThat(governed.authorizeSend(sendAccessor("/app/private-message", "42"))).isFalse();
         assertThat(governed.authorizeSubscribe(subscribeAccessor("/topic/admin.reports", "43", "ADMIN"))).isTrue();
     }
+
+    @Test
+    void disablingMessagesModuleBlocksDirectMessageStompWhileKeepingNotificationsAndErrorsOpen() {
+        var settings = mock(com.eypasoft.euframe.common.service.RuntimeSettingsProvider.class);
+        var governed = new StompInboundSecurity(jwtUtil, sessions, new RealtimeSessionRegistry(), rateLimiter,
+                Optional.of(episodeAccessGuard), settings);
+        when(rateLimiter.tryAcquire(anyString(), anyInt(), anyLong())).thenReturn(true);
+        when(settings.maintenance()).thenReturn(
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.MaintenanceSettings.DISABLED);
+        when(settings.featureModules()).thenReturn(new com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true, true, true, true, true, true, false));
+
+        for (String dmSubscribe : List.of(
+                "/user/exchange/amq.direct/messages",
+                "/user/exchange/amq.direct/read",
+                "/user/exchange/amq.direct/read-bulk")) {
+            var accessor = subscribeAccessor(dmSubscribe, "42", "USER");
+            var frame = org.springframework.messaging.support.MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+            assertThat(governed.preSend(frame, null)).as(dmSubscribe).isNull();
+        }
+        for (String dmSend : List.of("/app/private-message", "/app/ack")) {
+            var accessor = sendAccessor(dmSend, "42");
+            var frame = org.springframework.messaging.support.MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+            assertThat(governed.preSend(frame, null)).as(dmSend).isNull();
+        }
+
+        for (String generalUserDest : List.of(
+                "/user/exchange/amq.direct/notifications",
+                "/user/exchange/amq.direct/errors")) {
+            assertThat(governed.authorizeSubscribe(subscribeAccessor(generalUserDest, "42", "USER")))
+                    .as(generalUserDest).isTrue();
+        }
+
+        when(settings.featureModules()).thenReturn(
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        assertThat(governed.authorizeSubscribe(subscribeAccessor("/user/exchange/amq.direct/messages", "42", "USER")))
+                .isTrue();
+        assertThat(governed.authorizeSend(sendAccessor("/app/private-message", "42"))).isTrue();
+    }
 }
