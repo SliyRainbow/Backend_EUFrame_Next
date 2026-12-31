@@ -31,7 +31,47 @@ public interface NotificationPersistencePort {
 
     int markAllRead(long userId, NotificationCategory category);
 
-    record UnreadCounts(long total, long systemUnreadCount, long interactionsUnreadCount) {
+    default NotificationPreferences findPreferences(long userId) {
+        return NotificationPreferences.DEFAULT;
+    }
+
+    default NotificationPreferences savePreferences(long userId, NotificationPreferenceUpdate update) {
+        return new NotificationPreferences(
+                Boolean.TRUE.equals(update.muteReplies()),
+                Boolean.TRUE.equals(update.muteMentions()),
+                Boolean.TRUE.equals(update.muteLikes()),
+                Boolean.TRUE.equals(update.muteSystem()));
+    }
+
+    record UnreadCounts(
+            long total,
+            long systemUnreadCount,
+            long interactionsUnreadCount,
+            long repliesUnreadCount,
+            long mentionsUnreadCount,
+            long likesUnreadCount
+    ) {
+        public UnreadCounts(long total, long systemUnreadCount, long interactionsUnreadCount) {
+            this(total, systemUnreadCount, interactionsUnreadCount, 0, 0, 0);
+        }
+    }
+
+    record NotificationPreferences(
+            boolean muteReplies,
+            boolean muteMentions,
+            boolean muteLikes,
+            boolean muteSystem
+    ) {
+        public static final NotificationPreferences DEFAULT =
+                new NotificationPreferences(false, false, false, false);
+    }
+
+    record NotificationPreferenceUpdate(
+            Boolean muteReplies,
+            Boolean muteMentions,
+            Boolean muteLikes,
+            Boolean muteSystem
+    ) {
     }
 
     record NewNotification(

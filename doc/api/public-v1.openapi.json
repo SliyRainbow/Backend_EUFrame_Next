@@ -13047,6 +13047,89 @@
         "x-domain" : "messages"
       }
     },
+    "/api/v1/messages/notifications/preferences" : {
+      "get" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "获取当前用户的站内通知免打扰偏好配置",
+        "operationId" : "Notification_preferences",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataNotificationPreferenceView"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      },
+      "put" : {
+        "tags" : [ "站内私信与系统通知" ],
+        "summary" : "更新当前用户的站内通知免打扰偏好配置",
+        "operationId" : "Notification_updatePreferences",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdateNotificationPreferencesRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiDataNotificationPreferenceView"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "Unsuccessful request",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security" : [ {
+          "bearerAuth" : [ ]
+        }, {
+          "oauth2" : [ "site:user" ]
+        } ],
+        "x-audience" : "open-api",
+        "x-url-access" : "USER",
+        "x-api-contract" : "v1",
+        "x-domain" : "messages"
+      }
+    },
     "/api/v1/messages/notifications/read" : {
       "post" : {
         "tags" : [ "站内私信与系统通知" ],
@@ -16085,6 +16168,14 @@
         "properties" : {
           "data" : {
             "$ref" : "#/components/schemas/NotificationPageView"
+          }
+        }
+      },
+      "ApiDataNotificationPreferenceView" : {
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "$ref" : "#/components/schemas/NotificationPreferenceView"
           }
         }
       },
@@ -20016,6 +20107,35 @@
           "interactionsUnreadCount" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "repliesUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "mentionsUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "likesUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "NotificationPreferenceView" : {
+        "type" : "object",
+        "properties" : {
+          "muteReplies" : {
+            "type" : "boolean"
+          },
+          "muteMentions" : {
+            "type" : "boolean"
+          },
+          "muteLikes" : {
+            "type" : "boolean"
+          },
+          "muteSystem" : {
+            "type" : "boolean"
           }
         }
       },
@@ -20031,6 +20151,18 @@
             "format" : "int64"
           },
           "interactionsUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "repliesUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "mentionsUnreadCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "likesUnreadCount" : {
             "type" : "integer",
             "format" : "int64"
           }
@@ -24241,6 +24373,23 @@
           "visibility" : {
             "type" : "string",
             "enum" : [ "PRIVATE", "PUBLIC" ]
+          }
+        }
+      },
+      "UpdateNotificationPreferencesRequest" : {
+        "type" : "object",
+        "properties" : {
+          "muteReplies" : {
+            "type" : "boolean"
+          },
+          "muteMentions" : {
+            "type" : "boolean"
+          },
+          "muteLikes" : {
+            "type" : "boolean"
+          },
+          "muteSystem" : {
+            "type" : "boolean"
           }
         }
       },

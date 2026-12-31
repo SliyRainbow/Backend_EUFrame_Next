@@ -71,6 +71,7 @@ class NotificationPersistenceIntegrationTest {
         jdbc.update("DELETE FROM message.outbox_event WHERE aggregate_type='NOTIFICATION' AND payload->>'userId' IN (?,?)",
                 Long.toString(RECIPIENT), Long.toString(OTHER));
         jdbc.update("DELETE FROM message.notification WHERE user_id IN (?,?)", RECIPIENT, OTHER);
+        jdbc.update("DELETE FROM message.notification_preference WHERE user_id IN (?,?)", RECIPIENT, OTHER);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?,?,?)", RECIPIENT, OTHER, ACTOR);
     }
 
@@ -211,8 +212,116 @@ class NotificationPersistenceIntegrationTest {
         assertThat(service.unreadCounts(RECIPIENT).total()).isZero();
     }
 
+    @Test void interactionSubCategoriesSupportKeysetPaginationSplitUnreadCountsAndScopedMarkAllRead() {
+        recordType(service, RECIPIENT, "FORUM_REPLY", ACTOR, "sub-r1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_COMMENT_REPLY", ACTOR, "sub-r2:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_MENTION", ACTOR, "sub-m1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_COMMENT_MENTION", ACTOR, "sub-m2:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "sub-l1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "sub-l2:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "sub-s1:" + UUID.randomUUID());
+
+        var counts = service.unreadCounts(RECIPIENT);
+        assertThat(counts.total()).isEqualTo(7);
+        assertThat(counts.systemUnreadCount()).isEqualTo(1);
+        assertThat(counts.interactionsUnreadCount()).isEqualTo(6);
+        assertThat(counts.repliesUnreadCount()).isEqualTo(2);
+        assertThat(counts.mentionsUnreadCount()).isEqualTo(2);
+        assertThat(counts.likesUnreadCount()).isEqualTo(2);
+
+        var repliesFirst = service.list(RECIPIENT, null, 1, NotificationCategory.REPLIES);
+        assertThat(repliesFirst.list()).hasSize(1);
+        assertThat(repliesFirst.list().getFirst().type()).isEqualTo("ARTICLE_COMMENT_REPLY");
+        assertThat(repliesFirst.hasMore()).isTrue();
+        assertThat(repliesFirst.nextCursor()).isEqualTo(repliesFirst.list().getFirst().id());
+        assertThat(repliesFirst.repliesUnreadCount()).isEqualTo(2);
+        assertThat(repliesFirst.mentionsUnreadCount()).isEqualTo(2);
+        assertThat(repliesFirst.likesUnreadCount()).isEqualTo(2);
+
+        var repliesSecond = service.list(RECIPIENT, Long.valueOf(repliesFirst.nextCursor()), 1, NotificationCategory.REPLIES);
+        assertThat(repliesSecond.list()).hasSize(1);
+        assertThat(repliesSecond.list().getFirst().type()).isEqualTo("FORUM_REPLY");
+        assertThat(repliesSecond.hasMore()).isFalse();
+        assertThat(repliesSecond.nextCursor()).isNull();
+
+        var mentionsPage = service.list(RECIPIENT, null, 20, NotificationCategory.MENTIONS);
+        assertThat(mentionsPage.list()).hasSize(2)
+                .extracting(item -> item.type())
+                .containsExactly("ARTICLE_COMMENT_MENTION", "FORUM_MENTION");
+
+        var likesPage = service.list(RECIPIENT, null, 20, NotificationCategory.LIKES);
+        assertThat(likesPage.list()).hasSize(2)
+                .allMatch(item -> "FORUM_REPLY_LIKE".equals(item.type()));
+
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.LIKES)).isEqualTo(2);
+        var afterLikesRead = service.unreadCounts(RECIPIENT);
+        assertThat(afterLikesRead.total()).isEqualTo(5);
+        assertThat(afterLikesRead.systemUnreadCount()).isEqualTo(1);
+        assertThat(afterLikesRead.interactionsUnreadCount()).isEqualTo(4);
+        assertThat(afterLikesRead.repliesUnreadCount()).isEqualTo(2);
+        assertThat(afterLikesRead.mentionsUnreadCount()).isEqualTo(2);
+        assertThat(afterLikesRead.likesUnreadCount()).isZero();
+
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.MENTIONS)).isEqualTo(2);
+        assertThat(service.unreadCounts(RECIPIENT).mentionsUnreadCount()).isZero();
+        assertThat(service.unreadCounts(RECIPIENT).repliesUnreadCount()).isEqualTo(2);
+
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.REPLIES)).isEqualTo(2);
+        assertThat(service.unreadCounts(RECIPIENT).repliesUnreadCount()).isZero();
+        assertThat(service.unreadCounts(RECIPIENT).systemUnreadCount()).isEqualTo(1);
+    }
+
+    @Test void mutePreferencesPersistSuppressMutedNotificationsAndNeverBlockCriticalAlerts() {
+        var initial = service.getPreferences(RECIPIENT);
+        assertThat(initial.muteReplies()).isFalse();
+        assertThat(initial.muteMentions()).isFalse();
+        assertThat(initial.muteLikes()).isFalse();
+        assertThat(initial.muteSystem()).isFalse();
+
+        var updated = service.updatePreferences(RECIPIENT, false, false, true, true);
+        assertThat(updated.muteReplies()).isFalse();
+        assertThat(updated.muteMentions()).isFalse();
+        assertThat(updated.muteLikes()).isTrue();
+        assertThat(updated.muteSystem()).isTrue();
+
+        var reloaded = service.getPreferences(RECIPIENT);
+        assertThat(reloaded).isEqualTo(updated);
+
+        // Partial update preserves existing flags when fields are null.
+        var partial = service.updatePreferences(RECIPIENT, true, null, null, null);
+        assertThat(partial.muteReplies()).isTrue();
+        assertThat(partial.muteMentions()).isFalse();
+        assertThat(partial.muteLikes()).isTrue();
+        assertThat(partial.muteSystem()).isTrue();
+
+        // Muted types do not insert rows or outbox events.
+        recordType(service, RECIPIENT, "FORUM_REPLY", ACTOR, "muted-r:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "muted-l:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "muted-sys:" + UUID.randomUUID());
+        assertThat(notificationCount()).isZero();
+        assertThat(outboxCount()).isZero();
+
+        // Unmuted category still delivers.
+        recordType(service, RECIPIENT, "FORUM_MENTION", ACTOR, "unmuted-m:" + UUID.randomUUID());
+        assertThat(notificationCount()).isEqualTo(1);
+        assertThat(outboxCount()).isEqualTo(1);
+
+        // Critical moderation and commerce alerts bypass muteSystem=true.
+        recordType(service, RECIPIENT, "MODERATION_SANCTION_MUTED", null, "crit-mod:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ORDER_REFUNDED", null, "crit-order:" + UUID.randomUUID());
+        assertThat(notificationCount()).isEqualTo(3);
+        assertThat(outboxCount()).isEqualTo(3);
+        assertThat(service.unreadCounts(RECIPIENT).total()).isEqualTo(3);
+        assertThat(service.unreadCounts(RECIPIENT).systemUnreadCount()).isEqualTo(2);
+        assertThat(service.unreadCounts(RECIPIENT).mentionsUnreadCount()).isEqualTo(1);
+    }
+
     private void record(NotificationService target, long recipient, String key) {
         target.record(recipient, "MENTION", ACTOR, "TOPIC", "42", Map.of("title", "Snapshot"), key);
+    }
+
+    private void recordType(NotificationService target, long recipient, String type, Long actorId, String key) {
+        target.record(recipient, type, actorId, "TOPIC", "42", Map.of("title", "Snapshot"), key);
     }
 
     private void recordSystem(NotificationService target, long recipient, String key) {

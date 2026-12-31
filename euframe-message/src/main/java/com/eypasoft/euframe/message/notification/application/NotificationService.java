@@ -4,8 +4,11 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationPreferenceUpdate;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationPreferences;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationRecord;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPreferenceView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationUnreadCountView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -38,6 +41,27 @@ public class NotificationService {
             "FORUM_REPLY_LIKE"
     );
 
+    private static final List<String> CRITICAL_TYPE_PREFIXES = List.of(
+            "MODERATION_",
+            "SANCTION_",
+            "ORDER_",
+            "AFTER_SALE_",
+            "MERCHANT_",
+            "REFUND_",
+            "PAYMENT_",
+            "SECURITY_",
+            "ACCOUNT_"
+    );
+
+    private static final Set<String> CRITICAL_EXACT_TYPES = Set.of(
+            "COMMENT_DELETED",
+            "CONTENT_TAKEN_DOWN",
+            "CONTENT_DELETED",
+            "CONTENT_REJECTED",
+            "CONTENT_REVISION_REJECTED",
+            "FORUM_TOPIC_REJECTED"
+    );
+
     private final NotificationPersistencePort persistence;
     private final NotificationEventPort events;
     private final IdentityAccountDirectory accounts;
@@ -66,7 +90,7 @@ public class NotificationService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(long userId, String type, Long actorId, String targetType, String targetId,
                        Map<String, String> payload, String dedupeKey) {
-        if (shouldSuppressForBlock(userId, type, actorId)) {
+        if (shouldSuppressForBlock(userId, type, actorId) || shouldSuppressForPreference(userId, type, actorId)) {
             return;
         }
         var inserted = persistence.insertIfAbsent(
@@ -86,6 +110,39 @@ public class NotificationService {
         return userBlocks.isBlocked(recipientId, actorId);
     }
 
+    private boolean shouldSuppressForPreference(long recipientId, String type, Long actorId) {
+        if (type == null || type.isBlank() || isCriticalNotificationType(type)) {
+            return false;
+        }
+        boolean isReply = NotificationCategory.REPLY_TYPES.contains(type);
+        boolean isMention = NotificationCategory.MENTION_TYPES.contains(type);
+        boolean isLike = NotificationCategory.LIKE_TYPES.contains(type);
+        boolean isNonCriticalSystem = !isReply && !isMention && !isLike && actorId == null;
+        if (!isReply && !isMention && !isLike && !isNonCriticalSystem) {
+            return false;
+        }
+        NotificationPreferences preferences = persistence.findPreferences(recipientId);
+        if (preferences == null) {
+            return false;
+        }
+        if (isReply) return preferences.muteReplies();
+        if (isMention) return preferences.muteMentions();
+        if (isLike) return preferences.muteLikes();
+        return preferences.muteSystem();
+    }
+
+    private static boolean isCriticalNotificationType(String type) {
+        if (CRITICAL_EXACT_TYPES.contains(type)) {
+            return true;
+        }
+        for (String prefix : CRITICAL_TYPE_PREFIXES) {
+            if (type.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Transactional(readOnly = true)
     public NotificationPageView list(long userId, Long cursor, int size) {
         return list(userId, cursor, size, NotificationCategory.ALL);
@@ -102,7 +159,8 @@ public class NotificationService {
         Map<Long, IdentityAccountView> actors = resolveActors(page);
         var counts = persistence.unreadCounts(userId);
         return new NotificationPageView(page.stream().map(row -> toView(row, actors)).toList(),
-                nextCursor, hasMore, counts.total(), counts.systemUnreadCount(), counts.interactionsUnreadCount());
+                nextCursor, hasMore, counts.total(), counts.systemUnreadCount(), counts.interactionsUnreadCount(),
+                counts.repliesUnreadCount(), counts.mentionsUnreadCount(), counts.likesUnreadCount());
     }
 
     @Transactional(readOnly = true)
@@ -113,7 +171,44 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public NotificationUnreadCountView unreadCounts(long userId) {
         var counts = persistence.unreadCounts(userId);
-        return new NotificationUnreadCountView(counts.total(), counts.systemUnreadCount(), counts.interactionsUnreadCount());
+        return new NotificationUnreadCountView(
+                counts.total(),
+                counts.systemUnreadCount(),
+                counts.interactionsUnreadCount(),
+                counts.repliesUnreadCount(),
+                counts.mentionsUnreadCount(),
+                counts.likesUnreadCount());
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationPreferenceView getPreferences(long userId) {
+        NotificationPreferences preferences = persistence.findPreferences(userId);
+        return toPreferenceView(preferences);
+    }
+
+    @Transactional
+    public NotificationPreferenceView updatePreferences(
+            long userId,
+            Boolean muteReplies,
+            Boolean muteMentions,
+            Boolean muteLikes,
+            Boolean muteSystem
+    ) {
+        NotificationPreferences saved = persistence.savePreferences(
+                userId,
+                new NotificationPreferenceUpdate(muteReplies, muteMentions, muteLikes, muteSystem));
+        return toPreferenceView(saved);
+    }
+
+    private static NotificationPreferenceView toPreferenceView(NotificationPreferences preferences) {
+        if (preferences == null) {
+            return NotificationPreferenceView.DEFAULT;
+        }
+        return new NotificationPreferenceView(
+                preferences.muteReplies(),
+                preferences.muteMentions(),
+                preferences.muteLikes(),
+                preferences.muteSystem());
     }
 
     @Transactional

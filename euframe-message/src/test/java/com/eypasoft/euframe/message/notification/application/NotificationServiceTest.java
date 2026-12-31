@@ -3,8 +3,11 @@ package com.eypasoft.euframe.message.notification.application;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationPreferenceUpdate;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationPreferences;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationRecord;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.UnreadCounts;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPreferenceView;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.UserBlockDirectory;
@@ -149,5 +152,109 @@ class NotificationServiceTest {
         service.record(USER_ID, "MODERATION_REPORT_RESOLVED", null, "REPORT", "9", Map.of());
 
         verify(persistence, times(2)).insertIfAbsent(any(NewNotification.class));
+    }
+
+    @Test
+    void unreadCountsAndListPropagateInteractionSubCategoryCounts() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new NotificationService(persistence, events, accounts);
+
+        when(persistence.findBefore(USER_ID, null, 21, NotificationCategory.REPLIES)).thenReturn(List.of());
+        when(persistence.unreadCounts(USER_ID)).thenReturn(new UnreadCounts(10, 2, 8, 4, 2, 1));
+
+        var page = service.list(USER_ID, null, 20, NotificationCategory.REPLIES);
+        assertThat(page.unreadCount()).isEqualTo(10);
+        assertThat(page.systemUnreadCount()).isEqualTo(2);
+        assertThat(page.interactionsUnreadCount()).isEqualTo(8);
+        assertThat(page.repliesUnreadCount()).isEqualTo(4);
+        assertThat(page.mentionsUnreadCount()).isEqualTo(2);
+        assertThat(page.likesUnreadCount()).isEqualTo(1);
+
+        var counts = service.unreadCounts(USER_ID);
+        assertThat(counts.total()).isEqualTo(10);
+        assertThat(counts.systemUnreadCount()).isEqualTo(2);
+        assertThat(counts.interactionsUnreadCount()).isEqualTo(8);
+        assertThat(counts.repliesUnreadCount()).isEqualTo(4);
+        assertThat(counts.mentionsUnreadCount()).isEqualTo(2);
+        assertThat(counts.likesUnreadCount()).isEqualTo(1);
+    }
+
+    @Test
+    void getAndUpdatePreferencesDelegateToPersistence() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new NotificationService(persistence, events, accounts);
+
+        when(persistence.findPreferences(USER_ID)).thenReturn(new NotificationPreferences(true, false, true, false));
+        when(persistence.savePreferences(USER_ID, new NotificationPreferenceUpdate(false, true, true, false)))
+                .thenReturn(new NotificationPreferences(false, true, true, false));
+
+        assertThat(service.getPreferences(USER_ID))
+                .isEqualTo(new NotificationPreferenceView(true, false, true, false));
+        assertThat(service.updatePreferences(USER_ID, false, true, true, false))
+                .isEqualTo(new NotificationPreferenceView(false, true, true, false));
+    }
+
+    @Test
+    void recordSuppressesMutedCategoriesAndNonCriticalSystemAlertsBeforePersistenceAndOutbox() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new NotificationService(persistence, events, accounts);
+
+        when(persistence.findPreferences(USER_ID)).thenReturn(new NotificationPreferences(true, true, true, true));
+
+        for (String replyType : List.of("FORUM_REPLY", "FORUM_REPLY_CHILD", "ARTICLE_COMMENT", "ARTICLE_COMMENT_REPLY")) {
+            service.record(USER_ID, replyType, ACTOR_ID, "TOPIC", "1", Map.of());
+        }
+        for (String mentionType : List.of("FORUM_MENTION", "ARTICLE_COMMENT_MENTION")) {
+            service.record(USER_ID, mentionType, ACTOR_ID, "TOPIC", "2", Map.of());
+        }
+        service.record(USER_ID, "FORUM_REPLY_LIKE", ACTOR_ID, "TOPIC", "3", Map.of());
+        service.record(USER_ID, "SYSTEM_ANNOUNCEMENT", null, "SYSTEM", "4", Map.of());
+        service.record(USER_ID, "FORUM_TOPIC_FEATURED", null, "TOPIC", "5", Map.of());
+
+        verify(persistence, never()).insertIfAbsent(any(NewNotification.class));
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void recordNeverSuppressesCriticalModerationSanctionOrCommerceAlertsEvenWhenAllMuted() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var service = new NotificationService(persistence, events, accounts);
+
+        when(persistence.findPreferences(USER_ID)).thenReturn(new NotificationPreferences(true, true, true, true));
+        when(persistence.insertIfAbsent(any(NewNotification.class))).thenAnswer(inv -> {
+            NewNotification n = inv.getArgument(0);
+            return Optional.of(new NotificationRecord(1L, n.userId(), n.type(), n.actorId(),
+                    n.targetType(), n.targetId(), n.payload(), false, Instant.now()));
+        });
+
+        List<String> criticalTypes = List.of(
+                "MODERATION_REPORT_RESOLVED",
+                "MODERATION_SANCTION_MUTED",
+                "MODERATION_APPEAL_APPROVED",
+                "ORDER_SHIPPED",
+                "ORDER_REFUNDED",
+                "AFTER_SALE_APPROVED",
+                "MERCHANT_ORDER_PAID",
+                "MERCHANT_WITHDRAWAL_PAID",
+                "COMMENT_DELETED",
+                "CONTENT_TAKEN_DOWN",
+                "CONTENT_DELETED",
+                "CONTENT_REJECTED",
+                "FORUM_TOPIC_REJECTED"
+        );
+        for (String type : criticalTypes) {
+            service.record(USER_ID, type, null, "SYSTEM", "1", Map.of());
+        }
+
+        verify(persistence, times(criticalTypes.size())).insertIfAbsent(any(NewNotification.class));
+        verify(persistence, never()).findPreferences(USER_ID);
     }
 }
