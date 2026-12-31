@@ -1,7 +1,11 @@
 package com.eypasoft.euframe.message.chat.application;
 
+import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
+import com.eypasoft.euframe.message.chat.application.command.SendPrivateMessage;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessageEventPort;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
@@ -16,7 +20,9 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MessageServiceTest {
@@ -127,6 +133,38 @@ class MessageServiceTest {
         assertThat(view.lastMessageRecalled()).isNull();
         assertThat(view.lastMessageSenderId()).isNull();
         assertThat(view.unreadCount()).isZero();
+    }
+
+    @Test
+    void rejectsAllDirectMessageOperationsWhenMessagesModuleIsDisabled() {
+        var persistence = mock(ChatMessagePersistencePort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var events = mock(ChatMessageEventPort.class);
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true, true, true, true, true, true, false));
+        var service = new MessageService(persistence, accounts, events, null, settings);
+
+        assertModuleDisabled(() -> service.sendPrivateMessage(CURRENT_USER, new SendPrivateMessage(PEER_TEXT, "hello", "cid-1")));
+        assertModuleDisabled(() -> service.markMessageAsRead(CURRENT_USER, 11L));
+        assertModuleDisabled(() -> service.markConversationAsRead(CURRENT_USER, PEER_TEXT, 11L));
+        assertModuleDisabled(() -> service.recallMessage(CURRENT_USER, 11L));
+        assertModuleDisabled(() -> service.hideConversation(CURRENT_USER, PEER_TEXT));
+        assertModuleDisabled(() -> service.listConversations(CURRENT_USER, 0, 20));
+        assertModuleDisabled(() -> service.countUnreadTotal(CURRENT_USER));
+        assertModuleDisabled(() -> service.historyWithUser(CURRENT_USER, PEER_TEXT, 0, 20, null));
+
+        verifyNoInteractions(persistence, accounts, events);
+    }
+
+    private static void assertModuleDisabled(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
+        assertThatThrownBy(action)
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getReason()).isEqualTo(FailureReason.MODULE_DISABLED);
+                    assertThat(business.getStatus()).isEqualTo(403);
+                });
     }
 
     private static IdentityAccountView account(long id, String displayName) {

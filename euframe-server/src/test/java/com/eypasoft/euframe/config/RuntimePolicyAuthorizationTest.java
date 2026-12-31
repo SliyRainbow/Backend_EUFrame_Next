@@ -163,6 +163,22 @@ class RuntimePolicyAuthorizationTest {
         mvc.perform(as("EDITOR", get("/api/v1/admin/forum/topics"))).andExpect(status().isOk());
     }
 
+    @Test
+    void featureModuleFilterBlocksMessageUnreadAndConversationsWithoutBlockingNotifications() throws Exception {
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true, true, true, true, true, true, false));
+
+        mvc.perform(as("USER", get("/api/v1/messages/unread")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", get("/api/v1/messages/conversations")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+
+        // 站内通知接口不受私信模块关闭影响
+        mvc.perform(as("USER", get("/api/v1/messages/notifications"))).andExpect(status().isOk());
+    }
+
     private static void resetDefaultStubs(RuntimeSettingsProvider settings) {
         when(settings.allowGuestBrowse()).thenReturn(true);
         when(settings.communityPolicy()).thenReturn(RuntimeSettingsProvider.CommunityPolicy.DEFAULTS);
@@ -190,6 +206,9 @@ class RuntimePolicyAuthorizationTest {
         @GetMapping("/api/v1/system/settings") ApiData<String> system() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/forum/boards") ApiData<String> forum() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/search/overview") ApiData<String> search() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/unread") ApiData<String> messagesUnread() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/conversations") ApiData<String> messagesConversations() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/notifications") ApiData<String> messagesNotifications() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/me/profile") ApiData<String> me() { return new ApiData<>("ok"); }
         @PostMapping("/api/v1/auth/login") ApiData<String> login() { return new ApiData<>("ok"); }
         @PostMapping("/api/v1/auth/refresh") ApiData<String> refresh() { return new ApiData<>("ok"); }

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -111,6 +112,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<ConversationView> listConversations(Long currentUserId, int page, int size) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         List<ChatMessageView> latest = messages.recentConversations(currentUserId,
                 new PageWindow(Math.max(0, page), Math.max(1, Math.min(size, 100))));
@@ -143,6 +145,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional(readOnly = true)
     public long countUnreadTotal(Long currentUserId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         return messages.unreadTotal(currentUserId);
     }
@@ -150,6 +153,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional(readOnly = true)
     public PageResult<ChatMessageView> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         requireTarget(otherUserId);
         return messages.history(currentUserId, otherUserId, beforeId,
@@ -159,6 +163,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional
     public Optional<ChatMessageView> sendPrivateMessage(Long senderId, SendPrivateMessage command) {
+        requireMessagesEnabled();
         requireActor(senderId);
         SpeechGuard.requireCanSpeak(sanctions, senderId);
         if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
@@ -209,6 +214,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional
     public void markMessageAsRead(Long currentUserId, Long messageId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         if (messageId == null || messageId <= 0) return;
         int updated = messages.markRead(messageId, currentUserId);
@@ -219,6 +225,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional
     public int markConversationAsRead(Long currentUserId, Long otherUserId, long throughId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         requireTarget(otherUserId);
         messages.lockConversation(currentUserId, otherUserId);
@@ -230,6 +237,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional
     public ChatMessageView recallMessage(Long currentUserId, Long messageId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         if (messageId == null || messageId <= 0) {
             throw new BusinessException(400, "api.invalid_request", "消息 ID 无效");
@@ -257,6 +265,7 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional
     public void hideConversation(Long currentUserId, Long otherUserId) {
+        requireMessagesEnabled();
         requireActor(currentUserId);
         requireTarget(otherUserId);
         if (currentUserId.equals(otherUserId)) {
@@ -318,6 +327,12 @@ public class MessageService implements ChatMessageUseCase {
 
     private static Long otherId(ChatMessageView message, Long viewerId) {
         return Objects.equals(message.senderId(), viewerId) ? message.receiverId() : message.senderId();
+    }
+
+    private void requireMessagesEnabled() {
+        if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages()) {
+            throw new BusinessException(FailureReason.MODULE_DISABLED, "message.module_disabled", "站内私信功能暂未开放");
+        }
     }
 
     private static void requireActor(Long id) {
