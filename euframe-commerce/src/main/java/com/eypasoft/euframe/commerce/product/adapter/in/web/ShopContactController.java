@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 客服会话入口，仅解析接待对象与商品上下文，不创建或发送消息。 */
+/** 客服会话入口，仅解析接待对象与商品或订单上下文，不创建或发送消息。 */
 @RestController
 @Validated
 @RequestMapping("/api/v1/commerce/shops")
@@ -27,7 +27,12 @@ public class ShopContactController {
     public ApiData<ShopContactService.ContactView> contact(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable @Min(1) long merchantId,
-            @RequestParam(required = false) @Min(1) Long productId) {
-        return new ApiData<>(contacts.contact(user == null ? null : user.getId(), merchantId, productId));
+            @RequestParam(required = false) @Min(1) Long productId,
+            @RequestParam(required = false) @Min(1) Long orderId) {
+        Long actorId = user == null ? null : user.getId();
+        if (orderId == null) {
+            return new ApiData<>(contacts.contact(actorId, merchantId, productId));
+        }
+        return new ApiData<>(contacts.contact(actorId, merchantId, productId, orderId));
     }
 }

@@ -7,11 +7,13 @@ import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.content.api.GetViewerContentRatingUseCase;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,10 +49,12 @@ public class AuthorContentController {
     public ApiData<PageResult<ContentSearchView.Item>> articles(
             @PathVariable @Positive long authorId,
             @RequestParam(required = false) ArticleType type,
+            @RequestParam(defaultValue = "LATEST") AuthorWorkSort sort,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @AuthenticationPrincipal AuthenticatedAccount viewer
     ) {
-        return new ApiData<>(content.byAuthor(authorId, type, page, size, viewerRatings.viewerRating(viewer)));
+        return new ApiData<>(content.byAuthor(authorId, type, sort, keyword, page, size, viewerRatings.viewerRating(viewer)));
     }
 }

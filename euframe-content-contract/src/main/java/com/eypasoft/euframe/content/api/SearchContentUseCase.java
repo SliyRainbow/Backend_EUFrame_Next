@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.api;
 
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -25,7 +26,14 @@ public interface SearchContentUseCase {
     PageResult<ContentSearchView.Item> search(String keyword, ArticleType type, int page, int size, boolean popularFirst, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> search(ContentSearchCriteria criteria, int page, int size, ContentRating viewerRating);
     PageResult<ContentSearchView.Item> byTag(String tag, String keyword, ArticleType type, int page, int size, ContentRating viewerRating);
-    PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating);
+
+    default PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating) {
+        return byAuthor(authorId, type, AuthorWorkSort.LATEST, null, page, size, viewerRating);
+    }
+
+    PageResult<ContentSearchView.Item> byAuthor(
+            long authorId, ArticleType type, AuthorWorkSort sort, String keyword, int page, int size, ContentRating viewerRating);
+
     PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size);
     default PageResult<ContentSearchView.Item> favorites(long ownerId, Long viewerId, int page, int size, ContentRating viewerRating) {
         return favorites(ownerId, viewerId, null, null, null, page, size, viewerRating);

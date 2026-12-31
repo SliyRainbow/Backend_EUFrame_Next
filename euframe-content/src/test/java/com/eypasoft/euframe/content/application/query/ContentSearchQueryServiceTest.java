@@ -11,6 +11,7 @@ import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -172,5 +173,31 @@ class ContentSearchQueryServiceTest {
 
         assertNull(item.authorNickname());
         assertEquals("作品1", item.title());
+    }
+
+    @Test
+    void forwardsSortAndTrimmedKeywordOnAuthorWorksQuery() {
+        var service = serviceWith(Map.of(9L, new AuthorSummary(9, "阿绫", "https://cdn.example/a.png")));
+        when(reader.findByAuthor(9L, ArticleType.VIDEO, AuthorWorkSort.VIEWS, "starlight",
+                new PageWindow(0, 20), ContentRating.GENERAL))
+                .thenReturn(page(List.of(row(1, 9))));
+
+        var items = service.byAuthor(9L, ArticleType.VIDEO, AuthorWorkSort.VIEWS, "  starlight  ",
+                1, 20, ContentRating.GENERAL).content();
+
+        assertEquals(1, items.size());
+        assertEquals("阿绫", items.getFirst().authorNickname());
+    }
+
+    @Test
+    void treatsBlankAuthorKeywordWithLatestSortAsUnfiltered() {
+        var service = serviceWith(Map.of(9L, new AuthorSummary(9, "阿绫", null)));
+        when(reader.findByAuthor(9L, null, new PageWindow(0, 20), ContentRating.GENERAL))
+                .thenReturn(page(List.of(row(1, 9))));
+
+        var items = service.byAuthor(9L, null, AuthorWorkSort.LATEST, "   ",
+                1, 20, ContentRating.GENERAL).content();
+
+        assertEquals(1, items.size());
     }
 }
