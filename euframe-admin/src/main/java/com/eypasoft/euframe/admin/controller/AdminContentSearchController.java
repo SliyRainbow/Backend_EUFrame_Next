@@ -6,7 +6,6 @@ import com.eypasoft.euframe.content.api.ManageContentSearchIndexUseCase;
 import com.eypasoft.euframe.content.api.ManageContentSearchIndexUseCase.SynonymSnapshot;
 import com.eypasoft.euframe.content.api.query.ContentSearchEngineStatusView;
 import com.eypasoft.euframe.forum.api.ManageForumSearchIndexUseCase;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -33,11 +32,6 @@ public class AdminContentSearchController {
     private final ManageContentSearchIndexUseCase contentSearchIndex;
     private final ManageForumSearchIndexUseCase forumSearchIndex;
 
-    public AdminContentSearchController(ManageContentSearchIndexUseCase contentSearchIndex) {
-        this(contentSearchIndex, Optional.empty());
-    }
-
-    @Autowired
     public AdminContentSearchController(
             ManageContentSearchIndexUseCase contentSearchIndex,
             Optional<ManageForumSearchIndexUseCase> forumSearchIndex

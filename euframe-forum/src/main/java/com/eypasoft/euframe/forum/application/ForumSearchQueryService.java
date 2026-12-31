@@ -12,7 +12,6 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.forum.application.query.ForumSearchView;
 import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -34,15 +33,6 @@ public class ForumSearchQueryService implements SearchForumUseCase {
     private final ForumContentSanitizerPort sanitizer;
     private final ForumSearchPort searchPort;
 
-    public ForumSearchQueryService(
-            ForumTopicPersistencePort topics,
-            ForumAuthorDirectoryPort authors,
-            ForumContentSanitizerPort sanitizer
-    ) {
-        this(topics, authors, sanitizer, Optional.empty());
-    }
-
-    @Autowired
     public ForumSearchQueryService(
             ForumTopicPersistencePort topics,
             ForumAuthorDirectoryPort authors,

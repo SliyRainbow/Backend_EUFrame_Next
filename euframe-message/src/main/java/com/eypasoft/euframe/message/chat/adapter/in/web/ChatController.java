@@ -4,7 +4,6 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.SendChatMessageRequest;
 import com.eypasoft.euframe.message.chat.application.port.in.ChatMessageUseCase;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.annotation.SendToUser;
 import jakarta.validation.Valid;
@@ -27,11 +26,6 @@ public class ChatController {
     private final ChatMessageUseCase messageService;
     private final SimpMessagingTemplate messagingTemplate;
 
-    public ChatController(ChatMessageUseCase messageService) {
-        this(messageService, null);
-    }
-
-    @Autowired
     public ChatController(ChatMessageUseCase messageService, SimpMessagingTemplate messagingTemplate) {
         this.messageService = messageService;
         this.messagingTemplate = messagingTemplate;
