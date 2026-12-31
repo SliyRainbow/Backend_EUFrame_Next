@@ -11,6 +11,7 @@ import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
 import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
@@ -21,9 +22,13 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.api.model.MediaKind;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 作品检索查询应用服务。
@@ -41,11 +47,18 @@ import java.util.Set;
 @Service
 public class ContentSearchQueryService implements SearchContentUseCase {
 
+    static final int CANONICAL_TRENDING_TAG_LIMIT = 20;
+    static final Duration TRENDING_TAG_CACHE_TTL = Duration.ofSeconds(60);
+
     private final ContentSearchReader reader;
     private final MediaAssetReader assets;
     private final MediaDeliveryPort delivery;
     /** 未装配用户目录时，搜索结果保留作品信息，作者资料按缺省值返回。 */
     private final Optional<ArticleAuthorPort> authors;
+    private final RuntimeSettingsProvider runtimeSettings;
+    private final Clock clock;
+    private final ConcurrentHashMap<TrendingTagCacheKey, CachedTrendingTags> trendingTagCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TrendingTagCacheKey, Object> trendingTagRefreshLocks = new ConcurrentHashMap<>();
 
     public ContentSearchQueryService(
             ContentSearchReader reader,
@@ -53,10 +66,34 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             MediaDeliveryPort delivery,
             Optional<ArticleAuthorPort> authors
     ) {
+        this(reader, assets, delivery, authors, RuntimeSettingsProvider.DEFAULTS, Clock.systemUTC());
+    }
+
+    @Autowired
+    public ContentSearchQueryService(
+            ContentSearchReader reader,
+            MediaAssetReader assets,
+            MediaDeliveryPort delivery,
+            Optional<ArticleAuthorPort> authors,
+            RuntimeSettingsProvider runtimeSettings
+    ) {
+        this(reader, assets, delivery, authors, runtimeSettings, Clock.systemUTC());
+    }
+
+    ContentSearchQueryService(
+            ContentSearchReader reader,
+            MediaAssetReader assets,
+            MediaDeliveryPort delivery,
+            Optional<ArticleAuthorPort> authors,
+            RuntimeSettingsProvider runtimeSettings,
+            Clock clock
+    ) {
         this.reader = reader;
         this.assets = assets;
         this.delivery = delivery;
         this.authors = authors;
+        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Override
@@ -66,14 +103,44 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<ContentSearchView.TrendingTag> trendingTags(int limit, ContentRating viewerRating) {
         if (limit <= 0) return List.of();
-        int bounded = Math.min(limit, 20);
+        int bounded = Math.min(limit, CANONICAL_TRENDING_TAG_LIMIT);
         ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
-        return reader.trendingTags(bounded, effective).stream()
-                .map(row -> new ContentSearchView.TrendingTag(row.tagId(), row.name(), row.articleCount(), row.score()))
-                .toList();
+        String enabledContentMask = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).contentMask();
+        List<ContentSearchView.TrendingTag> canonical = loadCanonicalTrendingTags(new TrendingTagCacheKey(effective, enabledContentMask));
+        return canonical.subList(0, Math.min(bounded, canonical.size()));
+    }
+
+    private List<ContentSearchView.TrendingTag> loadCanonicalTrendingTags(TrendingTagCacheKey key) {
+        Instant now = clock.instant();
+        CachedTrendingTags cached = trendingTagCache.get(key);
+        if (cached != null && cached.isFresh(now)) {
+            return cached.items();
+        }
+        Object lock = trendingTagRefreshLocks.computeIfAbsent(key, ignored -> new Object());
+        synchronized (lock) {
+            now = clock.instant();
+            cached = trendingTagCache.get(key);
+            if (cached != null && cached.isFresh(now)) {
+                return cached.items();
+            }
+            List<ContentSearchReader.TrendingTagRow> rows = reader.trendingTags(CANONICAL_TRENDING_TAG_LIMIT, key.rating());
+            List<ContentSearchView.TrendingTag> loaded = rows == null ? List.of() : rows.stream()
+                    .map(row -> new ContentSearchView.TrendingTag(row.tagId(), row.name(), row.articleCount(), row.score()))
+                    .toList();
+            trendingTagCache.put(key, new CachedTrendingTags(loaded, clock.instant().plus(TRENDING_TAG_CACHE_TTL)));
+            return loaded;
+        }
+    }
+
+    private record TrendingTagCacheKey(ContentRating rating, String enabledContentMask) {
+    }
+
+    private record CachedTrendingTags(List<ContentSearchView.TrendingTag> items, Instant expiresAt) {
+        private boolean isFresh(Instant now) {
+            return now.isBefore(expiresAt);
+        }
     }
 
     @Override
