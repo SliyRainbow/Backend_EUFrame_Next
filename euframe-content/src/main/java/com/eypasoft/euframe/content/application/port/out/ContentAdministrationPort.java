@@ -10,7 +10,6 @@ import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ArticleVisibility;
 import com.eypasoft.euframe.content.api.model.ContentDownloadSettings;
 import com.eypasoft.euframe.content.api.model.ContentRating;
-import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.domain.model.GalleryLayout;
 
 import java.time.Instant;
@@ -79,13 +78,6 @@ public interface ContentAdministrationPort {
         return Set.of();
     }
 
-    boolean isCompatibleReviewReplacement(long articleId, long oldAssetId, long newAssetId, long reviewerId);
-
-    /** 待审修订稿内新上传媒体的同类型替换校验：新资产需属于作者或当前审核员、已就绪且与旧资产媒体大类一致。 */
-    default boolean isCompatibleRevisionAssetReplacement(long articleId, long oldAssetId, long newAssetId, long reviewerId) {
-        return isCompatibleReviewReplacement(articleId, oldAssetId, newAssetId, reviewerId);
-    }
-
     int updateReviewRevision(long articleId, String title, String summary, String sanitizedBodyHtml,
                              Long coverAssetId, ContentRating rating, long expectedVersion);
 
@@ -98,8 +90,6 @@ public interface ContentAdministrationPort {
 
     /** 按修订后的正文重建插图登记（BODY_IMAGE）；assetIds 已逐个校验过。 */
     void replaceBodyImages(long articleId, List<Long> assetIds);
-
-    void replaceReviewAsset(long articleId, long oldAssetId, long newAssetId);
 
     /** 审核员结构化修订视频分集、分集海报与多语字幕。 */
     default void replaceReviewVideoContent(long articleId, ContentArticleWriteModel.VideoWriteModel video) {
@@ -146,9 +136,6 @@ public interface ContentAdministrationPort {
     /** 审核员修订站内下载文件权限（含新增独立下载附件）与小说电子书导出权限。 */
     void updateReviewDownloads(long articleId, ContentDownloadSettings downloads);
 
-    /** 审核员修订游戏外部网盘链接的下载门槛。 */
-    void updateReviewGameLinkPolicies(long articleId, List<GameLinkPolicy> policies);
-
     /** @param revision 这次操作针对修订稿（修订稿的通过、驳回），前后状态记作品本身的 */
     void appendReviewEvent(long articleId, long reviewerId, String action, ArticleStatus fromStatus,
                            ArticleStatus toStatus, String reasonCode, String reason, String internalNote, boolean revision);
@@ -163,8 +150,6 @@ public interface ContentAdministrationPort {
 
     record RevisedChapter(long chapterId, String title, String sanitizedBodyHtml,
                           String plainText, int wordCount, List<Long> imageAssetIds) { }
-
-    record GameLinkPolicy(long linkId, DownloadPolicy downloadPolicy) { }
 
     record ReviewRecord(
             long id, ArticleType type, ArticleStatus status, long version, Instant createdAt, Instant updatedAt,

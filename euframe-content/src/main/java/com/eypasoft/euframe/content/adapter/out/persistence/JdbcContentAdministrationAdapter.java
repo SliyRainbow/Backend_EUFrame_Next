@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
@@ -322,54 +321,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         return Boolean.TRUE.equals(usable);
     }
 
-    /**
-     * 替换是否成立：被替换的资产必须真的被这篇文章引用着，新资产必须属于作者或当前审核员、
-     * 已就绪、且媒体类型与旧资产一致（不允许拿一张图换掉一个视频）。
-     *
-     * <p>「是否被引用」原本是 8 路 OR EXISTS 逐表试探，现在收敛成注册表上的一次
-     * {@code (article_id, asset_id)} 主键前缀查找。</p>
-     *
-     * <p>正文插图（BODY_IMAGE）不算可替换的引用：它的来源是正文 HTML 里的地址，
-     * 只改登记行会让正文仍指向旧图、登记却换成新图。要换插图，审核员直接改正文。</p>
-     */
-    @Override
-    public boolean isCompatibleReviewReplacement(long articleId, long oldAssetId, long newAssetId, long reviewerId) {
-        Boolean compatible = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM content.article a
-                    JOIN content.media_asset old_asset ON old_asset.id=:oldAssetId
-                    JOIN content.media_asset new_asset ON new_asset.id=:newAssetId
-                      AND new_asset.owner_id IN (a.author_id,:reviewerId) AND new_asset.status='READY'
-                      AND new_asset.media_kind=old_asset.media_kind
-                    WHERE a.id=:articleId AND a.deleted_at IS NULL
-                      AND EXISTS (
-                        SELECT 1 FROM content.article_media media
-                        WHERE media.article_id = a.id AND media.asset_id = :oldAssetId
-                          AND media.role <> 'BODY_IMAGE'
-                      )
-                )
-                """, Map.of("articleId", articleId, "oldAssetId", oldAssetId,
-                "newAssetId", newAssetId, "reviewerId", reviewerId), Boolean.class);
-        return Boolean.TRUE.equals(compatible);
-    }
-
-    @Override
-    public boolean isCompatibleRevisionAssetReplacement(long articleId, long oldAssetId, long newAssetId, long reviewerId) {
-        Boolean compatible = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM content.article a
-                    JOIN content.media_asset old_asset ON old_asset.id = :oldAssetId
-                    JOIN content.media_asset new_asset ON new_asset.id = :newAssetId
-                      AND new_asset.owner_id IN (a.author_id, :reviewerId)
-                      AND new_asset.status = 'READY'
-                      AND new_asset.media_kind = old_asset.media_kind
-                    WHERE a.id = :articleId AND a.deleted_at IS NULL
-                )
-                """, Map.of("articleId", articleId, "oldAssetId", oldAssetId,
-                "newAssetId", newAssetId, "reviewerId", reviewerId), Boolean.class);
-        return Boolean.TRUE.equals(compatible);
-    }
-
     @Override
     public int updateReviewRevision(long articleId, String title, String summary, String sanitizedBodyHtml,
                                     Long coverAssetId, ContentRating rating, long expectedVersion) {
@@ -426,36 +377,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     public void replaceBodyImages(long articleId, List<Long> assetIds) {
         bodyImageWriter.replace(articleId, assetIds);
     }
-
-    /**
-     * 替换作品对指定资产的全部结构化引用。
-     *
-     * <p>从事务内维护的引用注册表读取实际来源，再由 {@link MediaSourceKind#updateStatement} 定向更新。
-     * 无引用时不执行更新；正文插图不属于此操作的替换范围，兼容性由 {@link #isCompatibleReviewReplacement} 校验。</p>
-     */
-    @Override
-    public void replaceReviewAsset(long articleId, long oldAssetId, long newAssetId) {
-        List<AssetReference> references = jdbc.query("""
-                SELECT source_kind, source_id, role
-                FROM content.article_media
-                WHERE article_id = :articleId AND asset_id = :oldAssetId AND role <> 'BODY_IMAGE'
-                ORDER BY source_kind, source_id, role
-                """, Map.of("articleId", articleId, "oldAssetId", oldAssetId),
-                (rs, n) -> new AssetReference(MediaSourceKind.parse(rs.getString("source_kind")),
-                        rs.getLong("source_id"), rs.getString("role")));
-        MapSqlParameterSource parameters = new MapSqlParameterSource()
-                .addValue("articleId", articleId)
-                .addValue("oldAssetId", oldAssetId)
-                .addValue("newAssetId", newAssetId);
-        for (AssetReference reference : references) {
-            jdbc.update(reference.kind().updateStatement(reference.role()),
-                    new MapSqlParameterSource(parameters.getValues())
-                            .addValue("sourceId", reference.sourceId()));
-        }
-    }
-
-    /** 注册表里的一条资产引用：它在哪张表（{@code kind}）的哪一行（{@code sourceId}）的哪个列（{@code role}）。 */
-    private record AssetReference(MediaSourceKind kind, long sourceId, String role) { }
 
     @Override
     public void replaceReviewVideoContent(long articleId, ContentArticleWriteModel.VideoWriteModel video) {
@@ -539,23 +460,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     @Override
     public void updateReviewDownloads(long articleId, ContentDownloadSettings downloads) {
         downloadWriter.write(articleId, downloads);
-    }
-
-    @Override
-    public void updateReviewGameLinkPolicies(long articleId, List<GameLinkPolicy> policies) {
-        for (GameLinkPolicy item : policies) {
-            int updated = jdbc.update("""
-                    UPDATE content.game_download_link
-                    SET download_policy = :downloadPolicy
-                    WHERE id = :linkId AND article_id = :articleId
-                    """, new MapSqlParameterSource()
-                    .addValue("articleId", articleId)
-                    .addValue("linkId", item.linkId())
-                    .addValue("downloadPolicy", item.downloadPolicy().name()));
-            if (updated != 1) {
-                throw new BusinessException("提交了不属于当前游戏的网盘链接 ID");
-            }
-        }
     }
 
     @Override
