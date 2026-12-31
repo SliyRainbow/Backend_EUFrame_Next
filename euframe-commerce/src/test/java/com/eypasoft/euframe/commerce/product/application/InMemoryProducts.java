@@ -97,6 +97,13 @@ public final class InMemoryProducts implements ProductPersistencePort {
     }
 
     @Override
+    public long countByMerchantAndStatus(long merchantId, ProductStatus status) {
+        return stored.values().stream()
+                .filter(p -> p.merchantId() == merchantId && p.status() == status)
+                .count();
+    }
+
+    @Override
     public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
                                           StorefrontFilter filter, PageWindow window) {
         StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;

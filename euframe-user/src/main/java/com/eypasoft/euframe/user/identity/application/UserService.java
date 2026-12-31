@@ -254,9 +254,16 @@ public class UserService implements UserProfileUseCase {
                 if (isSelf) resp.setFavoriteTopicCount(forumStats.favoriteTopicCount());
             }
         });
-        // 未装配商城统计服务时，资料页的收藏商品数使用默认值 0。
-        if (isSelf) commerceStatisticsProvider.ifPresent(provider ->
-                resp.setFavoriteProductCount(provider.favoriteProductCount(targetUserId)));
+        // 未装配商城统计服务时，资料页的收藏商品数使用默认值 0，公开店铺摘要为空。
+        commerceStatisticsProvider.ifPresent(provider -> {
+            if (isSelf) resp.setFavoriteProductCount(provider.favoriteProductCount(targetUserId));
+            Optional<UserCommerceStatisticsProvider.StorefrontSummary> storefront =
+                    provider.publicStorefront(targetUserId);
+            if (storefront != null) {
+                storefront.ifPresent(summary -> resp.setStorefront(new UserProfileView.StorefrontSummary(
+                        summary.merchantId(), summary.shopName(), summary.activeProductCount())));
+            }
+        });
         return resp;
     }
 

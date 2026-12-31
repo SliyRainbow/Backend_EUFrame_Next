@@ -53,6 +53,9 @@ public interface ProductPersistencePort {
     /** 后台按状态统计商品数量，不装配规格、图册与参数。 */
     long countByStatus(ProductStatus status);
 
+    /** 统计指定商户在某状态下的商品数量，不装配规格、图册与参数。 */
+    long countByMerchantAndStatus(long merchantId, ProductStatus status);
+
     /**
      * 店面浏览：只返回在售商品。
      *

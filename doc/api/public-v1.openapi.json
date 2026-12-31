@@ -23605,6 +23605,21 @@
           }
         }
       },
+      "StorefrontSummary" : {
+        "type" : "object",
+        "properties" : {
+          "merchantId" : {
+            "type" : "string"
+          },
+          "shopName" : {
+            "type" : "string"
+          },
+          "activeProductCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
       "Subject" : {
         "type" : "object",
         "properties" : {
@@ -24912,6 +24927,9 @@
           "literatureCount" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "storefront" : {
+            "$ref" : "#/components/schemas/StorefrontSummary"
           }
         }
       },
