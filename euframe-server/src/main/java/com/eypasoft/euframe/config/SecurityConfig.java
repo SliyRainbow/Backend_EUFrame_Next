@@ -4,7 +4,6 @@ import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.service.RequestRateLimiter;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -31,34 +30,15 @@ public class SecurityConfig {
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
-            CookieCsrfFilter cookieCsrfFilter
-    ) {
-        this(jwtAuthenticationFilter, cookieCsrfFilter, RuntimeSettingsProvider.DEFAULTS);
-    }
-
-    @Autowired
-    public SecurityConfig(
-            JwtAuthenticationFilter jwtAuthenticationFilter,
             CookieCsrfFilter cookieCsrfFilter,
             ObjectProvider<RuntimeSettingsProvider> runtimeSettingsProvider
     ) {
-        this(
-                jwtAuthenticationFilter,
-                cookieCsrfFilter,
-                runtimeSettingsProvider == null
-                        ? RuntimeSettingsProvider.DEFAULTS
-                        : runtimeSettingsProvider.getIfAvailable(() -> RuntimeSettingsProvider.DEFAULTS)
-        );
-    }
-
-    SecurityConfig(
-            JwtAuthenticationFilter jwtAuthenticationFilter,
-            CookieCsrfFilter cookieCsrfFilter,
-            RuntimeSettingsProvider runtimeSettings
-    ) {
+        RuntimeSettingsProvider resolved = runtimeSettingsProvider == null
+                ? RuntimeSettingsProvider.DEFAULTS
+                : runtimeSettingsProvider.getIfAvailable(() -> RuntimeSettingsProvider.DEFAULTS);
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.cookieCsrfFilter = cookieCsrfFilter;
-        this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.runtimeSettings = resolved == null ? RuntimeSettingsProvider.DEFAULTS : resolved;
     }
 
     /**

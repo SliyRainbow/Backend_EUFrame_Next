@@ -17,7 +17,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -50,11 +49,6 @@ public class AdminContentTagController {
     private final ManageContentTagsUseCase tags;
     private final ManageInterestOptionsUseCase interestOptions;
 
-    public AdminContentTagController(ManageContentTagsUseCase tags) {
-        this(tags, Optional.empty());
-    }
-
-    @Autowired
     public AdminContentTagController(
             ManageContentTagsUseCase tags,
             Optional<ManageInterestOptionsUseCase> interestOptions
