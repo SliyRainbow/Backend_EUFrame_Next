@@ -17,7 +17,7 @@ mvn -B --no-transfer-progress verify
 ## 接口与跨端改动
 
 1. 对照 [API 规范](api/README.md) 确认 HTTP 方法、路径、成功表示、错误码和允许的调用方。修改公开目录时同步维护 OpenAPI。需要有意修改接口台账时运行下列第一条命令，审阅 TSV 差异后执行正常校验。
-2. 两仓并排检出、前端已按锁文件安装依赖时，使用静态审计检查 Nuxt 调用路径、可解析的方法和响应表示。可在脚本后传入前端仓库路径。
+2. 两仓并排检出（默认 `../Frontend_EUFrame_Next`）、前端已按锁文件安装依赖（确保存在 `node_modules/typescript`）时，使用静态审计检查 Nuxt 调用路径、可解析的方法和响应表示。可通过命令行参数或环境变量 `FRONTEND_REPO_DIR` 覆盖前端仓库路径（优先级：命令行参数 > `FRONTEND_REPO_DIR` > `../Frontend_EUFrame_Next`）；CI 中由 `.github/workflows/api-contract-audit.yml` 自动执行，并在 `.github/workflows/browser-integration.yml` 安装浏览器前作为快速前置门禁。
 3. 前端分别运行 `npm run lint`、`npm run typecheck`、`npm run test:unit` 和 `npm run test:e2e`。真实联测由后端生成可丢弃的数据库、账号、媒体和消息服务。测试材料的存储位置通过正式管理接口注册。
 
 ```sh

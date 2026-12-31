@@ -1,0 +1,119 @@
+name: api-contract-audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches-ignore:
+      - stitch/pr-assets
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: Frontend revision to verify
+        type: string
+        default: main
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # 仅在 pull_request 触发时取消同一 PR 的旧任务；main 分支构建绝不取消
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit-callers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out backend revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: backend
+          persist-credentials: false
+
+      - name: Check out frontend revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SliyRainbow/Frontend_EUFrame_Next
+          ref: ${{ inputs.frontend_ref || 'main' }}
+          token: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
+          persist-credentials: false
+          path: frontend
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Record both source revisions
+        run: |
+          git -C backend rev-parse HEAD
+          git -C frontend rev-parse HEAD
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit frontend API callers against backend contracts
+        working-directory: backend
+        shell: bash
+        run: |
+          mkdir -p target
+          set -o pipefail
+          node tools/audit-api-callers.mjs "$GITHUB_WORKSPACE/frontend" | tee target/api-caller-audit.json
+
+      - name: Write API contract audit summary
+        if: always()
+        shell: bash
+        run: |
+          if [ ! -s backend/target/api-caller-audit.json ]; then
+            {
+              echo "### API Contract Caller Audit"
+              echo ""
+              echo "- Status: Audit report not generated (an earlier checkout, dependency install, or audit step failed)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            let report;
+            try {
+              report = JSON.parse(fs.readFileSync("backend/target/api-caller-audit.json", "utf8"));
+            } catch (error) {
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                "### API Contract Caller Audit\n\n- Status: Failed to parse audit report JSON.\n"
+              );
+              process.exit(0);
+            }
+            const unmatched = Array.isArray(report.unmatched) ? report.unmatched : [];
+            const lines = [
+              "### API Contract Caller Audit",
+              "",
+              "| Metric | Count |",
+              "| --- | ---: |",
+              `| Frontend files scanned | ${report.scanned ?? 0} |`,
+              `| API path candidates | ${report.candidates ?? 0} |`,
+              `| Verified API calls | ${report.verifiedCalls ?? 0} |`,
+              `| Unmatched or retired findings | ${unmatched.length} |`,
+            ];
+            if (unmatched.length > 0) {
+              lines.push("", "#### Unmatched Findings", "");
+              for (const item of unmatched) {
+                const location = `${item.file || "unknown"}:${item.line ?? "?"}`;
+                const method = item.method ? `${item.method} ` : "";
+                const body = item.expectedBody ? ` (expected body: ${item.expectedBody})` : "";
+                lines.push(`- \`${location}\` — ${method}\`${item.path || "unknown"}\`${body}`);
+              }
+            }
+            lines.push("");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '

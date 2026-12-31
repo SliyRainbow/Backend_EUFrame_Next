@@ -5,8 +5,9 @@ Guidelines and local verification commands for contributors and coding agents wo
 ## Prerequisites
 
 - Java 21 (Temurin) and Apache Maven
-- Node.js 22+ (for SBOM/OSV dependency audit scripts in `tools/`)
+- Node.js 22+ (for SBOM/OSV dependency audit scripts in `tools/`; CI uses Node.js 24 for cross-repo API caller auditing with `Frontend_EUFrame_Next`)
 - Running Docker daemon (required by Testcontainers for PostgreSQL, Redis, RabbitMQ, and MinIO during `mvn verify`)
+- For local cross-repo API caller verification: a sibling `Frontend_EUFrame_Next` checkout (or a custom path via `FRONTEND_REPO_DIR` / CLI argument) with frontend dependencies installed (`npm ci` so `node_modules/typescript` is present)
 
 See [doc/development.md](doc/development.md) for architecture, database migration, and cross-repo contract conventions.
 
@@ -27,6 +28,25 @@ node --test tools/dependency-exposure.test.mjs
 # 4. Audit production Maven dependencies against OSV (run after verify + SBOM generation)
 node tools/audit-maven-sbom.mjs
 ```
+
+### Cross-Repo API Caller Audit
+
+When changing API routes, methods, response representations, or `doc/api/operations.tsv` / `doc/api/retired-routes.tsv`, run the static frontend caller audit from the repository root:
+
+```sh
+# Default: resolves sibling ../Frontend_EUFrame_Next checkout (requires frontend `npm ci`)
+node tools/audit-api-callers.mjs
+
+# Override via environment variable
+FRONTEND_REPO_DIR=/path/to/Frontend_EUFrame_Next node tools/audit-api-callers.mjs
+
+# Or pass the frontend repository path explicitly (highest precedence)
+node tools/audit-api-callers.mjs /path/to/Frontend_EUFrame_Next
+```
+
+- Resolution order: CLI argument (`process.argv[2]`) -> `FRONTEND_REPO_DIR` -> `../Frontend_EUFrame_Next`.
+- Prerequisite: the target frontend checkout must have dependencies installed (`npm ci` in `Frontend_EUFrame_Next`) so `node_modules/typescript` is available.
+- This check is intentionally excluded from `lefthook.yml` so pre-commit hooks do not fail when a contributor does not have a sibling frontend checkout.
 
 ### Checkstyle
 
@@ -60,4 +80,5 @@ lefthook run pre-commit
 ## CI Workflows
 
 - `.github/workflows/quality.yml`: Runs on `push` to `main`, `pull_request` (ignoring `stitch/pr-assets`), and manual `workflow_dispatch`. Uses PR-only concurrency cancellation so `main` builds are never canceled, writes dependency audit summaries to `$GITHUB_STEP_SUMMARY`, and uploads failure artifacts only with 3-day retention.
-- `.github/workflows/browser-integration.yml`: Opt-in cross-repo browser integration workflow (`workflow_dispatch` only); uploads failure/cancelled diagnostic evidence with 3-day retention.
+- `.github/workflows/api-contract-audit.yml`: Lightweight cross-repo API contract caller audit running on `pull_request` (ignoring `stitch/pr-assets`), `push` to `main`, weekly `schedule`, and `workflow_dispatch` (optional `frontend_ref`, defaulting to `main`). Checks out `Backend_EUFrame_Next` and `Frontend_EUFrame_Next`, sets up Node.js 24 (without Java, Maven, Docker, or Playwright), runs `tools/audit-api-callers.mjs`, uses PR-only concurrency cancellation, and writes audit metrics to `$GITHUB_STEP_SUMMARY`.
+- `.github/workflows/browser-integration.yml`: Opt-in cross-repo browser integration workflow (`workflow_dispatch` only); runs `tools/audit-api-callers.mjs` as a fail-fast gate right after `npm ci` and before installing Playwright Chromium and running `LiveBrowserSmokeIT`, and uploads failure/cancelled diagnostic evidence with 3-day retention.

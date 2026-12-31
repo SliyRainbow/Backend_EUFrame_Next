@@ -52,11 +52,15 @@ jobs:
         run: |
           git -C backend rev-parse HEAD
           git -C frontend rev-parse HEAD
-      - name: Install frontend and browser
+      - name: Install frontend dependencies
         working-directory: frontend
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: npm ci
+      - name: Audit frontend API callers against backend contracts
+        working-directory: backend
+        run: node tools/audit-api-callers.mjs "$GITHUB_WORKSPACE/frontend"
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
       - name: Run browser scenario against the isolated backend
         working-directory: backend
         run: >-
