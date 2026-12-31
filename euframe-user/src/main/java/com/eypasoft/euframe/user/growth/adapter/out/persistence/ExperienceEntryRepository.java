@@ -9,11 +9,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
 
 public interface ExperienceEntryRepository extends JpaRepository<ExperienceEntry, Long> {
-    List<ExperienceEntry> findByUserIdOrderByCreatedAtDescIdDesc(Long userId, Pageable pageable);
-
     Page<ExperienceEntry> findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDescIdDesc(
             Long userId, Instant since, Pageable pageable);
 

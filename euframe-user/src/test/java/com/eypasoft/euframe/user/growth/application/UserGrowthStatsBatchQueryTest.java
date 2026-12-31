@@ -18,10 +18,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,7 +69,6 @@ class UserGrowthStatsBatchQueryTest {
                 .mapToObj(index -> task("TASK_" + index, "DAILY", 1)).toList());
         assertThat(service.getUserGrowthStats(7L).getDailyTasks()).hasSize(40);
         verify(rewards, times(2)).taskCompletions(anyLong(), any(Instant.class));
-        verify(rewards, never()).recentExperience(anyLong(), anyInt());
     }
 
     private static GrowthRuleDTO.Task task(String code, String type, int limit) {

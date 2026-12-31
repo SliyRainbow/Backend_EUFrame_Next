@@ -43,16 +43,6 @@ public class JdbcForumModeratorApplicationAdapter implements ForumModeratorAppli
     }
 
     @Override
-    public boolean hasPending(long boardId, long userId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM forum.moderator_application
-                     WHERE board_id = :boardId AND user_id = :userId AND status = 'PENDING'
-                )
-                """, Map.of("boardId", boardId, "userId", userId), Boolean.class));
-    }
-
-    @Override
     public List<ApplicationRow> list(String status, int limit) {
         MapSqlParameterSource params = new MapSqlParameterSource("limit", limit);
         String filter = "";
