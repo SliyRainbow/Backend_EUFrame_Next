@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.discovery.search.service;
 
+import com.eypasoft.euframe.common.concurrent.BoundedReadExecutors;
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -25,7 +27,6 @@ import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Instant;
 import java.util.List;
@@ -35,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -204,7 +206,7 @@ class SearchServiceTest {
 
     @Test
     void searchOverviewRunsAllThreeBackendsConcurrentlyAndMatchesSequentialOutput() {
-        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        ExecutorService executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
         try {
             CountDownLatch barrier = new CountDownLatch(3);
             Set<String> threads = ConcurrentHashMap.newKeySet();
@@ -258,7 +260,7 @@ class SearchServiceTest {
 
     @Test
     void searchOverviewSkipsDisabledModulesWhileRunningEnabledBackendsConcurrently() {
-        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        ExecutorService executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
         try {
             // Case 1: all content modules disabled -> skip content.overview, run forum + users concurrently.
             CountDownLatch forumAndUsersBarrier = new CountDownLatch(2);
@@ -329,7 +331,7 @@ class SearchServiceTest {
 
     @Test
     void searchOverviewFailsFastCancelsSiblingsAndUnwrapsBusinessException() {
-        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        ExecutorService executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
         CountDownLatch releaseSlowSiblings = new CountDownLatch(1);
         try {
             var content = mock(SearchContentUseCase.class);
@@ -360,7 +362,7 @@ class SearchServiceTest {
                 throw new BusinessException(503, "search.backend_unavailable", "上游不可用");
             }, executor);
             CompletableFuture<String> sibling = new CompletableFuture<>();
-            assertThatThrownBy(() -> SearchService.awaitAll(failing, sibling))
+            assertThatThrownBy(() -> ParallelReads.awaitAll(failing, sibling))
                     .isInstanceOf(BusinessException.class)
                     .hasMessage("上游不可用");
             assertThat(sibling.isCancelled()).isTrue();
@@ -372,7 +374,7 @@ class SearchServiceTest {
 
     @Test
     void searchOverviewFallsBackToCallerThreadUnderSaturationWithoutRejection() {
-        ThreadPoolTaskExecutor saturatedPool = new SearchReadExecutorConfig().searchReadExecutor(1, 0);
+        ExecutorService saturatedPool = new SearchReadExecutorConfig().searchReadExecutor(1, 0);
         CountDownLatch releaseWorker = new CountDownLatch(1);
         Set<String> threads = ConcurrentHashMap.newKeySet();
         String callerThread = Thread.currentThread().getName();
@@ -412,7 +414,7 @@ class SearchServiceTest {
 
     @Test
     void searchOverviewParallelExecutionReducesSimulatedLatencyComparedToSequential() {
-        ThreadPoolTaskExecutor executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
+        ExecutorService executor = new SearchReadExecutorConfig().searchReadExecutor(6, 16);
         try {
             long simulatedBackendDelayMs = 80L;
             var content = mock(SearchContentUseCase.class);
@@ -468,6 +470,7 @@ class SearchServiceTest {
             return PageResult.empty(0, 8);
         });
 
+        BoundedReadExecutors.BoundedReadExecutor[] captured = new BoundedReadExecutors.BoundedReadExecutor[1];
         new ApplicationContextRunner()
                 .withUserConfiguration(SearchReadExecutorConfig.class, SearchService.class)
                 .withBean("otherExecutor", Executor.class, () -> Runnable::run)
@@ -480,18 +483,23 @@ class SearchServiceTest {
                         "app.search.read-pool.queue-capacity=8")
                 .run(context -> {
                     assertThat(context).hasBean(SearchReadExecutorConfig.BEAN_NAME);
-                    ThreadPoolTaskExecutor pool = context.getBean(SearchReadExecutorConfig.BEAN_NAME, ThreadPoolTaskExecutor.class);
+                    ExecutorService bean = context.getBean(SearchReadExecutorConfig.BEAN_NAME, ExecutorService.class);
+                    assertThat(bean).isInstanceOf(BoundedReadExecutors.BoundedReadExecutor.class);
+                    BoundedReadExecutors.BoundedReadExecutor pool = (BoundedReadExecutors.BoundedReadExecutor) bean;
+                    captured[0] = pool;
                     assertThat(pool.getCorePoolSize()).isEqualTo(4);
-                    assertThat(pool.getMaxPoolSize()).isEqualTo(4);
+                    assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
                     assertThat(pool.getQueueCapacity()).isEqualTo(8);
                     assertThat(pool.getThreadNamePrefix()).isEqualTo("search-read-");
-                    assertThat(pool.getThreadPoolExecutor().getRejectedExecutionHandler())
+                    assertThat(pool.getRejectedExecutionHandler())
                             .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
 
                     SearchService wired = context.getBean(SearchService.class);
                     wired.searchOverview("pony", ContentRating.GENERAL, ForumSearchViewer.anonymous());
                     assertThat(threads).isNotEmpty().allSatisfy(name -> assertThat(name).startsWith("search-read-"));
                 });
+        assertThat(captured[0]).isNotNull();
+        assertThat(captured[0].isShutdown()).isTrue();
     }
 
     @Test

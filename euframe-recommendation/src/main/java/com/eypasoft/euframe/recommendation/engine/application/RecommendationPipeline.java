@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.application;
 
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.api.query.ContentFeatures;
