@@ -15,6 +15,7 @@ import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -404,11 +405,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         if (keyword == null) return null;
         String trimmed = keyword.trim();
         if (trimmed.isEmpty()) return null;
-        String escaped = trimmed.toLowerCase(Locale.ROOT)
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_");
-        return "%" + escaped + "%";
+        return "%" + SqlLikePatterns.escape(trimmed.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override

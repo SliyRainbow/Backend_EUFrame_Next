@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.port.out.DocumentationStore;
 import com.eypasoft.euframe.content.api.query.DocumentationView;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -36,7 +37,7 @@ public class JdbcDocumentationStore implements DocumentationStore {
                 + (categoryId == null ? "" : " AND d.category_id=:category")
                 + (keyword.isBlank() ? "" : " AND d.search_text ILIKE :keyword ESCAPE '\\'");
         var params = new MapSqlParameterSource().addValue("category", categoryId)
-                .addValue("keyword", "%" + keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+                .addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%")
                 .addValue("limit", page.size()).addValue("offset", page.offset());
         long count = jdbc.queryForObject("SELECT count(*) FROM content.document d" + filter, params, Long.class);
         var items = jdbc.query("SELECT " + COLUMNS + " FROM content.document d JOIN content.document_category c ON c.id=d.category_id"

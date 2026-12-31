@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -264,11 +265,7 @@ public class JdbcForumTagAdapter implements ForumTagPersistencePort {
             }
         }
         if (keyword != null && !keyword.isBlank()) {
-            String escaped = keyword.trim()
-                    .replace("\\", "\\\\")
-                    .replace("%", "\\%")
-                    .replace("_", "\\_");
-            params.addValue("keyword", "%" + escaped + "%");
+            params.addValue("keyword", "%" + SqlLikePatterns.escape(keyword.trim()) + "%");
             predicates.add("g.name ILIKE :keyword ESCAPE '\\'");
         }
         return "WHERE " + String.join(" AND ", predicates) + "\n";

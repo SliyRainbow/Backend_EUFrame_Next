@@ -6,6 +6,7 @@ import com.eypasoft.euframe.account.application.port.out.AccountRecordsReader;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -26,22 +27,22 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
             """;
     private static final String SHOP_KEYWORD_PREDICATE = """
             (
-                LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+                LOWER(o.order_no) LIKE :pattern ESCAPE '\\'
                 OR EXISTS (
                     SELECT 1 FROM commerce.order_line l
                     WHERE l.order_id = o.id
-                      AND (LOWER(l.product_title) LIKE :pattern ESCAPE '!' OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!')
+                      AND (LOWER(l.product_title) LIKE :pattern ESCAPE '\\' OR LOWER(l.sku_name) LIKE :pattern ESCAPE '\\')
                 )
                 OR EXISTS (
                     SELECT 1 FROM commerce.merchant m
                     WHERE m.id = o.merchant_id
-                      AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+                      AND LOWER(m.display_name) LIKE :pattern ESCAPE '\\'
                 )
             )""";
     private static final String PASS_KEYWORD_FILTER = """
              AND (
-                LOWER(p.purchase_no) LIKE :pattern ESCAPE '!'
-                OR LOWER(p.plan_name) LIKE :pattern ESCAPE '!'
+                LOWER(p.purchase_no) LIKE :pattern ESCAPE '\\'
+                OR LOWER(p.plan_name) LIKE :pattern ESCAPE '\\'
             )""";
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -122,11 +123,7 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
     }
 
     private static String toLikePattern(String keyword) {
-        String escaped = keyword.toLowerCase(Locale.ROOT)
-                .replace("!", "!!")
-                .replace("%", "!%")
-                .replace("_", "!_");
-        return "%" + escaped + "%";
+        return "%" + SqlLikePatterns.escape(keyword.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override
