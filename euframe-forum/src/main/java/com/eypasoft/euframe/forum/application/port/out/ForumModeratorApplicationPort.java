@@ -10,9 +10,6 @@ public interface ForumModeratorApplicationPort {
     /** 已有待处理申请时返回空（部分唯一索引保证）。 */
     Optional<Long> submit(long boardId, long userId, String reason);
 
-    /** 我对这个版块是否已有待处理申请。 */
-    boolean hasPending(long boardId, long userId);
-
     /** status 为空时取全部；按提交时间正序（先到先处理）。 */
     List<ApplicationRow> list(String status, int limit);
 

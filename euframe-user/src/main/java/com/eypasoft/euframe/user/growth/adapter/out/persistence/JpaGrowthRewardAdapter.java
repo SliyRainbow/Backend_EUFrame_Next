@@ -56,12 +56,6 @@ public class JpaGrowthRewardAdapter implements GrowthRewardPersistencePort {
     }
 
     @Override
-    public List<ExperienceLog> recentExperience(Long userId, int limit) {
-        return entries.findByUserIdOrderByCreatedAtDescIdDesc(userId, PageRequest.of(0, Math.max(1, Math.min(limit, 100))))
-                .stream().map(entry -> new ExperienceLog(entry.getDescription(), entry.getAmount(), entry.getCreatedAt())).toList();
-    }
-
-    @Override
     public PageResult<ExperienceLog> experienceLogs(Long userId, Instant since, PageWindow page) {
         page.offset();
         Page<ExperienceEntry> result = entries.findByUserIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDescIdDesc(

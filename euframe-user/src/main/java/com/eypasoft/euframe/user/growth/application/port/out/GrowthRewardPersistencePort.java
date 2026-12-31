@@ -4,7 +4,6 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -15,7 +14,6 @@ public interface GrowthRewardPersistencePort {
     Map<String, Long> taskCompletions(Long userId, Instant since);
     void record(Reward reward);
     void appendExperience(ExperienceChange change);
-    List<ExperienceLog> recentExperience(Long userId, int limit);
     PageResult<ExperienceLog> experienceLogs(Long userId, Instant since, PageWindow page);
     int deleteExperienceBefore(Instant cutoff, int limit);
 
