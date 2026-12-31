@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPreferenceView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationUnreadCountView;
 import org.junit.jupiter.api.Test;
 
@@ -99,7 +100,53 @@ class NotificationControllerTest {
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
         assertThatThrownBy(() -> controller.markAllRead("system", null))
                 .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
+        assertThatThrownBy(() -> controller.preferences(null))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
+        assertThatThrownBy(() -> controller.updatePreferences(new UpdateNotificationPreferencesRequest(true, false, false, false), null))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getStatus()).isEqualTo(401));
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void listAndMarkAllReadSupportInteractionSubCategories() {
+        NotificationService service = mock(NotificationService.class);
+        NotificationController controller = new NotificationController(service);
+        NotificationPageView expected = new NotificationPageView(List.of(), null, false, 6, 1, 5, 2, 2, 1);
+        when(service.list(USER_ID, null, 20, NotificationCategory.REPLIES)).thenReturn(expected);
+        when(service.list(USER_ID, 50L, 10, NotificationCategory.MENTIONS)).thenReturn(expected);
+        when(service.list(USER_ID, null, 20, NotificationCategory.LIKES)).thenReturn(expected);
+        when(service.markAllRead(USER_ID, NotificationCategory.REPLIES)).thenReturn(2);
+        when(service.markAllRead(USER_ID, NotificationCategory.MENTIONS)).thenReturn(2);
+        when(service.markAllRead(USER_ID, NotificationCategory.LIKES)).thenReturn(1);
+
+        assertThat(controller.list(null, 20, "replies", user(USER_ID)).data()).isEqualTo(expected);
+        assertThat(controller.list(50L, 10, " MENTIONS ", user(USER_ID)).data()).isEqualTo(expected);
+        assertThat(controller.list(null, 20, "LIKES", user(USER_ID)).data()).isEqualTo(expected);
+
+        assertThat(controller.markAllRead("replies", user(USER_ID)).data()).isEqualTo(Map.of("updated", 2));
+        assertThat(controller.markAllRead("mentions", user(USER_ID)).data()).isEqualTo(Map.of("updated", 2));
+        assertThat(controller.markAllRead("likes", user(USER_ID)).data()).isEqualTo(Map.of("updated", 1));
+    }
+
+    @Test
+    void preferencesEndpointsDelegateGetAndPutToService() {
+        NotificationService service = mock(NotificationService.class);
+        NotificationController controller = new NotificationController(service);
+        var current = new NotificationPreferenceView(false, true, false, false);
+        var updated = new NotificationPreferenceView(true, false, true, false);
+        when(service.getPreferences(USER_ID)).thenReturn(current);
+        when(service.updatePreferences(USER_ID, true, false, true, null)).thenReturn(updated);
+        when(service.updatePreferences(USER_ID, null, null, null, null)).thenReturn(updated);
+
+        assertThat(controller.preferences(user(USER_ID)).data()).isEqualTo(current);
+        assertThat(controller.updatePreferences(
+                new UpdateNotificationPreferencesRequest(true, false, true, null),
+                user(USER_ID)).data()).isEqualTo(updated);
+        assertThat(controller.updatePreferences(null, user(USER_ID)).data()).isEqualTo(updated);
+
+        verify(service).getPreferences(USER_ID);
+        verify(service).updatePreferences(USER_ID, true, false, true, null);
+        verify(service).updatePreferences(USER_ID, null, null, null, null);
     }
 
     private static AuthenticatedUser user(Long id) {

@@ -6,6 +6,7 @@ import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import com.eypasoft.euframe.message.notification.application.query.NotificationPageView;
+import com.eypasoft.euframe.message.notification.application.query.NotificationPreferenceView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationUnreadCountView;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -16,6 +17,8 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -68,5 +71,25 @@ public class NotificationController {
         return new ApiData<>(Map.of("updated", notifications.markAllRead(
                 AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
                 NotificationCategory.parse(category))));
+    }
+
+    @GetMapping(value = "/preferences", produces = "application/json")
+    public ApiData<NotificationPreferenceView> preferences(@AuthenticationPrincipal AuthenticatedUser user) {
+        return new ApiData<>(notifications.getPreferences(
+                AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录")));
+    }
+
+    @PutMapping(value = "/preferences", produces = "application/json")
+    public ApiData<NotificationPreferenceView> updatePreferences(
+            @RequestBody(required = false) UpdateNotificationPreferencesRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        long userId = AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录");
+        return new ApiData<>(notifications.updatePreferences(
+                userId,
+                request == null ? null : request.muteReplies(),
+                request == null ? null : request.muteMentions(),
+                request == null ? null : request.muteLikes(),
+                request == null ? null : request.muteSystem()));
     }
 }

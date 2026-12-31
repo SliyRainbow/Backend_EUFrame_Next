@@ -440,6 +440,8 @@ path	method	audience	url_policy	method_guard	handler	success_status	success_body
 /api/v1/messages/conversations/{otherUserId}/read	POST	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#markConversationAsRead	200	data
 /api/v1/messages/history	GET	open-api	USER	-	com.eypasoft.euframe.message.chat.adapter.in.web.MessageController#getHistory	200	data
 /api/v1/messages/notifications	GET	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#list	200	data
+/api/v1/messages/notifications/preferences	GET	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#preferences	200	data
+/api/v1/messages/notifications/preferences	PUT	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#updatePreferences	200	data
 /api/v1/messages/notifications/read	POST	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#markAllRead	200	data
 /api/v1/messages/notifications/unread	GET	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#unreadCount	200	data
 /api/v1/messages/notifications/{id}/read	POST	open-api	USER	-	com.eypasoft.euframe.message.notification.adapter.in.web.NotificationController#markRead	200	data

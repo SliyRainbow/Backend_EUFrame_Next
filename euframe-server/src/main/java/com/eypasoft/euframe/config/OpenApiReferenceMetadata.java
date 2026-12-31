@@ -248,6 +248,8 @@ final class OpenApiReferenceMetadata {
             Map.entry("GET /api/v1/messages/notifications/unread", "获取各分类未读系统通知计数"),
             Map.entry("POST /api/v1/messages/notifications/{id}/read", "将单条系统通知标记为已读"),
             Map.entry("POST /api/v1/messages/notifications/read", "一键将全部未读系统通知标记为已读"),
+            Map.entry("GET /api/v1/messages/notifications/preferences", "获取当前用户的站内通知免打扰偏好配置"),
+            Map.entry("PUT /api/v1/messages/notifications/preferences", "更新当前用户的站内通知免打扰偏好配置"),
 
             // 9. 周边商城与买家订单
             Map.entry("GET /api/v1/commerce/storefront/categories", "获取周边商城公开商品分类树"),
