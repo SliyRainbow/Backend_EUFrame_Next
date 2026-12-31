@@ -237,10 +237,35 @@ class OrderPersistenceIntegrationTest {
         assertThat(orders.findByBuyer(BUYER_ID, null, "", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
         assertThat(orders.findByBuyer(BUYER_ID, null, "   ", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
 
+        // Empty page on page 0 (no matches)
+        var noMatchPage0 = orders.findByBuyer(BUYER_ID, null, "no-such-order-xyz", new PageWindow(0, 10));
+        assertThat(noMatchPage0.content()).isEmpty();
+        assertThat(noMatchPage0.totalElements()).isZero();
+
+        // Out-of-range page (page > 0) falls back to exact totalElements for both status-null and status-filtered searches
+        var byTitleOutOfRange = orders.findByBuyer(BUYER_ID, null, "twilight", new PageWindow(5, 1));
+        assertThat(byTitleOutOfRange.content()).isEmpty();
+        assertThat(byTitleOutOfRange.totalElements()).isEqualTo(2);
+
+        var byStatusAndMerchantOutOfRange = orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "celestia", new PageWindow(3, 1));
+        assertThat(byStatusAndMerchantOutOfRange.content()).isEmpty();
+        assertThat(byStatusAndMerchantOutOfRange.totalElements()).isEqualTo(1);
+
+        var noMatchOutOfRange = orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "no-such-order-xyz", new PageWindow(2, 1));
+        assertThat(noMatchOutOfRange.content()).isEmpty();
+        assertThat(noMatchOutOfRange.totalElements()).isZero();
+
         // Buyer isolation
         assertThat(orders.findByBuyer(OWNER_ID, null, "twilight", new PageWindow(0, 10)).content())
                 .extracting(ShopOrder::orderNo).containsExactly("ORD-Alpha-999");
         assertThat(orders.findByBuyer(OWNER_ID, null, "ord-beta", new PageWindow(0, 10)).content()).isEmpty();
+
+        // Trigram indexes backing case-insensitive substring search exist in commerce schema
+        assertThat(queryIndexNames("commerce")).contains(
+                "idx_shop_order_order_no_trgm",
+                "idx_order_line_product_title_trgm",
+                "idx_order_line_sku_name_trgm",
+                "idx_merchant_display_name_trgm");
     }
 
     @Test
@@ -512,6 +537,19 @@ class OrderPersistenceIntegrationTest {
         assertThat(orders.countByMerchantGroupedByStatus(merchantId))
                 .containsEntry(OrderStatus.PAID, 1L)
                 .containsEntry(OrderStatus.PENDING_PAYMENT, 1L);
+    }
+
+    private List<String> queryIndexNames(String schema) {
+        var names = new java.util.ArrayList<String>();
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT indexname FROM pg_indexes WHERE schemaname = '" + schema + "'")) {
+            while (rs.next()) names.add(rs.getString(1));
+            return names;
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     private int countShipmentsOf(long orderId) {

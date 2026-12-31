@@ -24,6 +24,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -99,20 +100,35 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
 
     @Override
     public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
         String normalized = keyword == null ? "" : keyword.trim();
-        Page<ShopOrderEntity> page;
         if (normalized.isEmpty()) {
-            page = status == null
+            PageRequest request = PageRequest.of(window.number(), window.size());
+            Page<ShopOrderEntity> page = status == null
                     ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
                     : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
-        } else {
-            String pattern = toLikePattern(normalized);
-            page = status == null
-                    ? orders.searchByBuyerOrderByIdDesc(buyerUserId, pattern, request)
-                    : orders.searchByBuyerAndStatusOrderByIdDesc(buyerUserId, status.name(), pattern, request);
+            return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
         }
-        return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+        String pattern = toLikePattern(normalized);
+        List<ShopOrderRepository.OrderSearchHit> hits = status == null
+                ? orders.searchByBuyerWindowed(buyerUserId, pattern, window.size(), window.offset())
+                : orders.searchByBuyerAndStatusWindowed(buyerUserId, status.name(), pattern, window.size(), window.offset());
+        if (hits.isEmpty()) {
+            long total = window.number() == 0
+                    ? 0L
+                    : (status == null
+                            ? orders.countSearchByBuyer(buyerUserId, pattern)
+                            : orders.countSearchByBuyerAndStatus(buyerUserId, status.name(), pattern));
+            return PageResult.of(List.of(), window, total);
+        }
+        long total = hits.getFirst().getTotalCount();
+        List<Long> orderedIds = hits.stream().map(ShopOrderRepository.OrderSearchHit::getId).toList();
+        Map<Long, ShopOrderEntity> byId = orders.findAllById(orderedIds).stream()
+                .collect(Collectors.toMap(ShopOrderEntity::getId, entity -> entity));
+        List<ShopOrderEntity> orderedEntities = orderedIds.stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .toList();
+        return PageResult.of(toDomainBatch(orderedEntities), window, total);
     }
 
     private static String toLikePattern(String keyword) {
