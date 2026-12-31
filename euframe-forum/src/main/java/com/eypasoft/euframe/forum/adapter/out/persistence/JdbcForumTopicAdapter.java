@@ -209,18 +209,35 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
+        if (limit <= 0) return List.of();
         return jdbc.query("""
-                WITH picked AS MATERIALIZED (
-                    SELECT t.id,
-                           (SELECT count(*)
-                              FROM forum.topic_tag src
-                              JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
-                             WHERE src.topic_id = :excludeId AND dst.topic_id = t.id) AS shared_tags,
-                           t.last_reply_at
-                      FROM forum.topic t
-                     WHERE %s AND t.board_id = :boardId AND t.id <> :excludeId
-                     ORDER BY shared_tags DESC, t.last_reply_at DESC, t.id DESC
+                WITH tagged AS MATERIALIZED (
+                    SELECT t.id, matched.shared_tags, t.last_reply_at
+                      FROM (
+                          SELECT dst.topic_id, count(*) AS shared_tags
+                            FROM forum.topic_tag src
+                            JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
+                           WHERE src.topic_id = :excludeId AND dst.topic_id <> :excludeId
+                           GROUP BY dst.topic_id
+                      ) matched
+                      JOIN forum.topic t ON t.id = matched.topic_id
+                     WHERE %1$s AND t.board_id = :boardId
+                     ORDER BY matched.shared_tags DESC, t.last_reply_at DESC, t.id DESC
                      LIMIT :limit
+                ), fallback AS (
+                    SELECT t.id, 0::bigint AS shared_tags, t.last_reply_at
+                      FROM forum.topic t
+                     WHERE %1$s
+                       AND t.board_id = :boardId
+                       AND t.id <> :excludeId
+                       AND NOT EXISTS (SELECT 1 FROM tagged tg WHERE tg.id = t.id)
+                     ORDER BY t.last_reply_at DESC, t.id DESC
+                     LIMIT GREATEST(0, :limit - (SELECT count(*) FROM tagged))
+                ), picked AS MATERIALIZED (
+                    SELECT id, shared_tags, last_reply_at FROM tagged
+                    UNION ALL
+                    SELECT id, shared_tags, last_reply_at FROM fallback
+                    LIMIT :limit
                 )
                 """.formatted(LISTED)
                 + SUMMARY_SELECT
