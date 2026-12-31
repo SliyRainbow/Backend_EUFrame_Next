@@ -508,19 +508,50 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
         }
         AuthorWorkSort effectiveSort = sort == null ? AuthorWorkSort.LATEST : sort;
-        String orderBy = switch (effectiveSort) {
-            case LATEST -> " ORDER BY a.published_at DESC, a.id DESC ";
-            case VIEWS -> " ORDER BY COALESCE(s.view_count, 0) DESC, a.published_at DESC, a.id DESC ";
-            case LIKES -> " ORDER BY COALESCE(s.like_count, 0) DESC, a.published_at DESC, a.id DESC ";
+        String matchedOrder = switch (effectiveSort) {
+            case LATEST -> " ORDER BY m.published_at DESC, m.id DESC ";
+            case VIEWS -> " ORDER BY m.views DESC, m.published_at DESC, m.id DESC ";
+            case LIKES -> " ORDER BY m.likes DESC, m.published_at DESC, m.id DESC ";
+        };
+        String selectedOrder = switch (effectiveSort) {
+            case LATEST -> " ORDER BY selected.published_at DESC, selected.id DESC ";
+            case VIEWS -> " ORDER BY selected.views DESC, selected.published_at DESC, selected.id DESC ";
+            case LIKES -> " ORDER BY selected.likes DESC, selected.published_at DESC, selected.id DESC ";
         };
         String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER
                 + typePredicate + keywordPredicate
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate
-                + orderBy + " LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
-                parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+        String singlePassCte = """
+                WITH matched AS MATERIALIZED (
+                    SELECT a.id, a.published_at,
+                           COALESCE(s.view_count, 0) AS views,
+                           COALESCE(s.like_count, 0) AS likes
+                    FROM content.article a LEFT JOIN content.article_stat s ON s.article_id = a.id
+                    WHERE %s
+                ), total_count AS (
+                    SELECT count(*) AS total FROM matched
+                ), selected AS MATERIALIZED (
+                    SELECT m.id, m.published_at, m.views, m.likes, total_count.total
+                    FROM matched m CROSS JOIN total_count
+                    %s
+                    LIMIT :limit OFFSET :offset
+                )
+                """.formatted(predicate, matchedOrder);
+        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
+        List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
+                (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
+        List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
+        long total;
+        if (!countedRows.isEmpty()) {
+            total = countedRows.getFirst().total();
+        } else if (pageable.offset() == 0) {
+            total = 0L;
+        } else {
+            Long fallbackTotal = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM content.article a WHERE " + predicate, parameters, Long.class);
+            total = fallbackTotal == null ? 0L : fallbackTotal;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     @Override
@@ -597,25 +628,41 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 """ + collectionPredicate + typePredicate + keywordPredicate
                 + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
-        String pageSql = """
-                WITH matched AS (
+        String singlePassCte = """
+                WITH matched AS MATERIALIZED (
                     SELECT a.id, MAX(favorite.created_at) AS collected_at
                     FROM content.article a
                 """ + joins
                 + "\nWHERE " + predicate + "\n"
                 + """
                     GROUP BY a.id
-                ), selected AS (
-                    SELECT id, collected_at
-                    FROM matched
-                    ORDER BY collected_at DESC, id DESC
+                ), total_count AS (
+                    SELECT count(*) AS total FROM matched
+                ), selected AS MATERIALIZED (
+                    SELECT m.id, m.collected_at, total_count.total
+                    FROM matched m CROSS JOIN total_count
+                    ORDER BY m.collected_at DESC, m.id DESC
                     LIMIT :limit OFFSET :offset
                 )
-                """ + selectedCardSelect() + " ORDER BY selected.collected_at DESC, selected.id DESC ";
-        List<SearchRow> items = enrichGames(jdbc.query(pageSql, parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
-                parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+                """;
+        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
+        List<CountedRow> countedRows = jdbc.query(
+                singlePassCte + cards + " ORDER BY selected.collected_at DESC, selected.id DESC ",
+                parameters,
+                (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
+        List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
+        long total;
+        if (!countedRows.isEmpty()) {
+            total = countedRows.getFirst().total();
+        } else if (pageable.offset() == 0) {
+            total = 0L;
+        } else {
+            Long fallbackTotal = jdbc.queryForObject(
+                    "SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
+                    parameters, Long.class);
+            total = fallbackTotal == null ? 0L : fallbackTotal;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     private List<SearchRow> enrichGames(List<SearchRow> items) {
