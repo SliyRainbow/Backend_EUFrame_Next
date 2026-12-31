@@ -21,13 +21,17 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -156,6 +160,9 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         Long minPointsPrice = effective.minPointsBound();
         Long maxPointsPrice = effective.maxPointsBound();
         boolean inStockOnly = effective.inStockOnly();
+        if (sort == StorefrontSort.SALES_DESC || sort == StorefrontSort.RATING_DESC) {
+            return findListedByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
+        }
         Page<ProductEntity> page = switch (sort) {
             case LATEST -> products.findListedLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
                     currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
@@ -169,6 +176,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                             currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
                     : products.findListedByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
                             currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case SALES_DESC, RATING_DESC -> throw new IllegalStateException("handled above: " + sort);
         };
         return toPage(page, window);
     }
@@ -189,6 +197,9 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         Long minPointsPrice = effective.minPointsBound();
         Long maxPointsPrice = effective.maxPointsBound();
         boolean inStockOnly = effective.inStockOnly();
+        if (sort == StorefrontSort.SALES_DESC || sort == StorefrontSort.RATING_DESC) {
+            return findListedCardsByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
+        }
         Page<ProductRepository.ProductCardRow> page = switch (sort) {
             case LATEST -> products.findListedCardsLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
                     currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
@@ -202,8 +213,194 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                             currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
                     : products.findListedCardsByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
                             currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
+            case SALES_DESC, RATING_DESC -> throw new IllegalStateException("handled above: " + sort);
         };
         return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
+    }
+
+    /**
+     * 按销量或评分分页查询完整商品聚合。
+     *
+     * <p>通过 {@code LEFT JOIN LATERAL} 复用 {@code idx_order_line_product}、{@code idx_product_favorite_product}
+     * 与 {@code idx_product_evaluation_product} 索引，仅对命中筛选条件的商品做聚合，避免全表扫描与 N+1。</p>
+     */
+    private PageResult<Product> findListedByMetric(Long merchantId, List<Long> categoryIds, String pattern,
+                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
+        Map<String, Object> params = new HashMap<>();
+        String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
+        long total = countListed(whereClause, params);
+        if (total == 0) return PageResult.of(List.of(), window, 0);
+
+        params.put("limit", window.size());
+        params.put("offset", (long) window.number() * window.size());
+        String sql = "SELECT p.id FROM commerce.product p "
+                + metricJoinAndOrder(sort, whereClause)
+                + " LIMIT :limit OFFSET :offset";
+        List<Long> sortedIds = purchaseJdbc.query(sql, params, (rs, rowNum) -> rs.getLong("id"));
+        if (sortedIds.isEmpty()) return PageResult.of(List.of(), window, total);
+
+        Map<Long, ProductEntity> byId = products.findAllById(sortedIds).stream()
+                .collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
+        List<ProductEntity> ordered = sortedIds.stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .toList();
+        return PageResult.of(toDomainBatch(ordered), window, total);
+    }
+
+    /** 按销量或评分分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
+    private PageResult<ProductCard> findListedCardsByMetric(Long merchantId, List<Long> categoryIds, String pattern,
+                                                            StorefrontSort sort, StorefrontFilter filter,
+                                                            PageWindow window) {
+        Map<String, Object> params = new HashMap<>();
+        String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
+        long total = countListed(whereClause, params);
+        if (total == 0) return PageResult.of(List.of(), window, 0);
+
+        params.put("limit", window.size());
+        params.put("offset", (long) window.number() * window.size());
+        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
+                + " FROM commerce.product p "
+                + metricJoinAndOrder(sort, whereClause)
+                + " LIMIT :limit OFFSET :offset";
+        List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) -> {
+            long id = rs.getLong("id");
+            long mId = rs.getLong("merchant_id");
+            Long categoryId = rs.getObject("category_id", Long.class);
+            String title = rs.getString("title");
+            String subtitle = rs.getString("subtitle");
+            String coverUrl = rs.getString("cover_url");
+            Timestamp listedTs = rs.getTimestamp("listed_at");
+            Instant listedAt = listedTs == null ? null : listedTs.toInstant();
+            return new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt);
+        });
+        return PageResult.of(toCardBatch(rows), window, total);
+    }
+
+    private long countListed(String whereClause, Map<String, Object> params) {
+        Long count = purchaseJdbc.queryForObject("SELECT COUNT(*) FROM commerce.product p" + whereClause, params, Long.class);
+        return count == null ? 0L : count;
+    }
+
+    private static String metricJoinAndOrder(StorefrontSort sort, String whereClause) {
+        return switch (sort) {
+            case SALES_DESC -> """
+                     LEFT JOIN LATERAL (
+                         SELECT COALESCE(SUM(ol.quantity), 0) AS sold_qty
+                         FROM commerce.order_line ol
+                         JOIN commerce.shop_order o ON o.id = ol.order_id
+                         WHERE ol.product_id = p.id AND o.status IN ('PAID', 'SHIPPED', 'FULFILLED')
+                     ) sales ON true
+                     LEFT JOIN LATERAL (
+                         SELECT COUNT(*) AS fav_count
+                         FROM commerce.product_favorite f
+                         WHERE f.product_id = p.id
+                     ) fav ON true"""
+                    + whereClause
+                    + " ORDER BY sales.sold_qty DESC, fav.fav_count DESC, p.listed_at DESC, p.id DESC";
+            case RATING_DESC -> """
+                     LEFT JOIN LATERAL (
+                         SELECT AVG(e.score) AS avg_score, COUNT(*) AS review_count
+                         FROM commerce.product_evaluation e
+                         WHERE e.product_id = p.id AND e.hidden_at IS NULL
+                     ) eval ON true"""
+                    + whereClause
+                    + " ORDER BY eval.avg_score DESC NULLS LAST, eval.review_count DESC, p.listed_at DESC, p.id DESC";
+            default -> throw new IllegalArgumentException("Unsupported metric sort: " + sort);
+        };
+    }
+
+    private static String buildStorefrontWhere(Long merchantId, List<Long> categoryIds, String pattern,
+                                               StorefrontFilter filter, Map<String, Object> params) {
+        StringBuilder where = new StringBuilder();
+        where.append(" WHERE p.status = :status")
+                .append(" AND EXISTS (SELECT 1 FROM commerce.merchant m WHERE m.id = p.merchant_id AND m.status = 'ACTIVE')");
+        params.put("status", ProductStatus.LISTED.name());
+
+        if (merchantId != null) {
+            where.append(" AND p.merchant_id = :merchantId");
+            params.put("merchantId", merchantId);
+        }
+        if (categoryIds != null && !categoryIds.isEmpty()) {
+            where.append(" AND p.category_id IN (:categoryIds)");
+            params.put("categoryIds", categoryIds);
+        }
+        if (pattern != null) {
+            where.append(" AND (LOWER(p.title) LIKE :keyword ESCAPE '\\' OR LOWER(p.subtitle) LIKE :keyword ESCAPE '\\')");
+            params.put("keyword", pattern);
+        }
+        if (filter.hasSkuPredicates()) {
+            where.append(" AND EXISTS (SELECT 1 FROM commerce.product_sku s WHERE s.product_id = p.id AND s.is_active = true");
+            if (filter.inStockOnly()) {
+                where.append(" AND (s.stock_quantity IS NULL OR s.stock_quantity > 0)");
+            }
+            if (filter.isPointsPricing()) {
+                where.append(" AND s.price_points IS NOT NULL");
+                Long minPoints = filter.minPointsBound();
+                Long maxPoints = filter.maxPointsBound();
+                if (minPoints != null) {
+                    where.append(" AND s.price_points >= :minPointsPrice");
+                    params.put("minPointsPrice", minPoints);
+                }
+                if (maxPoints != null) {
+                    where.append(" AND s.price_points <= :maxPointsPrice");
+                    params.put("maxPointsPrice", maxPoints);
+                }
+            } else {
+                if (filter.currencyType() != null) {
+                    where.append(" AND s.price_amount IS NOT NULL");
+                }
+                if (filter.minPrice() != null) {
+                    where.append(" AND s.price_amount >= :minCashPrice");
+                    params.put("minCashPrice", filter.minPrice());
+                }
+                if (filter.maxPrice() != null) {
+                    where.append(" AND s.price_amount <= :maxCashPrice");
+                    params.put("maxCashPrice", filter.maxPrice());
+                }
+            }
+            where.append(")");
+        }
+        return where.toString();
+    }
+
+    private record JdbcProductCardRow(Long id, Long merchantId, Long categoryId, String title,
+                                      String subtitle, String coverUrl, Instant listedAt)
+            implements ProductRepository.ProductCardRow {
+        @Override
+        public Long getId() {
+            return id;
+        }
+
+        @Override
+        public Long getMerchantId() {
+            return merchantId;
+        }
+
+        @Override
+        public Long getCategoryId() {
+            return categoryId;
+        }
+
+        @Override
+        public String getTitle() {
+            return title;
+        }
+
+        @Override
+        public String getSubtitle() {
+            return subtitle;
+        }
+
+        @Override
+        public String getCoverUrl() {
+            return coverUrl;
+        }
+
+        @Override
+        public Instant getListedAt() {
+            return listedAt;
+        }
     }
 
     @Override

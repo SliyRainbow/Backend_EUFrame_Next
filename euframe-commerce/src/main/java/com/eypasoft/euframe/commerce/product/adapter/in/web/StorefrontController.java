@@ -47,7 +47,7 @@ public class StorefrontController {
      *
      * @param categoryId   不传表示不限分类；传根分类时服务层会带上它启用中的子分类
      * @param keyword      按标题/副标题模糊匹配；trim 后是空串按不传处理
-     * @param sort         latest / price_asc / price_desc
+     * @param sort         latest / price_asc / price_desc / sales_desc / rating_desc
      * @param currencyType 可选，CASH 或 POINTS（大小写不敏感）
      * @param minPrice     可选，最低价格（非负）
      * @param maxPrice     可选，最高价格（非负，且不小于 minPrice）

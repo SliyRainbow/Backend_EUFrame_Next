@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.tags.Tag;
 import org.springframework.http.HttpMethod;
 
@@ -398,6 +399,17 @@ final class OpenApiReferenceMetadata {
         if (operation.getSummary() == null || operation.getSummary().isBlank()) {
             String key = method.name().toUpperCase(Locale.ROOT) + " " + path;
             operation.setSummary(SUMMARIES.getOrDefault(key, fallbackSummary(method, path, operation.getOperationId())));
+        }
+        if (method == HttpMethod.GET && "/api/v1/commerce/storefront/products".equals(path)
+                && operation.getParameters() != null) {
+            for (var parameter : operation.getParameters()) {
+                if ("sort".equals(parameter.getName())) {
+                    StringSchema schema = new StringSchema();
+                    schema.setDefault("latest");
+                    schema.setEnum(List.of("latest", "price_asc", "price_desc", "sales_desc", "rating_desc"));
+                    parameter.setSchema(schema);
+                }
+            }
         }
     }
 

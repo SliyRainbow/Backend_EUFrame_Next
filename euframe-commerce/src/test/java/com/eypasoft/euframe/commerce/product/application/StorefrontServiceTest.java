@@ -408,6 +408,40 @@ class StorefrontServiceTest {
     }
 
     @Test
+    void salesAndRatingSortsOrderWithTieBreakers() {
+        products.seed(Product.rehydrate(1L, MERCHANT,
+                new ProductListing("热销款", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW.minusSeconds(300), List.of(sku())));
+        products.seed(Product.rehydrate(2L, MERCHANT,
+                new ProductListing("同销量高收藏", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW.minusSeconds(200), List.of(sku())));
+        products.seed(Product.rehydrate(3L, MERCHANT,
+                new ProductListing("同销量低收藏", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW.minusSeconds(100), List.of(sku())));
+        products.seed(Product.rehydrate(4L, MERCHANT,
+                new ProductListing("无销量新品", null, null, null, null), ProductMedia.empty(),
+                ProductStatus.LISTED, null, null, null, NOW, List.of(sku())));
+
+        products.setSalesMetrics(1L, 12L, 1L);
+        products.setSalesMetrics(2L, 5L, 8L);
+        products.setSalesMetrics(3L, 5L, 2L);
+        products.setSalesMetrics(4L, 0L, 0L);
+
+        assertThat(storefront.list(null, null, null, StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))
+                .content()).extracting(v -> v.product().title())
+                .containsExactly("热销款", "同销量高收藏", "同销量低收藏", "无销量新品");
+
+        products.setRatingMetrics(1L, 4.5, 10L);
+        products.setRatingMetrics(2L, 5.0, 1L);
+        products.setRatingMetrics(3L, 5.0, 4L);
+        products.setRatingMetrics(4L, null, 0L);
+
+        assertThat(storefront.list(null, null, null, StorefrontSort.RATING_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))
+                .content()).extracting(v -> v.product().title())
+                .containsExactly("同销量低收藏", "同销量高收藏", "热销款", "无销量新品");
+    }
+
+    @Test
     void invalidCurrencyAndPriceBoundsThrow400BusinessException() {
         assertThat(StorefrontCurrency.parse(null)).isNull();
         assertThat(StorefrontCurrency.parse("  ")).isNull();
