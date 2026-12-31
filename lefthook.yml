@@ -5,5 +5,5 @@ pre-commit:
       glob: "{*.java,**/*.java,config/checkstyle/checkstyle.xml}"
       run: mvn -B --no-transfer-progress checkstyle:check
     dependency-exposure-tests:
-      glob: "tools/**"
+      glob: "{tools/**,config/dependency-exposure.json}"
       run: node --test tools/dependency-exposure.test.mjs
