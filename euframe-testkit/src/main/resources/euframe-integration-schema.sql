@@ -9325,6 +9325,13 @@ CREATE INDEX idx_content_article_view_dedup_day ON content.article_view_dedup US
 
 
 --
+-- Name: idx_content_tag_name_trgm; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_content_tag_name_trgm ON content.tag USING gin (name public.gin_trgm_ops);
+
+
+--
 -- Name: idx_contributor_name; Type: INDEX; Schema: content; Owner: -
 --
 
