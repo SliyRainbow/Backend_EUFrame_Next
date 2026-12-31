@@ -84,7 +84,6 @@ public interface InteractionPersistencePort {
     }
 
     record CommentState(
-            long id,
             long userId,
             Long parentId,
             String status,

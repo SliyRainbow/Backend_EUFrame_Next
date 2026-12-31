@@ -122,8 +122,8 @@ public final class InMemoryProducts implements ProductPersistencePort {
     }
 
     @Override
-    public PageResult<Product> findListed(Long merchantId, List<Long> categoryIds, String keyword, StorefrontSort sort,
-                                          StorefrontFilter filter, PageWindow window) {
+    public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
+                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
         return page(stored.values().stream()
                 .filter(p -> merchantId == null || p.merchantId() == merchantId)
@@ -133,13 +133,7 @@ public final class InMemoryProducts implements ProductPersistencePort {
                 .filter(p -> keyword == null || matchesKeyword(p, keyword))
                 .filter(p -> matchesFilter(p, effective))
                 .sorted(orderFor(sort, effective.isPointsPricing()))
-                .toList(), window);
-    }
-
-    @Override
-    public PageResult<ProductCard> findListedCards(Long merchantId, List<Long> categoryIds, String keyword,
-                                                   StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
-        return findListed(merchantId, categoryIds, keyword, sort, filter, window).map(InMemoryProducts::toCard);
+                .toList(), window).map(InMemoryProducts::toCard);
     }
 
     @Override

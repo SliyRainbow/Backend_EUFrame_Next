@@ -102,12 +102,6 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public int markAllRead(long userId) {
-        return markAllRead(userId, NotificationCategory.ALL);
-    }
-
-    @Override
-    @Transactional(propagation = Propagation.MANDATORY)
     public int markAllRead(long userId, NotificationCategory category) {
         NotificationCategory resolved = category == null ? NotificationCategory.ALL : category;
         var parameters = new MapSqlParameterSource("userId", userId);

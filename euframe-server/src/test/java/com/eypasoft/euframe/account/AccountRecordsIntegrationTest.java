@@ -100,15 +100,15 @@ class AccountRecordsIntegrationTest {
                           (991812,'unified-pass-b',991812,?,'Other','ADULT',30,'POINTS',620,'GRANT',now()+interval '30 days',true,
                            'unified-pass-b','2026-11-09T02:00:00Z')
                     """, plan, plan);
-            var first = records.orders(991811, null, new PageWindow(0, 2));
-            var second = records.orders(991811, null, new PageWindow(1, 2));
+            var first = records.orders(991811, null, null, new PageWindow(0, 2));
+            var second = records.orders(991811, null, null, new PageWindow(1, 2));
             assertThat(first.totalElements()).isEqualTo(3);
             assertThat(first.content()).extracting(row -> row.kind()).containsExactly(AccountOrderView.Kind.SHOP, AccountOrderView.Kind.CONTENT_PASS);
             assertThat(second.content()).singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(991812));
-            assertThat(records.orders(991811, OrderStatus.FULFILLED, new PageWindow(0, 20)).totalElements()).isEqualTo(2);
-            assertThat(records.orders(991811, OrderStatus.PENDING_PAYMENT, new PageWindow(0, 20)).content())
+            assertThat(records.orders(991811, OrderStatus.FULFILLED, null, new PageWindow(0, 20)).totalElements()).isEqualTo(2);
+            assertThat(records.orders(991811, OrderStatus.PENDING_PAYMENT, null, new PageWindow(0, 20)).content())
                     .allSatisfy(row -> assertThat(row.kind()).isEqualTo(AccountOrderView.Kind.SHOP));
-            assertThat(records.orders(991812, null, new PageWindow(0, 20)).content()).singleElement()
+            assertThat(records.orders(991812, null, null, new PageWindow(0, 20)).content()).singleElement()
                     .satisfies(row -> assertThat(row.pass().name()).isEqualTo("Other"));
         });
     }

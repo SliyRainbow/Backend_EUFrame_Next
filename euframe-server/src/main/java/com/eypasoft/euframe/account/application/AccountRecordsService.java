@@ -27,10 +27,6 @@ public class AccountRecordsService {
         this.orders = orders;
     }
 
-    public PageResult<AccountOrderView> orders(long userId, OrderStatus status, PageWindow window) {
-        return orders(userId, status, null, window);
-    }
-
     public PageResult<AccountOrderView> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
         String normalizedKeyword = normalizeKeyword(keyword);
         var page = records.orders(userId, status, normalizedKeyword, window);

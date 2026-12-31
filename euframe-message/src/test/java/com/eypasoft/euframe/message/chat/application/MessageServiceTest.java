@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -143,7 +144,7 @@ class MessageServiceTest {
         var settings = mock(RuntimeSettingsProvider.class);
         when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
                 true, true, true, true, true, true, true, true, true, true, true, true, true, false));
-        var service = new MessageService(persistence, accounts, events, null, settings);
+        var service = new MessageService(persistence, accounts, events, null, settings, Optional.empty(), Optional.empty());
 
         assertModuleDisabled(() -> service.sendPrivateMessage(CURRENT_USER, new SendPrivateMessage(PEER_TEXT, "hello", "cid-1")));
         assertModuleDisabled(() -> service.markMessageAsRead(CURRENT_USER, 11L));

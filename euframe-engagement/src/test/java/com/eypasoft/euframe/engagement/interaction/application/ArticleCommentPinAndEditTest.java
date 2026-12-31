@@ -73,7 +73,7 @@ class ArticleCommentPinAndEditTest {
     @Test
     void creatorCanPinAndUnpinRootComment() {
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "VISIBLE", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", true, null)));
         when(persistence.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID))
                 .thenReturn(Optional.of(new CommentRecord(
                         COMMENT_ID, COMMENTER_ID, null, "好文", "<p>好文</p>", Instant.EPOCH,
@@ -110,19 +110,19 @@ class ArticleCommentPinAndEditTest {
     @Test
     void rejectsPinningChildReplyPendingOrDeletedComment() {
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, 99L, "VISIBLE", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, 99L, "VISIBLE", true, null)));
         BusinessException childError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(400, childError.getStatus());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "PENDING", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "PENDING", true, null)));
         BusinessException pendingError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(400, pendingError.getStatus());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "DELETED", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "DELETED", true, null)));
         BusinessException deletedError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(404, deletedError.getStatus());
@@ -134,7 +134,7 @@ class ArticleCommentPinAndEditTest {
     void editsOwnCommentSanitizingHtmlAndReturningEditedAt() {
         Instant editedAt = Instant.parse("2026-06-01T12:00:00Z");
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "VISIBLE", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", true, null)));
         when(persistence.updateOwnComment(eq(ARTICLE_ID), eq(COMMENT_ID), eq(COMMENTER_ID),
                 eq("修正后的内容"), eq("<p>修正后的内容</p>")))
                 .thenReturn(Optional.of(new CommentRecord(
@@ -157,25 +157,25 @@ class ArticleCommentPinAndEditTest {
     @Test
     void rejectsEditingOthersDeletedBannedOrGuestComment() {
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "VISIBLE", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", true, null)));
         BusinessException nonOwner = assertThrows(BusinessException.class,
                 () -> service.editOwnComment(ARTICLE_ID, COMMENT_ID, OTHER_USER_ID, "<p>改</p>"));
         assertEquals(403, nonOwner.getStatus());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "DELETED", true, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "DELETED", true, null)));
         BusinessException deleted = assertThrows(BusinessException.class,
                 () -> service.editOwnComment(ARTICLE_ID, COMMENT_ID, COMMENTER_ID, "<p>改</p>"));
         assertEquals(404, deleted.getStatus());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "VISIBLE", false, null)));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", false, null)));
         BusinessException banned = assertThrows(BusinessException.class,
                 () -> service.editOwnComment(ARTICLE_ID, COMMENT_ID, COMMENTER_ID, "<p>改</p>"));
         assertEquals(403, banned.getStatus());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
-                .thenReturn(Optional.of(new CommentState(COMMENT_ID, COMMENTER_ID, null, "VISIBLE", true, "游客甲")));
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", true, "游客甲")));
         BusinessException guest = assertThrows(BusinessException.class,
                 () -> service.editOwnComment(ARTICLE_ID, COMMENT_ID, COMMENTER_ID, "<p>改</p>"));
         assertEquals(403, guest.getStatus());
