@@ -45,104 +45,127 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     Page<ShopOrderEntity> findByBuyerUserIdAndStatusOrderByIdDesc(Long buyerUserId, String status, Pageable pageable);
 
-    @Query(value = """
-            SELECT o.*
-            FROM commerce.shop_order o
-            WHERE o.buyer_user_id = :buyerUserId
-              AND (
-                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.order_line l
-                      WHERE l.order_id = o.id
-                        AND (
-                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
-                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
-                        )
-                  )
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.merchant m
-                      WHERE m.id = o.merchant_id
-                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
-                  )
-              )
-            ORDER BY o.id DESC
-            """,
-            countQuery = """
-            SELECT COUNT(*)
-            FROM commerce.shop_order o
-            WHERE o.buyer_user_id = :buyerUserId
-              AND (
-                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.order_line l
-                      WHERE l.order_id = o.id
-                        AND (
-                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
-                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
-                        )
-                  )
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.merchant m
-                      WHERE m.id = o.merchant_id
-                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
-                  )
-              )
-            """,
-            nativeQuery = true)
-    Page<ShopOrderEntity> searchByBuyerOrderByIdDesc(@Param("buyerUserId") Long buyerUserId,
-                                                     @Param("pattern") String pattern,
-                                                     Pageable pageable);
+    /** {@link #searchByBuyerWindowed} 与 {@link #searchByBuyerAndStatusWindowed} 的单次扫描投影。 */
+    interface OrderSearchHit {
+        Long getId();
+
+        long getTotalCount();
+    }
 
     @Query(value = """
-            SELECT o.*
-            FROM commerce.shop_order o
-            WHERE o.buyer_user_id = :buyerUserId
-              AND o.status = :status
-              AND (
-                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.order_line l
-                      WHERE l.order_id = o.id
-                        AND (
-                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
-                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
-                        )
-                  )
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.merchant m
-                      WHERE m.id = o.merchant_id
-                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
-                  )
-              )
+            WITH candidate_orders AS (
+                SELECT o.id, o.order_no, o.merchant_id
+                FROM commerce.shop_order o
+                WHERE o.buyer_user_id = :buyerUserId
+            )
+            SELECT o.id AS id, COUNT(*) OVER() AS "totalCount"
+            FROM candidate_orders o
+            WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+               OR EXISTS (
+                   SELECT 1 FROM commerce.order_line l
+                   WHERE l.order_id = o.id
+                     AND (
+                         LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                         OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                     )
+               )
+               OR EXISTS (
+                   SELECT 1 FROM commerce.merchant m
+                   WHERE m.id = o.merchant_id
+                     AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+               )
             ORDER BY o.id DESC
-            """,
-            countQuery = """
+            LIMIT :limit OFFSET :offset
+            """, nativeQuery = true)
+    List<OrderSearchHit> searchByBuyerWindowed(@Param("buyerUserId") Long buyerUserId,
+                                               @Param("pattern") String pattern,
+                                               @Param("limit") int limit,
+                                               @Param("offset") long offset);
+
+    @Query(value = """
+            WITH candidate_orders AS (
+                SELECT o.id, o.order_no, o.merchant_id
+                FROM commerce.shop_order o
+                WHERE o.buyer_user_id = :buyerUserId
+            )
             SELECT COUNT(*)
-            FROM commerce.shop_order o
-            WHERE o.buyer_user_id = :buyerUserId
-              AND o.status = :status
-              AND (
-                  LOWER(o.order_no) LIKE :pattern ESCAPE '!'
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.order_line l
-                      WHERE l.order_id = o.id
-                        AND (
-                            LOWER(l.product_title) LIKE :pattern ESCAPE '!'
-                            OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
-                        )
-                  )
-                  OR EXISTS (
-                      SELECT 1 FROM commerce.merchant m
-                      WHERE m.id = o.merchant_id
-                        AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
-                  )
-              )
-            """,
-            nativeQuery = true)
-    Page<ShopOrderEntity> searchByBuyerAndStatusOrderByIdDesc(@Param("buyerUserId") Long buyerUserId,
-                                                              @Param("status") String status,
-                                                              @Param("pattern") String pattern,
-                                                              Pageable pageable);
+            FROM candidate_orders o
+            WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+               OR EXISTS (
+                   SELECT 1 FROM commerce.order_line l
+                   WHERE l.order_id = o.id
+                     AND (
+                         LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                         OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                     )
+               )
+               OR EXISTS (
+                   SELECT 1 FROM commerce.merchant m
+                   WHERE m.id = o.merchant_id
+                     AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+               )
+            """, nativeQuery = true)
+    long countSearchByBuyer(@Param("buyerUserId") Long buyerUserId, @Param("pattern") String pattern);
+
+    @Query(value = """
+            WITH candidate_orders AS (
+                SELECT o.id, o.order_no, o.merchant_id
+                FROM commerce.shop_order o
+                WHERE o.buyer_user_id = :buyerUserId
+                  AND o.status = :status
+            )
+            SELECT o.id AS id, COUNT(*) OVER() AS "totalCount"
+            FROM candidate_orders o
+            WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+               OR EXISTS (
+                   SELECT 1 FROM commerce.order_line l
+                   WHERE l.order_id = o.id
+                     AND (
+                         LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                         OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                     )
+               )
+               OR EXISTS (
+                   SELECT 1 FROM commerce.merchant m
+                   WHERE m.id = o.merchant_id
+                     AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+               )
+            ORDER BY o.id DESC
+            LIMIT :limit OFFSET :offset
+            """, nativeQuery = true)
+    List<OrderSearchHit> searchByBuyerAndStatusWindowed(@Param("buyerUserId") Long buyerUserId,
+                                                        @Param("status") String status,
+                                                        @Param("pattern") String pattern,
+                                                        @Param("limit") int limit,
+                                                        @Param("offset") long offset);
+
+    @Query(value = """
+            WITH candidate_orders AS (
+                SELECT o.id, o.order_no, o.merchant_id
+                FROM commerce.shop_order o
+                WHERE o.buyer_user_id = :buyerUserId
+                  AND o.status = :status
+            )
+            SELECT COUNT(*)
+            FROM candidate_orders o
+            WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '!'
+               OR EXISTS (
+                   SELECT 1 FROM commerce.order_line l
+                   WHERE l.order_id = o.id
+                     AND (
+                         LOWER(l.product_title) LIKE :pattern ESCAPE '!'
+                         OR LOWER(l.sku_name) LIKE :pattern ESCAPE '!'
+                     )
+               )
+               OR EXISTS (
+                   SELECT 1 FROM commerce.merchant m
+                   WHERE m.id = o.merchant_id
+                     AND LOWER(m.display_name) LIKE :pattern ESCAPE '!'
+               )
+            """, nativeQuery = true)
+    long countSearchByBuyerAndStatus(@Param("buyerUserId") Long buyerUserId,
+                                     @Param("status") String status,
+                                     @Param("pattern") String pattern);
 
     /** 商户后台的全部订单。走 {@code idx_shop_order_merchant} 的前缀列。 */
     Page<ShopOrderEntity> findByMerchantIdOrderByIdDesc(Long merchantId, Pageable pageable);

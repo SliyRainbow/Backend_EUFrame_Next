@@ -190,6 +190,28 @@ class AccountRecordsIntegrationTest {
             assertThat(records.orders(991821, null, "", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
             assertThat(records.orders(991821, null, "   ", new PageWindow(0, 10)).totalElements()).isEqualTo(3);
 
+            // Empty page on page 0 (no matches)
+            var noMatchPage0 = records.orders(991821, null, "no-such-order-xyz", new PageWindow(0, 10));
+            assertThat(noMatchPage0.content()).isEmpty();
+            assertThat(noMatchPage0.totalElements()).isZero();
+
+            // Out-of-range page (page > 0) preserves exact totalElements across status and keyword combinations
+            var bothOutOfRange = records.orders(991821, null, "premium", new PageWindow(5, 1));
+            assertThat(bothOutOfRange.content()).isEmpty();
+            assertThat(bothOutOfRange.totalElements()).isEqualTo(2);
+
+            var pendingOutOfRange = records.orders(991821, OrderStatus.PENDING_PAYMENT, "premium", new PageWindow(2, 1));
+            assertThat(pendingOutOfRange.content()).isEmpty();
+            assertThat(pendingOutOfRange.totalElements()).isEqualTo(1);
+
+            var fulfilledOutOfRange = records.orders(991821, OrderStatus.FULFILLED, "premium", new PageWindow(2, 1));
+            assertThat(fulfilledOutOfRange.content()).isEmpty();
+            assertThat(fulfilledOutOfRange.totalElements()).isEqualTo(1);
+
+            var allOutOfRange = records.orders(991821, null, null, new PageWindow(5, 1));
+            assertThat(allOutOfRange.content()).isEmpty();
+            assertThat(allOutOfRange.totalElements()).isEqualTo(3);
+
             // Buyer isolation
             assertThat(records.orders(991822, null, "shop-beta", new PageWindow(0, 10)).content()).isEmpty();
             assertThat(records.orders(991822, null, "premium", new PageWindow(0, 10)).totalElements()).isEqualTo(2);

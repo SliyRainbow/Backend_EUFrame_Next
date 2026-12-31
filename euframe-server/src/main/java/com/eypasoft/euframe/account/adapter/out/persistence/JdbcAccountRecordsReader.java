@@ -24,8 +24,8 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                 WHERE e.user_id=r.user_id AND e.asset_type='BALANCE'
                   AND e.business_type='WALLET_RECHARGE' AND e.business_key=r.pay_no)
             """;
-    private static final String SHOP_KEYWORD_FILTER = """
-             AND (
+    private static final String SHOP_KEYWORD_PREDICATE = """
+            (
                 LOWER(o.order_no) LIKE :pattern ESCAPE '!'
                 OR EXISTS (
                     SELECT 1 FROM commerce.order_line l
@@ -49,30 +49,45 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
 
     @Override
     public PageResult<OrderReference> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
-        var parameters = new MapSqlParameterSource("user", userId).addValue("limit", window.size()).addValue("offset", window.offset());
+        var parameters = new MapSqlParameterSource("user", userId)
+                .addValue("limit", window.size())
+                .addValue("offset", window.offset());
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         boolean hasKeyword = !normalizedKeyword.isEmpty();
         if (hasKeyword) parameters.addValue("pattern", toLikePattern(normalizedKeyword));
-        String shopFilter = (status == null ? "" : " AND o.status=:status") + (hasKeyword ? SHOP_KEYWORD_FILTER : "");
-        String passFilter = hasKeyword ? PASS_KEYWORD_FILTER : "";
         if (status != null) parameters.addValue("status", status.name());
         boolean includePasses = status == null || status == OrderStatus.FULFILLED;
-        long total = jdbc.queryForObject("SELECT count(*) FROM commerce.shop_order o WHERE o.buyer_user_id=:user" + shopFilter, parameters, Long.class);
-        if (includePasses) total += jdbc.queryForObject(
-                "SELECT count(*) FROM identity.content_access_pass_purchase p WHERE p.user_id=:user" + passFilter, parameters, Long.class);
-        String shop = "SELECT o.id,'SHOP' AS kind,o.created_at FROM commerce.shop_order o WHERE o.buyer_user_id=:user" + shopFilter;
-        String combined = includePasses ? shop + " UNION ALL SELECT p.id,'CONTENT_PASS',p.created_at"
-                + " FROM identity.content_access_pass_purchase p WHERE p.user_id=:user" + passFilter : shop;
+
+        String shopStatusFilter = status == null ? "" : " AND o.status = :status";
+        String shopKeywordWhere = hasKeyword ? " WHERE " + SHOP_KEYWORD_PREDICATE : "";
+        String passFilter = hasKeyword ? PASS_KEYWORD_FILTER : "";
+        String shop = "SELECT o.id, 'SHOP' AS kind, o.created_at FROM candidate_shop o" + shopKeywordWhere;
+        String combined = includePasses ? shop + " UNION ALL SELECT p.id, 'CONTENT_PASS' AS kind, p.created_at"
+                + " FROM identity.content_access_pass_purchase p WHERE p.user_id = :user" + passFilter : shop;
+
+        long[] totalHolder = new long[1];
         List<OrderReference> rows = jdbc.query("""
-                WITH selected AS (
-                    SELECT * FROM (%s) records ORDER BY created_at DESC,kind,id DESC LIMIT :limit OFFSET :offset
+                WITH candidate_shop AS (
+                    SELECT o.id, o.order_no, o.merchant_id, o.created_at
+                    FROM commerce.shop_order o
+                    WHERE o.buyer_user_id = :user%s
+                ),
+                matched_records AS (
+                    %s
+                ),
+                selected AS (
+                    SELECT id, kind, created_at, COUNT(*) OVER() AS total_count
+                    FROM matched_records
+                    ORDER BY created_at DESC, kind, id DESC
+                    LIMIT :limit OFFSET :offset
                 )
-                SELECT s.id,s.kind,p.purchase_no,p.plan_name,p.duration_days,p.payment_method,p.paid_points,p.paid_amount,
-                       p.expires_at,p.expiry_known,p.created_at
+                SELECT s.id, s.kind, s.total_count, p.purchase_no, p.plan_name, p.duration_days, p.payment_method,
+                       p.paid_points, p.paid_amount, p.expires_at, p.expiry_known, p.created_at
                 FROM selected s LEFT JOIN identity.content_access_pass_purchase p
-                  ON s.kind='CONTENT_PASS' AND p.id=s.id AND p.user_id=:user
-                ORDER BY s.created_at DESC,s.kind,s.id DESC
-                """.formatted(combined), parameters, (rs, index) -> {
+                  ON s.kind = 'CONTENT_PASS' AND p.id = s.id AND p.user_id = :user
+                ORDER BY s.created_at DESC, s.kind, s.id DESC
+                """.formatted(shopStatusFilter, combined), parameters, (rs, index) -> {
+            if (index == 0) totalHolder[0] = rs.getLong("total_count");
             var kind = AccountOrderView.Kind.valueOf(rs.getString("kind"));
             var pass = kind == AccountOrderView.Kind.CONTENT_PASS ? new AccountOrderView.PassOrder(rs.getLong("id"),
                     rs.getString("purchase_no"), rs.getString("plan_name"), rs.getObject("duration_days", Integer.class),
@@ -80,7 +95,30 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                     instant(rs, "expires_at"), rs.getBoolean("expiry_known"), instant(rs, "created_at")) : null;
             return new OrderReference(rs.getLong("id"), kind, pass);
         });
+        long total;
+        if (!rows.isEmpty()) {
+            total = totalHolder[0];
+        } else if (window.number() == 0) {
+            total = 0L;
+        } else {
+            total = countOrders(parameters, shopStatusFilter, combined);
+        }
         return PageResult.of(rows, window, total);
+    }
+
+    private long countOrders(MapSqlParameterSource parameters, String shopStatusFilter, String combined) {
+        Long count = jdbc.queryForObject("""
+                WITH candidate_shop AS (
+                    SELECT o.id, o.order_no, o.merchant_id, o.created_at
+                    FROM commerce.shop_order o
+                    WHERE o.buyer_user_id = :user%s
+                ),
+                matched_records AS (
+                    %s
+                )
+                SELECT COUNT(*) FROM matched_records
+                """.formatted(shopStatusFilter, combined), parameters, Long.class);
+        return count == null ? 0L : count;
     }
 
     private static String toLikePattern(String keyword) {
