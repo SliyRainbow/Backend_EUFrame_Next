@@ -174,6 +174,24 @@ class JdbcCollectionPersistenceIntegrationTest {
         assertThat(updated.isDefault()).isTrue();
     }
 
+    @Test
+    void ensureDefaultCollectionIsIdempotentWithoutUpdatingExistingRow() {
+        long firstId = persistence.ensureDefaultCollection(USER_ID);
+        String beforeTuple = jdbc.queryForObject(
+                "SELECT ctid::text || ':' || xmin::text FROM collection.user_collection WHERE id = ?",
+                String.class, firstId
+        );
+
+        long secondId = persistence.ensureDefaultCollection(USER_ID);
+        String afterTuple = jdbc.queryForObject(
+                "SELECT ctid::text || ':' || xmin::text FROM collection.user_collection WHERE id = ?",
+                String.class, firstId
+        );
+
+        assertThat(secondId).isEqualTo(firstId);
+        assertThat(afterTuple).isEqualTo(beforeTuple);
+    }
+
     private void user(long id) {
         jdbc.update("""
                 INSERT INTO identity.user_account (

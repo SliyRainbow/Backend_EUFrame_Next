@@ -13,6 +13,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -149,6 +156,99 @@ class CollectionFoldersHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(request(owner, "DELETE", "/api/v1/collections/" + privateFolderId, null).statusCode()).isEqualTo(200);
         assertThat(favoriteCount(jdbc, article1)).isZero();
         assertThat(favoriteCount(jdbc, article2)).isZero();
+    }
+
+    @Test
+    void listMineCreatesDefaultFolderLazilyAndSubsequentReadsExecuteZeroWrites(@Autowired JdbcTemplate jdbc) throws Exception {
+        var owner = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+        var reg = request(owner, "POST", "/api/v1/auth/register",
+                "{\"username\":\"lazyreader\",\"email\":\"lazyreader@example.test\",\"password\":\"Password1234\"}");
+        assertThat(reg.statusCode()).as(reg.body()).isEqualTo(201);
+        long ownerId = json.readTree(reg.body()).path("data").path("id").asLong();
+        assertThat(request(owner, "POST", "/api/v1/auth/login",
+                "{\"account\":\"lazyreader\",\"password\":\"Password1234\"}").statusCode()).isEqualTo(200);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM collection.user_collection WHERE owner_id = ?", Integer.class, ownerId)).isZero();
+
+        var firstResponse = request(owner, "GET", "/api/v1/collections", null);
+        assertThat(firstResponse.statusCode()).as(firstResponse.body()).isEqualTo(200);
+        JsonNode firstFolders = json.readTree(firstResponse.body()).path("data");
+        assertThat(firstFolders).hasSize(1);
+        long defaultFolderId = firstFolders.get(0).path("id").asLong();
+        assertThat(firstFolders.get(0).path("isDefault").asBoolean()).isTrue();
+
+        String tupleBefore = jdbc.queryForObject(
+                "SELECT ctid::text || ':' || xmin::text || ':' || version FROM collection.user_collection WHERE id = ?",
+                String.class, defaultFolderId);
+
+        for (int i = 0; i < 3; i++) {
+            var repeatResponse = request(owner, "GET", "/api/v1/collections", null);
+            assertThat(repeatResponse.statusCode()).as(repeatResponse.body()).isEqualTo(200);
+            JsonNode repeatFolders = json.readTree(repeatResponse.body()).path("data");
+            assertThat(repeatFolders).hasSize(1);
+            assertThat(repeatFolders.get(0).path("id").asLong()).isEqualTo(defaultFolderId);
+        }
+
+        String tupleAfter = jdbc.queryForObject(
+                "SELECT ctid::text || ':' || xmin::text || ':' || version FROM collection.user_collection WHERE id = ?",
+                String.class, defaultFolderId);
+        assertThat(tupleAfter).isEqualTo(tupleBefore);
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM collection.user_collection WHERE owner_id = ?", Integer.class, ownerId)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentFirstTimeListMineRequestsSucceedWithoutConflicts(@Autowired JdbcTemplate jdbc) throws Exception {
+        var owner = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+        var reg = request(owner, "POST", "/api/v1/auth/register",
+                "{\"username\":\"concurrentreader\",\"email\":\"concurrentreader@example.test\",\"password\":\"Password1234\"}");
+        assertThat(reg.statusCode()).as(reg.body()).isEqualTo(201);
+        long ownerId = json.readTree(reg.body()).path("data").path("id").asLong();
+        assertThat(request(owner, "POST", "/api/v1/auth/login",
+                "{\"account\":\"concurrentreader\",\"password\":\"Password1234\"}").statusCode()).isEqualTo(200);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM collection.user_collection WHERE owner_id = ?", Integer.class, ownerId)).isZero();
+
+        int concurrency = 8;
+        CountDownLatch ready = new CountDownLatch(concurrency);
+        CountDownLatch start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(concurrency);
+        try {
+            List<Future<HttpResponse<String>>> futures = new ArrayList<>();
+            for (int i = 0; i < concurrency; i++) {
+                Callable<HttpResponse<String>> task = () -> {
+                    ready.countDown();
+                    assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                    return request(owner, "GET", "/api/v1/collections", null);
+                };
+                futures.add(executor.submit(task));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            Long expectedDefaultId = null;
+            for (Future<HttpResponse<String>> future : futures) {
+                HttpResponse<String> response = future.get(20, TimeUnit.SECONDS);
+                assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+                JsonNode folders = json.readTree(response.body()).path("data");
+                assertThat(folders).hasSize(1);
+                assertThat(folders.get(0).path("isDefault").asBoolean()).isTrue();
+                long id = folders.get(0).path("id").asLong();
+                if (expectedDefaultId == null) {
+                    expectedDefaultId = id;
+                } else {
+                    assertThat(id).isEqualTo(expectedDefaultId);
+                }
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM collection.user_collection WHERE owner_id = ? AND is_default",
+                Integer.class, ownerId)).isEqualTo(1);
     }
 
     private long createPublishedArticle(JdbcTemplate jdbc, long authorId, String title) {

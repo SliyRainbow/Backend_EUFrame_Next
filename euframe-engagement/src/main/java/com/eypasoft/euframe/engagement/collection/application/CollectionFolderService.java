@@ -36,9 +36,12 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     }
 
     @Override
-    @Transactional
     public List<CollectionFolder> listMine(long actorId) {
         requireActor(actorId);
+        List<CollectionFolder> folders = persistence.listFolders(actorId, false);
+        if (folders.stream().anyMatch(CollectionFolder::isDefault)) {
+            return folders;
+        }
         persistence.ensureDefaultCollection(actorId);
         return persistence.listFolders(actorId, false);
     }

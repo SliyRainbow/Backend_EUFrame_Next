@@ -61,7 +61,7 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
     @Override
     @Transactional
     public long ensureDefaultCollection(long ownerId) {
-        Long id = jdbc.queryForObject("""
+        List<Long> inserted = jdbc.queryForList("""
                 INSERT INTO collection.user_collection (
                     owner_id, name, description, visibility, is_default
                 ) VALUES (
@@ -73,10 +73,17 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                     '系统默认收藏夹', 'PRIVATE', TRUE
                 )
                 ON CONFLICT (owner_id) WHERE is_default
-                DO UPDATE SET owner_id = EXCLUDED.owner_id
+                DO NOTHING
                 RETURNING id
                 """, Map.of("ownerId", ownerId), Long.class);
-        return id == null ? 0L : id;
+        if (!inserted.isEmpty()) {
+            return inserted.getFirst();
+        }
+        Long existing = jdbc.queryForObject("""
+                SELECT id FROM collection.user_collection
+                WHERE owner_id = :ownerId AND is_default
+                """, Map.of("ownerId", ownerId), Long.class);
+        return existing == null ? 0L : existing;
     }
 
     @Override
