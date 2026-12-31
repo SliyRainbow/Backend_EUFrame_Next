@@ -278,12 +278,12 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     @Override
     public Optional<CommentTarget> findVisibleComment(long articleId, long commentId) {
         return jdbc.query("""
-                SELECT c.id, c.user_id, c.parent_id, c.guest_author_name, %s AS author_in_good_standing
+                SELECT c.id, c.user_id, c.parent_id, c.guest_author_name, c.content_text, %s AS author_in_good_standing
                 FROM interaction.comment c
                 WHERE c.id = :commentId AND c.article_id = :articleId AND c.status = 'VISIBLE'
                 """.formatted(COMMENTER_IN_GOOD_STANDING), Map.of("articleId", articleId, "commentId", commentId), (rs, rowNumber) -> new CommentTarget(
                 rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id"),
-                rs.getBoolean("author_in_good_standing"), rs.getString("guest_author_name")
+                rs.getBoolean("author_in_good_standing"), rs.getString("guest_author_name"), rs.getString("content_text")
         )).stream().findFirst();
     }
 

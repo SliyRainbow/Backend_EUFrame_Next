@@ -35,6 +35,8 @@ public class NotificationService {
             "ARTICLE_COMMENT",
             "ARTICLE_COMMENT_REPLY",
             "ARTICLE_COMMENT_MENTION",
+            "ARTICLE_LIKE",
+            "ARTICLE_COMMENT_LIKE",
             "FORUM_REPLY",
             "FORUM_REPLY_CHILD",
             "FORUM_MENTION",

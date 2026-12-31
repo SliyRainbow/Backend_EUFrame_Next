@@ -93,9 +93,15 @@ public interface InteractionPersistencePort {
     ) { }
 
     /** authorInGoodStanding：评论者未被封禁（AccountStandingSql 判定）；guestAuthorName：历史访客评论保留的游客昵称。 */
-    record CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding, String guestAuthorName) {
+    record CommentTarget(
+            long id, long userId, Long parentId, boolean authorInGoodStanding, String guestAuthorName, String content
+    ) {
         public CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding) {
-            this(id, userId, parentId, authorInGoodStanding, null);
+            this(id, userId, parentId, authorInGoodStanding, null, "");
+        }
+
+        public CommentTarget(long id, long userId, Long parentId, boolean authorInGoodStanding, String guestAuthorName) {
+            this(id, userId, parentId, authorInGoodStanding, guestAuthorName, "");
         }
     }
     record ArticleSummary(long id, long authorId, String title, String articleType) {

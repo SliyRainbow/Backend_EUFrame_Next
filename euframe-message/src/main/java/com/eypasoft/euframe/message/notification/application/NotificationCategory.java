@@ -27,7 +27,9 @@ public enum NotificationCategory {
     );
 
     public static final Set<String> LIKE_TYPES = Set.of(
-            "FORUM_REPLY_LIKE"
+            "FORUM_REPLY_LIKE",
+            "ARTICLE_LIKE",
+            "ARTICLE_COMMENT_LIKE"
     );
 
     public static NotificationCategory parse(String raw) {

@@ -43,6 +43,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     private static final String COMMENT_TYPE = "ARTICLE_COMMENT";
     private static final String COMMENT_REPLY_TYPE = "ARTICLE_COMMENT_REPLY";
     private static final String COMMENT_MENTION_TYPE = "ARTICLE_COMMENT_MENTION";
+    private static final String ARTICLE_LIKE_TYPE = "ARTICLE_LIKE";
+    private static final String COMMENT_LIKE_TYPE = "ARTICLE_COMMENT_LIKE";
 
     private final InteractionPersistencePort persistence;
     private final ArticleInteractionAccessPort access;
@@ -128,7 +130,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     public boolean addArticleLike(long articleId, long actorId) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
-        if (persistence.addArticleLike(articleId, actorId)) engagementChanges.engagementChanged(actorId);
+        if (persistence.addArticleLike(articleId, actorId)) {
+            engagementChanges.engagementChanged(actorId);
+            notifyArticleLiked(articleId, actorId);
+        }
         return true;
     }
 
@@ -469,8 +474,61 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
                 .orElseThrow(() -> new BusinessException(404, "评论不存在"));
         // 被屏蔽的评论别人已经看不到了，不能再点赞；取消已有的赞不受影响
         if (!target.authorInGoodStanding()) throw new BusinessException(403, "作者已被封禁，内容已屏蔽");
-        persistence.addCommentLike(articleId, commentId, actorId);
+        if (persistence.addCommentLike(articleId, commentId, actorId)) {
+            notifyCommentLiked(articleId, target, actorId);
+        }
         return true;
+    }
+
+    /** 作品点赞通知：只在首次点上且非作者本人时发，dedupeKey 保证同一人对同一作品只提醒一次。 */
+    private void notifyArticleLiked(long articleId, long actorId) {
+        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId).orElse(null);
+        if (article == null || article.authorId() <= 0 || article.authorId() == actorId) {
+            return;
+        }
+        Map<String, String> payload = Map.of(
+                "articleTitle", nullToEmpty(article.title()),
+                "articleType", nullToEmpty(article.articleType()),
+                "actorName", resolveActorName(actorId)
+        );
+        notifications.publish(new CommentNotificationPort.CommentNotification(
+                article.authorId(),
+                ARTICLE_LIKE_TYPE,
+                actorId,
+                articleId,
+                payload,
+                ARTICLE_LIKE_TYPE + ":" + articleId + ":" + actorId
+        ));
+    }
+
+    /** 评论点赞通知：只在首次点上且非评论作者本人（亦非历史游客评论）时发，dedupeKey 保证只提醒一次。 */
+    private void notifyCommentLiked(long articleId, InteractionPersistencePort.CommentTarget target, long actorId) {
+        if ((target.guestAuthorName() != null && !target.guestAuthorName().isBlank())
+                || target.userId() <= 0 || target.userId() == actorId) {
+            return;
+        }
+        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId).orElse(null);
+        Map<String, String> payload = Map.of(
+                "articleTitle", article == null ? "" : nullToEmpty(article.title()),
+                "articleType", article == null ? "" : nullToEmpty(article.articleType()),
+                "commentId", Long.toString(target.id()),
+                "excerpt", excerpt(nullToEmpty(target.content())),
+                "actorName", resolveActorName(actorId)
+        );
+        notifications.publish(new CommentNotificationPort.CommentNotification(
+                target.userId(),
+                COMMENT_LIKE_TYPE,
+                actorId,
+                articleId,
+                payload,
+                COMMENT_LIKE_TYPE + ":" + target.id() + ":" + actorId
+        ));
+    }
+
+    private String resolveActorName(long actorId) {
+        Map<Long, AuthorSummary> directory = authors.findByIds(Set.of(actorId));
+        AuthorSummary actor = directory == null ? null : directory.get(actorId);
+        return actor == null ? "用户" + actorId : actor.displayName();
     }
 
     @Override

@@ -120,6 +120,8 @@ class NotificationServiceTest {
                 "ARTICLE_COMMENT",
                 "ARTICLE_COMMENT_REPLY",
                 "ARTICLE_COMMENT_MENTION",
+                "ARTICLE_LIKE",
+                "ARTICLE_COMMENT_LIKE",
                 "FORUM_REPLY",
                 "FORUM_REPLY_CHILD",
                 "FORUM_MENTION",
@@ -213,7 +215,9 @@ class NotificationServiceTest {
         for (String mentionType : List.of("FORUM_MENTION", "ARTICLE_COMMENT_MENTION")) {
             service.record(USER_ID, mentionType, ACTOR_ID, "TOPIC", "2", Map.of());
         }
-        service.record(USER_ID, "FORUM_REPLY_LIKE", ACTOR_ID, "TOPIC", "3", Map.of());
+        for (String likeType : List.of("FORUM_REPLY_LIKE", "ARTICLE_LIKE", "ARTICLE_COMMENT_LIKE")) {
+            service.record(USER_ID, likeType, ACTOR_ID, "ARTICLE", "3", Map.of());
+        }
         service.record(USER_ID, "SYSTEM_ANNOUNCEMENT", null, "SYSTEM", "4", Map.of());
         service.record(USER_ID, "FORUM_TOPIC_FEATURED", null, "TOPIC", "5", Map.of());
 
