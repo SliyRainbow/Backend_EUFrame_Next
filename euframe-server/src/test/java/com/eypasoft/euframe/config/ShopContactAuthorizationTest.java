@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.config;
 
 import jakarta.servlet.http.Cookie;
+import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.product.adapter.in.web.ShopContactController;
 import com.eypasoft.euframe.commerce.product.application.ShopContactService;
 import com.eypasoft.euframe.commerce.merchant.adapter.in.web.StorefrontShopController;
@@ -80,6 +81,31 @@ class ShopContactAuthorizationTest {
         verify(contacts).contact(42L, 11, 101L);
         mvc.perform(get("/api/v1/commerce/shops/11/contact").param("productId", "-1")
                 .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void contactForwardsOrderIdAndRejectsInvalidOrderId() throws Exception {
+        var contacts = context.getBean(ShopContactService.class);
+        var shop = new StorefrontShopService.ShopView("11", "店铺", "简介", null);
+        var order = new ShopContactService.ContactOrder("55", "ORD202611200055", OrderStatus.PAID,
+                "https://cdn.example/cover.png", "限定徽章");
+        when(contacts.contact(42L, 11, null, 55L))
+                .thenReturn(new ShopContactService.ContactView(shop, "21", "店主", null, null, order));
+        String token = context.getBean(JwtUtil.class).generateToken(42L, 3L, 10L);
+
+        mvc.perform(get("/api/v1/commerce/shops/11/contact").param("orderId", "55")
+                        .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order.id").value("55"))
+                .andExpect(jsonPath("$.data.order.orderNo").value("ORD202611200055"))
+                .andExpect(jsonPath("$.data.order.status").value("PAID"))
+                .andExpect(jsonPath("$.data.order.coverUrl").value("https://cdn.example/cover.png"))
+                .andExpect(jsonPath("$.data.order.summaryTitle").value("限定徽章"));
+        verify(contacts).contact(42L, 11, null, 55L);
+
+        mvc.perform(get("/api/v1/commerce/shops/11/contact").param("orderId", "0")
+                        .cookie(new Cookie(JwtAuthenticationFilter.AUTH_COOKIE_NAME, token)))
+                .andExpect(status().isBadRequest());
     }
 
     @Configuration(proxyBeanMethods = false)

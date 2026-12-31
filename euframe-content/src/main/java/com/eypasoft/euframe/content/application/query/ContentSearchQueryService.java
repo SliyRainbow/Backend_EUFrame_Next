@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.application.query;
 
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchView;
 
@@ -127,8 +128,19 @@ public class ContentSearchQueryService implements SearchContentUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResult<ContentSearchView.Item> byAuthor(long authorId, ArticleType type, int page, int size, ContentRating viewerRating) {
-        return map(reader.findByAuthor(authorId, type, pageRequest(page, size), viewerRating));
+    public PageResult<ContentSearchView.Item> byAuthor(
+            long authorId, ArticleType type, AuthorWorkSort sort, String keyword, int page, int size, ContentRating viewerRating
+    ) {
+        PageWindow pageable = pageRequest(page, size);
+        AuthorWorkSort effectiveSort = sort == null ? AuthorWorkSort.LATEST : sort;
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
+            normalizedKeyword = null;
+        }
+        if (effectiveSort == AuthorWorkSort.LATEST && normalizedKeyword == null) {
+            return map(reader.findByAuthor(authorId, type, pageable, viewerRating));
+        }
+        return map(reader.findByAuthor(authorId, type, effectiveSort, normalizedKeyword, pageable, viewerRating));
     }
 
     @Override

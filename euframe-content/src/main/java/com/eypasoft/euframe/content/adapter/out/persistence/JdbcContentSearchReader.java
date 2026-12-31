@@ -9,6 +9,7 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchPublishedWithin;
 import com.eypasoft.euframe.content.api.query.ContentSearchSort;
@@ -442,7 +443,9 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     @Override
-    public PageResult<SearchRow> findByAuthor(long authorId, ArticleType type, PageWindow pageable, ContentRating viewerRating) {
+    public PageResult<SearchRow> findByAuthor(
+            long authorId, ArticleType type, AuthorWorkSort sort, String keyword, PageWindow pageable, ContentRating viewerRating
+    ) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("authorId", authorId)
                 .addValue("viewerRatings", ratingNames(viewerRating))
@@ -453,10 +456,37 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             typePredicate = " AND a.article_type = :articleType ";
             parameters.addValue("articleType", type.name());
         }
-        String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER + typePredicate
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
+            normalizedKeyword = null;
+        }
+        String keywordPredicate = "";
+        if (normalizedKeyword != null) {
+            keywordPredicate = """
+                     AND (
+                        a.title ILIKE :keywordPattern ESCAPE '\\'
+                        OR EXISTS (
+                            SELECT 1
+                            FROM content.article_tag at
+                            JOIN content.tag t ON t.id = at.tag_id
+                            WHERE at.article_id = a.id
+                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
+                        )
+                    )
+                    """;
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
+        }
+        AuthorWorkSort effectiveSort = sort == null ? AuthorWorkSort.LATEST : sort;
+        String orderBy = switch (effectiveSort) {
+            case LATEST -> " ORDER BY a.published_at DESC, a.id DESC ";
+            case VIEWS -> " ORDER BY COALESCE(s.view_count, 0) DESC, a.published_at DESC, a.id DESC ";
+            case LIKES -> " ORDER BY COALESCE(s.like_count, 0) DESC, a.published_at DESC, a.id DESC ";
+        };
+        String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER
+                + typePredicate + keywordPredicate
                 + ContentVisibilitySql.enabledTypes(access, parameters);
         List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate
-                + " ORDER BY a.published_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
+                + orderBy + " LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
                 parameters, Long.class);
         return PageResult.of(items, pageable, total == null ? 0L : total);

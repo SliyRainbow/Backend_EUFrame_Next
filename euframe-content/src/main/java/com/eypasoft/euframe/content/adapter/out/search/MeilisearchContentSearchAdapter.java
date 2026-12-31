@@ -9,6 +9,7 @@ import com.eypasoft.euframe.content.api.ManageContentSearchIndexUseCase.SynonymS
 import com.eypasoft.euframe.content.application.port.out.ContentSearchIndexPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.api.query.ContentSearchCriteria;
 import com.eypasoft.euframe.content.api.query.ContentSearchEngineStatusView;
 import com.eypasoft.euframe.content.api.query.ContentSearchSort;
@@ -356,8 +357,10 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     }
 
     @Override
-    public PageResult<SearchRow> findByAuthor(long authorId, ArticleType type, PageWindow pageable, ContentRating viewerRating) {
-        return fallback.findByAuthor(authorId, type, pageable, viewerRating);
+    public PageResult<SearchRow> findByAuthor(
+            long authorId, ArticleType type, AuthorWorkSort sort, String keyword, PageWindow pageable, ContentRating viewerRating
+    ) {
+        return fallback.findByAuthor(authorId, type, sort, keyword, pageable, viewerRating);
     }
 
     @Override

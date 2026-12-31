@@ -5097,6 +5097,15 @@
             "format" : "int64",
             "minimum" : 1
           }
+        }, {
+          "name" : "orderId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
         } ],
         "responses" : {
           "200" : {
@@ -6275,6 +6284,24 @@
           "schema" : {
             "type" : "string",
             "enum" : [ "VIDEO", "MUSIC", "LITERATURE", "GALLERY", "GAME" ]
+          }
+        }, {
+          "name" : "sort",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "LATEST",
+            "enum" : [ "LATEST", "VIEWS", "LIKES" ]
+          }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
           }
         }, {
           "name" : "page",
@@ -17625,6 +17652,27 @@
         },
         "required" : [ "merchantId", "totalAmount" ]
       },
+      "ContactOrder" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "PENDING_PAYMENT", "PAID", "SHIPPED", "FULFILLED", "CANCELLED", "REFUNDED" ]
+          },
+          "coverUrl" : {
+            "type" : "string"
+          },
+          "summaryTitle" : {
+            "type" : "string"
+          }
+        }
+      },
       "ContactProduct" : {
         "type" : "object",
         "properties" : {
@@ -17656,6 +17704,9 @@
           },
           "product" : {
             "$ref" : "#/components/schemas/ContactProduct"
+          },
+          "order" : {
+            "$ref" : "#/components/schemas/ContactOrder"
           }
         }
       },
