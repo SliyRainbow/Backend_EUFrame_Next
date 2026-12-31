@@ -6,6 +6,7 @@ import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePor
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -15,7 +16,11 @@ import java.sql.Array;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -62,6 +67,27 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
     }
 
     @Override
+    public Map<Long, BatchArticleState> findBatchStates(Collection<Long> articleIds) {
+        if (articleIds == null || articleIds.isEmpty()) return Map.of();
+        Long[] ids = articleIds.toArray(Long[]::new);
+        Map<Long, BatchArticleState> states = new HashMap<>(ids.length * 2);
+        jdbc.query("""
+                SELECT id, author_id, status, version
+                FROM content.article
+                WHERE id = ANY(CAST(:ids AS bigint[])) AND deleted_at IS NULL
+                """, new MapSqlParameterSource().addValue("ids", bigintArray(ids)), rs -> {
+            long id = rs.getLong("id");
+            states.put(id, new BatchArticleState(
+                    id,
+                    rs.getLong("author_id"),
+                    ArticleStatus.valueOf(rs.getString("status")),
+                    rs.getLong("version")
+            ));
+        });
+        return states;
+    }
+
+    @Override
     @Transactional
     public long update(long articleId, long authorId, long expectedVersion, ContentArticleWriteModel model) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
@@ -103,6 +129,33 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
     }
 
     @Override
+    public Set<Long> batchSoftDelete(long authorId, Collection<VersionedArticle> targets) {
+        if (targets == null || targets.isEmpty()) return Set.of();
+        List<VersionedArticle> ordered = targets.stream()
+                .sorted(Comparator.comparingLong(VersionedArticle::articleId))
+                .toList();
+        Long[] ids = new Long[ordered.size()];
+        Long[] versions = new Long[ordered.size()];
+        for (int i = 0; i < ordered.size(); i++) {
+            ids[i] = ordered.get(i).articleId();
+            versions[i] = ordered.get(i).expectedVersion();
+        }
+        return new HashSet<>(jdbc.query("""
+                UPDATE content.article a
+                SET deleted_at = CURRENT_TIMESTAMP, version = a.version + 1
+                FROM UNNEST(CAST(:ids AS bigint[]), CAST(:versions AS bigint[])) AS t(id, expected_version)
+                WHERE a.id = t.id
+                  AND a.author_id = :authorId
+                  AND a.version = t.expected_version
+                  AND a.deleted_at IS NULL
+                RETURNING a.id
+                """, new MapSqlParameterSource()
+                .addValue("authorId", authorId)
+                .addValue("ids", bigintArray(ids))
+                .addValue("versions", bigintArray(versions)), (rs, rowNumber) -> rs.getLong("id")));
+    }
+
+    @Override
     public boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status) {
         return jdbc.update("""
                 UPDATE content.article
@@ -110,6 +163,39 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 WHERE id = :articleId AND author_id = :authorId AND version = :expectedVersion AND deleted_at IS NULL
                 """, Map.of("articleId", articleId, "authorId", authorId,
                 "expectedVersion", expectedVersion, "status", status.name())) == 1;
+    }
+
+    @Override
+    public Set<Long> batchUpdateStatus(long authorId, ArticleStatus status, Collection<VersionedArticle> targets) {
+        if (targets == null || targets.isEmpty()) return Set.of();
+        List<VersionedArticle> ordered = targets.stream()
+                .sorted(Comparator.comparingLong(VersionedArticle::articleId))
+                .toList();
+        Long[] ids = new Long[ordered.size()];
+        Long[] versions = new Long[ordered.size()];
+        for (int i = 0; i < ordered.size(); i++) {
+            ids[i] = ordered.get(i).articleId();
+            versions[i] = ordered.get(i).expectedVersion();
+        }
+        return new HashSet<>(jdbc.query("""
+                UPDATE content.article a
+                SET status = :status, updated_at = CURRENT_TIMESTAMP, version = a.version + 1
+                FROM UNNEST(CAST(:ids AS bigint[]), CAST(:versions AS bigint[])) AS t(id, expected_version)
+                WHERE a.id = t.id
+                  AND a.author_id = :authorId
+                  AND a.version = t.expected_version
+                  AND a.deleted_at IS NULL
+                RETURNING a.id
+                """, new MapSqlParameterSource()
+                .addValue("authorId", authorId)
+                .addValue("status", status.name())
+                .addValue("ids", bigintArray(ids))
+                .addValue("versions", bigintArray(versions)), (rs, rowNumber) -> rs.getLong("id")));
+    }
+
+    private static SqlTypeValue bigintArray(Long[] values) {
+        return (ps, paramIndex, sqlType, typeName) ->
+                ps.setArray(paramIndex, ps.getConnection().createArrayOf("bigint", values));
     }
 
     private static Set<Long> longSet(Array array) throws SQLException {

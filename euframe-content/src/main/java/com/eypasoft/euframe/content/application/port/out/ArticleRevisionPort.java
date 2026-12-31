@@ -4,6 +4,7 @@ import com.eypasoft.euframe.content.application.command.CreateContentArticleComm
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.OptionalLong;
 
@@ -38,6 +39,14 @@ public interface ArticleRevisionPort {
 
     /** 修订稿随作品本身的写入一起失效（并入了作品、作品被删除）：在调用方的事务里直接删掉 */
     void delete(long articleId);
+
+    /** 批量删除已删除作品对应的修订稿 */
+    default void deleteBatch(Collection<Long> articleIds) {
+        if (articleIds == null || articleIds.isEmpty()) return;
+        for (long articleId : articleIds) {
+            delete(articleId);
+        }
+    }
 
     /**
      * @param content     作者写入的完整作品（富文本已净化）；其中的状态字段不用，修订稿的状态看 {@code status}

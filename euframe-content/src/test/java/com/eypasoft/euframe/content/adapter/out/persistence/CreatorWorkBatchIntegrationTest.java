@@ -2,8 +2,6 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.application.command.CreatorWorkBatchService;
-import com.eypasoft.euframe.content.application.command.DeleteContentArticleService;
-import com.eypasoft.euframe.content.application.command.TransitionContentArticleStatusService;
 import com.eypasoft.euframe.content.application.port.in.BatchManageCreatorWorksUseCase.WorkTarget;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,11 +11,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CreatorWorkBatchIntegrationTest {
     private static final long OWNER = 9_730_001L;
@@ -26,17 +32,17 @@ class CreatorWorkBatchIntegrationTest {
 
     private JdbcTemplate jdbc;
     private CreatorWorkBatchService batchService;
+    private AtomicInteger sqlCount;
 
     @BeforeEach
     void setUp() {
         var dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
-        var namedJdbc = new NamedParameterJdbcTemplate(dataSource);
+        sqlCount = new AtomicInteger();
+        var namedJdbc = new NamedParameterJdbcTemplate(countingDataSource(dataSource, sqlCount));
         var updateAdapter = new JdbcUpdateContentArticleAdapter(namedJdbc);
         var revisionAdapter = new JdbcArticleRevisionAdapter(namedJdbc, new ObjectMapper().findAndRegisterModules());
-        batchService = new CreatorWorkBatchService(
-                new DeleteContentArticleService(updateAdapter, revisionAdapter),
-                new TransitionContentArticleStatusService(updateAdapter));
+        batchService = new CreatorWorkBatchService(updateAdapter, revisionAdapter);
         cleanup();
         insertUser(OWNER);
         insertUser(OTHER);
@@ -45,7 +51,7 @@ class CreatorWorkBatchIntegrationTest {
     @AfterEach
     void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM content.article WHERE id >= ? AND id < ?", ARTICLE_BASE, ARTICLE_BASE + 100);
+        jdbc.update("DELETE FROM content.article WHERE id >= ? AND id < ?", ARTICLE_BASE, ARTICLE_BASE + 200);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", OWNER, OTHER);
     }
 
@@ -102,6 +108,102 @@ class CreatorWorkBatchIntegrationTest {
         assertEquals(List.of(), restoreResult.failed());
         assertEquals("DRAFT", jdbc.queryForObject("SELECT status FROM content.article WHERE id = ?", String.class, published));
         assertEquals("DRAFT", jdbc.queryForObject("SELECT status FROM content.article WHERE id = ?", String.class, inReview));
+    }
+
+    @Test
+    void fiftyItemBatchStatusAndDeleteAdvanceCacheRevisionsOnceAndStayWithinSqlBudget() {
+        List<WorkTarget> statusTargets = new ArrayList<>(50);
+        for (int i = 0; i < 50; i++) {
+            long id = insertArticle(20 + i, OWNER, "PUBLISHED", 0);
+            statusTargets.add(new WorkTarget(id, 0L));
+        }
+        long articleRevBeforeStatus = cacheRevision("content-article");
+        long feedRevBeforeStatus = cacheRevision("content-feed");
+        sqlCount.set(0);
+        long statusStart = System.nanoTime();
+        var statusResult = batchService.batchUpdateStatus(OWNER, ArticleStatus.ARCHIVED, statusTargets);
+        long statusMs = (System.nanoTime() - statusStart) / 1_000_000L;
+        int statusSql = sqlCount.get();
+
+        assertEquals(50, statusResult.succeeded().size());
+        assertEquals(List.of(), statusResult.failed());
+        assertTrue(statusSql <= 2, "Expected <= 2 SQL statements for creator batch status, got " + statusSql);
+        assertEquals(1L, cacheRevision("content-article") - articleRevBeforeStatus);
+        assertEquals(1L, cacheRevision("content-feed") - feedRevBeforeStatus);
+
+        List<WorkTarget> deleteTargets = new ArrayList<>(50);
+        for (int i = 0; i < 50; i++) {
+            long id = insertArticle(100 + i, OWNER, "DRAFT", 0);
+            jdbc.update("""
+                    INSERT INTO content.article_revision(article_id, status, content)
+                    VALUES (?, 'DRAFT', '{}'::jsonb)
+                    """, id);
+            deleteTargets.add(new WorkTarget(id, 0L));
+        }
+        long articleRevBeforeDelete = cacheRevision("content-article");
+        long feedRevBeforeDelete = cacheRevision("content-feed");
+        sqlCount.set(0);
+        long deleteStart = System.nanoTime();
+        var deleteResult = batchService.batchDelete(OWNER, deleteTargets);
+        long deleteMs = (System.nanoTime() - deleteStart) / 1_000_000L;
+        int deleteSql = sqlCount.get();
+
+        assertEquals(50, deleteResult.succeeded().size());
+        assertEquals(List.of(), deleteResult.failed());
+        assertTrue(deleteSql <= 3, "Expected <= 3 SQL statements for creator batch delete, got " + deleteSql);
+        assertEquals(1L, cacheRevision("content-article") - articleRevBeforeDelete);
+        assertEquals(1L, cacheRevision("content-feed") - feedRevBeforeDelete);
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content.article_revision WHERE article_id >= ? AND article_id < ?",
+                Integer.class, ARTICLE_BASE + 100, ARTICLE_BASE + 150));
+    }
+
+    private long cacheRevision(String cacheName) {
+        return jdbc.queryForObject("SELECT revision FROM system.cache_revision WHERE cache_name = ?", Long.class, cacheName);
+    }
+
+    private static DataSource countingDataSource(DataSource delegate, AtomicInteger counter) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if (result instanceof Connection conn) {
+                        return wrapConnection(conn, counter);
+                    }
+                    return result;
+                }
+        );
+    }
+
+    private static Connection wrapConnection(Connection delegate, AtomicInteger counter) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if (result instanceof PreparedStatement ps) {
+                        return wrapStatement(ps, PreparedStatement.class, counter);
+                    }
+                    if (result instanceof Statement st) {
+                        return wrapStatement(st, Statement.class, counter);
+                    }
+                    return result;
+                }
+        );
+    }
+
+    private static Object wrapStatement(Statement delegate, Class<?> iface, AtomicInteger counter) {
+        return Proxy.newProxyInstance(
+                iface.getClassLoader(),
+                new Class<?>[]{iface},
+                (proxy, method, args) -> {
+                    if (method.getName().startsWith("execute")) {
+                        counter.incrementAndGet();
+                    }
+                    return method.invoke(delegate, args);
+                }
+        );
     }
 
     private void insertUser(long id) {

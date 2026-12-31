@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,6 +17,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -149,6 +151,18 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
     @Override
     public void delete(long articleId) {
         jdbc.update("DELETE FROM content.article_revision WHERE article_id = :articleId", Map.of("articleId", articleId));
+    }
+
+    @Override
+    public void deleteBatch(Collection<Long> articleIds) {
+        if (articleIds == null || articleIds.isEmpty()) return;
+        Long[] ids = articleIds.toArray(Long[]::new);
+        SqlTypeValue idArray = (ps, paramIndex, sqlType, typeName) ->
+                ps.setArray(paramIndex, ps.getConnection().createArrayOf("bigint", ids));
+        jdbc.update(
+                "DELETE FROM content.article_revision WHERE article_id = ANY(CAST(:ids AS bigint[]))",
+                new MapSqlParameterSource().addValue("ids", idArray)
+        );
     }
 
     private OptionalLong bumpVersion(String sql, MapSqlParameterSource parameters) {

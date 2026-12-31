@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.application.command.MediaAssetManagementService;
+import com.eypasoft.euframe.content.application.port.out.MediaAssetManagementPort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,10 +12,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -180,6 +193,211 @@ class MediaLibraryManagementIntegrationTest {
 
         List<Long> tooMany = java.util.stream.LongStream.rangeClosed(1, 51).boxed().toList();
         assertEquals(400, assertThrows(BusinessException.class, () -> txService.batchDelete(OWNER, tooMany)).getStatus());
+    }
+
+    @Test
+    void fiftyItemMediaBatchDeleteAdvancesCacheRevisionsOnceAndStaysWithinSqlBudget() {
+        AtomicInteger sqlCount = new AtomicInteger();
+        DataSource counting = countingDataSource(PostgresIntegrationDatabase.dataSource(), sqlCount);
+        var countingAdapter = new JdbcMediaAssetManagementAdapter(new NamedParameterJdbcTemplate(counting));
+        var txService = new MediaAssetManagementService(countingAdapter, new DataSourceTransactionManager(counting));
+
+        List<Long> assetIds = new ArrayList<>(50);
+        for (int i = 0; i < 50; i++) {
+            long id = ASSET + 10 + i;
+            insertAsset(id, OWNER, "READY");
+            assetIds.add(id);
+        }
+
+        long articleRevBefore = cacheRevision("content-article");
+        long feedRevBefore = cacheRevision("content-feed");
+        sqlCount.set(0);
+        long start = System.nanoTime();
+        var result = txService.batchDelete(OWNER, assetIds);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+        int executedSql = sqlCount.get();
+
+        assertEquals(50, result.succeeded().size());
+        assertEquals(List.of(), result.failed());
+        assertTrue(executedSql <= 4, "Expected <= 4 SQL statements for media batch delete, got " + executedSql);
+        assertEquals(1L, cacheRevision("content-article") - articleRevBefore);
+        assertEquals(1L, cacheRevision("content-feed") - feedRevBefore);
+        assertEquals(50, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content.media_asset WHERE id >= ? AND id < ? AND status = 'DELETED'",
+                Integer.class, ASSET + 10, ASSET + 60));
+        assertEquals(50, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content.media_asset_deletion WHERE asset_id >= ? AND asset_id < ?",
+                Integer.class, ASSET + 10, ASSET + 60));
+
+        // Already deleted assets succeed idempotently in batchDelete
+        var repeatResult = txService.batchDelete(OWNER, List.of(assetIds.getFirst(), assetIds.getLast()));
+        assertEquals(List.of(Long.toString(assetIds.getFirst()), Long.toString(assetIds.getLast())), repeatResult.succeeded());
+        assertEquals(List.of(), repeatResult.failed());
+    }
+
+    @Test
+    void overlappingBatchDeletesWithReversedIdOrderAvoidDeadlocksAndStillBlockConcurrentReferences() throws Exception {
+        var txManager = new DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource());
+        var txService = new MediaAssetManagementService(adapter, txManager);
+        List<Long> forward = new ArrayList<>(10);
+        for (int i = 0; i < 10; i++) {
+            long id = ASSET + 100 + i;
+            insertAsset(id, OWNER, "READY");
+            forward.add(id);
+        }
+        List<Long> reversed = new ArrayList<>(forward);
+        Collections.reverse(reversed);
+
+        var startGate = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                await(startGate);
+                return txService.batchDelete(OWNER, forward);
+            });
+            var second = executor.submit(() -> {
+                await(startGate);
+                return txService.batchDelete(OWNER, reversed);
+            });
+            startGate.countDown();
+            var firstResult = first.get(10, TimeUnit.SECONDS);
+            var secondResult = second.get(10, TimeUnit.SECONDS);
+            assertEquals(10, firstResult.succeeded().size());
+            assertEquals(List.of(), firstResult.failed());
+            assertEquals(10, secondResult.succeeded().size());
+            assertEquals(List.of(), secondResult.failed());
+        }
+
+        // Verify lockOwnedBatch FOR UPDATE still serializes with concurrent guard_live_media_reference
+        var locked = new CountDownLatch(1);
+        var commit = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var deletion = executor.submit(() -> transaction.executeWithoutResult(tx -> {
+                assertEquals(1, adapter.lockOwnedBatch(OWNER, List.of(ASSET)).size());
+                assertTrue(adapter.findInUseBatch(List.of(ASSET)).isEmpty());
+                adapter.deleteBatch(List.of(ASSET));
+                locked.countDown();
+                await(commit);
+            }));
+            assertTrue(locked.await(5, TimeUnit.SECONDS));
+            var insertion = executor.submit(() -> assertThrows(DataIntegrityViolationException.class, this::reference));
+            commit.countDown();
+            deletion.get(5, TimeUnit.SECONDS);
+            insertion.get(5, TimeUnit.SECONDS);
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM content.article_media WHERE asset_id = ?", Integer.class, ASSET));
+    }
+
+    @Test
+    void batchDeleteFallsBackToPerItemIsolationWhenBatchUpdateHitsDataIntegrityViolation() {
+        var txManager = new DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource());
+        long unused = ASSET + 200;
+        insertAsset(unused, OWNER, "READY");
+        reference();
+
+        MediaAssetManagementPort conflictSimulatingPort = new MediaAssetManagementPort() {
+            @Override
+            public Optional<OwnedAsset> lockOwned(long ownerId, long assetId) {
+                return adapter.lockOwned(ownerId, assetId);
+            }
+
+            @Override
+            public Map<Long, OwnedAsset> lockOwnedBatch(long ownerId, Collection<Long> assetIds) {
+                return adapter.lockOwnedBatch(ownerId, assetIds);
+            }
+
+            @Override
+            public boolean isInUse(long assetId) {
+                return adapter.isInUse(assetId);
+            }
+
+            @Override
+            public Set<Long> findInUseBatch(Collection<Long> assetIds) {
+                // Simulate a rare race where in-use check missed a concurrent reference before deleteBatch
+                return Set.of();
+            }
+
+            @Override
+            public void rename(long assetId, String filename) {
+                adapter.rename(assetId, filename);
+            }
+
+            @Override
+            public void delete(long assetId) {
+                adapter.delete(assetId);
+            }
+
+            @Override
+            public void deleteBatch(Collection<Long> assetIds) {
+                adapter.deleteBatch(assetIds);
+            }
+        };
+
+        var fallbackService = new MediaAssetManagementService(conflictSimulatingPort, txManager);
+        var result = fallbackService.batchDelete(OWNER, List.of(unused, ASSET));
+
+        assertEquals(List.of(Long.toString(unused)), result.succeeded());
+        assertEquals(1, result.failed().size());
+        assertEquals(Long.toString(ASSET), result.failed().getFirst().id());
+        assertEquals(409, result.failed().getFirst().status());
+        assertEquals("DELETED", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, unused));
+        assertEquals("READY", jdbc.queryForObject("SELECT status FROM content.media_asset WHERE id = ?", String.class, ASSET));
+    }
+
+    private long cacheRevision(String cacheName) {
+        return jdbc.queryForObject("SELECT revision FROM system.cache_revision WHERE cache_name = ?", Long.class, cacheName);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(error);
+        }
+    }
+
+    private static DataSource countingDataSource(DataSource delegate, AtomicInteger counter) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if (result instanceof Connection conn) {
+                        return wrapConnection(conn, counter);
+                    }
+                    return result;
+                }
+        );
+    }
+
+    private static Connection wrapConnection(Connection delegate, AtomicInteger counter) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if (result instanceof PreparedStatement ps) {
+                        return wrapStatement(ps, PreparedStatement.class, counter);
+                    }
+                    if (result instanceof Statement st) {
+                        return wrapStatement(st, Statement.class, counter);
+                    }
+                    return result;
+                }
+        );
+    }
+
+    private static Object wrapStatement(Statement delegate, Class<?> iface, AtomicInteger counter) {
+        return Proxy.newProxyInstance(
+                iface.getClassLoader(),
+                new Class<?>[]{iface},
+                (proxy, method, args) -> {
+                    if (method.getName().startsWith("execute")) {
+                        counter.incrementAndGet();
+                    }
+                    return method.invoke(delegate, args);
+                }
+        );
     }
 
     private void insertAsset(long assetId, long ownerId, String status) {
