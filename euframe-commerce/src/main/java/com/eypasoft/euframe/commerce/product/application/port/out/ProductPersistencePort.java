@@ -123,22 +123,13 @@ public interface ProductPersistencePort {
     }
 
     /**
-     * 按 id 批量取商品标题，<strong>不论状态</strong>。
+     * 按 id 批量取商品标题与封面缩略图，<strong>不论状态</strong>。
      *
      * <p>商户与平台后台列评价时要显示「评的是哪件」，已下架的商品上的评价也照样要列出来，
-     * 所以这里不能复用只认在售商品的 {@link #findListedByIds}。只取标题一列，
-     * 不为一行文字装配整个聚合。查不到的 id 不出现在结果里。</p>
+     * 所以这里不能复用只认在售商品的 {@link #findListedByIds}。只取标题与封面两列，
+     * 不为摘要信息装配整个聚合。查不到的 id 不出现在结果里。</p>
      */
-    Map<Long, String> findTitles(Collection<Long> productIds);
-
-    /** 按 id 批量取商品标题与封面缩略图（不论状态），供评价列表展示。 */
-    default Map<Long, ProductBrief> findBriefs(Collection<Long> productIds) {
-        return findTitles(productIds).entrySet().stream()
-                .collect(java.util.stream.Collectors.toUnmodifiableMap(
-                        Map.Entry::getKey,
-                        entry -> new ProductBrief(entry.getValue(), null)
-                ));
-    }
+    Map<Long, ProductBrief> findBriefs(Collection<Long> productIds);
 
     record ProductBrief(String title, String coverUrl) { }
 

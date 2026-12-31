@@ -319,20 +319,10 @@ public final class InMemoryProducts implements ProductPersistencePort {
     }
 
     @Override
-    public Map<Long, String> findTitles(java.util.Collection<Long> productIds) {
-        if (productIds == null || productIds.isEmpty()) return Map.of();
-        Map<Long, String> titles = new LinkedHashMap<>();
-        // 与 JPA 实现同口径：不论状态
-        for (Product product : stored.values()) {
-            if (productIds.contains(product.id())) titles.put(product.id(), product.listing().title());
-        }
-        return titles;
-    }
-
-    @Override
     public Map<Long, ProductBrief> findBriefs(java.util.Collection<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return Map.of();
         Map<Long, ProductBrief> briefs = new LinkedHashMap<>();
+        // 与 JPA 实现同口径：不论状态
         for (Product product : stored.values()) {
             if (productIds.contains(product.id())) {
                 briefs.put(product.id(), new ProductBrief(product.listing().title(), product.listing().coverUrl()));
