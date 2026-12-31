@@ -218,16 +218,17 @@ class NotificationPersistenceIntegrationTest {
         recordType(service, RECIPIENT, "FORUM_MENTION", ACTOR, "sub-m1:" + UUID.randomUUID());
         recordType(service, RECIPIENT, "ARTICLE_COMMENT_MENTION", ACTOR, "sub-m2:" + UUID.randomUUID());
         recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "sub-l1:" + UUID.randomUUID());
-        recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "sub-l2:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_LIKE", ACTOR, "sub-l2:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_COMMENT_LIKE", ACTOR, "sub-l3:" + UUID.randomUUID());
         recordSystem(service, RECIPIENT, "sub-s1:" + UUID.randomUUID());
 
         var counts = service.unreadCounts(RECIPIENT);
-        assertThat(counts.total()).isEqualTo(7);
+        assertThat(counts.total()).isEqualTo(8);
         assertThat(counts.systemUnreadCount()).isEqualTo(1);
-        assertThat(counts.interactionsUnreadCount()).isEqualTo(6);
+        assertThat(counts.interactionsUnreadCount()).isEqualTo(7);
         assertThat(counts.repliesUnreadCount()).isEqualTo(2);
         assertThat(counts.mentionsUnreadCount()).isEqualTo(2);
-        assertThat(counts.likesUnreadCount()).isEqualTo(2);
+        assertThat(counts.likesUnreadCount()).isEqualTo(3);
 
         var repliesFirst = service.list(RECIPIENT, null, 1, NotificationCategory.REPLIES);
         assertThat(repliesFirst.list()).hasSize(1);
@@ -236,7 +237,7 @@ class NotificationPersistenceIntegrationTest {
         assertThat(repliesFirst.nextCursor()).isEqualTo(repliesFirst.list().getFirst().id());
         assertThat(repliesFirst.repliesUnreadCount()).isEqualTo(2);
         assertThat(repliesFirst.mentionsUnreadCount()).isEqualTo(2);
-        assertThat(repliesFirst.likesUnreadCount()).isEqualTo(2);
+        assertThat(repliesFirst.likesUnreadCount()).isEqualTo(3);
 
         var repliesSecond = service.list(RECIPIENT, Long.valueOf(repliesFirst.nextCursor()), 1, NotificationCategory.REPLIES);
         assertThat(repliesSecond.list()).hasSize(1);
@@ -250,10 +251,11 @@ class NotificationPersistenceIntegrationTest {
                 .containsExactly("ARTICLE_COMMENT_MENTION", "FORUM_MENTION");
 
         var likesPage = service.list(RECIPIENT, null, 20, NotificationCategory.LIKES);
-        assertThat(likesPage.list()).hasSize(2)
-                .allMatch(item -> "FORUM_REPLY_LIKE".equals(item.type()));
+        assertThat(likesPage.list()).hasSize(3)
+                .extracting(item -> item.type())
+                .containsExactly("ARTICLE_COMMENT_LIKE", "ARTICLE_LIKE", "FORUM_REPLY_LIKE");
 
-        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.LIKES)).isEqualTo(2);
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.LIKES)).isEqualTo(3);
         var afterLikesRead = service.unreadCounts(RECIPIENT);
         assertThat(afterLikesRead.total()).isEqualTo(5);
         assertThat(afterLikesRead.systemUnreadCount()).isEqualTo(1);
@@ -297,6 +299,8 @@ class NotificationPersistenceIntegrationTest {
         // Muted types do not insert rows or outbox events.
         recordType(service, RECIPIENT, "FORUM_REPLY", ACTOR, "muted-r:" + UUID.randomUUID());
         recordType(service, RECIPIENT, "FORUM_REPLY_LIKE", ACTOR, "muted-l:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_LIKE", ACTOR, "muted-al:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_COMMENT_LIKE", ACTOR, "muted-acl:" + UUID.randomUUID());
         recordSystem(service, RECIPIENT, "muted-sys:" + UUID.randomUUID());
         assertThat(notificationCount()).isZero();
         assertThat(outboxCount()).isZero();
