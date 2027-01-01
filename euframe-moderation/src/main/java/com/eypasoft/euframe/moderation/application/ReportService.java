@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.moderation.application.port.in.ManageReportsUseCase;
 import com.eypasoft.euframe.moderation.application.port.in.MyReportsQuery;
 import com.eypasoft.euframe.moderation.application.port.in.SubmitReportUseCase;
@@ -91,7 +92,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         List<ReportView.MyItem> items = rows.stream()
                 .map(row -> toMyItem(row, resolved))
                 .toList();
-        return pageResult(items, total, pageIndex, pageSize);
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     // ---------- 管理侧 ----------
@@ -118,13 +119,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         List<ReportView.Item> items = rows.stream()
                 .map(row -> toItem(row, resolved, people, mutedAuthors))
                 .toList();
-        return pageResult(items, total, pageIndex, pageSize);
-    }
-
-    private static <T> PageResult<T> pageResult(List<T> items, long total, int pageIndex, int pageSize) {
-        int totalPages = (int) Math.ceil(total / (double) pageSize);
-        return new PageResult<>(items, total, totalPages, pageIndex, pageSize,
-                pageIndex == 0, pageIndex >= totalPages - 1, items.isEmpty(), items.size());
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     @Override
