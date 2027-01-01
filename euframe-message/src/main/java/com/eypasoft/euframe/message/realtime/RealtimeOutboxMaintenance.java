@@ -33,7 +33,7 @@ public class RealtimeOutboxMaintenance {
         }
         this.outbox = outbox;
         this.publishedRetention = publishedRetention;
-        this.maxBatches = Math.max(1, Math.min(maxBatches, 1_000));
+        this.maxBatches = Math.clamp(maxBatches, 1, 1_000);
         this.taskLock = taskLock;
     }
 

@@ -55,7 +55,7 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<MySanctionItem> listMySanctions(long userId, int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, MAX_HISTORY));
+        int safeLimit = Math.clamp(limit, 1, MAX_HISTORY);
         List<SanctionRow> rows = sanctions.history(userId, safeLimit);
         if (rows.isEmpty()) return List.of();
         Set<Long> sanctionIds = rows.stream().map(SanctionRow::id).collect(Collectors.toSet());

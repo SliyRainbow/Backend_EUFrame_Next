@@ -76,7 +76,7 @@ public class VideoEpisodeDanmakuService implements VideoEpisodeDanmakuUseCase {
     @Transactional(readOnly = true)
     public VideoEpisodeDanmakuPage historyWindow(long episodeId, String cursor, int requestedLimit, long fromMs, long toMs) {
         if (fromMs < 0 || toMs <= fromMs || toMs > Integer.MAX_VALUE) throw new BusinessException(400, "弹幕时间范围无效");
-        int limit = Math.max(1, Math.min(requestedLimit, MAX_HISTORY_PAGE_SIZE));
+        int limit = Math.clamp(requestedLimit, 1, MAX_HISTORY_PAGE_SIZE);
         HistoryCursor decodedCursor = decodeCursor(cursor);
         List<HistoryRow> rows = persistence.history(new HistoryRequest(episodeId, fromMs, toMs, decodedCursor, limit + 1));
 

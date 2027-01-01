@@ -68,7 +68,7 @@ public class RealtimeOutboxService {
                 FROM claimed
                 WHERE event.id = claimed.id
                 RETURNING event.id, event.event_type, event.payload::text, event.attempts
-                """, Map.of("limit", Math.max(1, Math.min(limit, 500))), (rs, rowNumber) ->
+                """, Map.of("limit", Math.clamp(limit, 1, 500)), (rs, rowNumber) ->
                 new OutboxRecord(
                         rs.getObject("id", UUID.class),
                         rs.getString("event_type"),
@@ -177,7 +177,7 @@ public class RealtimeOutboxService {
     @Transactional
     public int deletePublishedBefore(Instant cutoff, int limit) {
         if (cutoff == null) throw new IllegalArgumentException("outbox retention cutoff is required");
-        int boundedLimit = Math.max(1, Math.min(limit, 10_000));
+        int boundedLimit = Math.clamp(limit, 1, 10_000);
         return jdbc.update("""
                 DELETE FROM message.outbox_event event
                 WHERE event.id IN (

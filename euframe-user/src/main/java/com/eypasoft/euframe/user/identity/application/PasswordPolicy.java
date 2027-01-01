@@ -23,7 +23,7 @@ final class PasswordPolicy {
     static void requireAcceptable(String password, String username, int configuredMinLength) {
         int minLength = configuredMinLength <= 0
                 ? DEFAULT_MIN_LENGTH
-                : Math.max(FLOOR_MIN_LENGTH, Math.min(CEILING_MIN_LENGTH, configuredMinLength));
+                : Math.clamp(configuredMinLength, FLOOR_MIN_LENGTH, CEILING_MIN_LENGTH);
         if (password == null || password.length() < minLength) {
             throw new BusinessException("密码至少 " + minLength + " 位");
         }

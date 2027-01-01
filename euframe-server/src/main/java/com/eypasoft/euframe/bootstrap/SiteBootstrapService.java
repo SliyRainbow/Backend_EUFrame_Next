@@ -73,8 +73,8 @@ public class SiteBootstrapService {
 
     /** 查询站点是否已完成首次安装。安装完成状态不会随管理员停用而回退。 */
     public BootstrapStatus status() {
-        int usernameMin = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
-        int passwordMin = Math.max(6, Math.min(32, runtimeSettings.passwordMinLength()));
+        int usernameMin = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
+        int passwordMin = Math.clamp(runtimeSettings.passwordMinLength(), 6, 32);
         return new BootstrapStatus(isInitialized(), runtimeSettings.siteName(), usernameMin, passwordMin);
     }
 
@@ -275,7 +275,7 @@ public class SiteBootstrapService {
     }
 
     private String validateUsername(String raw) {
-        int minLen = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+        int minLen = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
         if (raw == null || raw.isBlank()) {
             throw new BusinessException("请输入管理员用户名");
         }
@@ -301,7 +301,7 @@ public class SiteBootstrapService {
     }
 
     private void validatePassword(String password, String username) {
-        int minLength = Math.max(6, Math.min(32, runtimeSettings.passwordMinLength()));
+        int minLength = Math.clamp(runtimeSettings.passwordMinLength(), 6, 32);
         if (password == null || password.length() < minLength) {
             throw new BusinessException("密码至少 " + minLength + " 位");
         }
