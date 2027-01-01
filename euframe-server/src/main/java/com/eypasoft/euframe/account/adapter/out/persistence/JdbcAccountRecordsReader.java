@@ -122,30 +122,39 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
 
     @Override
     public PageResult<WalletRecordView> wallet(long userId, String asset, PageWindow window) {
-        var parameters = new MapSqlParameterSource("user", userId).addValue("asset", asset)
-                .addValue("limit", window.size()).addValue("offset", window.offset());
+        long offset = window.offset();
+        long branchLimit = offset + window.size();
+        var parameters = new MapSqlParameterSource("user", userId)
+                .addValue("asset", asset)
+                .addValue("limit", window.size())
+                .addValue("offset", offset)
+                .addValue("branchLimit", branchLimit);
         boolean balance = "BALANCE".equals(asset);
-        long total = jdbc.queryForObject("SELECT count(*) FROM ledger.wallet_entry WHERE user_id=:user AND asset_type=:asset",
-                parameters, Long.class);
-        if (balance) total += jdbc.queryForObject("SELECT count(*) FROM commerce.wallet_recharge r WHERE r.user_id=:user AND "
-                + UNLINKED_RECHARGE, parameters, Long.class);
-        String combined = """
-                SELECT e.id,'ENTRY' AS kind,e.created_at FROM ledger.wallet_entry e WHERE e.user_id=:user AND e.asset_type=:asset
-                """;
-        if (balance) combined += " UNION ALL SELECT r.id,'RECHARGE',r.created_at FROM commerce.wallet_recharge r"
-                + " WHERE r.user_id=:user AND " + UNLINKED_RECHARGE;
+        String pagedEntry = "(SELECT e.id, 'ENTRY' AS kind, e.created_at FROM ledger.wallet_entry e"
+                + " WHERE e.user_id = :user AND e.asset_type = :asset"
+                + " ORDER BY e.created_at DESC, e.id DESC LIMIT :branchLimit)";
+        String pagedRecharge = "(SELECT r.id, 'RECHARGE' AS kind, r.created_at FROM commerce.wallet_recharge r"
+                + " WHERE r.user_id = :user AND " + UNLINKED_RECHARGE
+                + " ORDER BY r.created_at DESC, r.id DESC LIMIT :branchLimit)";
+        String combined = balance ? pagedEntry + " UNION ALL " + pagedRecharge : pagedEntry;
         List<WalletRecordView> rows = jdbc.query("""
-                WITH selected AS (
-                    SELECT * FROM (%s) records ORDER BY created_at DESC,kind,id DESC LIMIT :limit OFFSET :offset
+                WITH matched_records AS (
+                    %s
+                ),
+                selected AS (
+                    SELECT id, kind, created_at
+                    FROM matched_records
+                    ORDER BY created_at DESC, kind, id DESC
+                    LIMIT :limit OFFSET :offset
                 )
-                SELECT s.id,s.kind,s.created_at,e.amount,e.balance_after,e.description,
-                       r.pay_no,r.status,r.channel,r.amount AS recharge_amount
+                SELECT s.id, s.kind, s.created_at, e.amount, e.balance_after, e.description,
+                       r.pay_no, r.status, r.channel, r.amount AS recharge_amount
                 FROM selected s
-                LEFT JOIN ledger.wallet_entry e ON s.kind='ENTRY' AND e.id=s.id AND e.user_id=:user AND e.asset_type=:asset
-                LEFT JOIN commerce.wallet_recharge r ON r.user_id=:user AND :asset='BALANCE'
-                  AND ((s.kind='RECHARGE' AND r.id=s.id)
-                    OR (s.kind='ENTRY' AND e.business_type='WALLET_RECHARGE' AND r.pay_no=e.business_key))
-                ORDER BY s.created_at DESC,s.kind,s.id DESC
+                LEFT JOIN ledger.wallet_entry e ON s.kind = 'ENTRY' AND e.id = s.id AND e.user_id = :user AND e.asset_type = :asset
+                LEFT JOIN commerce.wallet_recharge r ON r.user_id = :user AND :asset = 'BALANCE'
+                  AND ((s.kind = 'RECHARGE' AND r.id = s.id)
+                    OR (s.kind = 'ENTRY' AND e.business_type = 'WALLET_RECHARGE' AND r.pay_no = e.business_key))
+                ORDER BY s.created_at DESC, s.kind, s.id DESC
                 """.formatted(combined), parameters, (rs, index) -> {
             String payNo = rs.getString("pay_no");
             var recharge = payNo == null ? null : new WalletRecordView.Recharge(payNo, rs.getString("status"),
@@ -154,6 +163,23 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                     rs.getBigDecimal("amount"), rs.getBigDecimal("balance_after"), rs.getString("description"),
                     JdbcValues.timestampInstant(rs, "created_at"), recharge);
         });
+        long total = window.number() == 0 && rows.size() < window.size()
+                ? rows.size()
+                : countWallet(parameters, balance);
         return PageResult.of(rows, window, total);
+    }
+
+    private long countWallet(MapSqlParameterSource parameters, boolean balance) {
+        Long entryCount = jdbc.queryForObject(
+                "SELECT count(*) FROM ledger.wallet_entry WHERE user_id = :user AND asset_type = :asset",
+                parameters, Long.class);
+        long total = entryCount == null ? 0L : entryCount;
+        if (balance) {
+            Long rechargeCount = jdbc.queryForObject(
+                    "SELECT count(*) FROM commerce.wallet_recharge r WHERE r.user_id = :user AND " + UNLINKED_RECHARGE,
+                    parameters, Long.class);
+            total += rechargeCount == null ? 0L : rechargeCount;
+        }
+        return total;
     }
 }
