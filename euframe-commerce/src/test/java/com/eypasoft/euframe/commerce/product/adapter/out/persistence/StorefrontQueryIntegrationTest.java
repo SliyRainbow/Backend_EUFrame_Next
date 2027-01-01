@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -94,7 +95,8 @@ class StorefrontQueryIntegrationTest {
                 transactional(repositories.getRepository(ProductSkuRepository.class), transactions),
                 transactional(repositories.getRepository(ProductImageRepository.class), transactions),
                 transactional(repositories.getRepository(ProductAttributeRepository.class), transactions),
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC), new NamedParameterJdbcTemplate(source));
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC),
+                new NamedParameterJdbcTemplate(inspectingDataSource(source, inspector)));
 
         executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
                 + " updated_at, username, version, token_version)"
@@ -597,6 +599,153 @@ class StorefrontQueryIntegrationTest {
                 .containsExactly("五星双评", "五星单评新", "五星单评旧");
     }
 
+    @Test
+    void orderStatusTransitionsRefundsNullProductLineAndFavoritesSyncMetrics() {
+        insertProbeUser(9952L);
+
+        long productA = listedAt("商品A", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(200));
+        long productB = listedAt("商品B", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(100));
+
+        // 1. PENDING_PAYMENT 订单（含两件商品及一条 product_id IS NULL 的历史快照行）不计入销量
+        long order1 = insertOrder("IT-T-1", "PENDING_PAYMENT");
+        insertOrderLineRow(order1, productA, 4);
+        insertOrderLineRow(order1, productB, 2);
+        insertOrderLineRow(order1, null, 10);
+
+        assertThat(querySoldQty(productA)).isEqualTo(0L);
+        assertThat(querySoldQty(productB)).isEqualTo(0L);
+
+        // 2. PENDING_PAYMENT -> PAID：同事务按 product_id 升序累加销量
+        executeSql("UPDATE commerce.shop_order SET status = 'PAID', payment_method = 'BALANCE', paid_at = now()"
+                + " WHERE id = " + order1);
+        assertThat(querySoldQty(productA)).isEqualTo(4L);
+        assertThat(querySoldQty(productB)).isEqualTo(2L);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("商品A", "商品B");
+
+        // 3. PAID -> SHIPPED -> FULFILLED：仍在计入集合内，不重复累加
+        executeSql("UPDATE commerce.shop_order SET status = 'SHIPPED' WHERE id = " + order1);
+        executeSql("UPDATE commerce.shop_order SET status = 'FULFILLED' WHERE id = " + order1);
+        assertThat(querySoldQty(productA)).isEqualTo(4L);
+        assertThat(querySoldQty(productB)).isEqualTo(2L);
+
+        // 4. FULFILLED -> REFUNDED：离开计入集合，销量扣减归零
+        executeSql("UPDATE commerce.shop_order SET status = 'REFUNDED' WHERE id = " + order1);
+        assertThat(querySoldQty(productA)).isEqualTo(0L);
+        assertThat(querySoldQty(productB)).isEqualTo(0L);
+
+        // 5. PAID -> CANCELLED：同样扣减销量
+        long order2 = insertOrder("IT-T-2", "PAID");
+        insertOrderLineRow(order2, productA, 3);
+        assertThat(querySoldQty(productA)).isEqualTo(3L);
+        executeSql("UPDATE commerce.shop_order SET status = 'CANCELLED', paid_at = NULL, payment_method = NULL,"
+                + " cancelled_at = now(), cancel_reason = 'buyer cancelled' WHERE id = " + order2);
+        assertThat(querySoldQty(productA)).isEqualTo(0L);
+
+        // 6. 收藏增删同步更新 favorite_count 并影响同销量决胜顺序
+        insertFavorite(OWNER_ID, productA);
+        insertFavorite(9952L, productA);
+        insertFavorite(OWNER_ID, productB);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("商品A", "商品B");
+
+        executeSql("DELETE FROM commerce.product_favorite WHERE product_id = " + productA);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.SALES_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("商品B", "商品A");
+    }
+
+    @Test
+    void evaluationHideUnhideAndDeleteSyncVisibleRatingMetrics() {
+        insertProbeUser(9952L);
+
+        long productA = listedAt("评价商品A", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(200));
+        long productB = listedAt("评价商品B", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(100));
+
+        insertEvaluation(productA, OWNER_ID, 5, false);
+        insertEvaluation(productB, OWNER_ID, 4, false);
+
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("评价商品A", "评价商品B");
+
+        // 屏蔽商品A的唯一评价：visible_review_count 归零、avg_score 变 NULL，商品A沉底
+        executeSql("UPDATE commerce.product_evaluation SET hidden_at = now(), hidden_reason = 'moderated'"
+                + " WHERE product_id = " + productA);
+        assertThat(queryAvgScore(productA)).isNull();
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("评价商品B", "评价商品A");
+
+        // 解除屏蔽：avg_score 与排名立即恢复
+        executeSql("UPDATE commerce.product_evaluation SET hidden_at = NULL, hidden_reason = NULL"
+                + " WHERE product_id = " + productA);
+        assertThat(queryAvgScore(productA)).isEqualByComparingTo("5");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("评价商品A", "评价商品B");
+
+        // 删除商品A的评价：avg_score 再次变 NULL，商品A沉底
+        executeSql("DELETE FROM commerce.product_evaluation WHERE product_id = " + productA);
+        assertThat(queryAvgScore(productA)).isNull();
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null, StorefrontSort.RATING_DESC,
+                StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("评价商品B", "评价商品A");
+    }
+
+    @Test
+    void metricSortsExecuteSingleFilteredProductQueryWithoutLateralOrDuplicateCount() {
+        long p1 = listedAt("指标商品1", "副标题一", rootCategoryId, new BigDecimal("20.00"), null, FIXED_NOW.minusSeconds(300));
+        long p2 = listedAt("指标商品2", "副标题二", rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(200));
+        long p3 = listedAt("指标商品3", "副标题三", rootCategoryId, new BigDecimal("40.00"), null, FIXED_NOW.minusSeconds(100));
+        insertOrderLine("IT-Q-1", "PAID", p1, 5);
+        insertFavorite(OWNER_ID, p2);
+        insertEvaluation(p3, OWNER_ID, 5, false);
+
+        for (StorefrontSort sort : List.of(StorefrontSort.SALES_DESC, StorefrontSort.RATING_DESC)) {
+            executedSql.clear();
+            var page = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(0, 2));
+            List<String> sqls = List.copyOf(executedSql);
+
+            assertThat(page.totalElements()).isEqualTo(3);
+            assertThat(page.content()).hasSize(2);
+            List<String> productQueries = sqls.stream()
+                    .filter(sql -> sql.toLowerCase(Locale.ROOT).contains("from commerce.product "))
+                    .toList();
+            assertThat(productQueries).hasSize(1);
+            String productSql = productQueries.getFirst().toLowerCase(Locale.ROOT);
+            assertThat(productSql)
+                    .contains("product_storefront_metrics")
+                    .contains("count(*) over()")
+                    .doesNotContain("lateral")
+                    .doesNotContain("order_line")
+                    .doesNotContain("shop_order")
+                    .doesNotContain("product_favorite")
+                    .doesNotContain("product_evaluation");
+            assertThat(sqls).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+            assertThat(sqls).hasSize(2);
+        }
+
+        // 第 0 页无匹配结果：仅执行 1 次查询，不回退 countListed
+        executedSql.clear();
+        var emptyPage0 = storage.findListedCards(merchantId, null, "不存在的关键词xyz",
+                StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(0, 2));
+        assertThat(emptyPage0.totalElements()).isEqualTo(0);
+        assertThat(emptyPage0.content()).isEmpty();
+        assertThat(executedSql).hasSize(1);
+
+        // 非零偏移越界页：主查询返回 0 行后仅此场景回退 countListed 报告准确总数
+        executedSql.clear();
+        var beyondEnd = storage.findListedCards(merchantId, null, null,
+                StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(5, 2));
+        assertThat(beyondEnd.totalElements()).isEqualTo(3);
+        assertThat(beyondEnd.content()).isEmpty();
+        assertThat(executedSql).hasSize(2);
+        assertThat(executedSql.getLast().toLowerCase(Locale.ROOT)).startsWith("select count(*)");
+    }
+
     private long listedAt(String title, String subtitle, Long categoryId, BigDecimal cash, Long points, Instant listedAt) {
         Product product = Product.draft(merchantId,
                 new ProductListing(title, subtitle, null, null, categoryId), ProductMedia.empty());
@@ -717,6 +866,89 @@ class StorefrontQueryIntegrationTest {
         ProxyFactory proxy = new ProxyFactory(repository);
         proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
         return (T) proxy.getProxy();
+    }
+
+    private long insertOrder(String orderNo, String status) {
+        String paidAt = switch (status) {
+            case "PAID", "SHIPPED", "FULFILLED", "REFUNDED" -> "now()";
+            default -> "NULL";
+        };
+        String paymentMethod = switch (status) {
+            case "PAID", "SHIPPED", "FULFILLED", "REFUNDED" -> "'BALANCE'";
+            default -> "NULL";
+        };
+        String cancelledAt = "CANCELLED".equals(status) ? "now()" : "NULL";
+        String cancelReason = "CANCELLED".equals(status) ? "'test cancel'" : "NULL";
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.shop_order"
+                    + " (order_no, buyer_user_id, merchant_id, status, total_amount, total_points,"
+                    + " payment_method, paid_at, cancelled_at, cancel_reason)"
+                    + " VALUES ('" + orderNo + "', " + OWNER_ID + ", " + merchantId + ", '" + status + "',"
+                    + " 100.00, 0, " + paymentMethod + ", " + paidAt + ", " + cancelledAt + ", "
+                    + cancelReason + ") RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private void insertOrderLineRow(long orderId, Long productId, int quantity) {
+        String productIdSql = productId == null ? "NULL" : Long.toString(productId);
+        executeSql("INSERT INTO commerce.order_line"
+                + " (order_id, product_id, product_title, sku_name, unit_price_amount, quantity, line_total_amount, line_total_points)"
+                + " VALUES (" + orderId + ", " + productIdSql + ", '测试商品', '标准款', 10.00, " + quantity + ", "
+                + (10 * quantity) + ".00, 0)");
+    }
+
+    private long querySoldQty(long productId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT COALESCE((SELECT sold_qty FROM commerce.product_storefront_metrics WHERE product_id = "
+                             + productId + "), 0)")) {
+            rs.next();
+            return rs.getLong(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private BigDecimal queryAvgScore(long productId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT avg_score FROM commerce.product_storefront_metrics WHERE product_id = " + productId)) {
+            if (!rs.next()) return null;
+            return rs.getBigDecimal(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private static DataSource inspectingDataSource(DataSource delegate, StatementInspector inspector) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof Connection connection) {
+                        return Proxy.newProxyInstance(
+                                Connection.class.getClassLoader(),
+                                new Class<?>[]{Connection.class},
+                                (connProxy, connMethod, connArgs) -> {
+                                    if ("prepareStatement".equals(connMethod.getName())
+                                            && connArgs != null && connArgs.length > 0 && connArgs[0] instanceof String sql) {
+                                        inspector.inspect(sql);
+                                    }
+                                    return connMethod.invoke(connection, connArgs);
+                                });
+                    }
+                    return result;
+                });
     }
 
     private void executeSql(String sql) {

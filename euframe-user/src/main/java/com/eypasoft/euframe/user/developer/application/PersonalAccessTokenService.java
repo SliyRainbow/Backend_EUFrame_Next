@@ -10,7 +10,6 @@ import com.eypasoft.euframe.user.developer.application.port.out.PersonalAccessTo
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.IssuedSession;
 import com.eypasoft.euframe.user.identity.domain.SessionChannel;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,11 +35,6 @@ public class PersonalAccessTokenService implements ManagePersonalAccessTokens {
     private final RefreshSessionUseCase refreshSessions;
     private final ScheduledTaskRunner taskRunner;
 
-    public PersonalAccessTokenService(PersonalAccessTokenStore store, RefreshSessionUseCase refreshSessions) {
-        this(store, refreshSessions, java.util.Optional.empty());
-    }
-
-    @Autowired
     public PersonalAccessTokenService(
             PersonalAccessTokenStore store,
             RefreshSessionUseCase refreshSessions,

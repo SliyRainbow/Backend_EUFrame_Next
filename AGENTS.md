@@ -62,7 +62,7 @@ mvn -B --no-transfer-progress checkstyle:check
 This repository uses [Lefthook](https://github.com/evilmartians/lefthook) (`lefthook.yml`) for fast local pre-commit checks on Linux, macOS, and Windows:
 
 - Runs `mvn -B --no-transfer-progress checkstyle:check` when staged `*.java` or `config/checkstyle/checkstyle.xml` files change.
-- Runs `node --test tools/dependency-exposure.test.mjs` when staged `tools/**` files change.
+- Runs `node --test tools/dependency-exposure.test.mjs` when staged `tools/**` or `config/dependency-exposure.json` files change.
 - Slow suites (such as full Testcontainers `mvn verify`) stay out of `pre-commit` and should be run before pushing/opening a PR.
 
 Install hooks once after cloning:
@@ -80,5 +80,5 @@ lefthook run pre-commit
 ## CI Workflows
 
 - `.github/workflows/quality.yml`: Runs on `push` to `main`, `pull_request` (ignoring `stitch/pr-assets`), and manual `workflow_dispatch`. Uses PR-only concurrency cancellation so `main` builds are never canceled, writes dependency audit summaries to `$GITHUB_STEP_SUMMARY`, and uploads failure artifacts only with 3-day retention.
-- `.github/workflows/api-contract-audit.yml`: Lightweight cross-repo API contract caller audit running on `pull_request` (ignoring `stitch/pr-assets`), `push` to `main`, weekly `schedule`, and `workflow_dispatch` (optional `frontend_ref`, defaulting to `main`). Checks out `Backend_EUFrame_Next` and `Frontend_EUFrame_Next`, sets up Node.js 24 (without Java, Maven, Docker, or Playwright), runs `tools/audit-api-callers.mjs`, uses PR-only concurrency cancellation, and writes audit metrics to `$GITHUB_STEP_SUMMARY`.
+- `.github/workflows/api-contract-audit.yml`: Lightweight cross-repo API contract caller audit running on `pull_request` (ignoring `stitch/pr-assets`), `push` to `main`, weekly `schedule`, and `workflow_dispatch` (optional `frontend_ref`, defaulting to `main`). Checks out `Backend_EUFrame_Next` and `Frontend_EUFrame_Next`, sets up Node.js 24 (without Java, Maven, Docker, or Playwright), runs `tools/audit-api-callers.mjs`, uses PR-only concurrency cancellation, and writes audit metrics to `$GITHUB_STEP_SUMMARY`. On Dependabot (`dependabot[bot]`) pull requests, where standard Actions secrets are unavailable, it skips cross-repo checkout and audit execution and reports a passing summary (full verification runs on `push` to `main` after merge).
 - `.github/workflows/browser-integration.yml`: Opt-in cross-repo browser integration workflow (`workflow_dispatch` only); runs `tools/audit-api-callers.mjs` as a fail-fast gate right after `npm ci` and before installing Playwright Chromium and running `LiveBrowserSmokeIT`, and uploads failure/cancelled diagnostic evidence with 3-day retention.

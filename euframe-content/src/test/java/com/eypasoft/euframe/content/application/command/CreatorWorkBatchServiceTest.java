@@ -2,22 +2,21 @@ package com.eypasoft.euframe.content.application.command;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
-import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.application.port.in.BatchManageCreatorWorksUseCase;
 import com.eypasoft.euframe.content.application.port.in.BatchManageCreatorWorksUseCase.WorkTarget;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
+import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort.BatchArticleState;
+import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort.VersionedArticle;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,9 +26,7 @@ class CreatorWorkBatchServiceTest {
 
     private final UpdateContentArticlePort articles = mock(UpdateContentArticlePort.class);
     private final ArticleRevisionPort revisions = mock(ArticleRevisionPort.class);
-    private final DeleteContentArticleService deleteService = new DeleteContentArticleService(articles, revisions);
-    private final TransitionContentArticleStatusService statusService = new TransitionContentArticleStatusService(articles);
-    private final CreatorWorkBatchService batchService = new CreatorWorkBatchService(deleteService, statusService);
+    private final CreatorWorkBatchService batchService = new CreatorWorkBatchService(articles, revisions);
 
     @Test
     void batchDeleteEnforcesMaxSizeAndIsolatesPartialFailures() {
@@ -38,12 +35,12 @@ class CreatorWorkBatchServiceTest {
                 .toList();
         assertEquals(400, assertThrows(BusinessException.class, () -> batchService.batchDelete(9L, tooMany)).getStatus());
 
-        when(articles.findState(1L)).thenReturn(Optional.of(state(1L, 9L, ArticleStatus.PUBLISHED, 2L)));
-        when(articles.softDelete(1L, 9L, 2L)).thenReturn(true);
-        when(articles.findState(2L)).thenReturn(Optional.of(state(2L, 99L, ArticleStatus.DRAFT, 1L)));
-        when(articles.findState(3L)).thenReturn(Optional.of(state(3L, 9L, ArticleStatus.DRAFT, 5L)));
-        when(articles.softDelete(3L, 9L, 4L)).thenReturn(false);
-        when(articles.findState(4L)).thenReturn(Optional.empty());
+        when(articles.findBatchStates(List.of(1L, 2L, 3L, 4L))).thenReturn(Map.of(
+                1L, state(1L, 9L, ArticleStatus.PUBLISHED, 2L),
+                2L, state(2L, 99L, ArticleStatus.DRAFT, 1L),
+                3L, state(3L, 9L, ArticleStatus.DRAFT, 5L)
+        ));
+        when(articles.batchSoftDelete(9L, List.of(new VersionedArticle(1L, 2L)))).thenReturn(Set.of(1L));
 
         var result = batchService.batchDelete(9L, List.of(
                 new WorkTarget(1L, 2L),
@@ -59,7 +56,7 @@ class CreatorWorkBatchServiceTest {
         assertEquals(403, result.failed().get(1).status());
         assertEquals(409, result.failed().get(2).status());
         assertEquals(404, result.failed().get(3).status());
-        verify(revisions).delete(1L);
+        verify(revisions).deleteBatch(Set.of(1L));
         verify(revisions, never()).delete(2L);
         verify(revisions, never()).delete(3L);
     }
@@ -73,12 +70,14 @@ class CreatorWorkBatchServiceTest {
         assertEquals(400, assertThrows(BusinessException.class,
                 () -> batchService.batchUpdateStatus(9L, ArticleStatus.REJECTED, List.of(new WorkTarget(1L, 1L)))).getStatus());
 
-        when(articles.findState(10L)).thenReturn(Optional.of(state(10L, 9L, ArticleStatus.PUBLISHED, 1L)));
-        when(articles.updateStatus(10L, 9L, 1L, ArticleStatus.ARCHIVED)).thenReturn(true);
-        when(articles.findState(11L)).thenReturn(Optional.of(state(11L, 9L, ArticleStatus.IN_REVIEW, 1L)));
-        when(articles.findState(12L)).thenReturn(Optional.of(state(12L, 9L, ArticleStatus.ARCHIVED, 1L)));
-        when(articles.findState(13L)).thenReturn(Optional.of(state(13L, 9L, ArticleStatus.DRAFT, 3L)));
-        when(articles.updateStatus(13L, 9L, 2L, ArticleStatus.ARCHIVED)).thenReturn(false);
+        when(articles.findBatchStates(List.of(10L, 11L, 12L, 13L))).thenReturn(Map.of(
+                10L, state(10L, 9L, ArticleStatus.PUBLISHED, 1L),
+                11L, state(11L, 9L, ArticleStatus.IN_REVIEW, 1L),
+                12L, state(12L, 9L, ArticleStatus.ARCHIVED, 1L),
+                13L, state(13L, 9L, ArticleStatus.DRAFT, 3L)
+        ));
+        when(articles.batchUpdateStatus(9L, ArticleStatus.ARCHIVED, List.of(new VersionedArticle(10L, 1L))))
+                .thenReturn(Set.of(10L));
 
         var archiveResult = batchService.batchUpdateStatus(9L, ArticleStatus.ARCHIVED, List.of(
                 new WorkTarget(10L, 1L),
@@ -95,11 +94,14 @@ class CreatorWorkBatchServiceTest {
         assertEquals(409, archiveResult.failed().get(1).status());
         assertEquals("13", archiveResult.failed().get(2).id());
         assertEquals(409, archiveResult.failed().get(2).status());
-        verify(articles, never()).updateStatus(eq(11L), anyLong(), anyLong(), any());
+        verify(articles).batchUpdateStatus(9L, ArticleStatus.ARCHIVED, List.of(new VersionedArticle(10L, 1L)));
 
-        when(articles.findState(20L)).thenReturn(Optional.of(state(20L, 9L, ArticleStatus.ARCHIVED, 2L)));
-        when(articles.updateStatus(20L, 9L, 2L, ArticleStatus.DRAFT)).thenReturn(true);
-        when(articles.findState(21L)).thenReturn(Optional.of(state(21L, 9L, ArticleStatus.PUBLISHED, 2L)));
+        when(articles.findBatchStates(List.of(20L, 21L))).thenReturn(Map.of(
+                20L, state(20L, 9L, ArticleStatus.ARCHIVED, 2L),
+                21L, state(21L, 9L, ArticleStatus.PUBLISHED, 2L)
+        ));
+        when(articles.batchUpdateStatus(9L, ArticleStatus.DRAFT, List.of(new VersionedArticle(20L, 2L))))
+                .thenReturn(Set.of(20L));
 
         var draftResult = batchService.batchUpdateStatus(9L, ArticleStatus.DRAFT, List.of(
                 new WorkTarget(20L, 2L),
@@ -111,12 +113,29 @@ class CreatorWorkBatchServiceTest {
         assertEquals(409, draftResult.failed().getFirst().status());
     }
 
-    private static long eq(long value) {
-        return org.mockito.ArgumentMatchers.eq(value);
+    @Test
+    void batchOperationsClassifyConcurrentOptimisticLockConflictsAndPreserveRequestOrder() {
+        when(articles.findBatchStates(List.of(30L, 31L))).thenReturn(Map.of(
+                30L, state(30L, 9L, ArticleStatus.DRAFT, 1L),
+                31L, state(31L, 9L, ArticleStatus.DRAFT, 1L)
+        ));
+        when(articles.batchSoftDelete(9L, List.of(new VersionedArticle(30L, 1L), new VersionedArticle(31L, 1L))))
+                .thenReturn(Set.of(31L));
+
+        var result = batchService.batchDelete(9L, List.of(
+                new WorkTarget(30L, 1L),
+                new WorkTarget(31L, 1L)
+        ));
+
+        assertEquals(List.of("31"), result.succeeded());
+        assertEquals(1, result.failed().size());
+        assertEquals("30", result.failed().getFirst().id());
+        assertEquals(409, result.failed().getFirst().status());
+        assertEquals("文章已在别处改过，请刷新后再删除", result.failed().getFirst().reason());
+        verify(revisions).deleteBatch(Set.of(31L));
     }
 
-    private static UpdateContentArticlePort.ArticleEditState state(long id, long authorId, ArticleStatus status, long version) {
-        return new UpdateContentArticlePort.ArticleEditState(
-                id, authorId, ArticleType.VIDEO, status, null, version, Set.of(), false);
+    private static BatchArticleState state(long id, long authorId, ArticleStatus status, long version) {
+        return new BatchArticleState(id, authorId, status, version);
     }
 }

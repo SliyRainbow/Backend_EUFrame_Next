@@ -5,12 +5,19 @@ import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 public interface UpdateContentArticlePort {
 
     Optional<ArticleEditState> findState(long articleId);
+
+    /**
+     * 批量读取作品基础状态（作者、状态、版本），用于批量删除与批量状态变更，跳过编辑态关联子查询。
+     */
+    Map<Long, BatchArticleState> findBatchStates(Collection<Long> articleIds);
 
     /**
      * 把写模型落到作品本身（作品行与全部组成），作品版本加一。
@@ -27,11 +34,33 @@ public interface UpdateContentArticlePort {
     boolean softDelete(long articleId, long authorId, long expectedVersion);
 
     /**
+     * 集合化批量软删除，按每条预期版本号执行乐观锁校验，返回实际成功软删除的作品 ID 集合。
+     */
+    Set<Long> batchSoftDelete(long authorId, Collection<VersionedArticle> targets);
+
+    /**
      * 作者变更自己作品的状态（例如归档或转为草稿），使用乐观锁保护。
      *
      * @return 作品不在、不归这位作者或版本已变时为 false
      */
     boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status);
+
+    /**
+     * 集合化批量状态变更，按每条预期版本号执行乐观锁校验，返回实际成功更新的作品 ID 集合。
+     */
+    Set<Long> batchUpdateStatus(long authorId, ArticleStatus status, Collection<VersionedArticle> targets);
+
+    record BatchArticleState(
+            long articleId,
+            long authorId,
+            ArticleStatus status,
+            long version
+    ) { }
+
+    record VersionedArticle(
+            long articleId,
+            long expectedVersion
+    ) { }
 
     /**
      * @param blankChapterIds 小说里正文为空（没有文字也没有本站插图）的章节；其它品类恒为空

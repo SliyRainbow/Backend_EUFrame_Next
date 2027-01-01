@@ -215,6 +215,85 @@ class JdbcCollectionSearchAndMetricsIntegrationTest {
         assertThat(executedSql.getFirst()).doesNotContain("collection.collection_article");
     }
 
+    @Test
+    void findFavoritesUsesSingleStatementForNormalAndEmptyPageZeroAndFallbackForOutOfRangeOffset() {
+        java.util.List<String> executedSql = new java.util.ArrayList<>();
+        javax.sql.DataSource recording = recordingDataSource(executedSql);
+        var countingSearch = new JdbcContentSearchReader(
+                new NamedParameterJdbcTemplate(recording), ContentPolicyTestFixture.allowingReads());
+
+        // Normal page-0 query (deduplicated across folders) runs in 1 statement
+        var ownerPage0 = countingSearch.findFavorites(OWNER_ID, OWNER_ID, null, null, null,
+                new PageWindow(0, 2), ContentRating.GENERAL);
+        assertThat(ownerPage0.totalElements()).isEqualTo(3L);
+        assertThat(ownerPage0.content()).extracting(row -> row.id()).containsExactly(ARTICLE_ONE, ARTICLE_THREE);
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql.getFirst()).contains("WITH matched AS MATERIALIZED");
+        assertThat(executedSql.getFirst()).contains("selected AS MATERIALIZED");
+
+        // Second page still runs in 1 statement when non-empty
+        executedSql.clear();
+        var ownerPage1 = countingSearch.findFavorites(OWNER_ID, OWNER_ID, null, null, null,
+                new PageWindow(1, 2), ContentRating.GENERAL);
+        assertThat(ownerPage1.totalElements()).isEqualTo(3L);
+        assertThat(ownerPage1.content()).extracting(row -> row.id()).containsExactly(ARTICLE_TWO);
+        assertThat(executedSql).hasSize(1);
+
+        // Empty page-0 query (private folder for visitor) runs in 1 statement without fallback count
+        executedSql.clear();
+        var emptyPage0 = countingSearch.findFavorites(OWNER_ID, VISITOR_ID, privateFolder, null, "nonexistent",
+                new PageWindow(0, 20), ContentRating.GENERAL);
+        assertThat(emptyPage0.totalElements()).isZero();
+        assertThat(emptyPage0.content()).isEmpty();
+        assertThat(executedSql).hasSize(1);
+
+        // Out-of-range offset (offset > 0) returns empty content with exact totalElements via fallback count
+        executedSql.clear();
+        var outOfRange = countingSearch.findFavorites(OWNER_ID, OWNER_ID, null, null, null,
+                new PageWindow(5, 2), ContentRating.GENERAL);
+        assertThat(outOfRange.totalElements()).isEqualTo(3L);
+        assertThat(outOfRange.content()).isEmpty();
+        assertThat(executedSql).hasSize(2);
+        assertThat(executedSql.get(1)).contains("SELECT COUNT(DISTINCT a.id)");
+    }
+
+    @Test
+    void contentTagTrgmIndexExists() {
+        String indexDef = jdbc.queryForObject("""
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'content'
+                  AND tablename = 'tag'
+                  AND indexname = 'idx_content_tag_name_trgm'
+                """, String.class);
+        assertThat(indexDef).isNotNull();
+        assertThat(indexDef).containsIgnoringCase("USING gin");
+        assertThat(indexDef).contains("gin_trgm_ops");
+    }
+
+    private static javax.sql.DataSource recordingDataSource(java.util.List<String> executedSql) {
+        javax.sql.DataSource raw = PostgresIntegrationDatabase.dataSource();
+        return (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(
+                javax.sql.DataSource.class.getClassLoader(),
+                new Class<?>[]{javax.sql.DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(raw, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof java.sql.Connection conn) {
+                        return java.lang.reflect.Proxy.newProxyInstance(
+                                java.sql.Connection.class.getClassLoader(),
+                                new Class<?>[]{java.sql.Connection.class},
+                                (cProxy, cMethod, cArgs) -> {
+                                    if ("prepareStatement".equals(cMethod.getName())
+                                            && cArgs != null && cArgs.length > 0 && cArgs[0] instanceof String sql) {
+                                        executedSql.add(sql);
+                                    }
+                                    return cMethod.invoke(conn, cArgs);
+                                });
+                    }
+                    return result;
+                });
+    }
+
     private void user(long id) {
         jdbc.update("""
                 INSERT INTO identity.user_account (

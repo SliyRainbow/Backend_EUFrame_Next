@@ -191,16 +191,15 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                                                             PageWindow window) {
         Map<String, Object> params = new HashMap<>();
         String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
-        long total = countListed(whereClause, params);
-        if (total == 0) return PageResult.of(List.of(), window, 0);
-
+        long offset = (long) window.number() * window.size();
         params.put("limit", window.size());
-        params.put("offset", (long) window.number() * window.size());
-        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
+        params.put("offset", offset);
+        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at,"
+                + " COUNT(*) OVER() AS total_count"
                 + " FROM commerce.product p "
                 + metricJoinAndOrder(sort, whereClause)
                 + " LIMIT :limit OFFSET :offset";
-        List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) -> {
+        List<MetricProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) -> {
             long id = rs.getLong("id");
             long mId = rs.getLong("merchant_id");
             Long categoryId = rs.getObject("category_id", Long.class);
@@ -209,9 +208,20 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
             String coverUrl = rs.getString("cover_url");
             Timestamp listedTs = rs.getTimestamp("listed_at");
             Instant listedAt = listedTs == null ? null : listedTs.toInstant();
-            return new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt);
+            long totalCount = rs.getLong("total_count");
+            return new MetricProductCardRow(
+                    new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt),
+                    totalCount);
         });
-        return PageResult.of(toCardBatch(rows), window, total);
+        if (rows.isEmpty()) {
+            long total = offset == 0 ? 0L : countListed(whereClause, params);
+            return PageResult.of(List.of(), window, total);
+        }
+        long total = rows.getFirst().totalCount();
+        List<ProductRepository.ProductCardRow> cardRows = rows.stream()
+                .map(MetricProductCardRow::card)
+                .toList();
+        return PageResult.of(toCardBatch(cardRows), window, total);
     }
 
     private long countListed(String whereClause, Map<String, Object> params) {
@@ -220,31 +230,21 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     private static String metricJoinAndOrder(StorefrontSort sort, String whereClause) {
+        String join = "LEFT JOIN commerce.product_storefront_metrics pm ON pm.product_id = p.id";
         return switch (sort) {
-            case SALES_DESC -> """
-                     LEFT JOIN LATERAL (
-                         SELECT COALESCE(SUM(ol.quantity), 0) AS sold_qty
-                         FROM commerce.order_line ol
-                         JOIN commerce.shop_order o ON o.id = ol.order_id
-                         WHERE ol.product_id = p.id AND o.status IN ('PAID', 'SHIPPED', 'FULFILLED')
-                     ) sales ON true
-                     LEFT JOIN LATERAL (
-                         SELECT COUNT(*) AS fav_count
-                         FROM commerce.product_favorite f
-                         WHERE f.product_id = p.id
-                     ) fav ON true"""
+            case SALES_DESC -> join
                     + whereClause
-                    + " ORDER BY sales.sold_qty DESC, fav.fav_count DESC, p.listed_at DESC, p.id DESC";
-            case RATING_DESC -> """
-                     LEFT JOIN LATERAL (
-                         SELECT AVG(e.score) AS avg_score, COUNT(*) AS review_count
-                         FROM commerce.product_evaluation e
-                         WHERE e.product_id = p.id AND e.hidden_at IS NULL
-                     ) eval ON true"""
+                    + " ORDER BY COALESCE(pm.sold_qty, 0) DESC, COALESCE(pm.favorite_count, 0) DESC,"
+                    + " p.listed_at DESC, p.id DESC";
+            case RATING_DESC -> join
                     + whereClause
-                    + " ORDER BY eval.avg_score DESC NULLS LAST, eval.review_count DESC, p.listed_at DESC, p.id DESC";
+                    + " ORDER BY pm.avg_score DESC NULLS LAST, COALESCE(pm.visible_review_count, 0) DESC,"
+                    + " p.listed_at DESC, p.id DESC";
             default -> throw new IllegalArgumentException("Unsupported metric sort: " + sort);
         };
+    }
+
+    private record MetricProductCardRow(ProductRepository.ProductCardRow card, long totalCount) {
     }
 
     private static String buildStorefrontWhere(Long merchantId, List<Long> categoryIds, String pattern,

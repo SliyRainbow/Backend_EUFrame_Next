@@ -16,7 +16,6 @@ import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseC
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.IssuedSession;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase.RotatedSession;
 import io.jsonwebtoken.JwtException;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,16 +49,6 @@ public class OAuthAuthorizationService implements ManageOAuthAuthorizations, OAu
     private final JwtUtil jwtUtil;
     private final ScheduledTaskRunner taskRunner;
 
-    public OAuthAuthorizationService(
-            DeveloperApplicationStore applications,
-            OAuthGrantStore grants,
-            RefreshSessionUseCase refreshSessions,
-            JwtUtil jwtUtil
-    ) {
-        this(applications, grants, refreshSessions, jwtUtil, Optional.empty());
-    }
-
-    @Autowired
     public OAuthAuthorizationService(
             DeveloperApplicationStore applications,
             OAuthGrantStore grants,
