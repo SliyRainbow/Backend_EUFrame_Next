@@ -44,7 +44,14 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     private static final RowMapper<ReplyRecord> ROW_MAPPER = JdbcForumReplyAdapter::mapRow;
     private static final RowMapper<AdminReplyRecord> ADMIN_ROW_MAPPER = JdbcForumReplyAdapter::mapAdminRow;
 
-    private static final String ADMIN_SELECT = """
+    private static final String ADMIN_PAGE_CTE_PREFIX = """
+            WITH page AS (
+                SELECT r.id, r.created_at
+                FROM forum.reply r
+                JOIN forum.topic t ON t.id = r.topic_id AND t.status <> 'DRAFT'
+            """;
+
+    private static final String ADMIN_OUTER_SELECT = """
             SELECT r.id, r.topic_id, t.title AS topic_title, b.slug AS board_slug, b.name AS board_name,
                    r.author_id, r.parent_reply_id, r.floor_no,
                    p.floor_no AS parent_floor_no, p.author_id AS parent_author_id,
@@ -63,19 +70,39 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                    audit_del.operator_id AS deleted_by,
                    audit_del.created_at AS deleted_at,
                    audit_del.detail AS delete_reason
-            FROM forum.reply r
-            JOIN forum.topic t ON t.id = r.topic_id AND t.status <> 'DRAFT'
+            FROM page
+            JOIN forum.reply r ON r.id = page.id
+            JOIN forum.topic t ON t.id = r.topic_id
             JOIN forum.board b ON b.id = t.board_id
             LEFT JOIN forum.reply p ON p.id = r.parent_reply_id AND p.topic_id = r.topic_id
             LEFT JOIN LATERAL (
-                SELECT me.operator_id, me.detail, me.created_at
-                FROM forum.moderation_event me
-                WHERE me.target_type = 'REPLY'
-                  AND me.action = 'DELETE'
-                  AND (me.target_id = r.id OR (r.parent_reply_id IS NOT NULL AND me.target_id = r.parent_reply_id))
-                ORDER BY (me.target_id = r.id) DESC, me.id DESC
+                SELECT candidate.operator_id, candidate.detail, candidate.created_at
+                FROM (
+                    (
+                        SELECT me.id, me.operator_id, me.detail, me.created_at, 1 AS prio
+                        FROM forum.moderation_event me
+                        WHERE me.target_type = 'REPLY'
+                          AND me.action = 'DELETE'
+                          AND me.target_id = r.id
+                        ORDER BY me.id DESC
+                        LIMIT 1
+                    )
+                    UNION ALL
+                    (
+                        SELECT me.id, me.operator_id, me.detail, me.created_at, 2 AS prio
+                        FROM forum.moderation_event me
+                        WHERE r.parent_reply_id IS NOT NULL
+                          AND me.target_type = 'REPLY'
+                          AND me.action = 'DELETE'
+                          AND me.target_id = r.parent_reply_id
+                        ORDER BY me.id DESC
+                        LIMIT 1
+                    )
+                ) candidate
+                ORDER BY candidate.prio ASC, candidate.id DESC
                 LIMIT 1
             ) audit_del ON r.status = 'DELETED'
+            ORDER BY page.created_at DESC, page.id DESC
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -507,9 +534,10 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     @Override
     public List<AdminReplyRecord> pageForAdmin(String status, Long topicId, Long authorId, String keyword,
                                                int offset, int limit) {
-        StringBuilder sql = new StringBuilder(ADMIN_SELECT);
+        StringBuilder sql = new StringBuilder(ADMIN_PAGE_CTE_PREFIX);
         MapSqlParameterSource params = adminReplyFilters(sql, status, topicId, authorId, keyword);
-        sql.append(" ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset");
+        sql.append(" ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset\n)\n")
+                .append(ADMIN_OUTER_SELECT);
         params.addValue("limit", limit).addValue("offset", offset);
         return jdbc.query(sql.toString(), params, ADMIN_ROW_MAPPER);
     }

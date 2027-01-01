@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -169,6 +170,121 @@ class JdbcForumReplyDeletionIntegrationTest {
         }
     }
 
+    @Test
+    void adminReplySearchFiltersHiddenLockedTopicsHtmlChildCountsAndDeleteAttribution() {
+        var source = PostgresIntegrationDatabase.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var replies = new JdbcForumReplyAdapter(new NamedParameterJdbcTemplate(source));
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            assertThat(jdbc.queryForList("""
+                    SELECT indexname FROM pg_indexes
+                    WHERE schemaname = 'forum'
+                      AND indexname IN (
+                          'idx_forum_reply_content_html_trgm',
+                          'idx_forum_topic_non_draft_title_trgm'
+                      )
+                    ORDER BY indexname
+                    """, String.class))
+                    .containsExactly(
+                            "idx_forum_reply_content_html_trgm",
+                            "idx_forum_topic_non_draft_title_trgm");
+
+            jdbc.update("""
+                    INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at)
+                    VALUES(99221,'search-author','x','USER',1,now(),now()),
+                          (99222,'search-replier','x','USER',1,now(),now()),
+                          (99223,'mod-direct','x','EDITOR',1,now(),now()),
+                          (99224,'mod-parent','x','EDITOR',1,now(),now())
+                    """);
+            long board = jdbc.queryForObject("INSERT INTO forum.board(slug,name,reply_count)"
+                    + " VALUES('search-board','检索版块',6) RETURNING id", Long.class);
+            long hiddenTopic = jdbc.queryForObject("""
+                    INSERT INTO forum.topic(board_id,author_id,title,content_html,status,published_at,reply_count)
+                    VALUES(?,99221,'AlphaHiddenTitle','Body','REJECTED','2026-03-01T00:00:00Z',3) RETURNING id
+                    """, Long.class, board);
+            long lockedTopic = jdbc.queryForObject("""
+                    INSERT INTO forum.topic(board_id,author_id,title,content_html,status,locked,published_at,reply_count)
+                    VALUES(?,99221,'BetaLockedTitle','Body','PENDING',true,'2026-03-01T00:00:00Z',2) RETURNING id
+                    """, Long.class, board);
+            long draftTopic = jdbc.queryForObject("""
+                    INSERT INTO forum.topic(board_id,author_id,title,content_html,status,published_at,reply_count)
+                    VALUES(?,99221,'AlphaHiddenTitle Draft','Body','DRAFT','2026-03-01T00:00:00Z',1) RETURNING id
+                    """, Long.class, board);
+
+            long hiddenFloor = insertWithContent(
+                    jdbc, hiddenTopic, null, 99221, "<p>Plain hidden floor</p>", "2026-03-02T00:00:00Z");
+            long hiddenChildPublished = insertWithContent(
+                    jdbc, hiddenTopic, hiddenFloor, 99222, "<p>NeedleHtmlToken child</p>", "2026-03-02T01:00:00Z");
+            long hiddenChildDeleted = insertWithContent(
+                    jdbc, hiddenTopic, hiddenFloor, 99222, "<p>Deleted sibling</p>", "2026-03-02T02:00:00Z");
+            jdbc.update("UPDATE forum.reply SET status='DELETED' WHERE id=?", hiddenChildDeleted);
+
+            long lockedFloor = insertWithContent(
+                    jdbc, lockedTopic, null, 99221, "<p>Locked floor body</p>", "2026-03-02T03:00:00Z");
+            long lockedChild = insertWithContent(
+                    jdbc, lockedTopic, lockedFloor, 99222, "<p>Another reply</p>", "2026-03-02T03:00:00Z");
+            insertWithContent(
+                    jdbc, draftTopic, null, 99221, "<p>NeedleHtmlToken in draft</p>", "2026-03-02T04:00:00Z");
+
+            // Keyword on reply HTML (case-insensitive) excludes DRAFT topic replies
+            assertThat(replies.countForAdmin("PUBLISHED", null, null, "needlehtmltoken")).isEqualTo(1);
+            var htmlMatches = replies.pageForAdmin("PUBLISHED", null, null, "needlehtmltoken", 0, 20);
+            assertThat(htmlMatches).hasSize(1);
+            assertThat(htmlMatches.getFirst().id()).isEqualTo(hiddenChildPublished);
+            assertThat(htmlMatches.getFirst().childCount()).isZero();
+
+            // Keyword on HIDDEN topic title excludes DRAFT topic and computes PUBLISHED child_count only
+            assertThat(replies.countForAdmin("PUBLISHED", null, null, "alphahiddentitle")).isEqualTo(2);
+            var hiddenMatches = replies.pageForAdmin("PUBLISHED", null, null, "alphahiddentitle", 0, 20);
+            assertThat(hiddenMatches).extracting(ForumReplyPersistencePort.AdminReplyRecord::id)
+                    .containsExactly(hiddenChildPublished, hiddenFloor);
+            assertThat(hiddenMatches.get(1).childCount()).isEqualTo(1);
+
+            // Keyword on LOCKED topic title + pagination tie-breaking on identical created_at (id DESC)
+            assertThat(replies.countForAdmin("PUBLISHED", null, null, "betalockedtitle")).isEqualTo(2);
+            var lockedPage0 = replies.pageForAdmin("PUBLISHED", null, null, "betalockedtitle", 0, 1);
+            var lockedPage1 = replies.pageForAdmin("PUBLISHED", null, null, "betalockedtitle", 1, 1);
+            assertThat(lockedPage0).hasSize(1);
+            assertThat(lockedPage0.getFirst().id()).isEqualTo(lockedChild);
+            assertThat(lockedPage0.getFirst().childCount()).isZero();
+            assertThat(lockedPage1).hasSize(1);
+            assertThat(lockedPage1.getFirst().id()).isEqualTo(lockedFloor);
+            assertThat(lockedPage1.getFirst().childCount()).isEqualTo(1);
+
+            // Direct vs parent-cascade delete attribution:
+            // hiddenChildDeleted has a direct DELETE event (earlier) AND parent gets a newer DELETE event;
+            // direct DELETE must still win for hiddenChildDeleted, while hiddenChildPublished inherits parent DELETE.
+            jdbc.update("""
+                    INSERT INTO forum.moderation_event(target_type,target_id,operator_id,action,detail)
+                    VALUES('REPLY',?,99223,'DELETE','直接删除子回复（旧）'),
+                          ('REPLY',?,99223,'DELETE','直接删除子回复（新）'),
+                          ('REPLY',?,99224,'RESTORE','非删除事件应忽略')
+                    """, hiddenChildDeleted, hiddenChildDeleted, hiddenChildDeleted);
+            assertThat(replies.softDeleteWithChildren(hiddenFloor)).contains(2);
+            jdbc.update("""
+                    INSERT INTO forum.moderation_event(target_type,target_id,operator_id,action,detail)
+                    VALUES('REPLY',?,99224,'DELETE','父楼层旧删除'),
+                          ('REPLY',?,99224,'DELETE','父楼层级联删除')
+                    """, hiddenFloor, hiddenFloor);
+
+            var deletedRows = replies.pageForAdmin("DELETED", hiddenTopic, null, null, 0, 20);
+            assertThat(deletedRows).hasSize(3);
+            assertThat(deletedRows).extracting(ForumReplyPersistencePort.AdminReplyRecord::id)
+                    .containsExactly(hiddenChildDeleted, hiddenChildPublished, hiddenFloor);
+            // Direct delete wins over newer parent delete and picks latest direct event
+            assertThat(deletedRows.get(0).deletedBy()).isEqualTo(99223L);
+            assertThat(deletedRows.get(0).deleteReason()).isEqualTo("直接删除子回复（新）");
+            // Cascaded child inherits latest parent delete event
+            assertThat(deletedRows.get(1).deletedBy()).isEqualTo(99224L);
+            assertThat(deletedRows.get(1).deleteReason()).isEqualTo("父楼层级联删除");
+            // Floor itself uses its latest direct delete event
+            assertThat(deletedRows.get(2).deletedBy()).isEqualTo(99224L);
+            assertThat(deletedRows.get(2).deleteReason()).isEqualTo("父楼层级联删除");
+        });
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
@@ -179,9 +295,15 @@ class JdbcForumReplyDeletionIntegrationTest {
     }
 
     private static long insert(JdbcTemplate jdbc, long topic, Long parent, long author, String time) {
+        return insertWithContent(jdbc, topic, parent, author, "Reply", time);
+    }
+
+    private static long insertWithContent(JdbcTemplate jdbc, long topic, Long parent, long author,
+                                          String contentHtml, String time) {
         Integer floor = parent == null ? jdbc.queryForObject("SELECT coalesce(max(floor_no),0)+1 FROM forum.reply WHERE topic_id=?",
                 Integer.class, topic) : null;
         return jdbc.queryForObject("INSERT INTO forum.reply(topic_id,parent_reply_id,author_id,floor_no,content_html,created_at)"
-                + " VALUES(?,?,?,?,'Reply',?) RETURNING id", Long.class, topic, parent, author, floor, Timestamp.from(Instant.parse(time)));
+                + " VALUES(?,?,?,?,?,?) RETURNING id", Long.class, topic, parent, author, floor, contentHtml,
+                Timestamp.from(Instant.parse(time)));
     }
 }
