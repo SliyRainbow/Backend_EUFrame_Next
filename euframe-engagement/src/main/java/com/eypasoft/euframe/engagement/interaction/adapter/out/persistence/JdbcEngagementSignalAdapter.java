@@ -18,19 +18,20 @@ import java.util.List;
  * 共现只数真人（{@link AccountStandingSql#isPerson}）：系统占位账号「历史访客」名下是上百位老站游客的评论，
  * 当成一个人，几十部毫不相干的作品就成了「被同一个人喜欢」。
  *
- * <p>共现查询在开发库（3.2k 赞、2.4k 评论）上 30 个种子约 11ms（排除系统占位账号约多 2ms）：种子的互动者走
- * uk_article_reaction_user_type / idx_comment_article_latest 按作品取；再展开这些人的互动时，
- * 表小到全表哈希更便宜，规划器就这么选。单部作品的互动者上千以后，展开会随重度用户的互动量线性变贵，
- * 那时给种子互动者按时间取最近若干人，或改为离线算好相似度表。</p>
+ * <p>共现查询把有界种子互动者（{@code distinct_seed_users}）和涉及作品集合（{@code involved}）
+ * 直接下推到 {@code article_reaction} 与 {@code comment} 各自 {@code UNION} 分支内，避免跨表
+ * {@code UNION} 阻止 PostgreSQL 谓词下推，使两阶段分别命中 {@code idx_article_reaction_user_created}、
+ * {@code idx_comment_user_latest}、{@code uk_article_reaction_user_type} 与
+ * {@code idx_comment_article_latest} 索引，查询代价随种子窗口而非历史总量增长。</p>
  */
 @Repository
 public class JdbcEngagementSignalAdapter implements EngagementSignalPort {
 
     /** 单个种子作品展开共现时采样的最近互动人数上限，防止爆款作品导致全量笛卡尔展开。 */
-    private static final int MAX_SEED_ENGAGERS = 500;
+    static final int MAX_SEED_ENGAGERS = 500;
 
-    private static final String SEED_ENGAGERS_CTE = """
-            raw_seed_engagers AS (
+    static final String CO_ENGAGEMENTS_SQL = """
+            WITH raw_seed_engagers AS (
                 SELECT r.article_id AS seed_id, r.user_id, r.created_at AS engaged_at
                 FROM interaction.article_reaction r
                 WHERE r.article_id IN (:seedIds) AND r.reaction_type = 'LIKE' AND r.user_id <> :viewerId AND %s
@@ -45,7 +46,7 @@ public class JdbcEngagementSignalAdapter implements EngagementSignalPort {
                 FROM raw_seed_engagers
                 GROUP BY seed_id, user_id
             ),
-            seed_engagers AS (
+            seed_engagers AS MATERIALIZED (
                 SELECT seed_id, user_id
                 FROM (
                     SELECT seed_id, user_id,
@@ -53,15 +54,64 @@ public class JdbcEngagementSignalAdapter implements EngagementSignalPort {
                     FROM dedup_seed_engagers
                 ) ranked
                 WHERE rn <= :maxSeedEngagers
-            )""".formatted(AccountStandingSql.isPerson("r.user_id"), AccountStandingSql.isPerson("c.user_id"));
-    private static final String ENGAGEMENT = """
-            engagement AS NOT MATERIALIZED (
-                SELECT r.user_id, r.article_id FROM interaction.article_reaction r
-                WHERE r.reaction_type = 'LIKE' AND %s
+            ),
+            distinct_seed_users AS MATERIALIZED (
+                SELECT DISTINCT user_id
+                FROM seed_engagers
+            ),
+            user_engagements AS (
+                SELECT r.user_id, r.article_id
+                FROM distinct_seed_users u
+                JOIN interaction.article_reaction r ON r.user_id = u.user_id
+                WHERE r.reaction_type = 'LIKE'
                 UNION
-                SELECT c.user_id, c.article_id FROM interaction.comment c
-                WHERE c.status = 'VISIBLE' AND %s
-            )""".formatted(AccountStandingSql.isPerson("r.user_id"), AccountStandingSql.isPerson("c.user_id"));
+                SELECT c.user_id, c.article_id
+                FROM distinct_seed_users u
+                JOIN interaction.comment c ON c.user_id = u.user_id
+                WHERE c.status = 'VISIBLE'
+            ),
+            co AS (
+                SELECT se.seed_id, e.article_id, count(*) AS shared
+                FROM seed_engagers se
+                JOIN user_engagements e ON e.user_id = se.user_id AND e.article_id <> se.seed_id
+                GROUP BY se.seed_id, e.article_id
+            ),
+            kept AS MATERIALIZED (
+                SELECT co.seed_id, co.article_id, co.shared,
+                       row_number() OVER (PARTITION BY co.seed_id ORDER BY co.shared DESC, co.article_id DESC) AS rn
+                FROM co
+            ),
+            involved AS MATERIALIZED (
+                SELECT seed_id AS article_id FROM kept WHERE rn <= :perSeedLimit
+                UNION
+                SELECT article_id FROM kept WHERE rn <= :perSeedLimit
+            ),
+            popularity AS (
+                SELECT article_id, count(*) AS engagers
+                FROM (
+                    SELECT r.article_id, r.user_id
+                    FROM involved i
+                    JOIN interaction.article_reaction r ON r.article_id = i.article_id
+                    WHERE r.reaction_type = 'LIKE' AND r.user_id <> :viewerId AND %s
+                    UNION
+                    SELECT c.article_id, c.user_id
+                    FROM involved i
+                    JOIN interaction.comment c ON c.article_id = i.article_id
+                    WHERE c.status = 'VISIBLE' AND c.user_id <> :viewerId AND %s
+                ) involved_engagements
+                GROUP BY article_id
+            )
+            SELECT k.seed_id, k.article_id, k.shared, ps.engagers AS seed_engagers, pa.engagers AS article_engagers
+            FROM kept k
+            JOIN popularity ps ON ps.article_id = k.seed_id
+            JOIN popularity pa ON pa.article_id = k.article_id
+            WHERE k.rn <= :perSeedLimit
+            ORDER BY k.seed_id, k.rn
+            """.formatted(
+            AccountStandingSql.isPerson("r.user_id"),
+            AccountStandingSql.isPerson("c.user_id"),
+            AccountStandingSql.isPerson("r.user_id"),
+            AccountStandingSql.isPerson("c.user_id"));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -98,38 +148,9 @@ public class JdbcEngagementSignalAdapter implements EngagementSignalPort {
 
     @Override
     public List<CoEngagement> findCoEngagements(Collection<Long> seedArticleIds, long viewerId, int perSeedLimit) {
-        return jdbc.query("WITH " + ENGAGEMENT + ",\n" + SEED_ENGAGERS_CTE + """
-                ,
-                co AS (
-                    SELECT se.seed_id, e.article_id, count(*) AS shared
-                    FROM seed_engagers se
-                    JOIN engagement e ON e.user_id = se.user_id AND e.article_id <> se.seed_id
-                    GROUP BY se.seed_id, e.article_id
-                ),
-                kept AS MATERIALIZED (
-                    SELECT co.seed_id, co.article_id, co.shared,
-                           row_number() OVER (PARTITION BY co.seed_id ORDER BY co.shared DESC, co.article_id DESC) AS rn
-                    FROM co
-                ),
-                involved AS (
-                    SELECT seed_id AS article_id FROM kept WHERE rn <= :perSeedLimit
-                    UNION
-                    SELECT article_id FROM kept WHERE rn <= :perSeedLimit
-                ),
-                popularity AS (
-                    SELECT e.article_id, count(*) AS engagers
-                    FROM engagement e
-                    JOIN involved i ON i.article_id = e.article_id
-                    WHERE e.user_id <> :viewerId
-                    GROUP BY e.article_id
-                )
-                SELECT k.seed_id, k.article_id, k.shared, ps.engagers AS seed_engagers, pa.engagers AS article_engagers
-                FROM kept k
-                JOIN popularity ps ON ps.article_id = k.seed_id
-                JOIN popularity pa ON pa.article_id = k.article_id
-                WHERE k.rn <= :perSeedLimit
-                ORDER BY k.seed_id, k.rn
-                """, new MapSqlParameterSource("seedIds", seedArticleIds)
+        if (seedArticleIds == null || seedArticleIds.isEmpty() || perSeedLimit <= 0) return List.of();
+        return jdbc.query(CO_ENGAGEMENTS_SQL,
+                new MapSqlParameterSource("seedIds", seedArticleIds)
                         .addValue("viewerId", viewerId)
                         .addValue("perSeedLimit", perSeedLimit)
                         .addValue("maxSeedEngagers", MAX_SEED_ENGAGERS),
