@@ -313,6 +313,84 @@ class StorefrontQueryIntegrationTest {
     }
 
     @Test
+    void categoryPreviewsOrderRootsSkipEmptyAttributeChildrenAndRespectLimits() {
+        long emptyEarlyRoot = insertCategory(null, "it-preview-empty", "空分类", 10);
+        long childOnlyRoot = insertCategory(null, "it-preview-child-only", "仅子分类有货", 20);
+        long activeChildA = insertCategory(childOnlyRoot, "it-preview-child-a", "启用子类A", 0);
+        long activeChildB = insertCategory(childOnlyRoot, "it-preview-child-b", "启用子类B", 1);
+        long inactiveChild = insertCategory(childOnlyRoot, "it-preview-child-off", "停用子类", 2);
+        executeSql("UPDATE commerce.product_category SET is_active = false WHERE id = " + inactiveChild);
+
+        // 与 childOnlyRoot 相同 position=20，但 id 更大，应排在 childOnlyRoot 之后
+        long samePosLaterRoot = insertCategory(null, "it-preview-same-pos", "同位较后根类", 20);
+        long unavailableOnlyRoot = insertCategory(null, "it-preview-unavail", "全不可售根类", 25);
+        long fourthRoot = insertCategory(null, "it-preview-fourth", "第四根类", 30);
+
+        // emptyEarlyRoot 无商品；childOnlyRoot 仅在启用子分类有可售商品（含同时间按 id 倒序决胜与不限量库存）
+        long childOld = listedAt("子类旧品", null, activeChildA, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(300));
+        long childTieFirst = listedAt("子类同刻先", null, activeChildA, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(100));
+        long childTieSecond = listedAt("子类同刻后", null, activeChildB, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(100));
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = NULL WHERE product_id = " + childTieSecond);
+        listedAt("停用子类商品", null, inactiveChild, BigDecimal.TEN, null, FIXED_NOW);
+
+        long samePosOld = listedAt("同位旧品", null, samePosLaterRoot, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(200));
+        long samePosNew = listedAt("同位新品", null, samePosLaterRoot, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(50));
+        long samePosNewest = listedAt("同位最新", null, samePosLaterRoot, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(10));
+
+        // unavailableOnlyRoot 仅有售罄、停用规格、非在售、以及暂停商户的商品，应被跳过且不占 categoryLimit
+        long soldOut = listedAt("不可售-售罄", null, unavailableOnlyRoot, BigDecimal.TEN, null, FIXED_NOW);
+        executeSql("UPDATE commerce.product_sku SET stock_quantity = 0 WHERE product_id = " + soldOut);
+        long inactiveSku = listedAt("不可售-停用规格", null, unavailableOnlyRoot, BigDecimal.TEN, null, FIXED_NOW);
+        executeSql("UPDATE commerce.product_sku SET is_active = false WHERE product_id = " + inactiveSku);
+        long delisted = listedAt("不可售-已下架", null, unavailableOnlyRoot, BigDecimal.TEN, null, FIXED_NOW);
+        executeSql("UPDATE commerce.product SET status = 'DELISTED' WHERE id = " + delisted);
+
+        insertProbeUser(9952L);
+        long suspendedMerchantId = insertMerchant(9952L, "SUSPENDED");
+        try {
+            Product suspendedProduct = Product.draft(suspendedMerchantId,
+                    new ProductListing("暂停店铺商品", null, null, null, unavailableOnlyRoot), ProductMedia.empty());
+            suspendedProduct.addSku(sku("标准款", BigDecimal.TEN, null));
+            suspendedProduct.submitForListing(false, FIXED_NOW);
+            storage.save(suspendedProduct);
+
+            long fourthProduct = listedAt("第四根类商品", null, fourthRoot, BigDecimal.TEN, null, FIXED_NOW.minusSeconds(60));
+
+            executedSql.clear();
+            var previews = storage.findCategoryPreviews(3, 2);
+            List<String> previewSql = List.copyOf(executedSql);
+
+            assertThat(previews).hasSize(3);
+            assertThat(previews.stream().map(ProductPersistencePort.CategoryPreview::categoryId).toList())
+                    .containsExactly(childOnlyRoot, samePosLaterRoot, fourthRoot)
+                    .doesNotContain(emptyEarlyRoot, unavailableOnlyRoot);
+            assertThat(previews.get(0).productIds()).containsExactly(childTieSecond, childTieFirst)
+                    .doesNotContain(childOld);
+            assertThat(previews.get(1).productIds()).containsExactly(samePosNewest, samePosNew)
+                    .doesNotContain(samePosOld);
+            assertThat(previews.get(2).productIds()).containsExactly(fourthProduct);
+
+            assertThat(previewSql).hasSize(1);
+            assertThat(previewSql.getFirst().toLowerCase(Locale.ROOT))
+                    .contains("lateral")
+                    .doesNotContain("row_number(");
+
+            // 严格验证 categoryLimit=2, productLimit=1 截断
+            var capped = storage.findCategoryPreviews(2, 1);
+            assertThat(capped).hasSize(2);
+            assertThat(capped.get(0).categoryId()).isEqualTo(childOnlyRoot);
+            assertThat(capped.get(0).productIds()).containsExactly(childTieSecond);
+            assertThat(capped.get(1).categoryId()).isEqualTo(samePosLaterRoot);
+            assertThat(capped.get(1).productIds()).containsExactly(samePosNewest);
+        } finally {
+            executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
+                    + " (SELECT id FROM commerce.product WHERE merchant_id = " + suspendedMerchantId + ")");
+            executeSql("DELETE FROM commerce.product WHERE merchant_id = " + suspendedMerchantId);
+            executeSql("DELETE FROM commerce.merchant WHERE id = " + suspendedMerchantId);
+        }
+    }
+
+    @Test
     void cardProjectionsSkipImagesAttributesAndDescriptionOnSixtyProductPage() {
         String longDescription = "超长商品详情说明".repeat(500);
         List<Long> insertedIds = new ArrayList<>();
@@ -957,10 +1035,14 @@ class StorefrontQueryIntegrationTest {
     }
 
     private long insertMerchant() {
+        return insertMerchant(OWNER_ID, "ACTIVE");
+    }
+
+    private long insertMerchant(long ownerUserId, String status) {
         try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("INSERT INTO commerce.merchant (owner_user_id, display_name)"
-                    + " VALUES (" + OWNER_ID + ", '店面查询测试商户') RETURNING id");
+            statement.execute("INSERT INTO commerce.merchant (owner_user_id, display_name, status)"
+                    + " VALUES (" + ownerUserId + ", '店面查询测试商户', '" + status + "') RETURNING id");
             try (ResultSet rs = statement.getResultSet()) {
                 rs.next();
                 return rs.getLong(1);
@@ -972,10 +1054,14 @@ class StorefrontQueryIntegrationTest {
 
     /** 建一个测试分类。slug 以 it- 开头，收尾时按前缀删掉。 */
     private long insertCategory(Long parentId, String slug, String displayName) {
+        return insertCategory(parentId, slug, displayName, 0);
+    }
+
+    private long insertCategory(Long parentId, String slug, String displayName, int position) {
         try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("INSERT INTO commerce.product_category (parent_id, slug, display_name)"
-                    + " VALUES (" + parentId + ", '" + slug + "', '" + displayName + "') RETURNING id");
+            statement.execute("INSERT INTO commerce.product_category (parent_id, slug, display_name, position)"
+                    + " VALUES (" + parentId + ", '" + slug + "', '" + displayName + "', " + position + ") RETURNING id");
             try (ResultSet rs = statement.getResultSet()) {
                 rs.next();
                 return rs.getLong(1);
