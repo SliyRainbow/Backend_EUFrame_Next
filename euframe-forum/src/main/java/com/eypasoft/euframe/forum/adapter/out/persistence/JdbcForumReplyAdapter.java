@@ -17,6 +17,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -145,22 +146,32 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                     """.formatted(blockedClause), params, ROW_MAPPER);
         }
         // 每个主楼只带前 N 条：一个 200 层的楼中楼不该把整页响应撑爆
+        List<Long> uniqueParentIds = parentReplyIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (uniqueParentIds.isEmpty()) return List.of();
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("parentIds", parentReplyIds)
+                .addValue("parentIds", uniqueParentIds)
                 .addValue("limit", limitPerParent);
         if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
         return jdbc.query("""
-                SELECT id, topic_id, author_id, parent_reply_id, reply_to_user_id,
-                       floor_no, content_html, reaction_count, highlighted, created_at, edited_at,
+                SELECT c.id, c.topic_id, c.author_id, c.parent_reply_id, c.reply_to_user_id,
+                       c.floor_no, c.content_html, c.reaction_count, c.highlighted, c.created_at,
+                       c.edited_at,
                        %s AS author_in_good_standing
-                  FROM (
-                       SELECT r.*, row_number() OVER (PARTITION BY r.parent_reply_id ORDER BY r.id) AS rn
+                  FROM unnest(CAST(ARRAY[:parentIds] AS bigint[])) AS p(parent_id)
+                  CROSS JOIN LATERAL (
+                       SELECT r.id, r.topic_id, r.author_id, r.parent_reply_id, r.reply_to_user_id,
+                              r.floor_no, r.content_html, r.reaction_count, r.highlighted,
+                              r.created_at, r.edited_at
                          FROM forum.reply r
-                        WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'%s
-                  ) ranked
-                 WHERE rn <= :limit
-                 ORDER BY parent_reply_id, id
-                """.formatted(AccountStandingSql.inGoodStanding("ranked.author_id"), blockedClause),
+                        WHERE r.parent_reply_id = p.parent_id AND r.status = 'PUBLISHED'%s
+                        ORDER BY r.id
+                        LIMIT :limit
+                  ) c
+                 ORDER BY c.parent_reply_id, c.id
+                """.formatted(AccountStandingSql.inGoodStanding("c.author_id"), blockedClause),
                 params, ROW_MAPPER);
     }
 

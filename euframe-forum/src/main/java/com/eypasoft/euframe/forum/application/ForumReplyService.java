@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -133,9 +134,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         Set<Long> likedIds = loadLikedIds(viewerId, displayedFloors, childrenByParent);
 
         final List<ReplyRecord> page = floors;
-        Map<Long, Long> childCounts = excludedAuthorIds.isEmpty()
-                ? replies.countChildren(List.copyOf(displayed.keySet()))
-                : replies.countChildren(List.copyOf(displayed.keySet()), excludedAuthorIds);
+        Map<Long, Long> childCounts = loadChildCounts(page, highlights, childrenByParent, excludedAuthorIds);
         List<ReplyView> items = page.stream()
                 .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
                         authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L), moderator))
@@ -384,6 +383,37 @@ public class ForumReplyService implements ForumReplyUseCase {
             grouped.computeIfAbsent(child.parentReplyId(), k -> new ArrayList<>()).add(child);
         }
         return grouped;
+    }
+
+    private Map<Long, Long> loadChildCounts(List<ReplyRecord> floors,
+                                            List<ReplyRecord> highlights,
+                                            Map<Long, List<ReplyRecord>> childrenByParent,
+                                            Set<Long> excludedAuthorIds) {
+        Map<Long, Long> childCounts = new HashMap<>();
+        Set<Long> floorIds = new HashSet<>(floors.size());
+        Set<Long> idsToCount = new LinkedHashSet<>();
+        for (ReplyRecord floor : floors) {
+            floorIds.add(floor.id());
+            int previewCount = childrenByParent.getOrDefault(floor.id(), List.of()).size();
+            if (previewCount < CHILD_PREVIEW) {
+                childCounts.put(floor.id(), (long) previewCount);
+            } else {
+                idsToCount.add(floor.id());
+            }
+        }
+        for (ReplyRecord highlight : highlights) {
+            if (!floorIds.contains(highlight.id())) {
+                idsToCount.add(highlight.id());
+            }
+        }
+        if (!idsToCount.isEmpty()) {
+            List<Long> queryIds = List.copyOf(idsToCount);
+            Map<Long, Long> queried = excludedAuthorIds.isEmpty()
+                    ? replies.countChildren(queryIds)
+                    : replies.countChildren(queryIds, excludedAuthorIds);
+            childCounts.putAll(queried);
+        }
+        return childCounts;
     }
 
     private Map<Long, AuthorSummary> loadAuthors(List<ReplyRecord> floors,
