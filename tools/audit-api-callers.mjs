@@ -21,54 +21,62 @@ if (!fs.existsSync(typescriptDir)) {
   )
   process.exit(1)
 }
-async function loadTypeScript(frontendDir) {
-  const req = createRequire(path.join(frontendDir, 'package.json'))
-  const legacy = req('typescript')
-  if (typeof legacy?.createSourceFile === 'function' && legacy.ScriptTarget) {
+async function loadTypeScriptParser(frontendDir) {
+  const frontendRequire = createRequire(path.join(frontendDir, 'package.json'))
+  const ts = frontendRequire('typescript')
+  if (typeof ts?.createSourceFile === 'function' && ts.ScriptTarget?.Latest !== undefined) {
     return {
-      ts: legacy,
+      SyntaxKind: ts.SyntaxKind,
+      isStringLiteralLike: ts.isStringLiteralLike,
+      isIdentifier: ts.isIdentifier,
+      isTemplateExpression: ts.isTemplateExpression,
+      isBinaryExpression: ts.isBinaryExpression,
+      isVariableDeclaration: ts.isVariableDeclaration,
+      isCallExpression: ts.isCallExpression,
+      isObjectLiteralExpression: ts.isObjectLiteralExpression,
+      isPropertyAssignment: ts.isPropertyAssignment,
+      isSpreadAssignment: ts.isSpreadAssignment,
+      forEachChild: (node, cb) => ts.forEachChild(node, cb),
       parseSourceFile: (file, text) => ({
-        source: legacy.createSourceFile(file, text, legacy.ScriptTarget.Latest, true),
+        source: ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true),
         dispose: () => {},
       }),
-      dispose: () => {},
+      close: () => {},
     }
   }
-  const [sync, ast, is] = await Promise.all([
-    import(pathToFileURL(req.resolve('typescript/sync')).href),
-    import(pathToFileURL(req.resolve('typescript/ast')).href),
-    import(pathToFileURL(req.resolve('typescript/ast/is')).href),
+  const [syncMod, astMod, isMod] = await Promise.all([
+    import(pathToFileURL(frontendRequire.resolve('typescript/sync')).href),
+    import(pathToFileURL(frontendRequire.resolve('typescript/ast')).href),
+    import(pathToFileURL(frontendRequire.resolve('typescript/ast/is')).href),
   ])
-  const api = new sync.API()
+  const api = new syncMod.API()
   return {
-    ts: {
-      SyntaxKind: ast.SyntaxKind,
-      isStringLiteralLike: is.isStringLiteralLikeNode,
-      isIdentifier: is.isIdentifier,
-      isTemplateExpression: is.isTemplateExpression,
-      isBinaryExpression: is.isBinaryExpression,
-      isVariableDeclaration: is.isVariableDeclaration,
-      isCallExpression: is.isCallExpression,
-      isObjectLiteralExpression: is.isObjectLiteralExpression,
-      isPropertyAssignment: is.isPropertyAssignment,
-      isSpreadAssignment: is.isSpreadAssignment,
-      forEachChild: (node, callback) => node.forEachChild(callback),
-    },
+    SyntaxKind: astMod.SyntaxKind,
+    isStringLiteralLike: isMod.isStringLiteralLikeNode,
+    isIdentifier: isMod.isIdentifier,
+    isTemplateExpression: isMod.isTemplateExpression,
+    isBinaryExpression: isMod.isBinaryExpression,
+    isVariableDeclaration: isMod.isVariableDeclaration,
+    isCallExpression: isMod.isCallExpression,
+    isObjectLiteralExpression: isMod.isObjectLiteralExpression,
+    isPropertyAssignment: isMod.isPropertyAssignment,
+    isSpreadAssignment: isMod.isSpreadAssignment,
+    forEachChild: (node, cb) => node.forEachChild(cb),
     parseSourceFile: (file, text) => {
-      const scriptKind = file.endsWith('.mjs') ? sync.ScriptKind.JS : sync.ScriptKind.TS
-      const retained = api.createSourceFile(file, text, { scriptKind })
+      const retained = api.createSourceFile(file, text, {
+        scriptKind: file.endsWith('.mjs') ? astMod.ScriptKind.JS : astMod.ScriptKind.TS,
+      })
       return {
         source: retained.sourceFile,
         dispose: () => retained.dispose(),
       }
     },
-    dispose: () => api.close(),
+    close: () => api.close(),
   }
 }
-
-let tsRuntime
+let ts
 try {
-  tsRuntime = await loadTypeScript(frontend)
+  ts = await loadTypeScriptParser(frontend)
 } catch (error) {
   console.error(
     `Failed to load TypeScript from frontend repository (${frontend}): ${error?.message ?? error}\n` +
@@ -76,7 +84,6 @@ try {
   )
   process.exit(1)
 }
-const { ts, parseSourceFile, dispose: disposeTs } = tsRuntime
 const contracts = path.join(backend, 'doc', 'api')
 const rows = fs.readFileSync(path.join(contracts, 'operations.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
 const operations = rows.map(row => {
@@ -104,9 +111,8 @@ try {
   for (const file of [...walk(path.join(frontend, 'app')), ...walk(path.join(frontend, 'server'))]) {
     const raw = fs.readFileSync(file, 'utf8')
     const text = file.endsWith('.vue') ? [...raw.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') : raw
-    const parsed = parseSourceFile(file, text)
+    const { source, dispose } = ts.parseSourceFile(file, text)
     try {
-      const { source } = parsed
       const constants = new Map()
       function resolve(node) {
         if (ts.isStringLiteralLike(node)) return node.text
@@ -171,11 +177,11 @@ try {
       inspect(source)
       scanned++
     } finally {
-      parsed.dispose()
+      dispose()
     }
   }
 } finally {
-  disposeTs()
+  ts.close()
 }
 const unique = [...new Map(findings.map(value => [JSON.stringify(value), value])).values()]
 console.log(JSON.stringify({ scanned, candidates, verifiedCalls, unmatched: unique }, null, 2))
