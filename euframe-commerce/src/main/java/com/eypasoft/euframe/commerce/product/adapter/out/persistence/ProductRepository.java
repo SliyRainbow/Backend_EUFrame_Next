@@ -109,17 +109,6 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
             + " OR LOWER(p.subtitle) LIKE :keyword ESCAPE '\\')"
             + STOREFRONT_SKU_FILTER;
 
-    /**
-     * 价格排序键：在售规格的最低现金价。纯积分商品（子查询得 NULL）靠 NULLS LAST 沉底——
-     * 现金与积分没有汇率，「39.9 元」和「500 积分」不该被排在一起比大小。
-     */
-    String MIN_CASH_PRICE = "(SELECT MIN(s.priceAmount) FROM ProductSkuEntity s"
-            + " WHERE s.productId = p.id AND s.active = true)";
-
-    /** 积分口径的价格排序键：在售规格的最低积分价。无积分定价的商品靠 NULLS LAST 沉底。 */
-    String MIN_POINTS_PRICE = "(SELECT MIN(s.pricePoints) FROM ProductSkuEntity s"
-            + " WHERE s.productId = p.id AND s.active = true)";
-
     /** 卡片列表投影的 SELECT 子句，跳过无界 description 与 videoUrl 等详情列。 */
     String CARD_SELECT = "SELECT p.id AS id, p.merchantId AS merchantId, p.categoryId AS categoryId,"
             + " p.title AS title, p.subtitle AS subtitle, p.coverUrl AS coverUrl, p.listedAt AS listedAt"
@@ -140,70 +129,6 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
                                                @Param("maxPointsPrice") Long maxPointsPrice,
                                                @Param("inStockOnly") boolean inStockOnly,
                                                Pageable pageable);
-
-    /** 店面卡片分页：现金起价从低到高，纯积分沉底。 */
-    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_CASH_PRICE + " ASC NULLS LAST, p.id",
-            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
-    Page<ProductCardRow> findListedCardsByPriceAsc(@Param("status") String status,
-                                                   @Param("merchantId") Long merchantId,
-                                                   @Param("categoryIds") List<Long> categoryIds,
-                                                   @Param("keyword") String keyword,
-                                                   @Param("applySkuFilter") boolean applySkuFilter,
-                                                   @Param("currencyType") String currencyType,
-                                                   @Param("minCashPrice") BigDecimal minCashPrice,
-                                                   @Param("maxCashPrice") BigDecimal maxCashPrice,
-                                                   @Param("minPointsPrice") Long minPointsPrice,
-                                                   @Param("maxPointsPrice") Long maxPointsPrice,
-                                                   @Param("inStockOnly") boolean inStockOnly,
-                                                   Pageable pageable);
-
-    /** 店面卡片分页：现金起价从高到低，纯积分沉底。 */
-    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_CASH_PRICE + " DESC NULLS LAST, p.id",
-            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
-    Page<ProductCardRow> findListedCardsByPriceDesc(@Param("status") String status,
-                                                    @Param("merchantId") Long merchantId,
-                                                    @Param("categoryIds") List<Long> categoryIds,
-                                                    @Param("keyword") String keyword,
-                                                    @Param("applySkuFilter") boolean applySkuFilter,
-                                                    @Param("currencyType") String currencyType,
-                                                    @Param("minCashPrice") BigDecimal minCashPrice,
-                                                    @Param("maxCashPrice") BigDecimal maxCashPrice,
-                                                    @Param("minPointsPrice") Long minPointsPrice,
-                                                    @Param("maxPointsPrice") Long maxPointsPrice,
-                                                    @Param("inStockOnly") boolean inStockOnly,
-                                                    Pageable pageable);
-
-    /** 店面卡片分页：积分起价从低到高。 */
-    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_POINTS_PRICE + " ASC NULLS LAST, p.id",
-            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
-    Page<ProductCardRow> findListedCardsByPointsPriceAsc(@Param("status") String status,
-                                                         @Param("merchantId") Long merchantId,
-                                                         @Param("categoryIds") List<Long> categoryIds,
-                                                         @Param("keyword") String keyword,
-                                                         @Param("applySkuFilter") boolean applySkuFilter,
-                                                         @Param("currencyType") String currencyType,
-                                                         @Param("minCashPrice") BigDecimal minCashPrice,
-                                                         @Param("maxCashPrice") BigDecimal maxCashPrice,
-                                                         @Param("minPointsPrice") Long minPointsPrice,
-                                                         @Param("maxPointsPrice") Long maxPointsPrice,
-                                                         @Param("inStockOnly") boolean inStockOnly,
-                                                         Pageable pageable);
-
-    /** 店面卡片分页：积分起价从高到低。 */
-    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY " + MIN_POINTS_PRICE + " DESC NULLS LAST, p.id",
-            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
-    Page<ProductCardRow> findListedCardsByPointsPriceDesc(@Param("status") String status,
-                                                          @Param("merchantId") Long merchantId,
-                                                          @Param("categoryIds") List<Long> categoryIds,
-                                                          @Param("keyword") String keyword,
-                                                          @Param("applySkuFilter") boolean applySkuFilter,
-                                                          @Param("currencyType") String currencyType,
-                                                          @Param("minCashPrice") BigDecimal minCashPrice,
-                                                          @Param("maxCashPrice") BigDecimal maxCashPrice,
-                                                          @Param("minPointsPrice") Long minPointsPrice,
-                                                          @Param("maxPointsPrice") Long maxPointsPrice,
-                                                          @Param("inStockOnly") boolean inStockOnly,
-                                                          Pageable pageable);
 
     /** 按 id 批量取某状态的商品卡片行，供首页导购一次查齐。 */
     @Query(CARD_SELECT + " WHERE p.id IN :ids AND p.status = :status" + ACTIVE_SHOP)

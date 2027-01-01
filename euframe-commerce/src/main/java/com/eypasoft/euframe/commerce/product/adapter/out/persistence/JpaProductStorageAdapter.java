@@ -157,28 +157,16 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         Long minPointsPrice = effective.minPointsBound();
         Long maxPointsPrice = effective.maxPointsBound();
         boolean inStockOnly = effective.inStockOnly();
-        if (sort == StorefrontSort.SALES_DESC || sort == StorefrontSort.RATING_DESC) {
+        if (sort != StorefrontSort.LATEST) {
             return findListedCardsByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
         }
-        Page<ProductRepository.ProductCardRow> page = switch (sort) {
-            case LATEST -> products.findListedCardsLatest(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                    currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case PRICE_ASC -> effective.isPointsPricing()
-                    ? products.findListedCardsByPointsPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
-                    : products.findListedCardsByPriceAsc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case PRICE_DESC -> effective.isPointsPricing()
-                    ? products.findListedCardsByPointsPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request)
-                    : products.findListedCardsByPriceDesc(listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                            currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-            case SALES_DESC, RATING_DESC -> throw new IllegalStateException("handled above: " + sort);
-        };
+        Page<ProductRepository.ProductCardRow> page = products.findListedCardsLatest(
+                listed, merchantId, categoryFilter, pattern, applySkuFilter,
+                currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
         return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
     }
 
-    /** 按销量或评分分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
+    /** 按价格、销量或评分指标分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
     private PageResult<ProductCard> findListedCardsByMetric(Long merchantId, List<Long> categoryIds, String pattern,
                                                             StorefrontSort sort, StorefrontFilter filter,
                                                             PageWindow window) {
@@ -190,7 +178,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at,"
                 + " COUNT(*) OVER() AS total_count"
                 + " FROM commerce.product p "
-                + metricJoinAndOrder(sort, whereClause)
+                + metricJoinAndOrder(sort, filter, whereClause)
                 + " LIMIT :limit OFFSET :offset";
         List<MetricProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) -> {
             long id = rs.getLong("id");
@@ -222,9 +210,19 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         return count == null ? 0L : count;
     }
 
-    private static String metricJoinAndOrder(StorefrontSort sort, String whereClause) {
+    private static String metricJoinAndOrder(StorefrontSort sort, StorefrontFilter filter, String whereClause) {
         String join = "LEFT JOIN commerce.product_storefront_metrics pm ON pm.product_id = p.id";
         return switch (sort) {
+            case PRICE_ASC -> join
+                    + whereClause
+                    + (filter.isPointsPricing()
+                            ? " ORDER BY pm.min_points_price ASC NULLS LAST, p.id ASC"
+                            : " ORDER BY pm.min_cash_price ASC NULLS LAST, p.id ASC");
+            case PRICE_DESC -> join
+                    + whereClause
+                    + (filter.isPointsPricing()
+                            ? " ORDER BY pm.min_points_price DESC NULLS LAST, p.id ASC"
+                            : " ORDER BY pm.min_cash_price DESC NULLS LAST, p.id ASC");
             case SALES_DESC -> join
                     + whereClause
                     + " ORDER BY COALESCE(pm.sold_qty, 0) DESC, COALESCE(pm.favorite_count, 0) DESC,"
