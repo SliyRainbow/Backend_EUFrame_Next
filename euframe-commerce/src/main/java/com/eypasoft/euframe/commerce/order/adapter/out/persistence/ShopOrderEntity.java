@@ -122,16 +122,8 @@ public class ShopOrderEntity {
         this.status = status;
     }
 
-    BigDecimal getTotalAmount() {
-        return totalAmount;
-    }
-
     void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
-    }
-
-    Long getTotalPoints() {
-        return totalPoints;
     }
 
     void setTotalPoints(Long totalPoints) {

@@ -140,16 +140,8 @@ public class OrderLineEntity {
         this.quantity = quantity;
     }
 
-    BigDecimal getLineTotalAmount() {
-        return lineTotalAmount;
-    }
-
     void setLineTotalAmount(BigDecimal lineTotalAmount) {
         this.lineTotalAmount = lineTotalAmount;
-    }
-
-    Long getLineTotalPoints() {
-        return lineTotalPoints;
     }
 
     void setLineTotalPoints(Long lineTotalPoints) {
