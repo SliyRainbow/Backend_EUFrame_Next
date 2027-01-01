@@ -217,4 +217,112 @@ class AccountRecordsIntegrationTest {
             assertThat(records.orders(991822, null, "premium", new PageWindow(0, 10)).totalElements()).isEqualTo(2);
         });
     }
+
+    @Test
+    void ordersPaginationHandlesMultiPageMixedKindsAndUsesIndexesWithoutWindowAgg() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            account(991831);
+            account(991832);
+            jdbc.update("""
+                    INSERT INTO commerce.merchant(id,owner_user_id,display_name,status,created_at,updated_at)
+                    VALUES(991831,991832,'Plan Check Shop','ACTIVE',now(),now())
+                    """);
+            Long plan = jdbc.queryForObject("SELECT id FROM identity.content_access_pass_plan WHERE listed ORDER BY id LIMIT 1", Long.class);
+            for (int i = 0; i < 4; i++) {
+                boolean fulfilled = i % 2 == 0;
+                jdbc.update("""
+                        INSERT INTO commerce.shop_order(id,order_no,buyer_user_id,merchant_id,status,total_amount,total_points,
+                            created_at,updated_at,payment_method,paid_at)
+                        VALUES(?,?,991831,991831,?,10,0,TIMESTAMPTZ '2026-11-11T00:00:00Z' + make_interval(hours => ?),now(),?,CASE WHEN ? THEN now() END)
+                        """, 9918310L + i, "PLAN-SHOP-" + i, fulfilled ? "FULFILLED" : "PENDING_PAYMENT", i * 2,
+                        fulfilled ? "BALANCE" : null, fulfilled);
+                jdbc.update("""
+                        INSERT INTO identity.content_access_pass_purchase(id,purchase_no,user_id,plan_id,plan_name,max_rating,duration_days,
+                            payment_method,paid_points,pass_change,expires_at,age_attested,idempotency_key,created_at)
+                        VALUES(?,?,991831,?,'Plan Pass ' || ?,'ADULT',30,'POINTS',620,'GRANT',now()+interval '30 days',true,
+                               ?,TIMESTAMPTZ '2026-11-11T00:00:00Z' + make_interval(hours => ?))
+                        """, 9918320L + i, "PLAN-PASS-" + i, plan, i, "plan-pass-key-" + i, i * 2 + 1);
+            }
+
+            // Full first page (size 3 of 8) and subsequent pages preserve exact totalElements and interleaved order
+            var page0 = records.orders(991831, null, null, new PageWindow(0, 3));
+            var page1 = records.orders(991831, null, null, new PageWindow(1, 3));
+            var page2 = records.orders(991831, null, null, new PageWindow(2, 3));
+            assertThat(page0.totalElements()).isEqualTo(8);
+            assertThat(page1.totalElements()).isEqualTo(8);
+            assertThat(page2.totalElements()).isEqualTo(8);
+            assertThat(page0.content()).extracting(row -> row.kind())
+                    .containsExactly(AccountOrderView.Kind.CONTENT_PASS, AccountOrderView.Kind.SHOP, AccountOrderView.Kind.CONTENT_PASS);
+            assertThat(page1.content()).extracting(row -> row.kind())
+                    .containsExactly(AccountOrderView.Kind.SHOP, AccountOrderView.Kind.CONTENT_PASS, AccountOrderView.Kind.SHOP);
+            assertThat(page2.content()).extracting(row -> row.kind())
+                    .containsExactly(AccountOrderView.Kind.CONTENT_PASS, AccountOrderView.Kind.SHOP);
+
+            // Partial first page short-circuits total accurately
+            var partialFirst = records.orders(991831, null, null, new PageWindow(0, 10));
+            assertThat(partialFirst.content()).hasSize(8);
+            assertThat(partialFirst.totalElements()).isEqualTo(8);
+
+            // Status filter pagination across full and subsequent pages
+            var fulfilledPage0 = records.orders(991831, OrderStatus.FULFILLED, null, new PageWindow(0, 2));
+            var fulfilledPage1 = records.orders(991831, OrderStatus.FULFILLED, null, new PageWindow(1, 2));
+            assertThat(fulfilledPage0.totalElements()).isEqualTo(6);
+            assertThat(fulfilledPage1.totalElements()).isEqualTo(6);
+            var pendingPage0 = records.orders(991831, OrderStatus.PENDING_PAYMENT, null, new PageWindow(0, 1));
+            assertThat(pendingPage0.totalElements()).isEqualTo(2);
+            assertThat(pendingPage0.content()).singleElement().satisfies(row -> assertThat(row.kind()).isEqualTo(AccountOrderView.Kind.SHOP));
+
+            // Verify V200 indexes exist
+            var indexes = jdbc.queryForList("""
+                    SELECT indexname FROM pg_indexes
+                    WHERE indexname IN (
+                        'idx_shop_order_buyer_created',
+                        'idx_shop_order_buyer_status_created',
+                        'idx_content_pass_purchase_no_trgm',
+                        'idx_content_pass_purchase_plan_name_trgm'
+                    )
+                    """, String.class);
+            assertThat(indexes).containsExactlyInAnyOrder(
+                    "idx_shop_order_buyer_created",
+                    "idx_shop_order_buyer_status_created",
+                    "idx_content_pass_purchase_no_trgm",
+                    "idx_content_pass_purchase_plan_name_trgm"
+            );
+
+            // Verify EXPLAIN (ANALYZE, BUFFERS) has no WindowAgg and uses bounded index scans on both branches
+            jdbc.execute("SET LOCAL enable_seqscan = off");
+            var planLines = jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    WITH candidate_shop AS (
+                        SELECT o.id, o.order_no, o.merchant_id, o.created_at
+                        FROM commerce.shop_order o
+                        WHERE o.buyer_user_id = 991831
+                    ),
+                    matched_records AS (
+                        (SELECT o.id, 'SHOP' AS kind, o.created_at FROM candidate_shop o ORDER BY o.created_at DESC, o.id DESC LIMIT 3)
+                        UNION ALL
+                        (SELECT p.id, 'CONTENT_PASS' AS kind, p.created_at
+                         FROM identity.content_access_pass_purchase p WHERE p.user_id = 991831
+                         ORDER BY p.created_at DESC, p.id DESC LIMIT 3)
+                    ),
+                    selected AS (
+                        SELECT id, kind, created_at
+                        FROM matched_records
+                        ORDER BY created_at DESC, kind, id DESC
+                        LIMIT 3 OFFSET 0
+                    )
+                    SELECT s.id, s.kind, p.purchase_no, p.plan_name, p.duration_days, p.payment_method,
+                           p.paid_points, p.paid_amount, p.expires_at, p.expiry_known, p.created_at
+                    FROM selected s LEFT JOIN identity.content_access_pass_purchase p
+                      ON s.kind = 'CONTENT_PASS' AND p.id = s.id AND p.user_id = 991831
+                    ORDER BY s.created_at DESC, s.kind, s.id DESC
+                    """, String.class);
+            String fullPlan = String.join("\n", planLines);
+            assertThat(fullPlan).doesNotContain("WindowAgg");
+            assertThat(fullPlan).contains("idx_shop_order_buyer_created");
+            assertThat(fullPlan).contains("idx_content_pass_purchase_user_created");
+            assertThat(planLines.stream().filter(line -> line.contains("Limit")).count()).isGreaterThanOrEqualTo(3);
+        });
+    }
 }

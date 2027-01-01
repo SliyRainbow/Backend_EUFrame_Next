@@ -47,9 +47,12 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
 
     @Override
     public PageResult<OrderReference> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
+        long offset = window.offset();
+        long branchLimit = offset + window.size();
         var parameters = new MapSqlParameterSource("user", userId)
                 .addValue("limit", window.size())
-                .addValue("offset", window.offset());
+                .addValue("offset", offset)
+                .addValue("branchLimit", branchLimit);
         String pattern = SqlLikePatterns.containsLower(keyword);
         boolean hasKeyword = pattern != null;
         if (hasKeyword) parameters.addValue("pattern", pattern);
@@ -60,10 +63,13 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
         String shopKeywordWhere = hasKeyword ? " WHERE " + SHOP_KEYWORD_PREDICATE : "";
         String passFilter = hasKeyword ? PASS_KEYWORD_FILTER : "";
         String shop = "SELECT o.id, 'SHOP' AS kind, o.created_at FROM candidate_shop o" + shopKeywordWhere;
-        String combined = includePasses ? shop + " UNION ALL SELECT p.id, 'CONTENT_PASS' AS kind, p.created_at"
-                + " FROM identity.content_access_pass_purchase p WHERE p.user_id = :user" + passFilter : shop;
+        String pass = "SELECT p.id, 'CONTENT_PASS' AS kind, p.created_at"
+                + " FROM identity.content_access_pass_purchase p WHERE p.user_id = :user" + passFilter;
+        String pagedShop = "(" + shop + " ORDER BY o.created_at DESC, o.id DESC LIMIT :branchLimit)";
+        String pagedPass = "(" + pass + " ORDER BY p.created_at DESC, p.id DESC LIMIT :branchLimit)";
+        String pagedCombined = includePasses ? pagedShop + " UNION ALL " + pagedPass : pagedShop;
+        String countCombined = includePasses ? shop + " UNION ALL " + pass : shop;
 
-        long[] totalHolder = new long[1];
         List<OrderReference> rows = jdbc.query("""
                 WITH candidate_shop AS (
                     SELECT o.id, o.order_no, o.merchant_id, o.created_at
@@ -74,34 +80,28 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                     %s
                 ),
                 selected AS (
-                    SELECT id, kind, created_at, COUNT(*) OVER() AS total_count
+                    SELECT id, kind, created_at
                     FROM matched_records
                     ORDER BY created_at DESC, kind, id DESC
                     LIMIT :limit OFFSET :offset
                 )
-                SELECT s.id, s.kind, s.total_count, p.purchase_no, p.plan_name, p.duration_days, p.payment_method,
+                SELECT s.id, s.kind, p.purchase_no, p.plan_name, p.duration_days, p.payment_method,
                        p.paid_points, p.paid_amount, p.expires_at, p.expiry_known, p.created_at
                 FROM selected s LEFT JOIN identity.content_access_pass_purchase p
                   ON s.kind = 'CONTENT_PASS' AND p.id = s.id AND p.user_id = :user
                 ORDER BY s.created_at DESC, s.kind, s.id DESC
-                """.formatted(shopStatusFilter, combined), parameters, (rs, index) -> {
-            if (index == 0) totalHolder[0] = rs.getLong("total_count");
+                """.formatted(shopStatusFilter, pagedCombined), parameters, (rs, index) -> {
             var kind = AccountOrderView.Kind.valueOf(rs.getString("kind"));
-            var pass = kind == AccountOrderView.Kind.CONTENT_PASS ? new AccountOrderView.PassOrder(rs.getLong("id"),
+            var passOrder = kind == AccountOrderView.Kind.CONTENT_PASS ? new AccountOrderView.PassOrder(rs.getLong("id"),
                     rs.getString("purchase_no"), rs.getString("plan_name"), rs.getObject("duration_days", Integer.class),
                     rs.getString("payment_method"), rs.getObject("paid_points", Long.class), rs.getBigDecimal("paid_amount"),
                     JdbcValues.timestampInstant(rs, "expires_at"), rs.getBoolean("expiry_known"),
                     JdbcValues.timestampInstant(rs, "created_at")) : null;
-            return new OrderReference(rs.getLong("id"), kind, pass);
+            return new OrderReference(rs.getLong("id"), kind, passOrder);
         });
-        long total;
-        if (!rows.isEmpty()) {
-            total = totalHolder[0];
-        } else if (window.number() == 0) {
-            total = 0L;
-        } else {
-            total = countOrders(parameters, shopStatusFilter, combined);
-        }
+        long total = window.number() == 0 && rows.size() < window.size()
+                ? rows.size()
+                : countOrders(parameters, shopStatusFilter, countCombined);
         return PageResult.of(rows, window, total);
     }
 
