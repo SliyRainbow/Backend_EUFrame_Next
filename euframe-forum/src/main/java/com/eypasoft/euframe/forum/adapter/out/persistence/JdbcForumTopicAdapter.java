@@ -514,14 +514,6 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
-    public long countByStatus(String status) {
-        Long count = jdbc.queryForObject(
-                "SELECT count(*) FROM forum.topic WHERE status = :status",
-                Map.of("status", status), Long.class);
-        return count == null ? 0 : count;
-    }
-
-    @Override
     public List<TopicRecord> searchPublished(String keyword, long offset, int limit, ForumSearchViewer viewer) {
         MapSqlParameterSource params = baseSearchViewerParameters(viewer)
                 .addValue("limit", limit)
