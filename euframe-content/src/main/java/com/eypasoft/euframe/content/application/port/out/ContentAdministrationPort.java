@@ -40,16 +40,7 @@ public interface ContentAdministrationPort {
 
     long countReviewQueue();
 
-    default ContentAdministrationView.DashboardCounts dashboardCounts() {
-        return new ContentAdministrationView.DashboardCounts(
-                countAll(),
-                countReviewQueue(),
-                countByStatus(ArticleStatus.PUBLISHED),
-                countByStatus(ArticleStatus.REJECTED),
-                countByStatus(ArticleStatus.DRAFT),
-                countByStatus(ArticleStatus.ARCHIVED)
-        );
-    }
+    ContentAdministrationView.DashboardCounts dashboardCounts();
 
     /** 审核台要的作品信息：作者与投稿统计、作品当前引用的媒体、审核记录。作品内容另由详情组装 */
     Optional<ReviewRecord> findReviewRecord(long articleId);
@@ -139,10 +130,6 @@ public interface ContentAdministrationPort {
     /** @param revision 这次操作针对修订稿（修订稿的通过、驳回），前后状态记作品本身的 */
     void appendReviewEvent(long articleId, long reviewerId, String action, ArticleStatus fromStatus,
                            ArticleStatus toStatus, String reasonCode, String reason, String internalNote, boolean revision);
-
-    long countAll();
-
-    long countByStatus(ArticleStatus status);
 
     /** @param revisionStatus 作品修订稿的状态，没有修订稿时为 null */
     record ReviewTarget(long id, long authorId, ArticleType type, ArticleStatus status, long version, String title,
