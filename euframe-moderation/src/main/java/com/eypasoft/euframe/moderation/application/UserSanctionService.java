@@ -80,7 +80,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
                 inserted.type(),
                 inserted.reason(),
                 inserted.expiresAt()));
-        return views(List.of(inserted)).get(0);
+        return views(List.of(inserted)).getFirst();
     }
 
     @Override
