@@ -222,11 +222,7 @@ public class ArticleRevisionViewAssembler {
                 .distinct()
                 .toList();
         if (candidateIds.isEmpty()) return Map.of();
-        Map<Long, String> bodies = new HashMap<>();
-        for (LiteratureChapterView.ChapterBody item : chapterReader.findBodies(articleId, candidateIds)) {
-            bodies.put(Long.parseLong(item.id()), item.bodyHtml());
-        }
-        return bodies;
+        return chapterReader.findBodyMap(articleId, candidateIds);
     }
 
     private List<ContentArticleDetailView.GameMediaView> gameMedia(

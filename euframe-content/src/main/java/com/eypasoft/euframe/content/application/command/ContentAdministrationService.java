@@ -15,7 +15,6 @@ import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
-import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -30,7 +29,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -895,12 +893,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
 
     private Map<Long, String> loadLiveChapterBodies(long articleId, Set<Long> chapterIds) {
         if (chapterReader == null || chapterIds.isEmpty()) return Map.of();
-        List<LiteratureChapterView.ChapterBody> views = chapterReader.findBodies(articleId, chapterIds);
-        Map<Long, String> result = new HashMap<>(views.size());
-        for (LiteratureChapterView.ChapterBody view : views) {
-            result.put(Long.parseLong(view.id()), view.bodyHtml());
-        }
-        return result;
+        return chapterReader.findBodyMap(articleId, chapterIds);
     }
 
     @Override
