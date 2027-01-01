@@ -5,9 +5,6 @@ import com.eypasoft.euframe.common.model.PageWindow;
 
 /** Relationship queries used by profile disclosure and social lists. */
 public interface FollowQueryPort {
-    boolean isFollowing(Long followerId, Long followingId);
-    long followerCount(Long userId);
-    long followingCount(Long userId);
     /** Related account IDs in descending relationship ID order; true selects accounts followed by the owner. */
     PageResult<Long> accountIds(Long userId, boolean following, PageWindow page);
 

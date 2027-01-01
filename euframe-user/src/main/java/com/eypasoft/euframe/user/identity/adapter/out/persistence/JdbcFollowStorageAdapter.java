@@ -19,26 +19,6 @@ public class JdbcFollowStorageAdapter implements FollowPersistencePort, FollowQu
     }
 
     @Override
-    public boolean isFollowing(Long followerId, Long followingId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM identity.user_follow
-                               WHERE follower_id = :followerId AND following_id = :followingId)
-                """, Map.of("followerId", followerId, "followingId", followingId), Boolean.class));
-    }
-
-    @Override
-    public long followerCount(Long userId) {
-        return jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE following_id = :userId",
-                Map.of("userId", userId), Long.class);
-    }
-
-    @Override
-    public long followingCount(Long userId) {
-        return jdbc.queryForObject("SELECT count(*) FROM identity.user_follow WHERE follower_id = :userId",
-                Map.of("userId", userId), Long.class);
-    }
-
-    @Override
     public ProfileFollowSummary profileSummary(Long targetUserId, Long viewerUserId) {
         if (viewerUserId == null || viewerUserId.equals(targetUserId)) {
             return jdbc.queryForObject("""
