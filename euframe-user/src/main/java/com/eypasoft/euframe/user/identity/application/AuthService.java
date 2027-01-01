@@ -197,7 +197,7 @@ public class AuthService implements AuthenticationUseCase {
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
 
     private void validateUsername(String username) {
-        int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+        int minLength = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
         if (username == null || username.length() < minLength || username.length() > 30
                 || !USERNAME_CHARS.matcher(username).matches()) {
             throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");

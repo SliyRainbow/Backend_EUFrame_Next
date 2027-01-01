@@ -39,7 +39,7 @@ public class HomeFeedMetricsService implements HomeFeedMetricsQuery {
             throw new com.eypasoft.euframe.common.exception.BusinessException(400, "推荐统计范围无效");
         }
         LocalDate to = clock.today();
-        LocalDate from = to.minusDays(Math.max(1, Math.min(days, MAX_DAYS)) - 1L);
+        LocalDate from = to.minusDays(Math.clamp(days, 1, MAX_DAYS) - 1L);
         List<HomeFeedStatPort.DailyStat> rows = stats.find(from, to, scope);
 
         Map<RecallChannel, Long> impressions = new EnumMap<>(RecallChannel.class);

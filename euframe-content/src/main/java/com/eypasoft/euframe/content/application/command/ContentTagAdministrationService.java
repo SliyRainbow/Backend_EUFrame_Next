@@ -112,7 +112,7 @@ public class ContentTagAdministrationService implements ManageContentTagsUseCase
     @Override
     @Transactional(readOnly = true)
     public List<ContentTagView.AliasCandidate> recommendCandidates(int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, MAX_CANDIDATE_LIMIT));
+        int safeLimit = Math.clamp(limit, 1, MAX_CANDIDATE_LIMIT);
         List<ContentTagView.TagSummary> pool = tags.loadCandidatePool(CANDIDATE_POOL_SIZE);
         if (pool.size() < 2) return List.of();
         List<ContentTagPort.TagCoOccurrence> coOccurrences = tags.loadCoOccurrences(2, CO_OCCURRENCE_POOL_SIZE);

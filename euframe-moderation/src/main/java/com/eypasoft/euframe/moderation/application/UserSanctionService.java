@@ -115,7 +115,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     @Override
     @Transactional(readOnly = true)
     public List<SanctionRecord> history(long userId, int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, MAX_HISTORY));
+        int safeLimit = Math.clamp(limit, 1, MAX_HISTORY);
         return views(sanctions.history(userId, safeLimit));
     }
 

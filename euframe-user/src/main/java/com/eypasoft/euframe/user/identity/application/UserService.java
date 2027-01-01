@@ -281,7 +281,7 @@ public class UserService implements UserProfileUseCase {
 
     private PageResult<UserProfileView> socialProfiles(Long userId, Long viewerId, int page, int size, boolean following) {
         requireSocialListAccess(userId, viewerId, following);
-        PageWindow window = new PageWindow(Math.max(0, page - 1), Math.max(1, Math.min(size, 100)));
+        PageWindow window = new PageWindow(Math.max(0, page - 1), Math.clamp(size, 1, 100));
         PageResult<Long> relations = follows.accountIds(userId, following, window);
         if (relations.empty()) return PageResult.of(java.util.List.of(), window, relations.totalElements());
         Map<Long, IdentityAccount> userMap = accounts.findAllById(relations.content()).stream()
@@ -359,7 +359,7 @@ public class UserService implements UserProfileUseCase {
                     if (!runtimeSettings.allowChangeUsername()) {
                         throw new BusinessException(403, "user.username_change_disabled", "当前不允许修改用户名");
                     }
-                    int minLength = Math.max(3, Math.min(20, runtimeSettings.usernameMinLength()));
+                    int minLength = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
                     if (nextUsername.length() < minLength || nextUsername.length() > 30
                             || !USERNAME_CHARS.matcher(nextUsername).matches()) {
                         throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");

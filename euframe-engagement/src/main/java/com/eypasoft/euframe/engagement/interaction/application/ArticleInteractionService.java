@@ -150,7 +150,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Transactional(readOnly = true)
     public CommentPage getComments(long articleId, Long actorId, Long cursor, int size, CommentSort sort) {
         requireAccessible(articleId, actorId);
-        int safeSize = Math.max(1, Math.min(size, 50));
+        int safeSize = Math.clamp(size, 1, 50);
         if (cursor != null && cursor <= 0) throw new BusinessException("评论游标无效");
         long queryActorId = actorId == null || actorId <= 0 ? -1 : actorId;
         Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(actorId);
@@ -348,7 +348,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         }
         if (cursor != null && cursor <= 0) throw new BusinessException(400, "评论游标无效");
         long queryActorId = actorId == null ? -1 : actorId;
-        int safeSize = Math.max(1, Math.min(size, 50));
+        int safeSize = Math.clamp(size, 1, 50);
         var slice = excludedAuthorIds.isEmpty()
                 ? persistence.findChildren(articleId, root.id(), queryActorId, cursor, safeSize)
                 : persistence.findChildren(articleId, root.id(), queryActorId, cursor, safeSize, excludedAuthorIds);
@@ -532,7 +532,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     public UserCommentPage getUserComments(long userId, Long viewerId, int page, int size) {
         requireActor(userId);
         int safePage = Math.max(1, page);
-        int safeSize = Math.max(1, Math.min(size, 50));
+        int safeSize = Math.clamp(size, 1, 50);
         int offset = Math.multiplyExact(safePage - 1, safeSize);
         InteractionPersistencePort.UserCommentSlice slice = persistence.findUserComments(userId, offset, safeSize, viewers.audience(viewerId));
         int totalPages = slice.total() == 0 ? 0 : (int) Math.ceil((double) slice.total() / safeSize);

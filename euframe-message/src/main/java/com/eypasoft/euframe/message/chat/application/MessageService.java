@@ -106,7 +106,7 @@ public class MessageService implements ChatMessageUseCase {
         requireMessagesEnabled();
         requireActor(currentUserId);
         List<ChatMessageView> latest = messages.recentConversations(currentUserId,
-                new PageWindow(Math.max(0, page), Math.max(1, Math.min(size, 100))));
+                new PageWindow(Math.max(0, page), Math.clamp(size, 1, 100)));
         if (latest.isEmpty()) return List.of();
         Set<Long> otherIds = new LinkedHashSet<>();
         for (ChatMessageView message : latest) {

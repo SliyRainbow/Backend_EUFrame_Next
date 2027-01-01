@@ -34,7 +34,7 @@ public class RelatedContentService implements GetRelatedContentUseCase {
 
     @Override
     public List<ContentFeedView.Item> related(Long viewerId, long articleId, int size, ContentRating viewerRating) {
-        int limit = Math.max(1, Math.min(size, MAX_SIZE));
+        int limit = Math.clamp(size, 1, MAX_SIZE);
         List<Long> ranked = candidates.rankedFor(articleId, viewerRating);
         if (ranked.isEmpty()) return List.of();
 

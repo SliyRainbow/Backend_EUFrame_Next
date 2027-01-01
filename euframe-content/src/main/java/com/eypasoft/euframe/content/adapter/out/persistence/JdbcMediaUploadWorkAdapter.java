@@ -190,7 +190,7 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
                 WHERE available_at<=CURRENT_TIMESTAMP AND (token IS NULL OR lease_until<CURRENT_TIMESTAMP)
                   AND NOT EXISTS(SELECT 1 FROM content.media_upload_part_lease p WHERE p.session_id=w.session_id AND p.lease_until>CURRENT_TIMESTAMP)
                 ORDER BY available_at,w.session_id LIMIT :limit FOR UPDATE OF w SKIP LOCKED
-                """, Map.of("limit", Math.max(1, Math.min(limit, 10))), UUID.class);
+                """, Map.of("limit", Math.clamp(limit, 1, 10)), UUID.class);
         return ids.stream().flatMap(id -> claimOne(id).stream()).toList();
     }
 
@@ -199,7 +199,7 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
         var ids = jdbc.queryForList("""
                 SELECT session_id FROM content.media_upload_session WHERE status IN ('CREATED','UPLOADING','UPLOADED')
                     AND expires_at<CURRENT_TIMESTAMP ORDER BY expires_at,session_id LIMIT :limit FOR UPDATE SKIP LOCKED
-                """, Map.of("limit", Math.max(1, Math.min(limit, 100))), UUID.class);
+                """, Map.of("limit", Math.clamp(limit, 1, 100)), UUID.class);
         for (UUID id:ids) {
             jdbc.update("UPDATE content.media_upload_session SET status='EXPIRED',version=version+1 WHERE session_id=:id", Map.of("id", id));
         }

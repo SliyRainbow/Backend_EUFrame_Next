@@ -98,7 +98,7 @@ public class DocumentationService implements ReadDocumentationUseCase, ManageDoc
     @Transactional
     public void deleteCategory(long id, long version) { store.deleteCategory(id, version); }
 
-    private static PageWindow window(int page, int size) { return new PageWindow(Math.max(0, page - 1), Math.max(1, Math.min(size, 100))); }
+    private static PageWindow window(int page, int size) { return new PageWindow(Math.max(0, page - 1), Math.clamp(size, 1, 100)); }
     private static String keyword(String value) { return text(value, 100, false); }
     private static String slug(String value, int max) {
         String normalized = text(value, max, true);

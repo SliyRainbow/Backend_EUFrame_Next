@@ -99,7 +99,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     @Override
     public List<String> suggestions(String keyword, int size, ContentRating viewerRating) {
         if (keyword == null || keyword.isBlank()) return List.of();
-        return reader.suggestions(keyword.trim(), Math.max(1, Math.min(size, 20)), viewerRating);
+        return reader.suggestions(keyword.trim(), Math.clamp(size, 1, 20), viewerRating);
     }
 
     @Override

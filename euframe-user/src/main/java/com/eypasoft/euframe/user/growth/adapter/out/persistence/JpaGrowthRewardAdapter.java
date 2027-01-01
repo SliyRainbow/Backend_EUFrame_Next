@@ -68,6 +68,6 @@ public class JpaGrowthRewardAdapter implements GrowthRewardPersistencePort {
 
     @Override
     public int deleteExperienceBefore(Instant cutoff, int limit) {
-        return entries.deleteCreatedBeforeBatch(cutoff, Math.max(1, Math.min(limit, 1000)));
+        return entries.deleteCreatedBeforeBatch(cutoff, Math.clamp(limit, 1, 1000));
     }
 }
