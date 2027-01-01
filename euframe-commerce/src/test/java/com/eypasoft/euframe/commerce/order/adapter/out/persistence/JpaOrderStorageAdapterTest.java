@@ -1,0 +1,146 @@
+package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
+
+import com.eypasoft.euframe.commerce.domain.OrderStatus;
+import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** Unit tests for {@link JpaOrderStorageAdapter#findByBuyer} keyword search pagination and count short-circuiting. */
+class JpaOrderStorageAdapterTest {
+
+    private static final long BUYER_ID = 42L;
+    private static final long MERCHANT_ID = 7L;
+    private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
+
+    private ShopOrderRepository orders;
+    private OrderLineRepository lines;
+    private OrderEventRepository events;
+    private OrderShipmentRepository shipments;
+    private JpaOrderStorageAdapter adapter;
+
+    @BeforeEach
+    void setUp() {
+        orders = mock(ShopOrderRepository.class);
+        lines = mock(OrderLineRepository.class);
+        events = mock(OrderEventRepository.class);
+        shipments = mock(OrderShipmentRepository.class);
+        adapter = new JpaOrderStorageAdapter(orders, lines, events, shipments, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void firstPageWithFewerItemsThanPageSizeSkipsCountQueryAndPreservesOrder() {
+        ShopOrderEntity older = orderEntity(101L, "ORD-101", OrderStatus.PAID);
+        ShopOrderEntity newer = orderEntity(202L, "ORD-202", OrderStatus.PAID);
+        when(orders.searchByBuyerIds(BUYER_ID, "PAID", "%twilight%", 10, 0L))
+                .thenReturn(List.of(202L, 101L));
+        when(orders.findAllById(List.of(202L, 101L))).thenReturn(List.of(older, newer));
+        when(lines.findByOrderIdInOrderByIdAsc(List.of(202L, 101L)))
+                .thenReturn(List.of(lineEntity(1L, 101L), lineEntity(2L, 202L)));
+        when(shipments.findByOrderIdIn(List.of(202L, 101L))).thenReturn(List.of());
+
+        PageResult<ShopOrder> page = adapter.findByBuyer(BUYER_ID, OrderStatus.PAID, "Twilight", new PageWindow(0, 10));
+
+        assertThat(page.totalElements()).isEqualTo(2L);
+        assertThat(page.content()).extracting(ShopOrder::id).containsExactly(202L, 101L);
+        verify(orders, never()).countSearchByBuyer(anyLong(), any(), anyString());
+    }
+
+    @Test
+    void emptyFirstPageSkipsCountQuery() {
+        when(orders.searchByBuyerIds(BUYER_ID, null, "%missing%", 10, 0L)).thenReturn(List.of());
+
+        PageResult<ShopOrder> page = adapter.findByBuyer(BUYER_ID, null, "missing", new PageWindow(0, 10));
+
+        assertThat(page.content()).isEmpty();
+        assertThat(page.totalElements()).isZero();
+        verify(orders, never()).countSearchByBuyer(anyLong(), any(), anyString());
+        verify(orders, never()).findAllById(any());
+    }
+
+    @Test
+    void fullFirstPageRunsCountQuery() {
+        ShopOrderEntity first = orderEntity(301L, "ORD-301", OrderStatus.PENDING_PAYMENT);
+        ShopOrderEntity second = orderEntity(300L, "ORD-300", OrderStatus.PENDING_PAYMENT);
+        when(orders.searchByBuyerIds(BUYER_ID, null, "%stand%", 2, 0L)).thenReturn(List.of(301L, 300L));
+        when(orders.countSearchByBuyer(BUYER_ID, null, "%stand%")).thenReturn(5L);
+        when(orders.findAllById(List.of(301L, 300L))).thenReturn(List.of(second, first));
+        when(lines.findByOrderIdInOrderByIdAsc(List.of(301L, 300L)))
+                .thenReturn(List.of(lineEntity(10L, 301L), lineEntity(11L, 300L)));
+        when(shipments.findByOrderIdIn(List.of(301L, 300L))).thenReturn(List.of());
+
+        PageResult<ShopOrder> page = adapter.findByBuyer(BUYER_ID, null, "stand", new PageWindow(0, 2));
+
+        assertThat(page.totalElements()).isEqualTo(5L);
+        assertThat(page.content()).extracting(ShopOrder::id).containsExactly(301L, 300L);
+        verify(orders).countSearchByBuyer(BUYER_ID, null, "%stand%");
+    }
+
+    @Test
+    void subsequentPageWithPartialResultsRunsCountQuery() {
+        ShopOrderEntity last = orderEntity(100L, "ORD-100", OrderStatus.PAID);
+        when(orders.searchByBuyerIds(BUYER_ID, "PAID", "%poster%", 2, 2L)).thenReturn(List.of(100L));
+        when(orders.countSearchByBuyer(BUYER_ID, "PAID", "%poster%")).thenReturn(3L);
+        when(orders.findAllById(List.of(100L))).thenReturn(List.of(last));
+        when(lines.findByOrderIdInOrderByIdAsc(List.of(100L))).thenReturn(List.of(lineEntity(20L, 100L)));
+        when(shipments.findByOrderIdIn(List.of(100L))).thenReturn(List.of());
+
+        PageResult<ShopOrder> page = adapter.findByBuyer(BUYER_ID, OrderStatus.PAID, "poster", new PageWindow(1, 2));
+
+        assertThat(page.totalElements()).isEqualTo(3L);
+        assertThat(page.content()).extracting(ShopOrder::id).containsExactly(100L);
+        verify(orders).countSearchByBuyer(BUYER_ID, "PAID", "%poster%");
+    }
+
+    @Test
+    void emptyOutOfRangePageRunsCountQuery() {
+        when(orders.searchByBuyerIds(BUYER_ID, "PAID", "%poster%", 2, 6L)).thenReturn(List.of());
+        when(orders.countSearchByBuyer(BUYER_ID, "PAID", "%poster%")).thenReturn(3L);
+
+        PageResult<ShopOrder> page = adapter.findByBuyer(BUYER_ID, OrderStatus.PAID, "poster", new PageWindow(3, 2));
+
+        assertThat(page.content()).isEmpty();
+        assertThat(page.totalElements()).isEqualTo(3L);
+        verify(orders).countSearchByBuyer(BUYER_ID, "PAID", "%poster%");
+        verify(orders, never()).findAllById(any());
+    }
+
+    private static ShopOrderEntity orderEntity(long id, String orderNo, OrderStatus status) {
+        ShopOrderEntity entity = new ShopOrderEntity(orderNo, BUYER_ID, MERCHANT_ID, null, FIXED_NOW);
+        ReflectionTestUtils.setField(entity, "id", id);
+        entity.setStatus(status.name());
+        entity.setTotalAmount(new BigDecimal("39.90"));
+        entity.setTotalPoints(0L);
+        entity.setCharges(BigDecimal.ZERO, 0L, BigDecimal.ZERO);
+        return entity;
+    }
+
+    private static OrderLineEntity lineEntity(long id, long orderId) {
+        OrderLineEntity entity = new OrderLineEntity(orderId);
+        ReflectionTestUtils.setField(entity, "id", id);
+        entity.setProductTitle("Twilight Stand");
+        entity.setSkuName("Standard");
+        entity.setUnitPriceAmount(new BigDecimal("39.90"));
+        entity.setQuantity(1);
+        entity.setLineTotalAmount(new BigDecimal("39.90"));
+        entity.setLineTotalPoints(0L);
+        return entity;
+    }
+}

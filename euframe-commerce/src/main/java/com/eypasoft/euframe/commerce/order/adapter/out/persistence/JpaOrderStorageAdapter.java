@@ -109,16 +109,17 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
             return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
         }
         String statusName = status == null ? null : status.name();
-        List<ShopOrderRepository.OrderSearchHit> hits =
-                orders.searchByBuyerWindowed(buyerUserId, statusName, pattern, window.size(), window.offset());
-        if (hits.isEmpty()) {
+        List<Long> orderedIds =
+                orders.searchByBuyerIds(buyerUserId, statusName, pattern, window.size(), window.offset());
+        if (orderedIds.isEmpty()) {
             long total = window.number() == 0
                     ? 0L
                     : orders.countSearchByBuyer(buyerUserId, statusName, pattern);
             return PageResult.of(List.of(), window, total);
         }
-        long total = hits.getFirst().getTotalCount();
-        List<Long> orderedIds = hits.stream().map(ShopOrderRepository.OrderSearchHit::getId).toList();
+        long total = window.number() == 0 && orderedIds.size() < window.size()
+                ? orderedIds.size()
+                : orders.countSearchByBuyer(buyerUserId, statusName, pattern);
         Map<Long, ShopOrderEntity> byId = orders.findAllById(orderedIds).stream()
                 .collect(Collectors.toMap(ShopOrderEntity::getId, entity -> entity));
         List<ShopOrderEntity> orderedEntities = orderedIds.stream()

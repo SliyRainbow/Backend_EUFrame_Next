@@ -208,6 +208,7 @@ class OrderPersistenceIntegrationTest {
         assertThat(byTitlePage0.totalElements()).isEqualTo(2);
         assertThat(byTitlePage0.content()).extracting(ShopOrder::id).containsExactly(savedGamma.id());
         var byTitlePage1 = orders.findByBuyer(BUYER_ID, null, "twilight", new PageWindow(1, 1));
+        assertThat(byTitlePage1.totalElements()).isEqualTo(2);
         assertThat(byTitlePage1.content()).extracting(ShopOrder::id).containsExactly(savedAlpha.id());
 
         // SKU name (case-insensitive + literal underscore)
