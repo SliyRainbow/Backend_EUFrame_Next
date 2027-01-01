@@ -751,16 +751,16 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             case GALLERY -> new ContentFeedReader.GalleryData(rs.getString("layout_style"));
             case GAME -> new ContentFeedReader.GameData(rs.getString("engine"));
         };
-        OffsetDateTime published = rs.getObject("published_at", OffsetDateTime.class);
         return new SearchRow(
                 rs.getLong("id"), rs.getLong("author_id"), rs.getString("title"), rs.getString("summary"),
                 JdbcValues.nullableLong(rs, "effective_cover_asset_id"), type,
                 ArticleStatus.valueOf(rs.getString("status")),
                 ContentRating.valueOf(rs.getString("content_rating")), tags(rs.getArray("tags")),
                 rs.getLong("view_count"), rs.getLong("like_count"),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getObject("updated_at", OffsetDateTime.class).toInstant(), preview,
-                rs.getLong("comment_count"), rs.getLong("favorite_count"), published == null ? null : published.toInstant()
+                JdbcValues.offsetInstant(rs, "created_at"),
+                JdbcValues.offsetInstant(rs, "updated_at"), preview,
+                rs.getLong("comment_count"), rs.getLong("favorite_count"),
+                JdbcValues.offsetInstant(rs, "published_at")
         );
     }
 

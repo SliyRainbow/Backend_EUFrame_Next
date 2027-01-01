@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.TimelineBound;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.forum.application.port.out.ForumContentSanitizerPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort;
@@ -354,7 +355,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         }
         sql.append(" ORDER BY f.created_at DESC, f.topic_id DESC LIMIT :limit");
         return jdbc.query(sql.toString(), params,
-                (rs, rowNum) -> new FavoriteRecord(mapRow(rs, rowNum), JdbcForumBoardAdapter.instant(rs, "favorited_at")));
+                (rs, rowNum) -> new FavoriteRecord(mapRow(rs, rowNum), JdbcValues.timestampInstant(rs, "favorited_at")));
     }
 
     @Override
@@ -782,8 +783,6 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     private static TopicRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
-        long acceptedReplyId = rs.getLong("accepted_reply_id");
-        boolean hasAccepted = !rs.wasNull();
         return new TopicRecord(
                 rs.getLong("id"),
                 rs.getLong("board_id"),
@@ -791,7 +790,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 rs.getString("board_name"),
                 rs.getLong("author_id"),
                 rs.getString("type"),
-                hasAccepted ? acceptedReplyId : null,
+                JdbcValues.nullableLong(rs, "accepted_reply_id"),
                 rs.getString("title"),
                 rs.getString("content_html"),
                 rs.getString("cover_image"),
@@ -806,9 +805,9 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 rs.getInt("score_total"),
                 rs.getInt("hot_score"),
                 rs.getString("board_view_access"),
-                JdbcForumBoardAdapter.instant(rs, "last_reply_at"),
-                JdbcForumBoardAdapter.instant(rs, "created_at"),
-                JdbcForumBoardAdapter.instant(rs, "published_at"),
+                JdbcValues.timestampInstant(rs, "last_reply_at"),
+                JdbcValues.timestampInstant(rs, "created_at"),
+                JdbcValues.timestampInstant(rs, "published_at"),
                 textArray(rs, "preview_images"),
                 rs.getBoolean("author_in_good_standing"),
                 rs.getBoolean("board_active"),

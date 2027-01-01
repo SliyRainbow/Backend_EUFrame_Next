@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.forum.application.port.out.ForumBoardPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -9,8 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -214,14 +213,13 @@ public class JdbcForumBoardAdapter implements ForumBoardPersistencePort {
     }
 
     private static BoardRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
-        Timestamp lastActiveAt = rs.getTimestamp("last_active_at");
         return new BoardRecord(
                 rs.getLong("id"),
                 rs.getString("slug"),
                 rs.getString("name"),
                 rs.getString("description"),
                 rs.getString("icon"),
-                categoryId(rs),
+                JdbcValues.nullableLong(rs, "category_id"),
                 rs.getString("category_slug"),
                 rs.getString("category_name"),
                 rs.getString("view_access"),
@@ -229,7 +227,7 @@ public class JdbcForumBoardAdapter implements ForumBoardPersistencePort {
                 rs.getLong("topic_count"),
                 rs.getLong("reply_count"),
                 rs.getLong("follow_count"),
-                lastActiveAt == null ? null : lastActiveAt.toInstant()
+                JdbcValues.timestampInstant(rs, "last_active_at")
         );
     }
 
@@ -242,7 +240,7 @@ public class JdbcForumBoardAdapter implements ForumBoardPersistencePort {
                 rs.getString("icon"),
                 rs.getInt("sort"),
                 rs.getString("status"),
-                categoryId(rs),
+                JdbcValues.nullableLong(rs, "category_id"),
                 rs.getString("category_slug"),
                 rs.getString("category_name"),
                 rs.getString("view_access"),
@@ -250,17 +248,7 @@ public class JdbcForumBoardAdapter implements ForumBoardPersistencePort {
                 rs.getLong("topic_count"),
                 rs.getLong("reply_count"),
                 rs.getLong("follow_count"),
-                instant(rs, "last_active_at")
+                JdbcValues.timestampInstant(rs, "last_active_at")
         );
-    }
-
-    private static Long categoryId(ResultSet rs) throws SQLException {
-        long value = rs.getLong("category_id");
-        return rs.wasNull() ? null : value;
-    }
-
-    static Instant instant(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
-        return value == null ? null : value.toInstant();
     }
 }

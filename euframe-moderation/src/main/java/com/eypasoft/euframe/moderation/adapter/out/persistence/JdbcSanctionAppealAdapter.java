@@ -103,15 +103,13 @@ public class JdbcSanctionAppealAdapter implements SanctionAppealPersistencePort 
     }
 
     private static AppealRow mapRow(ResultSet rs, int rowNum) throws SQLException {
-        long reviewedBy = rs.getLong("reviewed_by");
-        boolean hasReviewer = !rs.wasNull();
         return new AppealRow(
                 rs.getLong("id"),
                 rs.getLong("sanction_id"),
                 rs.getLong("user_id"),
                 rs.getString("reason"),
                 rs.getString("status"),
-                hasReviewer ? reviewedBy : null,
+                JdbcValues.nullableLong(rs, "reviewed_by"),
                 rs.getString("review_note"),
                 JdbcValues.offsetInstant(rs, "reviewed_at"),
                 JdbcValues.offsetInstant(rs, "created_at"));

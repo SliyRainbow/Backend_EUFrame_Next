@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
 import com.eypasoft.euframe.content.api.model.ContentRating;
@@ -9,7 +10,6 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -86,14 +86,9 @@ public class JdbcLiteratureChapterReader implements LiteratureChapterReader {
                 Long.toString(rs.getLong("id")), Long.toString(rs.getLong("article_id")), rs.getInt("position"),
                 rs.getString("title"), rs.getString("body_html"), rs.getInt("word_count"),
                 // 作品发布时已有的章节都记了首次发布时间；缺了（绕过应用写入的数据）就不显示日期
-                optionalInstant(rs, "published_at"), rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
+                JdbcValues.offsetInstant(rs, "published_at"), JdbcValues.offsetInstant(rs, "updated_at"),
                 optionalId(rs, "previous_id"), optionalId(rs, "next_id")
         ), rs.getLong("author_id"), ContentRating.valueOf(rs.getString("content_rating")));
-    }
-
-    private static java.time.Instant optionalInstant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
     }
 
     private static String optionalId(ResultSet rs, String column) throws SQLException {

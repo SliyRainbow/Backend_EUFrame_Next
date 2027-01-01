@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.forum.application.port.out.ForumModeratorApplicationPort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -84,8 +85,6 @@ public class JdbcForumModeratorApplicationAdapter implements ForumModeratorAppli
     }
 
     private static ApplicationRow mapRow(ResultSet rs, int rowNum) throws SQLException {
-        long handledBy = rs.getLong("handled_by");
-        boolean handled = !rs.wasNull();
         return new ApplicationRow(
                 rs.getLong("id"),
                 rs.getLong("board_id"),
@@ -94,10 +93,10 @@ public class JdbcForumModeratorApplicationAdapter implements ForumModeratorAppli
                 rs.getLong("user_id"),
                 rs.getString("reason"),
                 rs.getString("status"),
-                handled ? handledBy : null,
-                JdbcForumBoardAdapter.instant(rs, "handled_at"),
+                JdbcValues.nullableLong(rs, "handled_by"),
+                JdbcValues.timestampInstant(rs, "handled_at"),
                 rs.getString("handled_note"),
-                JdbcForumBoardAdapter.instant(rs, "created_at")
+                JdbcValues.timestampInstant(rs, "created_at")
         );
     }
 }

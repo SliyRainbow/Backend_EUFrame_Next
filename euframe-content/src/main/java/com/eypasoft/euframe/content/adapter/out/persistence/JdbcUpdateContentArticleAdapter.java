@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
@@ -59,8 +60,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 """, Map.of("articleId", articleId), (rs, rowNumber) -> new ArticleEditState(
                 rs.getLong("id"), rs.getLong("author_id"), ArticleType.valueOf(rs.getString("article_type")),
                 ArticleStatus.valueOf(rs.getString("status")),
-                rs.getObject("published_at", OffsetDateTime.class) == null
-                        ? null : rs.getObject("published_at", OffsetDateTime.class).toInstant(),
+                JdbcValues.offsetInstant(rs, "published_at"),
                 rs.getLong("version"), longSet(rs.getArray("blank_chapter_ids")), rs.getBoolean("has_revision"),
                 longSet(rs.getArray("download_asset_ids"))
         )).stream().findFirst();
