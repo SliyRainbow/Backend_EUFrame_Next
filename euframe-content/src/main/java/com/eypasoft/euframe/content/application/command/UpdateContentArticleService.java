@@ -7,7 +7,6 @@ import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.LiteratureChapterReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
-import com.eypasoft.euframe.content.application.query.LiteratureChapterView;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -177,11 +175,7 @@ public class UpdateContentArticleService implements UpdateContentArticleUseCase 
                 .distinct()
                 .toList();
         if (candidateIds.isEmpty()) return Map.of();
-        Map<Long, String> bodies = new HashMap<>();
-        for (LiteratureChapterView.ChapterBody item : chapterReader.findBodies(articleId, candidateIds)) {
-            bodies.put(Long.parseLong(item.id()), item.bodyHtml());
-        }
-        return bodies;
+        return chapterReader.findBodyMap(articleId, candidateIds);
     }
 
     private static BusinessException editedElsewhere() {
