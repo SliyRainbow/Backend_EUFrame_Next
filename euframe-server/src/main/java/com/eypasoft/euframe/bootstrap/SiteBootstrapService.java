@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.eypasoft.euframe.user.growth.application.port.in.UserGrowthUseCase;
+import com.eypasoft.euframe.user.identity.application.PasswordPolicy;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
 import com.eypasoft.euframe.user.ledger.application.UserWalletService;
@@ -301,26 +302,7 @@ public class SiteBootstrapService {
     }
 
     private void validatePassword(String password, String username) {
-        int minLength = Math.clamp(runtimeSettings.passwordMinLength(), 6, 32);
-        if (password == null || password.length() < minLength) {
-            throw new BusinessException("密码至少 " + minLength + " 位");
-        }
-        if (password.length() > 64) {
-            throw new BusinessException("密码长度不超过 64 位");
-        }
-        boolean hasLetter = false;
-        boolean hasDigit = false;
-        for (int i = 0; i < password.length(); i++) {
-            char c = password.charAt(i);
-            if (Character.isLetter(c)) hasLetter = true;
-            else if (Character.isDigit(c)) hasDigit = true;
-        }
-        if (!hasLetter || !hasDigit) {
-            throw new BusinessException("密码必须同时包含字母和数字");
-        }
-        if (password.equalsIgnoreCase(username)) {
-            throw new BusinessException("密码不能与用户名相同");
-        }
+        PasswordPolicy.requireAcceptable(password, username, runtimeSettings.passwordMinLength());
     }
 
     private static String normalizeRequired(String raw, int maxLen, String label) {

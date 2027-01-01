@@ -191,17 +191,12 @@ public class AuthService implements AuthenticationUseCase {
         });
     }
 
-    // 用户名与邮箱的格式；密码强度由注册、改密和找回密码共用的 PasswordPolicy 校验。
+    // 邮箱格式；用户名规则由 UsernamePolicy 校验，密码强度由注册、改密、找回密码与建站初始化共用的 PasswordPolicy 校验。
 
-    private static final java.util.regex.Pattern USERNAME_CHARS = java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]+$");
     private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
 
     private void validateUsername(String username) {
-        int minLength = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
-        if (username == null || username.length() < minLength || username.length() > 30
-                || !USERNAME_CHARS.matcher(username).matches()) {
-            throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
-        }
+        UsernamePolicy.requireAcceptable(username, runtimeSettings.usernameMinLength());
     }
 
     private void validateEmail(String email) {
