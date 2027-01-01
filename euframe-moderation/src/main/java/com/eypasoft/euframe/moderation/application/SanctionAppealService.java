@@ -160,7 +160,7 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
                     row.id(),
                     row.sanctionId(),
                     row.userId(),
-                    displayName(people.get(row.userId()), row.userId()),
+                    IdentityAccountView.displayNameOf(people.get(row.userId()), row.userId()),
                     sanction == null ? "MUTE" : sanction.type(),
                     sanction == null ? "" : sanction.reason(),
                     sanction == null ? null : sanction.startsAt(),
@@ -170,7 +170,7 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
                     row.reason(),
                     row.status(),
                     row.reviewedBy(),
-                    row.reviewedBy() == null ? null : displayName(people.get(row.reviewedBy()), row.reviewedBy()),
+                    row.reviewedBy() == null ? null : IdentityAccountView.displayNameOf(people.get(row.reviewedBy()), row.reviewedBy()),
                     row.reviewNote(),
                     row.reviewedAt(),
                     row.createdAt());
@@ -206,13 +206,6 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
                 row.reviewNote(),
                 row.reviewedAt(),
                 row.createdAt());
-    }
-
-    private static String displayName(IdentityAccountView account, long fallbackId) {
-        if (account == null) return "用户" + fallbackId;
-        if (account.nickname() != null && !account.nickname().isBlank()) return account.nickname().trim();
-        if (account.username() != null && !account.username().isBlank()) return account.username().trim();
-        return "用户" + fallbackId;
     }
 
     private static String normalizeRequiredReason(String reason) {
