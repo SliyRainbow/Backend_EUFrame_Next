@@ -42,6 +42,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.usernameNormalized = :account")
     Optional<User> findByUsernameForUpdate(String account);
 
+    /**
+     * Paginates users by account status ordered by {@code id DESC}.
+     * Active-user ({@code status = 1}) public directory browsing and count queries rely on the
+     * partial index {@code idx_user_account_active_id}.
+     */
     Page<User> findByStatusOrderByIdDesc(Integer status, Pageable pageable);
 
     @Query(

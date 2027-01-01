@@ -147,6 +147,47 @@ class UserSearchPersistenceIntegrationTest {
         assertThat(byKeyword.totalElements()).isEqualTo(3);
     }
 
+    @Test
+    void activeUserPaginationAndCountQueriesUsePartialActiveIdIndex() {
+        String bulkPrefix = PREFIX + "plan-";
+        try {
+            jdbc.update("""
+                    INSERT INTO identity.user_account
+                        (username, email, password, role, status, created_at, updated_at)
+                    SELECT ? || n, ? || n || '@example.test', 'hashed-secret', 'USER',
+                           CASE WHEN n % 5 = 0 THEN 0 ELSE 1 END,
+                           now(), now()
+                    FROM generate_series(1, 1000) n
+                    """, bulkPrefix, bulkPrefix);
+            jdbc.execute("VACUUM ANALYZE identity.user_account");
+
+            String pagePlan = String.join("\n", jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    SELECT * FROM identity.user_account
+                    WHERE status = 1
+                    ORDER BY id DESC
+                    LIMIT 20 OFFSET 0
+                    """, String.class));
+            String countPlan = String.join("\n", jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    SELECT COUNT(*) FROM identity.user_account
+                    WHERE status = 1
+                    """, String.class));
+
+            assertThat(pagePlan)
+                    .as("Page query EXPLAIN (ANALYZE, BUFFERS):\n%s", pagePlan)
+                    .contains("idx_user_account_active_id")
+                    .doesNotContain("Seq Scan")
+                    .doesNotContain("Sort");
+            assertThat(countPlan)
+                    .as("Count query EXPLAIN (ANALYZE, BUFFERS):\n%s", countPlan)
+                    .contains("Index Only Scan using idx_user_account_active_id")
+                    .doesNotContain("Seq Scan");
+        } finally {
+            jdbc.update("DELETE FROM identity.user_account WHERE username LIKE ?", bulkPrefix + "%");
+        }
+    }
+
     private IdentityAccount saveUser(String username, String nickname, String email, AccountStatus status) {
         IdentityAccount account = new IdentityAccount();
         account.setUsername(username);
