@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.settlement.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
@@ -104,7 +105,7 @@ public final class MerchantWithdrawal {
         }
         requireStatus(WithdrawalStatus.PROCESSING, "登记打款");
         requireHandler(adminUserId);
-        this.paymentReference = requireText(reference, PAYMENT_REFERENCE_MAX_LENGTH,
+        this.paymentReference = CommerceTextRules.requireText(reference, PAYMENT_REFERENCE_MAX_LENGTH,
                 "commerce.withdrawal.reference_required", "请填写打款流水号或备注");
         close(WithdrawalStatus.PAID, now);
     }
@@ -119,8 +120,8 @@ public final class MerchantWithdrawal {
         } else {
             requireStatus(WithdrawalStatus.REQUESTED, "驳回");
         }
-        this.rejectReason = requireText(reason, REJECT_REASON_MAX_LENGTH, "commerce.withdrawal.reason_required",
-                "请写明驳回原因");
+        this.rejectReason = CommerceTextRules.requireText(reason, REJECT_REASON_MAX_LENGTH,
+                "commerce.withdrawal.reason_required", "请写明驳回原因");
         this.handledBy = adminUserId;
         close(WithdrawalStatus.REJECTED, now);
     }
@@ -205,14 +206,5 @@ public final class MerchantWithdrawal {
             throw new BusinessException(409, "commerce.withdrawal.taken_by_other",
                     "这笔提现正由管理员 #" + handledBy + " 打款，只有这位管理员能登记打款或驳回");
         }
-    }
-
-    private static String requireText(String value, int maxLength, String key, String message) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) throw new BusinessException(400, key, message);
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, key, message + "（最多 " + maxLength + " 字）");
-        }
-        return trimmed;
     }
 }
