@@ -581,11 +581,27 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 a.author_id = :ownerId
                 AND a.deleted_at IS NULL
                 """ + typePredicate;
-        List<SearchRow> items = enrichGames(jdbc.query(cardSelect() + " WHERE " + predicate
-                + " ORDER BY a.updated_at DESC, a.id DESC LIMIT :limit OFFSET :offset ", parameters, this::mapRow));
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
-                parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+        String selectPageSql = """
+                WITH selected AS MATERIALIZED (
+                    SELECT a.id, a.updated_at
+                    FROM content.article a
+                    WHERE %s
+                    ORDER BY a.updated_at DESC, a.id DESC
+                    LIMIT :limit OFFSET :offset
+                )
+                """.formatted(predicate)
+                + selectedCardSelect()
+                + " ORDER BY selected.updated_at DESC, selected.id DESC ";
+        List<SearchRow> items = enrichGames(jdbc.query(selectPageSql, parameters, this::mapRow));
+        long total;
+        if (pageable.offset() == 0 && items.size() < pageable.size()) {
+            total = items.size();
+        } else {
+            Long counted = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a WHERE " + predicate,
+                    parameters, Long.class);
+            total = counted == null ? 0L : counted;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     @Override
