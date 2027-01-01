@@ -4,8 +4,6 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -46,7 +44,7 @@ public final class PaymentAttempt {
         this.amount = Objects.requireNonNull(amount, "amount");
         this.status = Objects.requireNonNull(status, "status");
         this.channelTradeNo = channelTradeNo;
-        this.rawNotify = rawNotify == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(rawNotify));
+        this.rawNotify = NotifyPayloads.copyOf(rawNotify);
         this.notifyCount = notifyCount;
         this.paidAt = paidAt;
     }
@@ -128,7 +126,7 @@ public final class PaymentAttempt {
     public void recordNotify(Map<String, Object> raw) {
         this.notifyCount++;
         if (hasReceivedMoney()) return;
-        this.rawNotify = raw == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(raw));
+        this.rawNotify = NotifyPayloads.copyOf(raw);
     }
 
     private void receive(PaymentAttemptStatus received, String tradeNo, Map<String, Object> raw, Instant now) {
@@ -137,7 +135,7 @@ public final class PaymentAttempt {
         }
         this.status = received;
         this.channelTradeNo = tradeNo;
-        this.rawNotify = raw == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(raw));
+        this.rawNotify = NotifyPayloads.copyOf(raw);
         this.notifyCount++;
         this.paidAt = Objects.requireNonNull(now, "now");
     }
