@@ -2,8 +2,7 @@ package com.eypasoft.euframe.commerce.evaluation.adapter.in.web;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
-
-import java.util.Locale;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 
 /** 评价各控制器共用的小工具：取登录者、解析筛选参数。 */
 final class EvaluationWebSupport {
@@ -20,10 +19,6 @@ final class EvaluationWebSupport {
 
     /** 查询参数按小写传（with_images），枚举是大写：统一在这里转换，非法值是 400 而不是 500。 */
     static <E extends Enum<E>> E parseFilter(Class<E> type, String raw) {
-        try {
-            return Enum.valueOf(type, raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException | NullPointerException invalid) {
-            throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
-        }
+        return EnumQueryParams.parseRequired(raw, type, "commerce.evaluation.invalid_filter", "筛选条件无效");
     }
 }
