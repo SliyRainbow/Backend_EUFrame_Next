@@ -83,7 +83,6 @@ public final class InMemoryProducts implements ProductPersistencePort {
         return Optional.ofNullable(stored.get(productId));
     }
 
-    @Override
     public Optional<Product> findBySkuId(long skuId) {
         return stored.values().stream()
                 .filter(p -> p.skus().stream().anyMatch(s -> s.id() == skuId))
@@ -246,8 +245,7 @@ public final class InMemoryProducts implements ProductPersistencePort {
                 .toList();
     }
 
-    @Override
-    public List<Product> findAvailableLatest(int limit) {
+    private List<Product> findAvailableLatest(int limit) {
         return stored.values().stream().filter(product -> product.status() == ProductStatus.LISTED)
                 .filter(product -> product.skus().stream().anyMatch(sku -> sku.isActive() && (sku.stockQuantity() == null || sku.stockQuantity() > 0)))
                 .sorted(orderFor(StorefrontSort.LATEST, false)).limit(limit).toList();

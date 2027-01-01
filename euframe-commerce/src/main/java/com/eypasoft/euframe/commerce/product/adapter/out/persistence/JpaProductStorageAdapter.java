@@ -95,13 +95,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
-    public Optional<Product> findBySkuId(long skuId) {
-        return skus.findById(skuId)
-                .map(ProductSkuEntity::getProductId)
-                .flatMap(this::findById);
-    }
-
-    @Override
     public Map<Long, PurchaseSku> findPurchaseSkus(Collection<Long> skuIds) {
         if (skuIds.isEmpty()) return Map.of();
         var rows = purchaseJdbc.query("""
@@ -368,11 +361,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     public List<Product> findListedByIds(Collection<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return List.of();
         return toDomainBatch(products.findByIdInAndStatus(productIds, ProductStatus.LISTED.name()));
-    }
-
-    @Override
-    public List<Product> findAvailableLatest(int limit) {
-        return limit <= 0 ? List.of() : toDomainBatch(products.findAvailableLatest(PageRequest.of(0, limit)));
     }
 
     @Override

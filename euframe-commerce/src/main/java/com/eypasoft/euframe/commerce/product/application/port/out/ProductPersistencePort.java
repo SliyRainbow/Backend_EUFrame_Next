@@ -31,12 +31,6 @@ public interface ProductPersistencePort {
 
     Optional<Product> findById(long productId);
 
-    /**
-     * 按规格反查其所属商品（含全部规格）。结算/加购时买家给的是 skuId，
-     * 而「在不在售、是什么形态」只有聚合回答得了——不限状态，由应用层判定。
-     */
-    Optional<Product> findBySkuId(long skuId);
-
     /** 按规格批量读取购买投影，返回值以 SKU ID 为键。 */
     java.util.Map<Long, PurchaseSku> findPurchaseSkus(java.util.Collection<Long> skuIds);
 
@@ -86,9 +80,6 @@ public interface ProductPersistencePort {
      * 不保证与入参同序。</p>
      */
     List<Product> findListedByIds(Collection<Long> productIds);
-
-    /** 最近上架且至少有一个可购买规格的商品；在数据库内应用数量上限。 */
-    List<Product> findAvailableLatest(int limit);
 
     /** 最近上架且至少有一个可购买规格的商品 ID；供导购合并批量加载卡片。 */
     List<Long> findAvailableLatestIds(int limit);

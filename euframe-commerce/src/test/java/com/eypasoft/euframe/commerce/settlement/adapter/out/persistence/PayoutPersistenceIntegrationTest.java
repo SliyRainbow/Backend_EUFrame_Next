@@ -127,7 +127,7 @@ class PayoutPersistenceIntegrationTest {
         MerchantWithdrawal claimed = locked.orElseThrow();
         claimed.startPayout(ADMIN, NOW.plusSeconds(60));
         payouts.save(claimed);
-        MerchantWithdrawal paying = payouts.findWithdrawal(saved.id()).orElseThrow();
+        MerchantWithdrawal paying = loadWithdrawal(saved.id());
         assertThat(paying.status()).isEqualTo(WithdrawalStatus.PROCESSING);
         assertThat(paying.handledBy()).isEqualTo(ADMIN);
         assertThat(paying.processingAt()).isEqualTo(NOW.plusSeconds(60));
@@ -135,7 +135,7 @@ class PayoutPersistenceIntegrationTest {
         paying.markPaid(ADMIN, "2026102022001", NOW.plusSeconds(300));
         payouts.save(paying);
 
-        MerchantWithdrawal paid = payouts.findWithdrawal(saved.id()).orElseThrow();
+        MerchantWithdrawal paid = loadWithdrawal(saved.id());
         assertThat(paid.status()).isEqualTo(WithdrawalStatus.PAID);
         assertThat(paid.amount()).isEqualByComparingTo("200.00");
         assertThat(paid.paymentReference()).isEqualTo("2026102022001");
@@ -244,7 +244,7 @@ class PayoutPersistenceIntegrationTest {
                 .afterPropertiesSet();
 
         SealedPayoutAccount account = payouts.findAccount(merchantId).orElseThrow();
-        SealedPayoutAccount snapshot = payouts.findWithdrawal(withdrawal.id()).orElseThrow().payout();
+        SealedPayoutAccount snapshot = loadWithdrawal(withdrawal.id()).payout();
         assertThat(FakeSecretCipher.keyIdOf(account.accountCipher())).isEqualTo("k2");
         assertThat(FakeSecretCipher.keyIdOf(snapshot.accountCipher())).isEqualTo("k2");
         String purpose = SealedPayoutAccount.cipherPurpose(merchantId);
@@ -304,6 +304,10 @@ class PayoutPersistenceIntegrationTest {
                 FROM generate_series(1, :count) n
                 """, Map.of("merchant", merchantId, "owner", OWNER_ID, "count", count,
                 "sealed", sealed(merchantId, PayoutMethod.ALIPAY, "13800006789", null).accountCipher()));
+    }
+
+    private MerchantWithdrawal loadWithdrawal(long withdrawalId) {
+        return transaction.execute(status -> payouts.findWithdrawalForUpdate(withdrawalId)).orElseThrow();
     }
 
     private MerchantWithdrawal request(long shop, String amount) {
