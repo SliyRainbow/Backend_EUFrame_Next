@@ -76,6 +76,97 @@ class AccountRecordsIntegrationTest {
     }
 
     @Test
+    void walletPaginationPreservesOrderingAcrossMixedEntriesAndRechargesWithBoundedIndexScans() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            account(991805);
+            // Interleaved entries and unlinked recharges, including identical created_at tie-breaking
+            // Expected global order (created_at DESC, kind ASC ['ENTRY' before 'RECHARGE'], id DESC):
+            // 1. 05:00 ENTRY    (id 9918054)
+            // 2. 04:00 RECHARGE (id 9918053)
+            // 3. 03:00 ENTRY    (id 9918052)  -- tie on timestamp: ENTRY sorts before RECHARGE
+            // 4. 03:00 RECHARGE (id 9918052)
+            // 5. 02:00 ENTRY    (id 9918051)
+            // 6. 01:00 RECHARGE (id 9918051)
+            jdbc.update("""
+                    INSERT INTO ledger.wallet_entry(id,user_id,asset_type,amount,balance_before,balance_after,
+                        business_type,business_key,description,created_at)
+                    VALUES(9918054,991805,'BALANCE',10,20,30,'ORDER_REFUND','w-e4','Entry 4','2026-11-12T05:00:00Z'),
+                          (9918052,991805,'BALANCE',10,10,20,'ORDER_REFUND','w-e2','Entry 2','2026-11-12T03:00:00Z'),
+                          (9918051,991805,'BALANCE',10,0,10,'ORDER_REFUND','w-e1','Entry 1','2026-11-12T02:00:00Z'),
+                          (9918059,991805,'POINTS',50,0,50,'TEST','w-p1','Points 1','2026-11-12T06:00:00Z')
+                    """);
+            jdbc.update("""
+                    INSERT INTO commerce.wallet_recharge(id,pay_no,user_id,amount,status,created_at,paid_at)
+                    VALUES(9918053,'w-r3',991805,30,'CREATED','2026-11-12T04:00:00Z',NULL),
+                          (9918052,'w-r2',991805,20,'CLOSED','2026-11-12T03:00:00Z',NULL),
+                          (9918051,'w-r1',991805,10,'CREATED','2026-11-12T01:00:00Z',NULL)
+                    """);
+
+            // Full first page, middle page, final page, and out-of-range page
+            var page0 = records.wallet(991805, "BALANCE", new PageWindow(0, 2));
+            var page1 = records.wallet(991805, "BALANCE", new PageWindow(1, 2));
+            var page2 = records.wallet(991805, "BALANCE", new PageWindow(2, 2));
+            var page3 = records.wallet(991805, "BALANCE", new PageWindow(3, 2));
+            assertThat(page0.totalElements()).isEqualTo(6);
+            assertThat(page1.totalElements()).isEqualTo(6);
+            assertThat(page2.totalElements()).isEqualTo(6);
+            assertThat(page3.totalElements()).isEqualTo(6);
+            assertThat(page0.content()).extracting(row -> row.id()).containsExactly("ENTRY:9918054", "RECHARGE:9918053");
+            assertThat(page1.content()).extracting(row -> row.id()).containsExactly("ENTRY:9918052", "RECHARGE:9918052");
+            assertThat(page2.content()).extracting(row -> row.id()).containsExactly("ENTRY:9918051", "RECHARGE:9918051");
+            assertThat(page3.content()).isEmpty();
+
+            // Partial first page returns exact total and full ordering
+            var partialFirst = records.wallet(991805, "BALANCE", new PageWindow(0, 10));
+            assertThat(partialFirst.totalElements()).isEqualTo(6);
+            assertThat(partialFirst.content()).extracting(row -> row.id()).containsExactly(
+                    "ENTRY:9918054", "RECHARGE:9918053", "ENTRY:9918052", "RECHARGE:9918052", "ENTRY:9918051", "RECHARGE:9918051");
+
+            // Non-BALANCE asset (POINTS)
+            var pointsPage = records.wallet(991805, "POINTS", new PageWindow(0, 10));
+            assertThat(pointsPage.totalElements()).isEqualTo(1);
+            assertThat(pointsPage.content()).extracting(row -> row.id()).containsExactly("ENTRY:9918059");
+
+            // Verify EXPLAIN (ANALYZE, BUFFERS) pushes Limit into both UNION ALL branches and uses descending indexes
+            jdbc.execute("SET LOCAL enable_seqscan = off");
+            var planLines = jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    WITH matched_records AS (
+                        (SELECT e.id, 'ENTRY' AS kind, e.created_at FROM ledger.wallet_entry e
+                         WHERE e.user_id = 991805 AND e.asset_type = 'BALANCE'
+                         ORDER BY e.created_at DESC, e.id DESC LIMIT 2)
+                        UNION ALL
+                        (SELECT r.id, 'RECHARGE' AS kind, r.created_at FROM commerce.wallet_recharge r
+                         WHERE r.user_id = 991805 AND NOT EXISTS (
+                             SELECT 1 FROM ledger.wallet_entry e
+                             WHERE e.user_id = r.user_id AND e.asset_type = 'BALANCE'
+                               AND e.business_type = 'WALLET_RECHARGE' AND e.business_key = r.pay_no)
+                         ORDER BY r.created_at DESC, r.id DESC LIMIT 2)
+                    ),
+                    selected AS (
+                        SELECT id, kind, created_at
+                        FROM matched_records
+                        ORDER BY created_at DESC, kind, id DESC
+                        LIMIT 2 OFFSET 0
+                    )
+                    SELECT s.id, s.kind, s.created_at, e.amount, e.balance_after, e.description,
+                           r.pay_no, r.status, r.channel, r.amount AS recharge_amount
+                    FROM selected s
+                    LEFT JOIN ledger.wallet_entry e ON s.kind = 'ENTRY' AND e.id = s.id AND e.user_id = 991805 AND e.asset_type = 'BALANCE'
+                    LEFT JOIN commerce.wallet_recharge r ON r.user_id = 991805 AND 'BALANCE' = 'BALANCE'
+                      AND ((s.kind = 'RECHARGE' AND r.id = s.id)
+                        OR (s.kind = 'ENTRY' AND e.business_type = 'WALLET_RECHARGE' AND r.pay_no = e.business_key))
+                    ORDER BY s.created_at DESC, s.kind, s.id DESC
+                    """, String.class);
+            String fullPlan = String.join("\n", planLines);
+            assertThat(fullPlan).contains("idx_wallet_entry_user_asset_created");
+            assertThat(fullPlan).contains("idx_wallet_recharge_user_created");
+            assertThat(planLines.stream().filter(line -> line.contains("Limit")).count()).isGreaterThanOrEqualTo(3);
+        });
+    }
+
+    @Test
     void ordersPageAcrossKindsInTimeOrderAndCompletedFilterIncludesPasses() {
         transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
