@@ -12,11 +12,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -170,6 +175,203 @@ class JdbcCreatorDashboardReaderIntegrationTest {
                 "   ", WorkSort.VIEWS, 1, 20);
         assertEquals(2, blankKeyword.totalElements());
         assertEquals("Alpha 100X Guide", blankKeyword.content().getFirst().title());
+    }
+
+    @Test
+    void dashboardExecutesAtMostTwoSqlStatementsAndHandlesEmptyCatalogAndRevisions() {
+        var executedSql = new ArrayList<String>();
+        CreatorDashboardQueryService countingService = new CreatorDashboardQueryService(
+                new JdbcCreatorDashboardReader(new NamedParameterJdbcTemplate(
+                        countingDataSource(PostgresIntegrationDatabase.dataSource(), executedSql))));
+
+        // Empty catalog: zeroed totals, zero-filled status/type maps, empty lists, <= 2 SQL statements
+        CreatorDashboardView.Dashboard emptyDashboard = countingService.dashboard(OWNER_ID);
+        assertEquals(2, executedSql.size());
+        assertEquals(0, emptyDashboard.totals().totalWorks());
+        assertEquals(0, emptyDashboard.totals().totalViews());
+        assertEquals(0, emptyDashboard.totals().totalLikes());
+        assertEquals(0, emptyDashboard.totals().totalComments());
+        assertEquals(0, emptyDashboard.totals().totalFavorites());
+        for (ArticleStatus status : ArticleStatus.values()) {
+            assertEquals(0L, emptyDashboard.statusCounts().get(status.name()));
+        }
+        for (ArticleType type : ArticleType.values()) {
+            assertEquals(0L, emptyDashboard.publishedByType().get(type.name()));
+        }
+        assertTrue(emptyDashboard.pendingItems().isEmpty());
+        assertTrue(emptyDashboard.recentItems().isEmpty());
+        assertTrue(emptyDashboard.topItems().isEmpty());
+
+        // Seed articles with missing stats and PUBLISHED works with DRAFT / IN_REVIEW / REJECTED revisions
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Pub with draft rev", 1, null);
+        insertRevision(ARTICLE_ID_BASE + 1, "DRAFT", null);
+
+        insertArticle(2, OWNER_ID, "MUSIC", "PUBLISHED", "Pub with review rev", 2, stats(15, 4, 2, 1));
+        insertRevision(ARTICLE_ID_BASE + 2, "IN_REVIEW", null);
+
+        insertArticle(3, OWNER_ID, "GALLERY", "PUBLISHED", "Pub with rejected rev", 3, stats(30, 8, 3, 2));
+        insertRevision(ARTICLE_ID_BASE + 3, "REJECTED", "Needs cover update");
+
+        insertArticle(4, OWNER_ID, "LITERATURE", "REJECTED", "Rejected work", 4, null);
+        insertArticle(5, OWNER_ID, "GAME", "DRAFT", "Draft work", 5, stats(5, 1, 0, 0));
+
+        executedSql.clear();
+        CreatorDashboardView.Dashboard dashboard = countingService.dashboard(OWNER_ID);
+
+        assertEquals(2, executedSql.size());
+        assertEquals(3L, dashboard.statusCounts().get("PUBLISHED"));
+        assertEquals(1L, dashboard.statusCounts().get("REJECTED"));
+        assertEquals(1L, dashboard.statusCounts().get("DRAFT"));
+        assertEquals(0L, dashboard.statusCounts().get("IN_REVIEW"));
+        assertEquals(0L, dashboard.statusCounts().get("ARCHIVED"));
+        assertEquals(1L, dashboard.publishedByType().get("VIDEO"));
+        assertEquals(1L, dashboard.publishedByType().get("MUSIC"));
+        assertEquals(1L, dashboard.publishedByType().get("GALLERY"));
+        assertEquals(0L, dashboard.publishedByType().get("LITERATURE"));
+        assertEquals(5L, dashboard.totals().totalWorks());
+        assertEquals(50L, dashboard.totals().totalViews());
+        assertEquals(13L, dashboard.totals().totalLikes());
+        assertEquals(5L, dashboard.totals().totalComments());
+        assertEquals(3L, dashboard.totals().totalFavorites());
+
+        // pendingItems prioritizes REJECTED article / REJECTED revision first (ordered by updated_at DESC)
+        assertEquals(5, dashboard.pendingItems().size());
+        assertEquals("Rejected work", dashboard.pendingItems().get(0).title());
+        assertNull(dashboard.pendingItems().get(0).revisionStatus());
+        assertEquals("Pub with rejected rev", dashboard.pendingItems().get(1).title());
+        assertEquals("REJECTED", dashboard.pendingItems().get(1).revisionStatus());
+        assertEquals("Draft work", dashboard.pendingItems().get(2).title());
+        assertEquals("Pub with review rev", dashboard.pendingItems().get(3).title());
+        assertEquals("IN_REVIEW", dashboard.pendingItems().get(3).revisionStatus());
+        assertEquals("Pub with draft rev", dashboard.pendingItems().get(4).title());
+        assertEquals("DRAFT", dashboard.pendingItems().get(4).revisionStatus());
+        assertEquals(0L, dashboard.pendingItems().get(4).views());
+    }
+
+    @Test
+    void dashboardAndWorksUseAuthorUpdatedIndexWithoutWindowAggOnSeededCatalog() {
+        var executedSql = new ArrayList<String>();
+        CreatorDashboardQueryService countingService = new CreatorDashboardQueryService(
+                new JdbcCreatorDashboardReader(new NamedParameterJdbcTemplate(
+                        countingDataSource(PostgresIntegrationDatabase.dataSource(), executedSql))));
+
+        String[] types = {"VIDEO", "MUSIC", "GALLERY", "LITERATURE", "GAME"};
+        String[] statuses = {"PUBLISHED", "DRAFT", "IN_REVIEW", "REJECTED", "ARCHIVED"};
+        for (int i = 1; i <= 500; i++) {
+            String type = types[i % types.length];
+            String status = statuses[i % statuses.length];
+            long[] s = (i % 10 == 0) ? null : stats(i * 17L % 5000, i * 13L % 1000, i % 50, i % 200);
+            insertArticle(i, OWNER_ID, type, status, "Seeded work " + i, i, s);
+        }
+        jdbc.execute("ANALYZE content.article");
+        jdbc.execute("ANALYZE content.article_stat");
+        jdbc.execute("ANALYZE content.article_revision");
+
+        for (int i = 0; i < 5; i++) {
+            countingService.dashboard(OWNER_ID);
+        }
+        executedSql.clear();
+        CreatorDashboardView.Dashboard dashboard = countingService.dashboard(OWNER_ID);
+        assertEquals(2, executedSql.size());
+        assertEquals(500L, dashboard.totals().totalWorks());
+        assertEquals(6, dashboard.pendingItems().size());
+        assertEquals(6, dashboard.recentItems().size());
+        assertEquals(5, dashboard.topItems().size());
+        assertEquals("Seeded work 500", dashboard.recentItems().getFirst().title());
+
+        List<String> dashboardQueries = List.copyOf(executedSql);
+
+        // Verify EXPLAIN (ANALYZE, BUFFERS) for both consolidated dashboard queries
+        String summaryExplainSql = bindExplainParams(dashboardQueries.get(0), OWNER_ID);
+        String summaryPlan = String.join("\n",
+                jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + summaryExplainSql, String.class));
+        assertFalse(summaryPlan.contains("WindowAgg"), "Summary query should not use WindowAgg:\n" + summaryPlan);
+
+        String itemsExplainSql = bindExplainParams(dashboardQueries.get(1),
+                OWNER_ID, 6, OWNER_ID, 6, OWNER_ID, 5);
+        String itemsPlan = String.join("\n",
+                jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + itemsExplainSql, String.class));
+        assertFalse(itemsPlan.contains("WindowAgg"), "Dashboard items query should not use WindowAgg:\n" + itemsPlan);
+        assertTrue(itemsPlan.contains("idx_article_author_updated"),
+                "Recent items branch should use idx_article_author_updated:\n" + itemsPlan);
+
+        // Verify unfiltered works query sorted by UPDATED also uses idx_article_author_updated without WindowAgg
+        executedSql.clear();
+        var worksPage = countingService.works(OWNER_ID, null, null, WorkSort.UPDATED, 1, 20);
+        assertEquals(20, worksPage.content().size());
+        assertEquals("Seeded work 500", worksPage.content().getFirst().title());
+        String worksExplainSql = bindExplainParams(executedSql.getFirst(), OWNER_ID, 20, 0);
+        String worksPlan = String.join("\n",
+                jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + worksExplainSql, String.class));
+        assertFalse(worksPlan.contains("WindowAgg"), "Works query should not use WindowAgg:\n" + worksPlan);
+        assertTrue(worksPlan.contains("idx_article_author_updated"),
+                "Unfiltered works UPDATED query should use idx_article_author_updated:\n" + worksPlan);
+    }
+
+    private void insertRevision(long articleId, String status, String rejectionReason) {
+        OffsetDateTime submittedAt = "IN_REVIEW".equals(status)
+                ? OffsetDateTime.parse("2026-07-10T00:00:00Z")
+                : null;
+        jdbc.update("""
+                INSERT INTO content.article_revision (
+                    article_id, status, content, rejection_reason, submitted_at
+                ) VALUES (?, ?, '{}'::jsonb, ?, ?)
+                """, articleId, status, rejectionReason, submittedAt);
+    }
+
+    private static String bindExplainParams(String sql, long... params) {
+        StringBuilder sb = new StringBuilder(sql.length() + 64);
+        int paramIdx = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            char ch = sql.charAt(i);
+            if (ch == '?' && paramIdx < params.length) {
+                sb.append(params[paramIdx++]);
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static DataSource countingDataSource(DataSource delegate, List<String> executedSql) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof Connection conn) {
+                        return wrapConnection(conn, executedSql);
+                    }
+                    return result;
+                });
+    }
+
+    private static Connection wrapConnection(Connection delegate, List<String> executedSql) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if ("prepareStatement".equals(method.getName()) && args != null && args.length > 0
+                            && args[0] instanceof String sql && result instanceof PreparedStatement ps) {
+                        return wrapStatement(ps, sql, executedSql);
+                    }
+                    return result;
+                });
+    }
+
+    private static PreparedStatement wrapStatement(
+            PreparedStatement delegate, String sql, List<String> executedSql) {
+        return (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("execute".equals(name) || "executeQuery".equals(name) || "executeUpdate".equals(name)) {
+                        executedSql.add(sql);
+                    }
+                    return method.invoke(delegate, args);
+                });
     }
 
     private void insertUser(long id) {

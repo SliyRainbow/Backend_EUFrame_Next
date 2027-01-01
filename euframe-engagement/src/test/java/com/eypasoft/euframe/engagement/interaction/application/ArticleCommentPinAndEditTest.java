@@ -98,10 +98,12 @@ class ArticleCommentPinAndEditTest {
         BusinessException pinError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, OTHER_USER_ID));
         assertEquals(403, pinError.getStatus());
+        assertEquals("只有作品作者可以置顶评论", pinError.getMessage());
 
         BusinessException unpinError = assertThrows(BusinessException.class,
                 () -> service.unpinComment(ARTICLE_ID, COMMENT_ID, OTHER_USER_ID));
         assertEquals(403, unpinError.getStatus());
+        assertEquals("只有作品作者可以取消置顶评论", unpinError.getMessage());
 
         verify(persistence, never()).pinComment(anyLong(), anyLong(), anyLong());
         verify(persistence, never()).unpinComment(anyLong(), anyLong(), anyLong());
@@ -114,20 +116,84 @@ class ArticleCommentPinAndEditTest {
         BusinessException childError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(400, childError.getStatus());
+        assertEquals("只能置顶一级评论", childError.getMessage());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
                 .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "PENDING", true, null)));
         BusinessException pendingError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(400, pendingError.getStatus());
+        assertEquals("待审核评论不能置顶", pendingError.getMessage());
 
         when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
                 .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "DELETED", true, null)));
         BusinessException deletedError = assertThrows(BusinessException.class,
                 () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
         assertEquals(404, deletedError.getStatus());
+        assertEquals("评论不存在", deletedError.getMessage());
 
         verify(persistence, never()).pinComment(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void enforcesUnpinGuardsAndAllowsUnpinningPendingRootComment() {
+        BusinessException invalidIdError = assertThrows(BusinessException.class,
+                () -> service.unpinComment(ARTICLE_ID, 0L, AUTHOR_ID));
+        assertEquals(400, invalidIdError.getStatus());
+        assertEquals("评论参数无效", invalidIdError.getMessage());
+
+        when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, 99L, "VISIBLE", true, null)));
+        BusinessException childError = assertThrows(BusinessException.class,
+                () -> service.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
+        assertEquals(400, childError.getStatus());
+        assertEquals("只能取消置顶一级评论", childError.getMessage());
+
+        when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "DELETED", true, null)));
+        BusinessException deletedError = assertThrows(BusinessException.class,
+                () -> service.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
+        assertEquals(404, deletedError.getStatus());
+        assertEquals("评论不存在", deletedError.getMessage());
+
+        when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "HIDDEN", true, null)));
+        BusinessException hiddenError = assertThrows(BusinessException.class,
+                () -> service.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
+        assertEquals(404, hiddenError.getStatus());
+        assertEquals("评论不存在", hiddenError.getMessage());
+
+        verify(persistence, never()).unpinComment(anyLong(), anyLong(), anyLong());
+
+        when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "PENDING", true, null)));
+        when(persistence.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID))
+                .thenReturn(Optional.of(new CommentRecord(
+                        COMMENT_ID, COMMENTER_ID, null, "待审核评论", "<p>待审核评论</p>", Instant.EPOCH,
+                        1L, false, List.of(), List.of(), true, null, null, 0L, false, null
+                )));
+
+        var unpinned = service.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID);
+        assertFalse(unpinned.pinned());
+        verify(persistence).unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID);
+    }
+
+    @Test
+    void throws404WhenPinOrUnpinPersistenceReturnsEmpty() {
+        when(persistence.findCommentState(ARTICLE_ID, COMMENT_ID))
+                .thenReturn(Optional.of(new CommentState(COMMENTER_ID, null, "VISIBLE", true, null)));
+        when(persistence.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID)).thenReturn(Optional.empty());
+        when(persistence.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID)).thenReturn(Optional.empty());
+
+        BusinessException pinMissing = assertThrows(BusinessException.class,
+                () -> service.pinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
+        assertEquals(404, pinMissing.getStatus());
+        assertEquals("评论不存在", pinMissing.getMessage());
+
+        BusinessException unpinMissing = assertThrows(BusinessException.class,
+                () -> service.unpinComment(ARTICLE_ID, COMMENT_ID, AUTHOR_ID));
+        assertEquals(404, unpinMissing.getStatus());
+        assertEquals("评论不存在", unpinMissing.getMessage());
     }
 
     @Test

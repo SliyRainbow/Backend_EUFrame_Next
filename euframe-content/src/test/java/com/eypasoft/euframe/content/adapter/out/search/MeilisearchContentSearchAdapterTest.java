@@ -162,6 +162,7 @@ class MeilisearchContentSearchAdapterTest {
 
         SearchRow row202 = sampleRow(202L, "天琴的人类学");
         when(fallback.hydrateByIds(List.of(202L), ContentRating.GENERAL)).thenReturn(List.of(row202));
+        when(fallback.resolveTagFilter(any(), any())).thenCallRealMethod();
         when(fallback.resolveCanonicalTagIds(Set.of("alias_a", "tag_b", "alias_exc", "unknown_exc")))
                 .thenReturn(Map.of("alias_a", 10L, "tag_b", 20L, "alias_exc", 30L));
         when(fallback.resolveCanonicalTagIds(Set.of("unknown_inc"))).thenReturn(Map.of());

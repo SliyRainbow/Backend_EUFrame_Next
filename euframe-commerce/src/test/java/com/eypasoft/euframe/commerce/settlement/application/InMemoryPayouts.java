@@ -57,7 +57,6 @@ public final class InMemoryPayouts implements PayoutPersistencePort {
         return copy(stored, id);
     }
 
-    @Override
     public Optional<MerchantWithdrawal> findWithdrawal(long withdrawalId) {
         return Optional.ofNullable(withdrawals.get(withdrawalId)).map(found -> copy(found, withdrawalId));
     }

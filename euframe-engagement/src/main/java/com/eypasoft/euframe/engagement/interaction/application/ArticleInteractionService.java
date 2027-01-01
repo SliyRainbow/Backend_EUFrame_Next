@@ -294,36 +294,16 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Override
     @Transactional
     public CommentView pinComment(long articleId, long commentId, long actorId) {
-        requireActor(actorId);
-        requireAccessible(articleId, actorId);
-        if (commentId <= 0) {
-            throw new BusinessException(400, "评论参数无效");
-        }
-        InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId)
-                .orElseThrow(() -> new BusinessException(404, "文章不存在"));
-        if (article.authorId() != actorId) {
-            throw new BusinessException(403, "只有作品作者可以置顶评论");
-        }
-        InteractionPersistencePort.CommentState target = persistence.findCommentState(articleId, commentId)
-                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
-        if ("DELETED".equals(target.status()) || "HIDDEN".equals(target.status())) {
-            throw new BusinessException(404, "评论不存在");
-        }
-        if ("PENDING".equals(target.status())) {
-            throw new BusinessException(400, "待审核评论不能置顶");
-        }
-        if (target.parentId() != null) {
-            throw new BusinessException(400, "只能置顶一级评论");
-        }
-        InteractionPersistencePort.CommentRecord pinned = persistence.pinComment(articleId, commentId, actorId)
-                .orElseThrow(() -> new BusinessException(404, "评论不存在"));
-        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(pinned));
-        return view(pinned, directory, false);
+        return updateCommentPin(articleId, commentId, actorId, true);
     }
 
     @Override
     @Transactional
     public CommentView unpinComment(long articleId, long commentId, long actorId) {
+        return updateCommentPin(articleId, commentId, actorId, false);
+    }
+
+    private CommentView updateCommentPin(long articleId, long commentId, long actorId, boolean pin) {
         requireActor(actorId);
         requireAccessible(articleId, actorId);
         if (commentId <= 0) {
@@ -332,20 +312,25 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId)
                 .orElseThrow(() -> new BusinessException(404, "文章不存在"));
         if (article.authorId() != actorId) {
-            throw new BusinessException(403, "只有作品作者可以取消置顶评论");
+            throw new BusinessException(403, pin ? "只有作品作者可以置顶评论" : "只有作品作者可以取消置顶评论");
         }
         InteractionPersistencePort.CommentState target = persistence.findCommentState(articleId, commentId)
                 .orElseThrow(() -> new BusinessException(404, "评论不存在"));
         if ("DELETED".equals(target.status()) || "HIDDEN".equals(target.status())) {
             throw new BusinessException(404, "评论不存在");
         }
-        if (target.parentId() != null) {
-            throw new BusinessException(400, "只能取消置顶一级评论");
+        if (pin && "PENDING".equals(target.status())) {
+            throw new BusinessException(400, "待审核评论不能置顶");
         }
-        InteractionPersistencePort.CommentRecord unpinned = persistence.unpinComment(articleId, commentId, actorId)
+        if (target.parentId() != null) {
+            throw new BusinessException(400, pin ? "只能置顶一级评论" : "只能取消置顶一级评论");
+        }
+        InteractionPersistencePort.CommentRecord updated = (pin
+                ? persistence.pinComment(articleId, commentId, actorId)
+                : persistence.unpinComment(articleId, commentId, actorId))
                 .orElseThrow(() -> new BusinessException(404, "评论不存在"));
-        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(unpinned));
-        return view(unpinned, directory, false);
+        Map<Long, AuthorSummary> directory = authors.findByIds(collectUserIds(updated));
+        return view(updated, directory, false);
     }
 
     @Override

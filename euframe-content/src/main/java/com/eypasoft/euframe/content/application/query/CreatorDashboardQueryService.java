@@ -28,13 +28,15 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
     @Override
     @Transactional(readOnly = true)
     public CreatorDashboardView.Dashboard dashboard(long ownerId) {
+        CreatorDashboardReader.DashboardSummary summary = reader.summary(ownerId);
+        CreatorDashboardReader.DashboardItems items = reader.dashboardItems(ownerId, 6, 6, 5);
         return new CreatorDashboardView.Dashboard(
-                completeStatusCounts(reader.statusCounts(ownerId)),
-                completeTypeCounts(reader.publishedByType(ownerId)),
-                reader.totals(ownerId),
-                reader.pendingItems(ownerId, 6),
-                reader.recentItems(ownerId, 6),
-                reader.topItems(ownerId, 5),
+                completeStatusCounts(summary.statusCounts()),
+                completeTypeCounts(summary.publishedByType()),
+                summary.totals(),
+                items.pendingItems(),
+                items.recentItems(),
+                items.topItems(),
                 Instant.now()
         );
     }
