@@ -45,11 +45,6 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
      */
     String ACTIVE_SHOP = " AND EXISTS (SELECT 1 FROM MerchantEntity m WHERE m.id = p.merchantId AND m.status = 'ACTIVE')";
 
-    @Query("SELECT p FROM ProductEntity p WHERE p.status = 'LISTED'" + ACTIVE_SHOP
-            + " AND EXISTS (SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
-            + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")
-    List<ProductEntity> findAvailableLatest(Pageable pageable);
-
     @Query("SELECT p.id FROM ProductEntity p WHERE p.status = 'LISTED'" + ACTIVE_SHOP
             + " AND EXISTS (SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
             + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")

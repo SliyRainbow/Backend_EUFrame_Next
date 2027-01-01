@@ -68,11 +68,6 @@ class JpaPayoutStorageAdapter implements PayoutPersistencePort {
     }
 
     @Override
-    public Optional<MerchantWithdrawal> findWithdrawal(long withdrawalId) {
-        return withdrawals.findById(withdrawalId).map(JpaPayoutStorageAdapter::toDomain);
-    }
-
-    @Override
     public Optional<MerchantWithdrawal> findWithdrawalForUpdate(long withdrawalId) {
         return withdrawals.findByIdForUpdate(withdrawalId).map(JpaPayoutStorageAdapter::toDomain);
     }
