@@ -158,6 +158,17 @@ class ViewHistoryServiceTest {
         assertThat(leases).containsExactly("recommendation:view-history-retention");
     }
 
+    @Test
+    void coViewsPassesBoundedViewerAndHistoryLimits() {
+        service.coViews(List.of(10L, 10L, 20L), USER, 500);
+
+        assertThat(history.lastCoViewSeeds).containsExactly(10L, 20L);
+        assertThat(history.lastCoViewViewerId).isEqualTo(USER);
+        assertThat(history.lastViewersPerSeed).isEqualTo(ViewHistoryService.CO_VIEWERS_PER_SEED);
+        assertThat(history.lastViewsPerViewer).isEqualTo(ViewHistoryService.CO_VIEWS_PER_VIEWER);
+        assertThat(history.lastPerSeedLimit).isEqualTo(CoViewQuery.MAX_PER_SEED);
+    }
+
     private static ViewedArticle viewed(long articleId, int minutesAgo) {
         return new ViewedArticle(articleId, NOW.minusSeconds(60L * (10 - minutesAgo)), 1);
     }
@@ -184,6 +195,11 @@ class ViewHistoryServiceTest {
         final List<Instant> purgeCutoffs = new ArrayList<>();
         ArticleType lastType;
         String lastKeyword;
+        List<Long> lastCoViewSeeds;
+        long lastCoViewViewerId;
+        int lastViewersPerSeed;
+        int lastViewsPerViewer;
+        int lastPerSeedLimit;
 
         @Override
         public void upsert(long userId, long articleId, Instant viewedAt, Instant startOfToday) {
@@ -228,7 +244,12 @@ class ViewHistoryServiceTest {
 
         @Override
         public List<CoViewQuery.CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId,
-                                                    int viewersPerSeed, int perSeedLimit) {
+                                                    int viewersPerSeed, int viewsPerViewer, int perSeedLimit) {
+            this.lastCoViewSeeds = List.copyOf(seedArticleIds);
+            this.lastCoViewViewerId = viewerId;
+            this.lastViewersPerSeed = viewersPerSeed;
+            this.lastViewsPerViewer = viewsPerViewer;
+            this.lastPerSeedLimit = perSeedLimit;
             return List.of();
         }
     }

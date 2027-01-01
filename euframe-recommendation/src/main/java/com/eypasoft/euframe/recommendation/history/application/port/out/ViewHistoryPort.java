@@ -32,8 +32,9 @@ public interface ViewHistoryPort {
     int deleteViewedBefore(Instant cutoff, int batchSize);
 
     /**
-     * 共现统计。每部种子只取最近看过它的 viewersPerSeed 个人来展开，热门作品的成本才有上限；
-     * 返回的种子一侧人数是这批样本的人数，与共同人数同一口径。
+     * 共现统计。每部种子只取最近看过它的 viewersPerSeed 个人，去重后每人最多展开最近看过的 viewsPerViewer 部作品，
+     * 候选作品热度也按最近 viewersPerSeed 位非本人看客计，热门作品与活跃用户的扫描成本都有上限。
      */
-    List<CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId, int viewersPerSeed, int perSeedLimit);
+    List<CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId,
+                             int viewersPerSeed, int viewsPerViewer, int perSeedLimit);
 }
