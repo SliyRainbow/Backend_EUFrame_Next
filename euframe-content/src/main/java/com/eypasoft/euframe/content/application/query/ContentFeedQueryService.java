@@ -103,7 +103,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
     public ContentFeedView.Page getFeed(
             String type, String sort, String cursor, int size, ContentRating viewerRating, String category, Long seed
     ) {
-        ArticleType articleType = normalizeType(type);
+        ArticleType articleType = ArticleType.parseOptionalFilter(type);
         var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         if (articleType != null && !modules.allowsArticleType(articleType.name())) {
             throw new BusinessException(
@@ -254,16 +254,6 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         );
     }
 
-
-    private static ArticleType normalizeType(String value) {
-        if (value == null || value.isBlank() || "all".equalsIgnoreCase(value)) return null;
-        String normalized = value.trim().toUpperCase(Locale.ROOT);
-        try {
-            return ArticleType.valueOf(normalized);
-        } catch (IllegalArgumentException exception) {
-            throw new BusinessException("不支持的内容类型");
-        }
-    }
 
     private static ContentFeedReader.FeedSort normalizeSort(String value) {
         if (value == null || value.isBlank() || "latest".equalsIgnoreCase(value)) {
