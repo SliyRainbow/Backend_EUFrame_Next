@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
@@ -28,9 +29,13 @@ public record Merchant(
     public Merchant {
         if (id <= 0) throw new IllegalArgumentException("merchant id must be positive");
         if (ownerUserId <= 0) throw new IllegalArgumentException("ownerUserId must be positive");
-        displayName = requireName(displayName);
-        summary = optional(summary, SUMMARY_MAX_LENGTH, "commerce.merchant.summary_too_long", "店铺简介过长");
-        logoUrl = optional(logoUrl, LOGO_URL_MAX_LENGTH, "commerce.merchant.logo_url_too_long", "店铺头像地址过长");
+        displayName = CommerceTextRules.requireText(displayName, DISPLAY_NAME_MAX_LENGTH,
+                "commerce.merchant.name_required", "店铺名称不能为空",
+                "commerce.merchant.name_too_long", "店铺名称最多 " + DISPLAY_NAME_MAX_LENGTH + " 字");
+        summary = CommerceTextRules.optionalText(summary, SUMMARY_MAX_LENGTH,
+                "commerce.merchant.summary_too_long", "店铺简介过长");
+        logoUrl = CommerceTextRules.optionalText(logoUrl, LOGO_URL_MAX_LENGTH,
+                "commerce.merchant.logo_url_too_long", "店铺头像地址过长");
         if (status == null) throw new IllegalArgumentException("status is required");
         if (tierCode == null || tierCode.isBlank()) throw new IllegalArgumentException("tierCode is required");
     }
@@ -80,27 +85,5 @@ public record Merchant(
         if (ownerUserId == buyerUserId) {
             throw new BusinessException(403, "commerce.order.own_shop", "不能购买自己店铺的商品");
         }
-    }
-
-    private static String requireName(String value) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, "commerce.merchant.name_required", "店铺名称不能为空");
-        }
-        if (trimmed.length() > DISPLAY_NAME_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.merchant.name_too_long",
-                    "店铺名称最多 " + DISPLAY_NAME_MAX_LENGTH + " 字");
-        }
-        return trimmed;
-    }
-
-    private static String optional(String value, int maxLength, String messageKey, String message) {
-        if (value == null) return null;
-        String trimmed = value.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, messageKey, message);
-        }
-        return trimmed;
     }
 }

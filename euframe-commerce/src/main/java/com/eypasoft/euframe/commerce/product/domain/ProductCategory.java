@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.product.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.util.regex.Pattern;
@@ -36,8 +37,11 @@ public final class ProductCategory {
         this.id = id;
         this.parentId = requireParentId(parentId);
         this.slug = requireSlug(slug);
-        this.displayName = requireDisplayName(displayName);
-        this.description = optionalDescription(description);
+        this.displayName = CommerceTextRules.requireText(displayName, NAME_MAX_LENGTH,
+                "commerce.category.name_required", "分类名称不能为空",
+                "commerce.category.name_too_long", "分类名称过长");
+        this.description = CommerceTextRules.optionalText(description, DESCRIPTION_MAX_LENGTH,
+                "commerce.category.description_too_long", "分类描述过长");
         this.position = requirePosition(position);
         this.active = active;
     }
@@ -58,8 +62,11 @@ public final class ProductCategory {
     /** 修改描述性字段与排序。slug 的全站查重在应用层——那是跨行规则，单行聚合回答不了。 */
     public void update(String slug, String displayName, String description, int position) {
         this.slug = requireSlug(slug);
-        this.displayName = requireDisplayName(displayName);
-        this.description = optionalDescription(description);
+        this.displayName = CommerceTextRules.requireText(displayName, NAME_MAX_LENGTH,
+                "commerce.category.name_required", "分类名称不能为空",
+                "commerce.category.name_too_long", "分类名称过长");
+        this.description = CommerceTextRules.optionalText(description, DESCRIPTION_MAX_LENGTH,
+                "commerce.category.description_too_long", "分类描述过长");
         this.position = requirePosition(position);
     }
 
@@ -98,27 +105,6 @@ public final class ProductCategory {
         if (trimmed.length() > NAME_MAX_LENGTH) {
             // 在这里报可读的业务错误，而不是让超长值一路走到数据库抛截断异常
             throw new BusinessException(400, "commerce.category.slug_too_long", "分类标识过长");
-        }
-        return trimmed;
-    }
-
-    private static String requireDisplayName(String value) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, "commerce.category.name_required", "分类名称不能为空");
-        }
-        if (trimmed.length() > NAME_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.category.name_too_long", "分类名称过长");
-        }
-        return trimmed;
-    }
-
-    private static String optionalDescription(String value) {
-        if (value == null) return null;
-        String trimmed = value.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > DESCRIPTION_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.category.description_too_long", "分类描述过长");
         }
         return trimmed;
     }

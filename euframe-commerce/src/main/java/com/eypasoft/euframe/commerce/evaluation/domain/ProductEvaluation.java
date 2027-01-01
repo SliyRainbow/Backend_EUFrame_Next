@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.time.Instant;
@@ -46,7 +47,8 @@ public final class ProductEvaluation {
         this.orderLineId = orderLineId;
         this.authorUserId = authorUserId;
         this.score = score;
-        this.content = normalizeContent(content);
+        this.content = CommerceTextRules.optionalText(content, CONTENT_MAX_LENGTH,
+                "commerce.evaluation.content_too_long", "评价内容过长");
         this.images = images == null ? EvaluationImages.none() : images;
         this.anonymous = anonymous;
         this.systemDefault = systemDefault;
@@ -100,7 +102,7 @@ public final class ProductEvaluation {
         if (reply != null) {
             throw new BusinessException(409, "commerce.evaluation.already_replied", "这条评价已经回复过了");
         }
-        this.reply = new Reply(requireText(text, REPLY_MAX_LENGTH,
+        this.reply = new Reply(CommerceTextRules.requireText(text, REPLY_MAX_LENGTH,
                 "commerce.evaluation.reply_required", "回复内容不能为空",
                 "commerce.evaluation.reply_too_long", "回复内容过长"), Objects.requireNonNull(now, "now"));
     }
@@ -113,7 +115,7 @@ public final class ProductEvaluation {
         if (hiding != null) {
             throw new BusinessException(409, "commerce.evaluation.already_hidden", "这条评价已经被屏蔽");
         }
-        this.hiding = new Hiding(adminUserId, requireText(reason, HIDE_REASON_MAX_LENGTH,
+        this.hiding = new Hiding(adminUserId, CommerceTextRules.requireText(reason, HIDE_REASON_MAX_LENGTH,
                 "commerce.evaluation.hide_reason_required", "屏蔽评价必须填写理由",
                 "commerce.evaluation.hide_reason_too_long", "屏蔽理由过长"), Objects.requireNonNull(now, "now"));
     }
@@ -138,24 +140,6 @@ public final class ProductEvaluation {
 
     public EvaluationSentiment sentiment() {
         return EvaluationSentiment.of(score);
-    }
-
-    private static String normalizeContent(String raw) {
-        if (raw == null) return null;
-        String trimmed = raw.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > CONTENT_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.evaluation.content_too_long", "评价内容过长");
-        }
-        return trimmed;
-    }
-
-    private static String requireText(String raw, int maxLength, String emptyKey, String emptyMessage,
-                                      String tooLongKey, String tooLongMessage) {
-        String trimmed = raw == null ? "" : raw.strip();
-        if (trimmed.isEmpty()) throw new BusinessException(400, emptyKey, emptyMessage);
-        if (trimmed.length() > maxLength) throw new BusinessException(400, tooLongKey, tooLongMessage);
-        return trimmed;
     }
 
     public long id() {

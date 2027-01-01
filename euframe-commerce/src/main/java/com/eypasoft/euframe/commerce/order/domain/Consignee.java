@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.order.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
@@ -24,13 +25,25 @@ public record Consignee(
     public static final int POSTAL_CODE_MAX_LENGTH = 12;
 
     public Consignee {
-        name = requireText(name, NAME_MAX_LENGTH, "commerce.address.receiver_name_required", "收货人姓名不能为空");
-        phone = requireText(phone, PHONE_MAX_LENGTH, "commerce.address.receiver_phone_required", "联系电话不能为空");
-        province = requireText(province, REGION_MAX_LENGTH, "commerce.address.region_required", "所在地区不能为空");
-        city = requireText(city, REGION_MAX_LENGTH, "commerce.address.region_required", "所在地区不能为空");
-        detail = requireText(detail, DETAIL_MAX_LENGTH, "commerce.address.detail_required", "详细地址不能为空");
-        district = optionalText(district, REGION_MAX_LENGTH, "commerce.address.region_too_long", "所在地区过长");
-        postalCode = optionalText(postalCode, POSTAL_CODE_MAX_LENGTH, "commerce.address.postal_code_too_long", "邮政编码过长");
+        name = CommerceTextRules.requireText(name, NAME_MAX_LENGTH,
+                "commerce.address.receiver_name_required", "收货人姓名不能为空",
+                "commerce.address.receiver_name_required_too_long", "收货人姓名不能为空（最多 " + NAME_MAX_LENGTH + " 字）");
+        phone = CommerceTextRules.requireText(phone, PHONE_MAX_LENGTH,
+                "commerce.address.receiver_phone_required", "联系电话不能为空",
+                "commerce.address.receiver_phone_required_too_long", "联系电话不能为空（最多 " + PHONE_MAX_LENGTH + " 字）");
+        province = CommerceTextRules.requireText(province, REGION_MAX_LENGTH,
+                "commerce.address.region_required", "所在地区不能为空",
+                "commerce.address.region_required_too_long", "所在地区不能为空（最多 " + REGION_MAX_LENGTH + " 字）");
+        city = CommerceTextRules.requireText(city, REGION_MAX_LENGTH,
+                "commerce.address.region_required", "所在地区不能为空",
+                "commerce.address.region_required_too_long", "所在地区不能为空（最多 " + REGION_MAX_LENGTH + " 字）");
+        detail = CommerceTextRules.requireText(detail, DETAIL_MAX_LENGTH,
+                "commerce.address.detail_required", "详细地址不能为空",
+                "commerce.address.detail_required_too_long", "详细地址不能为空（最多 " + DETAIL_MAX_LENGTH + " 字）");
+        district = CommerceTextRules.optionalText(district, REGION_MAX_LENGTH,
+                "commerce.address.region_too_long", "所在地区过长");
+        postalCode = CommerceTextRules.optionalText(postalCode, POSTAL_CODE_MAX_LENGTH,
+                "commerce.address.postal_code_too_long", "邮政编码过长");
 
         // 格式只校验到「不可能是电话」为止：一个数字都没有的必然填错了。
         // 再严就要区分手机/座机/国际号码，把合法用户挡在门外的代价远大于收益。
@@ -44,26 +57,5 @@ public record Consignee(
         StringBuilder text = new StringBuilder(province).append(city);
         if (district != null) text.append(district);
         return text.append(detail).toString();
-    }
-
-    private static String requireText(String value, int maxLength, String messageKey, String message) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, messageKey, message);
-        }
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, messageKey + "_too_long", message + "（最多 " + maxLength + " 字）");
-        }
-        return trimmed;
-    }
-
-    private static String optionalText(String value, int maxLength, String messageKey, String message) {
-        if (value == null) return null;
-        String trimmed = value.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, messageKey, message);
-        }
-        return trimmed;
     }
 }

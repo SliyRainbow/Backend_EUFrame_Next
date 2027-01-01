@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.product.domain;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 
 /**
  * 商品标题、描述及分类等展示内容。
@@ -23,35 +23,18 @@ public record ProductListing(String title, String subtitle, String description,
     public static final int DESCRIPTION_MAX_IMAGES = 60;
 
     public ProductListing {
-        title = requireTitle(title);
-        subtitle = optional(subtitle, SUBTITLE_MAX_LENGTH,
+        title = CommerceTextRules.requireText(title, TITLE_MAX_LENGTH,
+                "commerce.product.title_required", "商品标题不能为空",
+                "commerce.product.title_too_long", "商品标题过长");
+        subtitle = CommerceTextRules.optionalText(subtitle, SUBTITLE_MAX_LENGTH,
                 "commerce.product.subtitle_too_long", "商品副标题过长");
-        coverUrl = optional(coverUrl, COVER_URL_MAX_LENGTH,
+        coverUrl = CommerceTextRules.optionalText(coverUrl, COVER_URL_MAX_LENGTH,
                 "commerce.product.cover_url_too_long", "封面地址过长");
         // 正文统一存储 HTML，写入时由应用层执行长度、净化和图片权限校验。
         description = blankToNull(description);
         if (categoryId != null && categoryId <= 0) {
             throw new IllegalArgumentException("categoryId must be positive when present");
         }
-    }
-
-    private static String requireTitle(String value) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, "commerce.product.title_required", "商品标题不能为空");
-        }
-        if (trimmed.length() > TITLE_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.product.title_too_long", "商品标题过长");
-        }
-        return trimmed;
-    }
-
-    private static String optional(String value, int maxLength, String tooLongKey, String tooLongMessage) {
-        String trimmed = blankToNull(value);
-        if (trimmed != null && trimmed.length() > maxLength) {
-            throw new BusinessException(400, tooLongKey, tooLongMessage);
-        }
-        return trimmed;
     }
 
     private static String blankToNull(String value) {
