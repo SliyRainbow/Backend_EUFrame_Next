@@ -15,8 +15,7 @@ import com.eypasoft.euframe.message.realtime.RealtimeEventConsumer;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,7 +83,7 @@ class ChatMessageTransactionIntegrationTest {
         var named = new NamedParameterJdbcTemplate(jdbc);
         persistence = new JpaChatMessagePersistenceAdapter(repository, new ConversationReadRepository(named));
         events = new ChatMessageOutboxAdapter(new RealtimeOutboxService(named,
-                new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)));
+                JsonMapper.builder().build()));
         accounts = mock(IdentityAccountDirectory.class);
         when(accounts.isActive(READER)).thenReturn(true);
         service = proxied(events);
@@ -170,7 +169,7 @@ class ChatMessageTransactionIntegrationTest {
         var history = service.historyWithUser(SENDER, READER, 0, 30, null);
         assertThat(history.content()).hasSize(1);
         assertThat(history.content().getFirst().content()).isEqualTo("&lt;hello&gt;");
-        var payload = new ObjectMapper().readTree(jdbc.queryForObject(
+        var payload = JsonMapper.builder().build().readTree(jdbc.queryForObject(
                 "SELECT payload::text FROM message.outbox_event WHERE payload->>'senderId'=?", String.class, Long.toString(SENDER)));
         assertThat(payload.path("message").path("id").isTextual()).isTrue();
         assertThat(payload.path("message").path("id").asText()).isEqualTo(history.content().getFirst().id().toString());
@@ -315,7 +314,7 @@ class ChatMessageTransactionIntegrationTest {
                   AND aggregate_id = ?
                   AND event_type = ?
                 """, String.class, Long.toString(msgId), RealtimeEventConsumer.PRIVATE_MESSAGE_RECALLED);
-        var payloadNode = new ObjectMapper().readTree(recalledPayload);
+        var payloadNode = JsonMapper.builder().build().readTree(recalledPayload);
         assertThat(payloadNode.path("message").path("id").asText()).isEqualTo(Long.toString(msgId));
         assertThat(payloadNode.path("message").path("mediaAssetId").isNull()).isTrue();
         assertThat(payloadNode.path("message").path("recalledAt").isNull()).isFalse();

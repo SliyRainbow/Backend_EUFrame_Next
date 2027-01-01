@@ -4,10 +4,12 @@ import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -34,8 +36,10 @@ public class JdkEpayClient implements EpayClient {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build();
-    private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+    private final ObjectMapper mapper = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .build();
 
     @Override
     public EpayOrderQueryResult queryOrder(EpaySettings settings, String payNo) {
@@ -51,7 +55,7 @@ public class JdkEpayClient implements EpayClient {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw queryFailed();
-        } catch (IOException | IllegalArgumentException invalid) {
+        } catch (IOException | JacksonException | IllegalArgumentException invalid) {
             throw queryFailed();
         }
     }

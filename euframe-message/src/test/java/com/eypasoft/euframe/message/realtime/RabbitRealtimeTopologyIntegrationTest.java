@@ -2,8 +2,7 @@ package com.eypasoft.euframe.message.realtime;
 
 import com.eypasoft.euframe.message.realtime.config.RealtimeRabbitConfig;
 import com.eypasoft.euframe.testsupport.RabbitMqIntegrationBroker;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import org.junit.jupiter.api.AfterAll;
@@ -28,7 +27,7 @@ import static org.awaitility.Awaitility.await;
 
 class RabbitRealtimeTopologyIntegrationTest {
     private static final CachingConnectionFactory CONNECTION_FACTORY = connectionFactory();
-    private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder().findAndAddModules().build();
+    private static final JsonMapper OBJECT_MAPPER = JsonMapper.builder().findAndAddModules().build();
     private static final RabbitTemplate RABBIT = rabbitTemplate();
 
     @BeforeAll

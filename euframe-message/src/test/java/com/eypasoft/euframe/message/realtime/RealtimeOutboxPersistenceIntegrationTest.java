@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
@@ -31,7 +31,7 @@ class RealtimeOutboxPersistenceIntegrationTest {
     void setup() {
         var source = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(source);
-        outbox = new RealtimeOutboxService(new NamedParameterJdbcTemplate(source), new ObjectMapper());
+        outbox = new RealtimeOutboxService(new NamedParameterJdbcTemplate(source), JsonMapper.builder().build());
     }
 
     @Test
@@ -249,7 +249,7 @@ class RealtimeOutboxPersistenceIntegrationTest {
     }
 
     private static RealtimeOutboxService transactionalProxy(DataSource dataSource) {
-        var target = new RealtimeOutboxService(new NamedParameterJdbcTemplate(dataSource), new ObjectMapper());
+        var target = new RealtimeOutboxService(new NamedParameterJdbcTemplate(dataSource), JsonMapper.builder().build());
         var txManager = new DataSourceTransactionManager(dataSource);
         var txInterceptor = new TransactionInterceptor(txManager, new AnnotationTransactionAttributeSource());
         ProxyFactory factory = new ProxyFactory(target);

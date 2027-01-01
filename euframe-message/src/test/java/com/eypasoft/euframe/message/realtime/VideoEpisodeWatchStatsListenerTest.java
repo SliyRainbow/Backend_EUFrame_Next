@@ -21,8 +21,8 @@ class VideoEpisodeWatchStatsListenerTest {
         listener.refreshPresence();
         listener.refreshPresence();
         listener.refreshPresence();
-        verify(messaging).convertAndSend("/topic/video-episode.stats.42", Map.of("watching", 2));
-        verify(messaging).convertAndSend("/topic/video-episode.stats.42", Map.of("watching", 1));
+        verify(messaging).convertAndSend("/topic/video-episode.stats.42", (Object) Map.of("watching", 2));
+        verify(messaging).convertAndSend("/topic/video-episode.stats.42", (Object) Map.of("watching", 1));
         verifyNoMoreInteractions(messaging);
     }
 }

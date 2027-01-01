@@ -4,7 +4,7 @@ import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ChatMessageDTO;
 import com.eypasoft.euframe.message.chat.adapter.in.web.dto.ConversationDTO;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MessageIdSerializationTest {
     @Test
     void idsStayExactAcrossHttpAndStompJsonWhileCountersRemainNumbers() throws Exception {
-        var mapper = new ObjectMapper().findAndRegisterModules();
+        var mapper = JsonMapper.builder().build();
         var recalledAt = java.time.Instant.parse("2026-12-30T01:02:03Z");
         var chat = ChatMessageDTO.from(new ChatMessageView(Long.MAX_VALUE, 9007199254740993L, 42L, "hello", 2, 1,
                 null, null, 9007199254740995L, recalledAt));

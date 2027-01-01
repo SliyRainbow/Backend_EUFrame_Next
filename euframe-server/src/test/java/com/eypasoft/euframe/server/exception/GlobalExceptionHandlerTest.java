@@ -101,7 +101,7 @@ class GlobalExceptionHandlerTest {
     @Test
     void mapsUnknownApiPathToNotFound() throws Exception {
         ResponseEntity<ApiProblem> result = new GlobalExceptionHandler().handleNoResourceFound(
-                new NoResourceFoundException(HttpMethod.GET, "/api/v1/content/resources/1")
+                new NoResourceFoundException(HttpMethod.GET, "/api/v1/content/resources/1", "/api/v1/content/resources/1")
         );
 
         assertEquals(HttpStatus.NOT_FOUND, result.getStatusCode());

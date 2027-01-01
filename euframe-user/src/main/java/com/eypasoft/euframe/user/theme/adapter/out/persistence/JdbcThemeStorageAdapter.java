@@ -4,8 +4,8 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.user.theme.application.port.out.ThemePersistencePort;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -93,7 +93,7 @@ class JdbcThemeStorageAdapter implements ThemePersistencePort {
         try {
             ThemeSettings settings = json.readValue(row.settings(), ThemeSettings.class);
             return Optional.of(new UserTheme(userId, row.enabled(), settings, row.updatedAt()));
-        } catch (JsonProcessingException | BusinessException unreadable) {
+        } catch (JacksonException | BusinessException unreadable) {
             log.warn("主题设置读不懂，按没有主题处理 userId={} exceptionType={}", userId, unreadable.getClass().getSimpleName());
             return Optional.empty();
         }
@@ -102,7 +102,7 @@ class JdbcThemeStorageAdapter implements ThemePersistencePort {
     private String write(ThemeSettings settings) {
         try {
             return json.writeValueAsString(settings);
-        } catch (JsonProcessingException unexpected) {
+        } catch (JacksonException unexpected) {
             // 设置是本模块的记录类型，只有字符串、数字、枚举与列表，序列化不该失败
             throw new IllegalStateException("theme settings are not serializable", unexpected);
         }

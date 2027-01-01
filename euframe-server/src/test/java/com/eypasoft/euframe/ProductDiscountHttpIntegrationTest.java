@@ -1,7 +1,8 @@
 package com.eypasoft.euframe;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证长期活动从商户设置到店面、购物车与结算报价使用同一套规则。 */
 class ProductDiscountHttpIntegrationTest extends ApplicationHttpTestSupport {
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
 
     @Test
     void ongoingPromotionIsScopedAuthorizedAndConsistentAcrossBuyerViews(@Autowired JdbcTemplate jdbc, @Autowired AuthService auth) throws Exception {

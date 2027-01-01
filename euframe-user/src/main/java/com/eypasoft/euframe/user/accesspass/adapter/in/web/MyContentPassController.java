@@ -75,8 +75,9 @@ public class MyContentPassController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         return new ApiData<>(shop.purchase(
                 AuthenticatedPrincipals.requireUserId(user, "content_pass.login_required", "请先登录"), new ContentPassShopService.PurchaseCommand(
-                request.planId(), request.paymentMethod(), request.confirmedPrice(), request.acceptShorterPass(),
-                request.ageAttested(), idempotencyKey)));
+                request.planId(), request.paymentMethod(), request.confirmedPrice(),
+                Boolean.TRUE.equals(request.acceptShorterPass()),
+                Boolean.TRUE.equals(request.ageAttested()), idempotencyKey)));
     }
     /**
      * @param confirmedPrice    买家看到的价钱：积分付是积分数，余额付是元
@@ -87,7 +88,7 @@ public class MyContentPassController {
             @NotNull @Positive Long planId,
             @NotNull WalletAsset paymentMethod,
             @NotNull @DecimalMin("0.01") @Digits(integer = 12, fraction = 2) BigDecimal confirmedPrice,
-            boolean acceptShorterPass,
-            boolean ageAttested
+            Boolean acceptShorterPass,
+            Boolean ageAttested
     ) { }
 }

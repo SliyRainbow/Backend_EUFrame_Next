@@ -2,7 +2,7 @@ package com.eypasoft.euframe.system.service;
 
 import com.eypasoft.euframe.system.entity.SysConfig;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 class SystemConfigurationSecretsTest {
     private final SysConfigRepository repository = mock(SysConfigRepository.class);
     private final ConfigurationSecretCipher cipher = new ConfigurationSecretCipher(
-            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", new MockEnvironment(), new ObjectMapper());
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", new MockEnvironment(), JsonMapper.builder().build());
     private final SystemConfigurationSecrets secrets = new SystemConfigurationSecrets(repository, cipher, mock(PlatformTransactionManager.class));
 
     @Test void secretNeverRemainsInCacheableFieldsAndBlankUpdatesPreserveIt() {
@@ -44,12 +44,12 @@ class SystemConfigurationSecretsTest {
         String previous = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
         String next = java.util.Base64.getEncoder().encodeToString(new byte[32]);
         var rotating = new ConfigurationSecretCipher(next, new MockEnvironment()
-                .withProperty("app.security.configuration-previous-master-key", previous), new ObjectMapper());
+                .withProperty("app.security.configuration-previous-master-key", previous), JsonMapper.builder().build());
         String oldValue = cipher.encrypt("configuration:oauth_config", Map.of("qqAppKey", "rotation-probe"));
         String newValue = rotating.reencryptIfRequired("configuration:oauth_config", oldValue);
         assertThat(rotating.reencryptIfRequired("configuration:oauth_config", newValue)).isEqualTo(newValue);
         assertThatThrownBy(() -> rotating.reencryptIfRequired("different-purpose", oldValue)).isInstanceOf(IllegalStateException.class);
-        var restored = new ConfigurationSecretCipher(next, new MockEnvironment(), new ObjectMapper());
+        var restored = new ConfigurationSecretCipher(next, new MockEnvironment(), JsonMapper.builder().build());
         assertThat(restored.decrypt("configuration:oauth_config", newValue)).containsEntry("qqAppKey", "rotation-probe");
         assertThatThrownBy(() -> cipher.decrypt("configuration:oauth_config", newValue)).isInstanceOf(IllegalStateException.class);
     }
