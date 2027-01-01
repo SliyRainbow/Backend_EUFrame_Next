@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SearchKeywords;
 import com.eypasoft.euframe.engagement.api.ModerateCommentsUseCase;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentAuthorDirectoryPort;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentModerationPort;
@@ -69,8 +70,8 @@ public class CommentModerationService implements ModerateCommentsUseCase {
     @Override
     @Transactional(readOnly = true)
     public PageResult<Item> list(Query query, PageWindow page) {
-        Query normalized = new Query(normalizeKeyword(query.keyword()), positiveOrNull(query.articleId()),
-                positiveOrNull(query.userId()), query.status());
+        Query normalized = new Query(SearchKeywords.normalize(query.keyword(), MAX_KEYWORD_LENGTH),
+                positiveOrNull(query.articleId()), positiveOrNull(query.userId()), query.status());
         List<CommentRow> rows = comments.find(normalized, page.offset(), page.size());
         long total = comments.count(normalized);
         Map<Long, AuthorSummary> people = authors.findByIds(peopleOf(rows));
@@ -81,8 +82,8 @@ public class CommentModerationService implements ModerateCommentsUseCase {
     @Transactional(readOnly = true)
     public long count(Query query) {
         Query effective = query == null ? new Query(null, null, null, null) : query;
-        Query normalized = new Query(normalizeKeyword(effective.keyword()), positiveOrNull(effective.articleId()),
-                positiveOrNull(effective.userId()), effective.status());
+        Query normalized = new Query(SearchKeywords.normalize(effective.keyword(), MAX_KEYWORD_LENGTH),
+                positiveOrNull(effective.articleId()), positiveOrNull(effective.userId()), effective.status());
         return comments.count(normalized);
     }
 
@@ -243,12 +244,6 @@ public class CommentModerationService implements ModerateCommentsUseCase {
         String normalized = reason == null ? "" : reason.trim();
         if (normalized.isEmpty()) throw new BusinessException("请填写删除原因，评论作者会在通知里看到它");
         return normalized.length() <= MAX_REASON_LENGTH ? normalized : normalized.substring(0, MAX_REASON_LENGTH);
-    }
-
-    private static String normalizeKeyword(String keyword) {
-        if (keyword == null || keyword.isBlank()) return null;
-        String normalized = keyword.trim();
-        return normalized.length() <= MAX_KEYWORD_LENGTH ? normalized : normalized.substring(0, MAX_KEYWORD_LENGTH);
     }
 
     private static Long positiveOrNull(Long value) {

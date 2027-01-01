@@ -10,6 +10,7 @@ import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SearchKeywords;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,18 +36,12 @@ public class OrderQueryService implements BuyerOrderQuery {
     /** 我的订单列表，新单在前；支持按订单号、商品标题、规格名与店铺名模糊搜索。 */
     @Transactional(readOnly = true)
     public PageResult<OrderView> listMine(long buyerId, OrderStatus status, String keyword, PageWindow window) {
-        String normalizedKeyword = normalizeKeyword(keyword);
+        String normalizedKeyword = SearchKeywords.normalize(keyword);
         PageResult<ShopOrder> page = orders.findByBuyer(buyerId, status, normalizedKeyword, window);
         // 一次取齐本页涉及的店铺名片，而不是每张订单查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ShopOrder::merchantId).distinct().toList());
         return page.map(order -> OrderViews.of(order, sellers.get(order.merchantId())));
-    }
-
-    private static String normalizeKeyword(String keyword) {
-        if (keyword == null) return null;
-        String trimmed = keyword.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override

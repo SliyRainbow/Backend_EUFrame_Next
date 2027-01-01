@@ -3,6 +3,7 @@ package com.eypasoft.euframe.recommendation.history.application;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
+import com.eypasoft.euframe.common.utils.SearchKeywords;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
@@ -88,7 +89,7 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
                                      ArticleType type, String keyword) {
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         HistoryPosition after = cursor == null || cursor.isBlank() ? null : HistoryPosition.fromCursor(cursor);
-        String normalizedKeyword = normalizeKeyword(keyword);
+        String normalizedKeyword = SearchKeywords.normalize(keyword);
         List<ViewedArticle> rows = history.findRecent(userId, after, pageSize + 1, type, normalizedKeyword);
         boolean hasMore = rows.size() > pageSize;
         List<ViewedArticle> page = hasMore ? rows.subList(0, pageSize) : rows;
@@ -102,12 +103,6 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
                 .toList();
         // 游标取这一页最后一行（不是最后一张可见的卡）：看不到的行也要被翻过去
         return new ViewHistoryView.Page(entries, hasMore ? page.getLast().position().toCursor() : null, hasMore, !page.isEmpty());
-    }
-
-    private static String normalizeKeyword(String keyword) {
-        if (keyword == null) return null;
-        String trimmed = keyword.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override
