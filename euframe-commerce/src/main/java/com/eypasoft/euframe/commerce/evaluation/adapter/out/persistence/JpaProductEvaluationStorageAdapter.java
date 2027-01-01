@@ -26,7 +26,6 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -189,8 +188,8 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
             if (query.authorUserId() != null) {
                 predicates.add(cb.equal(root.get("authorUserId"), query.authorUserId()));
             }
-            if (query.keyword() != null) {
-                String pattern = "%" + SqlLikePatterns.escape(query.keyword().toLowerCase(Locale.ROOT)) + "%";
+            String pattern = SqlLikePatterns.containsLower(query.keyword());
+            if (pattern != null) {
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("content")), pattern, '\\'),
                         cb.like(cb.lower(root.get("replyContent")), pattern, '\\')

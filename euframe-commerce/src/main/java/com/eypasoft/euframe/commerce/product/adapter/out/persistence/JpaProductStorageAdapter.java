@@ -30,7 +30,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -149,7 +148,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         PageRequest request = PageRequest.of(window.number(), window.size());
         String listed = ProductStatus.LISTED.name();
         List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
-        String pattern = toLikePattern(keyword);
+        String pattern = SqlLikePatterns.containsLower(keyword);
         boolean applySkuFilter = effective.hasSkuPredicates();
         String currencyType = effective.currencyType() == null ? null : effective.currencyType().name();
         BigDecimal minCashPrice = effective.isPointsPricing() ? null : effective.minPrice();
@@ -333,7 +332,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
 
     @Override
     public List<String> suggestListedTitles(String keyword, int limit) {
-        String pattern = toLikePattern(keyword);
+        String pattern = SqlLikePatterns.containsLower(keyword);
         // 空关键词不该退化成"列出全部在售商品"——那不是联想，是把货架倒进下拉框
         if (pattern == null || limit <= 0) return List.of();
         return products.suggestListedTitles(ProductStatus.LISTED.name(), pattern,
@@ -380,18 +379,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
             selected.computeIfAbsent(row.getCategoryId(), ignored -> new ArrayList<>()).add(row.getProductId());
         }
         return selected.entrySet().stream().map(entry -> new CategoryPreview(entry.getKey(), entry.getValue())).toList();
-    }
-
-    /**
-     * 把用户关键词拼成 LIKE 模式：trim、转小写（查询侧对标题/副标题 LOWER 过）、
-     * 转义 % _ \ 三个特殊字符后两侧包 %。不转义的话，搜「100%」里的 % 会被当成
-     * 通配符，命中所有带数字的标题。
-     */
-    private static String toLikePattern(String keyword) {
-        if (keyword == null) return null;
-        String trimmed = keyword.trim();
-        if (trimmed.isEmpty()) return null;
-        return "%" + SqlLikePatterns.escape(trimmed.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override
