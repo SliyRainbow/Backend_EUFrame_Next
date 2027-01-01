@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.Period;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,7 +32,6 @@ public class ContentPassShopService {
     static final String WALLET_BUSINESS_TYPE = "CONTENT_PASS_PURCHASE";
     /** 通行证购买单号的前缀，与充值单（R）、装扮（D）一眼可辨。 */
     private static final char PURCHASE_NO_PREFIX = 'P';
-    static final int ADULT_AGE = 18;
 
     private final PassPlanPersistencePort plans;
     private final AccessPassPersistencePort passes;
@@ -60,7 +58,7 @@ public class ContentPassShopService {
     public PassOverview overviewOf(long userId) {
         Instant now = clock.now();
         AccessPass current = passes.findCurrent(userId).orElse(null);
-        boolean minor = isKnownMinor(userId);
+        boolean minor = AccessPassAgePolicy.isKnownMinor(birthdays, clock, userId);
         List<PassOverview.PlanOffer> offers = plans.findListed().stream()
                 .filter(PassPlan::supported)
                 .map(plan -> PassOverview.PlanOffer.of(plan, minor && plan.rating().adultsOnly()
@@ -127,13 +125,7 @@ public class ContentPassShopService {
         if (!ageAttested) {
             throw new BusinessException(400, "content_pass.age_attestation_required", "购买这一档通行证需要确认你已年满 18 周岁");
         }
-        if (isKnownMinor(userId)) throw UnavailableReason.UNDER_AGE.toException();
-    }
-
-    private boolean isKnownMinor(long userId) {
-        return birthdays.birthdayOf(userId)
-                .map(birthday -> Period.between(birthday, clock.today()).getYears() < ADULT_AGE)
-                .orElse(false);
+        if (AccessPassAgePolicy.isKnownMinor(birthdays, clock, userId)) throw UnavailableReason.UNDER_AGE.toException();
     }
 
     /**
