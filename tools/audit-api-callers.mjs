@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const backend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const configuredFrontend = process.argv[2]?.trim() || process.env.FRONTEND_REPO_DIR?.trim()
@@ -21,9 +21,56 @@ if (!fs.existsSync(typescriptDir)) {
   )
   process.exit(1)
 }
-let ts
+async function loadTypeScriptParser(frontendDir) {
+  const requireFromFrontend = createRequire(path.join(frontendDir, 'package.json'))
+  const legacyTs = requireFromFrontend('typescript')
+  if (typeof legacyTs?.createSourceFile === 'function' && legacyTs.ScriptTarget) {
+    return {
+      ts: legacyTs,
+      parseSourceFile(file, text) {
+        return {
+          source: legacyTs.createSourceFile(file, text, legacyTs.ScriptTarget.Latest, true),
+          dispose() {}
+        }
+      },
+      close() {}
+    }
+  }
+  const syncUrl = pathToFileURL(requireFromFrontend.resolve('typescript/sync')).href
+  const astUrl = pathToFileURL(requireFromFrontend.resolve('typescript/ast')).href
+  const [{ API, ScriptKind }, ast] = await Promise.all([import(syncUrl), import(astUrl)])
+  const api = new API()
+  const ts = {
+    SyntaxKind: ast.SyntaxKind,
+    isStringLiteralLike: node => ast.isStringLiteral(node) || ast.isNoSubstitutionTemplateLiteral(node),
+    isIdentifier: ast.isIdentifier,
+    isTemplateExpression: ast.isTemplateExpression,
+    isBinaryExpression: ast.isBinaryExpression,
+    isVariableDeclaration: ast.isVariableDeclaration,
+    isCallExpression: ast.isCallExpression,
+    isObjectLiteralExpression: ast.isObjectLiteralExpression,
+    isPropertyAssignment: ast.isPropertyAssignment,
+    isSpreadAssignment: ast.isSpreadAssignment,
+    forEachChild: (node, callback) => node?.forEachChild(callback)
+  }
+  return {
+    ts,
+    parseSourceFile(file, text) {
+      const options = file.endsWith('.vue') ? { scriptKind: ScriptKind.TS } : undefined
+      const retained = api.createSourceFile(file, text, options)
+      return {
+        source: retained.sourceFile,
+        dispose: () => retained.dispose()
+      }
+    },
+    close() {
+      api.close()
+    }
+  }
+}
+let parser
 try {
-  ts = createRequire(path.join(frontend, 'package.json'))('typescript')
+  parser = await loadTypeScriptParser(frontend)
 } catch (error) {
   console.error(
     `Failed to load TypeScript from frontend repository (${frontend}): ${error?.message ?? error}\n` +
@@ -31,6 +78,7 @@ try {
   )
   process.exit(1)
 }
+const { ts } = parser
 const contracts = path.join(backend, 'doc', 'api')
 const rows = fs.readFileSync(path.join(contracts, 'operations.tsv'), 'utf8').trim().split(/\r?\n/).slice(1)
 const operations = rows.map(row => {
@@ -54,73 +102,81 @@ function compatible(actual, known) {
   const a = actual.split('/'), b = known.split('/')
   return a.length <= b.length && a.every((part, index) => part === '*' || b[index] === '*' || part === b[index])
 }
-for (const file of [...walk(path.join(frontend, 'app')), ...walk(path.join(frontend, 'server'))]) {
-  const raw = fs.readFileSync(file, 'utf8')
-  const text = file.endsWith('.vue') ? [...raw.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') : raw
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
-  const constants = new Map()
-  function resolve(node) {
-    if (ts.isStringLiteralLike(node)) return node.text
-    if (ts.isIdentifier(node)) return constants.get(node.text)
-    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => (resolve(span.expression) ?? '*') + span.literal.text).join('')
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const left = resolve(node.left), right = resolve(node.right)
-      if (left !== undefined) return left + (right ?? '*')
-    }
-    return undefined
-  }
-  function collect(node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const value = resolve(node.initializer)
-      if (value !== undefined) constants.set(node.name.text, value)
-    }
-    ts.forEachChild(node, collect)
-  }
-  collect(source)
-  function checkCall(node) {
-    const client = node.expression.getText(source)
-    if (!['fetcher', '$fetch', 'requestResource', 'requestNoContent'].includes(client)) return
-    const target = node.arguments[0] && resolve(node.arguments[0])
-    if (!target?.startsWith('/api/') || target.startsWith('/api/ws')) return
-    const route = target.split('?')[0]
-    let options = node.arguments[1]
-    if (options && ts.isCallExpression(options) && options.expression.getText(source) === 'buildOptions') options = options.arguments[0]
-    if (options && !ts.isObjectLiteralExpression(options)) return
-    const property = options?.properties.find(p => p.name?.getText(source) === 'method')
-    let method = 'GET'
-    if (property) {
-      if (!ts.isPropertyAssignment(property)) return
-      method = resolve(property.initializer)
-    } else if (options?.properties.some(p => ts.isSpreadAssignment(p))) {
-      return
-    }
-    if (!method || method.includes('*')) return
-    const matches = operations.filter(op => route.split('/').length === op.path.split('/').length && compatible(route, op.path))
-    // Unresolved expressions can expand into several path segments.
-    if (!matches.length && route.includes('*')) return
-    const body = client === 'requestNoContent' ? 'empty' : client === 'requestResource' ? 'data' : undefined
-    verifiedCalls++
-    if (!matches.some(op => op.method === method && (!body || op.body === body))) {
-      findings.push({ file: path.relative(frontend, file), line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-        path: route, method, expectedBody: body })
-    }
-  }
-  function inspect(node) {
-    if (ts.isCallExpression(node)) checkCall(node)
-    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isBinaryExpression(node)) {
-      const value = resolve(node)
-      if (value?.startsWith('/api/')) {
-        candidates++
-        const route = value.split('?')[0].replace(/\/+$/, '')
-        const retired = legacy.find(old => route === old.replace(/\{[^}]+\}/g, '*'))
-        const supported = route === '/api/ws' || route.startsWith('/api/ws/') || paths.some(known => compatible(route, known))
-        if (retired || !supported) findings.push({ file: path.relative(frontend, file), line: source.getLineAndCharacterOfPosition(node.pos).line + 1, path: route })
+try {
+  for (const file of [...walk(path.join(frontend, 'app')), ...walk(path.join(frontend, 'server'))]) {
+    const raw = fs.readFileSync(file, 'utf8')
+    const text = file.endsWith('.vue') ? [...raw.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n') : raw
+    const { source, dispose } = parser.parseSourceFile(file, text)
+    try {
+      const constants = new Map()
+      function resolve(node) {
+        if (ts.isStringLiteralLike(node)) return node.text
+        if (ts.isIdentifier(node)) return constants.get(node.text)
+        if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => (resolve(span.expression) ?? '*') + span.literal.text).join('')
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          const left = resolve(node.left), right = resolve(node.right)
+          if (left !== undefined) return left + (right ?? '*')
+        }
+        return undefined
       }
+      function collect(node) {
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+          const value = resolve(node.initializer)
+          if (value !== undefined) constants.set(node.name.text, value)
+        }
+        ts.forEachChild(node, collect)
+      }
+      collect(source)
+      function checkCall(node) {
+        const client = node.expression.getText(source)
+        if (!['fetcher', '$fetch', 'requestResource', 'requestNoContent'].includes(client)) return
+        const target = node.arguments[0] && resolve(node.arguments[0])
+        if (!target?.startsWith('/api/') || target.startsWith('/api/ws')) return
+        const route = target.split('?')[0]
+        let options = node.arguments[1]
+        if (options && ts.isCallExpression(options) && options.expression.getText(source) === 'buildOptions') options = options.arguments[0]
+        if (options && !ts.isObjectLiteralExpression(options)) return
+        const property = options?.properties.find(p => p.name?.getText(source) === 'method')
+        let method = 'GET'
+        if (property) {
+          if (!ts.isPropertyAssignment(property)) return
+          method = resolve(property.initializer)
+        } else if (options?.properties.some(p => ts.isSpreadAssignment(p))) {
+          return
+        }
+        if (!method || method.includes('*')) return
+        const matches = operations.filter(op => route.split('/').length === op.path.split('/').length && compatible(route, op.path))
+        // Unresolved expressions can expand into several path segments.
+        if (!matches.length && route.includes('*')) return
+        const body = client === 'requestNoContent' ? 'empty' : client === 'requestResource' ? 'data' : undefined
+        verifiedCalls++
+        if (!matches.some(op => op.method === method && (!body || op.body === body))) {
+          findings.push({ file: path.relative(frontend, file), line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+            path: route, method, expectedBody: body })
+        }
+      }
+      function inspect(node) {
+        if (ts.isCallExpression(node)) checkCall(node)
+        if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isBinaryExpression(node)) {
+          const value = resolve(node)
+          if (value?.startsWith('/api/')) {
+            candidates++
+            const route = value.split('?')[0].replace(/\/+$/, '')
+            const retired = legacy.find(old => route === old.replace(/\{[^}]+\}/g, '*'))
+            const supported = route === '/api/ws' || route.startsWith('/api/ws/') || paths.some(known => compatible(route, known))
+            if (retired || !supported) findings.push({ file: path.relative(frontend, file), line: source.getLineAndCharacterOfPosition(node.pos).line + 1, path: route })
+          }
+        }
+        ts.forEachChild(node, inspect)
+      }
+      inspect(source)
+      scanned++
+    } finally {
+      dispose()
     }
-    ts.forEachChild(node, inspect)
   }
-  inspect(source)
-  scanned++
+} finally {
+  parser.close()
 }
 const unique = [...new Map(findings.map(value => [JSON.stringify(value), value])).values()]
 console.log(JSON.stringify({ scanned, candidates, verifiedCalls, unmatched: unique }, null, 2))
