@@ -2,15 +2,15 @@ package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.config.WordPressPasswordEncoder;
 import com.eypasoft.euframe.security.JwtUtil;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.www.DigestAuthenticationFilter;
@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     @Test
     void walletHttpKeepsLargeDecimalValuesExact(@Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newHttpClient();
         var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"walletprecision\",\"email\":\"walletprecision@example.test\",\"password\":\"Password1234\"}");
@@ -133,7 +133,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
 
     @Test
     void loginRotateLogoutRejectsBothOldAndNewAccessTokens() throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         String probeAccount = "{\"username\":\"sessionprobe\",\"email\":\"sessionprobe@example.test\",\"password\":\"Password1234\"}";
         assertThat(post(client, "/api/v1/auth/register", "", probeAccount).statusCode()).isEqualTo(201);
@@ -171,7 +171,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
 
         var rejected = request(client, "/oauth/qq/callback?code=fixture&state=" + target.getFirst("state"), null);
         assertThat(rejected.statusCode()).isEqualTo(400);
-        assertThat(new ObjectMapper().readTree(rejected.body()).path("code").asText()).isEqualTo("api.invalid_request");
+        assertThat(JsonMapper.builder().build().readTree(rejected.body()).path("code").asText()).isEqualTo("api.invalid_request");
         assertThat(cookies(rejected)).doesNotContainKeys("euframe_token", "euframe_refresh");
     }
 
@@ -181,7 +181,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
             @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
         configureQq(settings);
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newHttpClient();
         var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"qqbindingprobe\",\"email\":\"qqbinding@example.test\",\"password\":\"Password1234\"}");
@@ -219,7 +219,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc,
             @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
         configureQq(settings);
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newHttpClient();
         var registration = post(client, "/api/v1/auth/register", "",
                 "{\"username\":\"qqhandoffprobe\",\"email\":\"qqhandoff@example.test\",\"password\":\"Password1234\"}");
@@ -256,7 +256,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     @Test
     void realWebSocketReceivesPrivateMessagesThenStopsAfterLogout(
             @Autowired org.springframework.messaging.simp.SimpMessagingTemplate messages) throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newHttpClient();
         post(client, "/api/v1/auth/register", "", "{\"username\":\"socketprobe\",\"email\":\"socketprobe@example.test\",\"password\":\"Password1234\"}");
         var recipient = post(client, "/api/v1/auth/register", "",
@@ -269,7 +269,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(ticket.statusCode()).isEqualTo(200);
         var stomp = new org.springframework.web.socket.messaging.WebSocketStompClient(
                 new org.springframework.web.socket.client.standard.StandardWebSocketClient());
-        stomp.setMessageConverter(new org.springframework.messaging.converter.MappingJackson2MessageConverter());
+        stomp.setMessageConverter(new org.springframework.messaging.converter.JacksonJsonMessageConverter());
         var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
         scheduler.initialize();
         stomp.setTaskScheduler(scheduler);
@@ -307,7 +307,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     /** 真实的 Tomcat 与过滤器链：没登录 401、登录了但没权限 403，都是标准信封，不走容器错误页 */
     @Test
     void visitorsAreAskedToSignInWhileAccountsWithoutTheRoleAreRefused() throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
         var visitor = request(client, "/api/v1/me/profile", null);
@@ -366,7 +366,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         registration.setPassword("Password1234");
         auth.register(registration.toCommand());
         var client = HttpClient.newHttpClient();
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"forumgateprobe\",\"password\":\"Password1234\"}");
         assertThat(login.statusCode()).as(login.body()).isEqualTo(200);
         String cookie = "euframe_token=" + cookies(login).get("euframe_token");
@@ -411,8 +411,8 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         }
         try (var second = new org.springframework.boot.builder.SpringApplicationBuilder(EuframeApplication.class)
                 .run(args.toArray(String[]::new))) {
-            int secondPort = ((org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext) second).getWebServer().getPort();
-            var mapper = new ObjectMapper();
+            int secondPort = ((ServletWebServerApplicationContext) second).getWebServer().getPort();
+            var mapper = JsonMapper.builder().build();
             var client = HttpClient.newHttpClient();
             post(client, "/api/v1/auth/register", "", "{\"username\":\"twonodeprobe\",\"email\":\"twonode@example.test\",\"password\":\"Password1234\"}");
             var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"twonodeprobe\",\"password\":\"Password1234\"}");
@@ -422,7 +422,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
             var ticket = post(client, "/api/v1/auth/socket/ticket", "euframe_token=" + cookie.get("euframe_token"), "{}");
             var stomp = new org.springframework.web.socket.messaging.WebSocketStompClient(
                     new org.springframework.web.socket.client.standard.StandardWebSocketClient());
-            stomp.setMessageConverter(new org.springframework.messaging.converter.MappingJackson2MessageConverter());
+            stomp.setMessageConverter(new org.springframework.messaging.converter.JacksonJsonMessageConverter());
             var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
             scheduler.initialize();
             stomp.setTaskScheduler(scheduler);
@@ -459,7 +459,7 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
     @Test
     void activeSessionsEndpointListsSessionsRevokesSingleAndOtherDevicesAndPreservesPat(
             @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc) throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
         // Unauthenticated requests are rejected with 401.

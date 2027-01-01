@@ -2,8 +2,8 @@ package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.commerce.payment.application.PaymentForm;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentLaunchTicketStore;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
@@ -42,7 +42,7 @@ public class RedisPaymentLaunchTicketStore implements PaymentLaunchTicketStore {
         try {
             String payload = objectMapper.writeValueAsString(form);
             redis.opsForValue().set(KEY_PREFIX + ticket, payload, ttl);
-        } catch (JsonProcessingException failure) {
+        } catch (JacksonException failure) {
             throw new IllegalStateException("Failed to serialize payment launch form", failure);
         }
     }
@@ -58,7 +58,7 @@ public class RedisPaymentLaunchTicketStore implements PaymentLaunchTicketStore {
         }
         try {
             return Optional.of(objectMapper.readValue(payload, PaymentForm.class));
-        } catch (JsonProcessingException | IllegalArgumentException invalid) {
+        } catch (JacksonException | IllegalArgumentException invalid) {
             log.warn("payment launch ticket payload rejected reason=invalid_payload");
             return Optional.empty();
         }

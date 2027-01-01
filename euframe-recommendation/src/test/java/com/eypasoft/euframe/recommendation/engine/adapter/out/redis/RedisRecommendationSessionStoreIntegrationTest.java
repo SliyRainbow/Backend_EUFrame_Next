@@ -9,7 +9,7 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
 import com.eypasoft.euframe.testsupport.RedisIntegrationServer;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ class RedisRecommendationSessionStoreIntegrationTest {
     private static final Instant T0 = Instant.parse("2026-09-25T00:00:00Z");
 
     private final MutableClock clock = new MutableClock();
-    private final RedisRecommendationSessionStore store = new RedisRecommendationSessionStore(REDIS, new ObjectMapper(), clock);
+    private final RedisRecommendationSessionStore store = new RedisRecommendationSessionStore(REDIS, JsonMapper.builder().build(), clock);
 
     @BeforeEach
     void clearRedis() {
@@ -189,7 +189,7 @@ class RedisRecommendationSessionStoreIntegrationTest {
         LettuceConnectionFactory restricted = connectionFactory("recommendation_test", "temporary-test-secret");
         try {
             var restrictedStore = new RedisRecommendationSessionStore(new StringRedisTemplate(restricted),
-                    new ObjectMapper(), clock);
+                    JsonMapper.builder().build(), clock);
             RecommendationSession session = session(5, 9L);
 
             restrictedStore.save(7, session);

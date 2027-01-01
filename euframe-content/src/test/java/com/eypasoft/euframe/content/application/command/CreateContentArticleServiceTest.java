@@ -6,7 +6,7 @@ import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePor
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -502,7 +502,7 @@ class CreateContentArticleServiceTest {
         return new CreateContentArticleService(
                 assets, port, taxonomyCatalog,
                 new StubRichTextSanitizer(),
-                settings, new ObjectMapper(),
+                settings, JsonMapper.builder().build(),
                 Clock.fixed(Instant.parse("2026-07-19T00:00:00Z"), ZoneOffset.UTC)
         );
     }

@@ -1,6 +1,7 @@
 package com.eypasoft.euframe;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CollectionSettingsHttpIntegrationTest extends ApplicationHttpTestSupport {
     private static final String SETTINGS = "/api/v1/collections/default/settings";
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
 
     @Test
     void settingsArePrivateByDefaultAndOnlyTheSignedInOwnerCanPublishTheirFavorites(@Autowired JdbcTemplate jdbc) throws Exception {

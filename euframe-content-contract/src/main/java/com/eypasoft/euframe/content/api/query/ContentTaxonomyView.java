@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.content.api.query;
 
 import com.eypasoft.euframe.content.api.model.ArticleType;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 import java.util.List;
 

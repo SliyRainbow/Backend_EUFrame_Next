@@ -10,8 +10,8 @@ import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePor
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
@@ -222,7 +222,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         try {
             byte[] bytes = objectMapper.writeValueAsBytes(command);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (JsonProcessingException | NoSuchAlgorithmException exception) {
+        } catch (JacksonException | NoSuchAlgorithmException exception) {
             throw new IllegalStateException("Unable to calculate article request hash", exception);
         }
     }

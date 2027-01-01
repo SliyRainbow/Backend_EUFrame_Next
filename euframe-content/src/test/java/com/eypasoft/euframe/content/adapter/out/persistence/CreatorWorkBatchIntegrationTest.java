@@ -4,7 +4,7 @@ import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.application.command.CreatorWorkBatchService;
 import com.eypasoft.euframe.content.application.port.in.BatchManageCreatorWorksUseCase.WorkTarget;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +41,7 @@ class CreatorWorkBatchIntegrationTest {
         sqlCount = new AtomicInteger();
         var namedJdbc = new NamedParameterJdbcTemplate(countingDataSource(dataSource, sqlCount));
         var updateAdapter = new JdbcUpdateContentArticleAdapter(namedJdbc);
-        var revisionAdapter = new JdbcArticleRevisionAdapter(namedJdbc, new ObjectMapper().findAndRegisterModules());
+        var revisionAdapter = new JdbcArticleRevisionAdapter(namedJdbc, JsonMapper.builder().build());
         batchService = new CreatorWorkBatchService(updateAdapter, revisionAdapter);
         cleanup();
         insertUser(OWNER);

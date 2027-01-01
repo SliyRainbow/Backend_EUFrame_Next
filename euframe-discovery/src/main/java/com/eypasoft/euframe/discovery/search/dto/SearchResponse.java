@@ -8,7 +8,7 @@ import lombok.Data;
 
 import java.time.Instant;
 import java.util.List;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
 public class SearchResponse {
@@ -31,7 +31,7 @@ public class SearchResponse {
     @Data
     @AllArgsConstructor
     public static class SearchUserView {
-        @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+        @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
         private Long id;
         private String nickname;
         private String username;
@@ -42,8 +42,8 @@ public class SearchResponse {
 
     /** Self-contained search card projection; avoids one profile query per card. */
     public record ContentItemView(
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long authorId,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long id,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long authorId,
             String authorNickname,
             String authorAvatar,
             String title,

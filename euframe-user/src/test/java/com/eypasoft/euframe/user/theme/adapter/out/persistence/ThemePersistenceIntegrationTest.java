@@ -8,7 +8,7 @@ import com.eypasoft.euframe.user.theme.domain.ThemePalette;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.TopbarLayout;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ class ThemePersistenceIntegrationTest {
     private final DataSource source = PostgresIntegrationDatabase.dataSource();
     private final JdbcTemplate jdbc = new JdbcTemplate(source);
     private final JdbcThemeStorageAdapter themes =
-            new JdbcThemeStorageAdapter(new NamedParameterJdbcTemplate(source), new ObjectMapper());
+            new JdbcThemeStorageAdapter(new NamedParameterJdbcTemplate(source), JsonMapper.builder().build());
 
     @BeforeEach
     void createAccount() {

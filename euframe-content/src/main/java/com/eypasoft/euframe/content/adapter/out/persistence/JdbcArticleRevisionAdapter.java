@@ -5,9 +5,9 @@ import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -39,11 +39,12 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
         this.json = revisionJson(objectMapper);
     }
 
-    /** 在应用的 ObjectMapper（日期等格式）之上加品类区分；copy 出来改，不影响别处 */
+    /** 在应用的 ObjectMapper（日期等格式）之上加品类区分；rebuild 出来改，不影响别处 */
     static ObjectMapper revisionJson(ObjectMapper objectMapper) {
-        return objectMapper.copy()
+        return objectMapper.rebuild()
                 .addMixIn(CreateContentArticleCommand.TypedContentCommand.class, TypedContentJson.class)
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+                .build();
     }
 
     @Override
@@ -180,7 +181,7 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
     private String write(CreateContentArticleCommand content) {
         try {
             return json.writeValueAsString(content);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Unable to serialize the article revision", exception);
         }
     }
@@ -188,7 +189,7 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
     private CreateContentArticleCommand read(String value) {
         try {
             return json.readValue(value, CreateContentArticleCommand.class);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Stored article revision is not a readable write command", exception);
         }
     }

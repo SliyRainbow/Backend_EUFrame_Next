@@ -4,7 +4,7 @@ import com.eypasoft.euframe.testsupport.PostgresTestImage;
 
 import com.eypasoft.euframe.system.entity.SysConfig;
 import com.eypasoft.euframe.system.repository.SysConfigRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
@@ -41,7 +41,7 @@ class ConfigurationRecoveryIntegrationTest {
                 var manager = new JpaTransactionManager(persistence.getObject());
                 var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(persistence.getObject()))
                         .getRepository(SysConfigRepository.class);
-                var cipher = new ConfigurationSecretCipher(KEY, new MockEnvironment(), new ObjectMapper());
+                var cipher = new ConfigurationSecretCipher(KEY, new MockEnvironment(), JsonMapper.builder().build());
                 var secrets = new SystemConfigurationSecrets(repository, cipher, manager);
                 secrets.afterPropertiesSet();
                 assertThat(jdbc.queryForObject("SELECT config_value FROM system.configuration WHERE config_key='oauth_config'", String.class))
@@ -60,12 +60,14 @@ class ConfigurationRecoveryIntegrationTest {
             Flyway.configure().dataSource(recovered).locations("classpath:db/migration").load().validate();
             String ciphertext = new JdbcTemplate(recovered).queryForObject(
                     "SELECT encrypted_secrets FROM system.configuration WHERE config_key='oauth_config'", String.class);
-            var restoredCipher = new ConfigurationSecretCipher(KEY, new MockEnvironment(), new ObjectMapper());
+            var restoredCipher = new ConfigurationSecretCipher(KEY, new MockEnvironment(), JsonMapper.builder().build());
             assertThat(restoredCipher.decrypt("configuration:oauth_config", ciphertext)).containsEntry("qqAppKey", "recovery-private-value");
-            var wrongKey = new ConfigurationSecretCipher(java.util.Base64.getEncoder().encodeToString(new byte[32]), new MockEnvironment(), new ObjectMapper());
+            var wrongKey = new ConfigurationSecretCipher(
+                    java.util.Base64.getEncoder().encodeToString(new byte[32]),
+                    new MockEnvironment(), JsonMapper.builder().build());
             assertThatThrownBy(() -> wrongKey.decrypt("configuration:oauth_config", ciphertext)).isInstanceOf(IllegalStateException.class);
             java.nio.file.Files.createDirectories(java.nio.file.Path.of("target"));
-            new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(java.nio.file.Path.of("target", "recovery-drill.json").toFile(),
+            JsonMapper.builder().build().writerWithDefaultPrettyPrinter().writeValue(java.nio.file.Path.of("target", "recovery-drill.json").toFile(),
                     Map.of("ranAt", Instant.now().toString(), "restoreMs", (System.nanoTime() - started) / 1_000_000,
                             "scope", "Disposable synthetic database, not production RTO/RPO", "keyRecovery", "verified", "flywayValidation", "passed"));
         }

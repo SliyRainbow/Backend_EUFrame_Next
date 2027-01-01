@@ -9,7 +9,7 @@ import com.eypasoft.euframe.system.entity.StorageLocationEntity;
 import com.eypasoft.euframe.system.repository.StorageLocationRepository;
 import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase.DeliveryModeView;
 import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase.SaveLocation;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,7 +32,7 @@ class StorageLocationAdminServiceTest {
 
     private final StorageLocationRepository repository = mock(StorageLocationRepository.class);
     private final ConfigurationSecretCipher cipher = new ConfigurationSecretCipher(
-            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", new MockEnvironment(), new ObjectMapper());
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", new MockEnvironment(), JsonMapper.builder().build());
     private final RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
     private final StorageLocationAdminService service = new StorageLocationAdminService(repository, cipher,
             TestStorageAdapters.registry(), mock(StorageLocationCatalog.class), List.of(), settings);

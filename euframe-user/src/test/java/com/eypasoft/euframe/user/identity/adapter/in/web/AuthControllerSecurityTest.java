@@ -20,7 +20,7 @@ import com.eypasoft.euframe.user.identity.application.QqOAuthService;
 import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.domain.SessionChannel;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
@@ -182,7 +182,7 @@ class AuthControllerSecurityTest {
 
         assertNotNull(result.data());
         assertEquals(42L, result.data().getId());
-        String responseJson = new ObjectMapper().writeValueAsString(result);
+        String responseJson = JsonMapper.builder().build().writeValueAsString(result);
         assertFalse(responseJson.contains("\"token\""), "browser response body must not contain token");
         assertFalse(responseJson.contains("verifier-value"), "refresh verifier must never be serialized");
 
@@ -320,7 +320,7 @@ class AuthControllerSecurityTest {
         assertTrue(response.data().get(0).current());
         assertFalse(response.data().get(1).current());
 
-        String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(response);
+        String json = JsonMapper.builder().build().writeValueAsString(response);
         assertTrue(json.contains("\"id\":\"100\""));
         assertTrue(json.contains("\"familyId\":\"90\""));
         assertTrue(json.contains("\"clientChannel\":\"NATIVE\""));

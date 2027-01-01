@@ -30,7 +30,7 @@ class SysConfigServiceTest {
     void setUp() {
         repository = mock(SysConfigRepository.class);
         var cipher = new ConfigurationSecretCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-                new org.springframework.mock.env.MockEnvironment(), new com.fasterxml.jackson.databind.ObjectMapper());
+                new org.springframework.mock.env.MockEnvironment(), new tools.jackson.databind.ObjectMapper());
         secrets = new SystemConfigurationSecrets(repository, cipher, mock(org.springframework.transaction.PlatformTransactionManager.class));
         service = new SysConfigService(repository, secrets);
     }

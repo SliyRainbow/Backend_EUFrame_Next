@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.ledger.adapter.in.web;
 
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.ledger.adapter.in.web.dto.WalletEntryDTO;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WalletJsonContractTest {
     @Test
     void historyAndProfileKeepLargeAmountsAndIntegerBalancesAsDecimalStrings() throws Exception {
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var entry = WalletEntryDTO.builder().id(1L).userId(7L).type("BALANCE")
                 .amount(new BigDecimal("99999999999999999.99"))
                 .balanceBefore(new BigDecimal("0.00")).balanceAfter(new BigDecimal("99999999999999999.99")).build();

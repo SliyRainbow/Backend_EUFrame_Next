@@ -22,7 +22,7 @@ import com.eypasoft.euframe.security.ClientIpResolver;
 import com.eypasoft.euframe.security.JwtUtil;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -107,7 +107,7 @@ class MediaVisibilityPerformanceIntegrationTest {
         DataSource countingDataSource = recordingDataSource(realDataSource, executedSql);
         NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(countingDataSource);
 
-        assetReader = new JdbcMediaAssetReader(named, new ObjectMapper());
+        assetReader = new JdbcMediaAssetReader(named, JsonMapper.builder().build());
         visibilityReader = new JdbcMediaAssetVisibilityReader(named);
         var downloadReader = new JdbcContentDownloadReader(named);
         var articleAccessReader = new JdbcArticleAccessReader(named);

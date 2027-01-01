@@ -2,7 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.out.oauth;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.QqOAuthSettings;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -28,7 +28,7 @@ class QqHttpIdentityProviderTest {
     void setUp() throws Exception {
         server = new MockWebServer();
         server.start();
-        provider = new QqHttpIdentityProvider(new ObjectMapper(), server.url("/"),
+        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/"),
                 new OkHttpClient.Builder().callTimeout(2, TimeUnit.SECONDS).build());
     }
 
@@ -104,7 +104,7 @@ class QqHttpIdentityProviderTest {
 
     @Test
     void unresponsiveProviderIsBoundedByCallTimeout() {
-        provider = new QqHttpIdentityProvider(new ObjectMapper(), server.url("/"),
+        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/"),
                 new OkHttpClient.Builder().callTimeout(150, TimeUnit.MILLISECONDS).build());
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
         expectFailure();

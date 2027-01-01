@@ -6,8 +6,8 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 
 import java.time.Instant;
 import java.util.List;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 public final class ContentSearchView {
     private ContentSearchView() { }
