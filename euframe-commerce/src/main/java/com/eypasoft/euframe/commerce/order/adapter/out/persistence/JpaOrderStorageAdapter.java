@@ -23,7 +23,6 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -101,8 +100,8 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
 
     @Override
     public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
-        String normalized = keyword == null ? "" : keyword.trim();
-        if (normalized.isEmpty()) {
+        String pattern = SqlLikePatterns.containsLower(keyword);
+        if (pattern == null) {
             PageRequest request = PageRequest.of(window.number(), window.size());
             Page<ShopOrderEntity> page = status == null
                     ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
@@ -110,7 +109,6 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
             return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
         }
         String statusName = status == null ? null : status.name();
-        String pattern = toLikePattern(normalized);
         List<ShopOrderRepository.OrderSearchHit> hits =
                 orders.searchByBuyerWindowed(buyerUserId, statusName, pattern, window.size(), window.offset());
         if (hits.isEmpty()) {
@@ -128,10 +126,6 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                 .filter(Objects::nonNull)
                 .toList();
         return PageResult.of(toDomainBatch(orderedEntities), window, total);
-    }
-
-    private static String toLikePattern(String keyword) {
-        return "%" + SqlLikePatterns.escape(keyword.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override

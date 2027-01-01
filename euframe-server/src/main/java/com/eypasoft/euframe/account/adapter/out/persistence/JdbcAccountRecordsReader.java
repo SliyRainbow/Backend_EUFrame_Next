@@ -15,7 +15,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 
 /** Account read projection in the composition module. It never copies or mutates business records. */
 @Repository
@@ -53,9 +52,9 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
         var parameters = new MapSqlParameterSource("user", userId)
                 .addValue("limit", window.size())
                 .addValue("offset", window.offset());
-        String normalizedKeyword = keyword == null ? "" : keyword.trim();
-        boolean hasKeyword = !normalizedKeyword.isEmpty();
-        if (hasKeyword) parameters.addValue("pattern", toLikePattern(normalizedKeyword));
+        String pattern = SqlLikePatterns.containsLower(keyword);
+        boolean hasKeyword = pattern != null;
+        if (hasKeyword) parameters.addValue("pattern", pattern);
         if (status != null) parameters.addValue("status", status.name());
         boolean includePasses = status == null || status == OrderStatus.FULFILLED;
 
@@ -120,10 +119,6 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                 SELECT COUNT(*) FROM matched_records
                 """.formatted(shopStatusFilter, combined), parameters, Long.class);
         return count == null ? 0L : count;
-    }
-
-    private static String toLikePattern(String keyword) {
-        return "%" + SqlLikePatterns.escape(keyword.toLowerCase(Locale.ROOT)) + "%";
     }
 
     @Override
