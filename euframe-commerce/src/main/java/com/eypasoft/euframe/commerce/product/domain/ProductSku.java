@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.product.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.util.Objects;
@@ -41,9 +42,13 @@ public final class ProductSku {
     private ProductSku(long id, String skuCode, String displayName, String imageUrl, SkuPricing pricing,
                        Integer stockQuantity, int position, boolean active) {
         this.id = id;
-        this.skuCode = normalizeCode(skuCode);
-        this.displayName = requireDisplayName(displayName);
-        this.imageUrl = optionalImage(imageUrl);
+        this.skuCode = CommerceTextRules.optionalText(skuCode, SKU_CODE_MAX_LENGTH,
+                "commerce.product.sku_code_too_long", "SKU 编码过长");
+        this.displayName = CommerceTextRules.requireText(displayName, DISPLAY_NAME_MAX_LENGTH,
+                "commerce.product.sku_name_required", "规格名称不能为空",
+                "commerce.product.sku_name_too_long", "规格名称过长");
+        this.imageUrl = CommerceTextRules.optionalText(imageUrl, IMAGE_URL_MAX_LENGTH,
+                "commerce.product.sku_image_too_long", "规格图地址过长");
         this.pricing = Objects.requireNonNull(pricing, "pricing");
         this.stockQuantity = requireNonNegativeStock(stockQuantity);
         this.position = position;
@@ -93,9 +98,13 @@ public final class ProductSku {
      * 只是多一个入口，没有多一条规则。</p>
      */
     void describe(String newSkuCode, String newDisplayName, String newImageUrl, int newPosition) {
-        this.skuCode = normalizeCode(newSkuCode);
-        this.displayName = requireDisplayName(newDisplayName);
-        this.imageUrl = optionalImage(newImageUrl);
+        this.skuCode = CommerceTextRules.optionalText(newSkuCode, SKU_CODE_MAX_LENGTH,
+                "commerce.product.sku_code_too_long", "SKU 编码过长");
+        this.displayName = CommerceTextRules.requireText(newDisplayName, DISPLAY_NAME_MAX_LENGTH,
+                "commerce.product.sku_name_required", "规格名称不能为空",
+                "commerce.product.sku_name_too_long", "规格名称过长");
+        this.imageUrl = CommerceTextRules.optionalText(newImageUrl, IMAGE_URL_MAX_LENGTH,
+                "commerce.product.sku_image_too_long", "规格图地址过长");
         this.position = newPosition;
     }
 
@@ -130,38 +139,6 @@ public final class ProductSku {
                     "库存不能超过 " + MAX_STOCK_QUANTITY);
         }
         return value;
-    }
-
-    private static String normalizeCode(String value) {
-        if (value == null) return null;
-        String trimmed = value.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > SKU_CODE_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.product.sku_code_too_long", "SKU 编码过长");
-        }
-        return trimmed;
-    }
-
-    private static String requireDisplayName(String value) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, "commerce.product.sku_name_required", "规格名称不能为空");
-        }
-        if (trimmed.length() > DISPLAY_NAME_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.product.sku_name_too_long", "规格名称过长");
-        }
-        return trimmed;
-    }
-
-    /** 规格图可空：单规格或纯文字规格不该被迫传图。空白归一成 null，与 coverUrl 同一套。 */
-    private static String optionalImage(String value) {
-        if (value == null) return null;
-        String trimmed = value.strip();
-        if (trimmed.isEmpty()) return null;
-        if (trimmed.length() > IMAGE_URL_MAX_LENGTH) {
-            throw new BusinessException(400, "commerce.product.sku_image_too_long", "规格图地址过长");
-        }
-        return trimmed;
     }
 
     public long id() {
