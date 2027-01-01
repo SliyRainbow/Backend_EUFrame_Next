@@ -14,11 +14,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -365,6 +369,131 @@ class ContentTagAliasIntegrationTest {
         assertThat(String.join("\n", candidatePoolPlan))
                 .contains("idx_content_tag_usage_id")
                 .doesNotContain("article_tag");
+    }
+
+    @Test
+    void keywordSearchMatchesCanonicalAndAliasWithFiltersOnlyTagIdsAndWildcardEscaping() {
+        // 紫悦 -> 暮光闪闪，100%_真 -> 暮光闪闪，TS -> 搞笑
+        administration.alias(TWILIGHT, PONY, OPERATOR);
+        administration.alias(PERCENT, PONY, OPERATOR);
+        administration.alias(TS, FUNNY, OPERATOR);
+
+        // 1. Canonical match: searching for "暮光" matches only canonical PONY
+        PageResult<ContentTagView.TagSummary> canonicalMatch = tags.find(
+                "暮光", TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(canonicalMatch.totalElements()).isEqualTo(1);
+        assertThat(canonicalMatch.content()).extracting(ContentTagView.TagSummary::id).containsExactly(PONY);
+
+        // 2. Alias match (case-insensitive): searching for "ts" matches canonical FUNNY and alias TS
+        PageResult<ContentTagView.TagSummary> aliasMatch = tags.find(
+                "ts", TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(aliasMatch.totalElements()).isEqualTo(2);
+        assertThat(aliasMatch.content()).extracting(ContentTagView.TagSummary::id).containsExactly(FUNNY, TS);
+
+        // 3. When both canonical and alias match the keyword (PREFIX), canonical is not duplicated
+        PageResult<ContentTagView.TagSummary> bothMatch = tags.find(
+                PREFIX, TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(bothMatch.totalElements()).isEqualTo(5);
+        assertThat(bothMatch.content()).extracting(ContentTagView.TagSummary::id)
+                .containsExactly(PONY, FUNNY, TWILIGHT, TS, PERCENT);
+
+        // 4. TagFilter.WITH_ALIASES combined with alias keyword returns only the canonical tag
+        PageResult<ContentTagView.TagSummary> withAliases = tags.find(
+                "紫悦", TagFilter.WITH_ALIASES, null, new PageWindow(0, 10));
+        assertThat(withAliases.totalElements()).isEqualTo(1);
+        assertThat(withAliases.content()).extracting(ContentTagView.TagSummary::id).containsExactly(PONY);
+
+        // 5. TagFilter.ALIASED combined with alias keyword returns only the alias tag
+        PageResult<ContentTagView.TagSummary> aliased = tags.find(
+                "紫悦", TagFilter.ALIASED, null, new PageWindow(0, 10));
+        assertThat(aliased.totalElements()).isEqualTo(1);
+        assertThat(aliased.content()).extracting(ContentTagView.TagSummary::id).containsExactly(TWILIGHT);
+
+        // 6. onlyTagIds restricts results to the specified tag IDs
+        PageResult<ContentTagView.TagSummary> restricted = tags.find(
+                "紫悦", TagFilter.ALL, List.of(PONY, FUNNY), new PageWindow(0, 10));
+        assertThat(restricted.totalElements()).isEqualTo(1);
+        assertThat(restricted.content()).extracting(ContentTagView.TagSummary::id).containsExactly(PONY);
+
+        // 7. Wildcard escaping on alias name ("%_" matches PERCENT and its canonical PONY, not other tags)
+        PageResult<ContentTagView.TagSummary> wildcardMatch = tags.find(
+                "%_", TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(wildcardMatch.totalElements()).isEqualTo(2);
+        assertThat(wildcardMatch.content()).extracting(ContentTagView.TagSummary::id).containsExactly(PONY, PERCENT);
+    }
+
+    @Test
+    void partialFirstPageShortCircuitsCountQueryWhileFullAndLaterPagesStillCount() {
+        AtomicInteger countQueries = new AtomicInteger();
+        NamedParameterJdbcTemplate countingJdbc = new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()) {
+            @Override
+            public <T> T queryForObject(String sql, SqlParameterSource paramSource, Class<T> requiredType) {
+                countQueries.incrementAndGet();
+                return super.queryForObject(sql, paramSource, requiredType);
+            }
+        };
+        JdbcContentTagAdapter countingAdapter = new JdbcContentTagAdapter(countingJdbc);
+
+        // Partial first page (5 items < page size 10): skips countSql
+        PageResult<ContentTagView.TagSummary> partialFirst = countingAdapter.find(
+                PREFIX, TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(partialFirst.content()).hasSize(5);
+        assertThat(partialFirst.totalElements()).isEqualTo(5);
+        assertThat(countQueries.get()).isZero();
+
+        // Empty first page (0 items < page size 10): skips countSql
+        PageResult<ContentTagView.TagSummary> emptyFirst = countingAdapter.find(
+                PREFIX + "不存在的标签", TagFilter.ALL, null, new PageWindow(0, 10));
+        assertThat(emptyFirst.content()).isEmpty();
+        assertThat(emptyFirst.totalElements()).isZero();
+        assertThat(countQueries.get()).isZero();
+
+        // Full first page (2 items == page size 2): executes countSql
+        PageResult<ContentTagView.TagSummary> fullFirst = countingAdapter.find(
+                PREFIX, TagFilter.ALL, null, new PageWindow(0, 2));
+        assertThat(fullFirst.content()).hasSize(2);
+        assertThat(fullFirst.totalElements()).isEqualTo(5);
+        assertThat(countQueries.get()).isEqualTo(1);
+
+        // Non-zero offset page (offset 3, 2 items < page size 3): executes countSql
+        PageResult<ContentTagView.TagSummary> secondPage = countingAdapter.find(
+                PREFIX, TagFilter.ALL, null, new PageWindow(1, 3));
+        assertThat(secondPage.content()).hasSize(2);
+        assertThat(secondPage.totalElements()).isEqualTo(5);
+        assertThat(countQueries.get()).isEqualTo(2);
+    }
+
+    @Test
+    void keywordUnionQueryUsesTrigramIndexWithoutCorrelatedSubPlan() {
+        administration.alias(TWILIGHT, PONY, OPERATOR);
+        jdbc.update("""
+                INSERT INTO content.tag (id, name, normalized_name)
+                SELECT 9781000 + g, ? || 'trgm-noise-' || lpad(g::text, 5, '0'),
+                       lower(? || 'trgm-noise-' || lpad(g::text, 5, '0'))
+                FROM generate_series(1, 3000) g
+                """, PREFIX, PREFIX);
+        jdbc.execute("VACUUM ANALYZE content.tag");
+        jdbc.execute("VACUUM ANALYZE content.tag_alias");
+
+        AtomicReference<String> capturedSql = new AtomicReference<>();
+        AtomicReference<SqlParameterSource> capturedParams = new AtomicReference<>();
+        NamedParameterJdbcTemplate capturingJdbc = new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()) {
+            @Override
+            public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+                capturedSql.set(sql);
+                capturedParams.set(paramSource);
+                return super.query(sql, paramSource, rowMapper);
+            }
+        };
+        JdbcContentTagAdapter capturingAdapter = new JdbcContentTagAdapter(capturingJdbc);
+        capturingAdapter.find("zxqv-rare", TagFilter.ALL, null, new PageWindow(0, 10));
+
+        List<String> planLines = capturingJdbc.queryForList(
+                "EXPLAIN (FORMAT TEXT) " + capturedSql.get(), capturedParams.get(), String.class);
+        String plan = String.join("\n", planLines);
+        assertThat(plan)
+                .contains("idx_content_tag_name_trgm")
+                .doesNotContain("SubPlan");
     }
 
     private int usageCountOf(long tagId) {
