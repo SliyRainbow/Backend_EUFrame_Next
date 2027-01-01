@@ -470,15 +470,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         ContentSearchSort sort = criteria.sort();
         boolean useRelevance = sort == ContentSearchSort.RELEVANCE && !plan.isEmpty();
         String relevanceExpr = useRelevance ? plan.buildRelevanceScoreExpression(parameters) : "0";
-        String matchedOrder = switch (sort) {
-            case POPULAR -> legacyPopularIdTieBreaker
-                    ? " ORDER BY m.likes DESC, m.id DESC "
-                    : " ORDER BY m.likes DESC, m.published_at DESC NULLS LAST, m.id DESC ";
-            case NEWEST -> " ORDER BY m.published_at DESC NULLS LAST, m.id DESC ";
-            case RELEVANCE -> plan.isEmpty()
-                    ? " ORDER BY m.published_at DESC NULLS LAST, m.id DESC "
-                    : " ORDER BY m.relevance DESC, m.published_at DESC NULLS LAST, m.id DESC ";
-        };
+        String matchedOrder = searchOrderBy("m", sort, !plan.isEmpty(), legacyPopularIdTieBreaker);
         // 单遍物化候选作品 ID 集合并同时求得总行数与当前页切片，消除原先列表与 COUNT(*) 的双倍表扫描
         String singlePassCte = """
                 WITH matched AS MATERIALIZED (
@@ -494,30 +486,14 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     LIMIT :limit OFFSET :offset
                 )
                 """.formatted(relevanceExpr, predicate, typePredicate, matchedOrder);
-        String selectedOrder = switch (sort) {
-            case POPULAR -> legacyPopularIdTieBreaker
-                    ? " ORDER BY selected.likes DESC, selected.id DESC "
-                    : " ORDER BY selected.likes DESC, selected.published_at DESC NULLS LAST, selected.id DESC ";
-            case NEWEST -> " ORDER BY selected.published_at DESC NULLS LAST, selected.id DESC ";
-            case RELEVANCE -> plan.isEmpty()
-                    ? " ORDER BY selected.published_at DESC NULLS LAST, selected.id DESC "
-                    : " ORDER BY selected.relevance DESC, selected.published_at DESC NULLS LAST, selected.id DESC ";
-        };
-        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
-        List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
-                (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
-        List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
-        long total;
-        if (!countedRows.isEmpty()) {
-            total = countedRows.getFirst().total();
-        } else if (pageable.offset() == 0) {
-            total = 0L;
-        } else {
-            Long fallbackTotal = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM content.article a WHERE " + predicate + typePredicate, parameters, Long.class);
-            total = fallbackTotal == null ? 0L : fallbackTotal;
-        }
-        return PageResult.of(items, pageable, total);
+        String selectedOrder = searchOrderBy("selected", sort, !plan.isEmpty(), legacyPopularIdTieBreaker);
+        return executeCountedPage(
+                singlePassCte,
+                selectedOrder,
+                "SELECT COUNT(*) FROM content.article a WHERE " + predicate + typePredicate,
+                parameters,
+                pageable
+        );
     }
 
     @Override
@@ -529,44 +505,12 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                 .addValue("viewerRatings", ratingNames(viewerRating))
                 .addValue("limit", pageable.size())
                 .addValue("offset", pageable.offset());
-        String typePredicate = "";
-        if (type != null) {
-            typePredicate = " AND a.article_type = :articleType ";
-            parameters.addValue("articleType", type.name());
-        }
-        String normalizedKeyword = keyword == null ? null : keyword.trim();
-        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
-            normalizedKeyword = null;
-        }
-        String keywordPredicate = "";
-        if (normalizedKeyword != null) {
-            keywordPredicate = """
-                     AND (
-                        a.title ILIKE :keywordPattern ESCAPE '\\'
-                        OR EXISTS (
-                            SELECT 1
-                            FROM content.article_tag at
-                            JOIN content.tag t ON t.id = at.tag_id
-                            WHERE at.article_id = a.id
-                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
-                        )
-                    )
-                    """;
-            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
-        }
+        String filterPredicate = typeAndKeywordPredicate(type, keyword, parameters);
         AuthorWorkSort effectiveSort = sort == null ? AuthorWorkSort.LATEST : sort;
-        String matchedOrder = switch (effectiveSort) {
-            case LATEST -> " ORDER BY m.published_at DESC, m.id DESC ";
-            case VIEWS -> " ORDER BY m.views DESC, m.published_at DESC, m.id DESC ";
-            case LIKES -> " ORDER BY m.likes DESC, m.published_at DESC, m.id DESC ";
-        };
-        String selectedOrder = switch (effectiveSort) {
-            case LATEST -> " ORDER BY selected.published_at DESC, selected.id DESC ";
-            case VIEWS -> " ORDER BY selected.views DESC, selected.published_at DESC, selected.id DESC ";
-            case LIKES -> " ORDER BY selected.likes DESC, selected.published_at DESC, selected.id DESC ";
-        };
+        String matchedOrder = authorWorkOrderBy("m", effectiveSort);
+        String selectedOrder = authorWorkOrderBy("selected", effectiveSort);
         String predicate = " a.author_id = :authorId AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER
-                + typePredicate + keywordPredicate
+                + filterPredicate
                 + ContentVisibilitySql.enabledTypes(access, parameters);
         String singlePassCte = """
                 WITH matched AS MATERIALIZED (
@@ -584,21 +528,13 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     LIMIT :limit OFFSET :offset
                 )
                 """.formatted(predicate, matchedOrder);
-        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
-        List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
-                (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
-        List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
-        long total;
-        if (!countedRows.isEmpty()) {
-            total = countedRows.getFirst().total();
-        } else if (pageable.offset() == 0) {
-            total = 0L;
-        } else {
-            Long fallbackTotal = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM content.article a WHERE " + predicate, parameters, Long.class);
-            total = fallbackTotal == null ? 0L : fallbackTotal;
-        }
-        return PageResult.of(items, pageable, total);
+        return executeCountedPage(
+                singlePassCte,
+                selectedOrder,
+                "SELECT COUNT(*) FROM content.article a WHERE " + predicate,
+                parameters,
+                pageable
+        );
     }
 
     @Override
@@ -643,36 +579,12 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             collectionPredicate = " AND collection.id = :collectionId ";
             parameters.addValue("collectionId", collectionId);
         }
-        String typePredicate = "";
-        if (type != null) {
-            typePredicate = " AND a.article_type = :articleType ";
-            parameters.addValue("articleType", type.name());
-        }
-        String normalizedKeyword = keyword == null ? null : keyword.trim();
-        if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
-            normalizedKeyword = null;
-        }
-        String keywordPredicate = "";
-        if (normalizedKeyword != null) {
-            keywordPredicate = """
-                     AND (
-                        a.title ILIKE :keywordPattern ESCAPE '\\'
-                        OR EXISTS (
-                            SELECT 1
-                            FROM content.article_tag at
-                            JOIN content.tag t ON t.id = at.tag_id
-                            WHERE at.article_id = a.id
-                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
-                        )
-                    )
-                    """;
-            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
-        }
+        String filterPredicate = typeAndKeywordPredicate(type, keyword, parameters);
         String predicate = """
                 collection.owner_id = :ownerId
                 AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
                 AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)
-                """ + collectionPredicate + typePredicate + keywordPredicate
+                """ + collectionPredicate + filterPredicate
                 + "AND " + ContentVisibilitySql.READABLE_BY_MEMBER + " AND a.content_rating IN (:viewerRatings)"
                 + ContentVisibilitySql.enabledTypes(access, parameters);
         String singlePassCte = """
@@ -692,10 +604,73 @@ public class JdbcContentSearchReader implements ContentSearchReader {
                     LIMIT :limit OFFSET :offset
                 )
                 """;
-        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
-        List<CountedRow> countedRows = jdbc.query(
-                singlePassCte + cards + " ORDER BY selected.collected_at DESC, selected.id DESC ",
+        return executeCountedPage(
+                singlePassCte,
+                " ORDER BY selected.collected_at DESC, selected.id DESC ",
+                "SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
                 parameters,
+                pageable
+        );
+    }
+
+    private static String typeAndKeywordPredicate(
+            ArticleType type, String keyword, MapSqlParameterSource parameters
+    ) {
+        StringBuilder predicate = new StringBuilder();
+        if (type != null) {
+            predicate.append(" AND a.article_type = :articleType ");
+            parameters.addValue("articleType", type.name());
+        }
+        String normalizedKeyword = keyword == null ? null : keyword.trim();
+        if (normalizedKeyword != null && !normalizedKeyword.isEmpty()) {
+            predicate.append("""
+                     AND (
+                        a.title ILIKE :keywordPattern ESCAPE '\\'
+                        OR EXISTS (
+                            SELECT 1
+                            FROM content.article_tag at
+                            JOIN content.tag t ON t.id = at.tag_id
+                            WHERE at.article_id = a.id
+                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
+                        )
+                    )
+                    """);
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
+        }
+        return predicate.toString();
+    }
+
+    private static String searchOrderBy(
+            String alias, ContentSearchSort sort, boolean hasKeyword, boolean legacyPopularIdTieBreaker
+    ) {
+        return switch (sort) {
+            case POPULAR -> legacyPopularIdTieBreaker
+                    ? " ORDER BY %1$s.likes DESC, %1$s.id DESC ".formatted(alias)
+                    : " ORDER BY %1$s.likes DESC, %1$s.published_at DESC NULLS LAST, %1$s.id DESC ".formatted(alias);
+            case NEWEST -> " ORDER BY %1$s.published_at DESC NULLS LAST, %1$s.id DESC ".formatted(alias);
+            case RELEVANCE -> !hasKeyword
+                    ? " ORDER BY %1$s.published_at DESC NULLS LAST, %1$s.id DESC ".formatted(alias)
+                    : " ORDER BY %1$s.relevance DESC, %1$s.published_at DESC NULLS LAST, %1$s.id DESC ".formatted(alias);
+        };
+    }
+
+    private static String authorWorkOrderBy(String alias, AuthorWorkSort sort) {
+        return switch (sort) {
+            case LATEST -> " ORDER BY %1$s.published_at DESC, %1$s.id DESC ".formatted(alias);
+            case VIEWS -> " ORDER BY %1$s.views DESC, %1$s.published_at DESC, %1$s.id DESC ".formatted(alias);
+            case LIKES -> " ORDER BY %1$s.likes DESC, %1$s.published_at DESC, %1$s.id DESC ".formatted(alias);
+        };
+    }
+
+    private PageResult<SearchRow> executeCountedPage(
+            String singlePassCte,
+            String selectedOrder,
+            String fallbackCountSql,
+            MapSqlParameterSource parameters,
+            PageWindow pageable
+    ) {
+        String cards = selectedCardSelect().replace("SELECT a.id,", "SELECT selected.total, a.id,");
+        List<CountedRow> countedRows = jdbc.query(singlePassCte + cards + selectedOrder, parameters,
                 (row, index) -> new CountedRow(mapRow(row, index), row.getLong("total")));
         List<SearchRow> items = enrichGames(countedRows.stream().map(CountedRow::item).toList());
         long total;
@@ -704,9 +679,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         } else if (pageable.offset() == 0) {
             total = 0L;
         } else {
-            Long fallbackTotal = jdbc.queryForObject(
-                    "SELECT COUNT(DISTINCT a.id) FROM content.article a " + joins + " WHERE " + predicate,
-                    parameters, Long.class);
+            Long fallbackTotal = jdbc.queryForObject(fallbackCountSql, parameters, Long.class);
             total = fallbackTotal == null ? 0L : fallbackTotal;
         }
         return PageResult.of(items, pageable, total);
