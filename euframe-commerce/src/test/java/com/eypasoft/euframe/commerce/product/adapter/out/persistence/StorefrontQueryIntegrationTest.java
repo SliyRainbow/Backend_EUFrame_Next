@@ -948,6 +948,154 @@ class StorefrontQueryIntegrationTest {
         assertThat(queryProductVersion(productB)).isEqualTo(initialVersionB);
     }
 
+    @Test
+    void latestSortUsesDynamicPredicatesAndEarlyStopPaginationWithoutWindowCount() {
+        long oldest = listedAt("最新排序-最旧", null, rootCategoryId, new BigDecimal("10.00"), null, FIXED_NOW.minusSeconds(300));
+        long middle = listedAt("最新排序-中间", null, rootCategoryId, new BigDecimal("20.00"), null, FIXED_NOW.minusSeconds(200));
+        long tieFirst = listedAt("最新排序-同刻先", null, rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(100));
+        long tieSecond = listedAt("最新排序-同刻后", null, rootCategoryId, new BigDecimal("40.00"), null, FIXED_NOW.minusSeconds(100));
+        assertThat(tieFirst).isLessThan(tieSecond);
+
+        // 1. 首页未满页（offset == 0 && rows.size() < size）：跳过 countListed，仅执行 1 次主查询 + 1 次规格批量查询
+        executedSql.clear();
+        var partialFirstPage = storage.findListedCards(merchantId, null, null,
+                StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(0, 10));
+        List<String> partialSqls = List.copyOf(executedSql);
+        assertThat(partialFirstPage.totalElements()).isEqualTo(4);
+        assertThat(partialFirstPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                .containsExactly(tieSecond, tieFirst, middle, oldest);
+        assertThat(partialSqls).hasSize(2);
+        assertThat(partialSqls).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+        String productSql = partialSqls.getFirst().toLowerCase(Locale.ROOT);
+        assertThat(productSql)
+                .contains("from commerce.product p")
+                .contains("p.merchant_id =")
+                .contains("order by p.listed_at desc, p.id desc")
+                .doesNotContain("count(*) over()")
+                .doesNotContain("is null or")
+                .doesNotContain("p.category_id in")
+                .doesNotContain("like")
+                .doesNotContain("commerce.product_sku");
+
+        // 2. 首页无匹配结果：跳过 countListed 与规格查询，仅执行 1 次主查询
+        executedSql.clear();
+        var emptyFirstPage = storage.findListedCards(merchantId, null, "不存在的关键词xyz",
+                StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(0, 10));
+        assertThat(emptyFirstPage.totalElements()).isEqualTo(0);
+        assertThat(emptyFirstPage.content()).isEmpty();
+        assertThat(executedSql).hasSize(1);
+        assertThat(executedSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+
+        // 3. 首页刚好满页（rows.size() == size）：回查 countListed 获取精确总数
+        executedSql.clear();
+        var fullFirstPage = storage.findListedCards(merchantId, null, null,
+                StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(0, 2));
+        List<String> fullSqls = List.copyOf(executedSql);
+        assertThat(fullFirstPage.totalElements()).isEqualTo(4);
+        assertThat(fullFirstPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                .containsExactly(tieSecond, tieFirst);
+        assertThat(fullSqls).hasSize(3);
+        assertThat(fullSqls).anyMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+
+        // 4. 非零偏移页：无论满页还是尾页均通过 countListed 返回准确总数
+        executedSql.clear();
+        var secondPage = storage.findListedCards(merchantId, null, null,
+                StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(1, 3));
+        assertThat(secondPage.totalElements()).isEqualTo(4);
+        assertThat(secondPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                .containsExactly(oldest);
+        assertThat(executedSql).anyMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+
+        // 5. 非零偏移越界页：返回空列表并由 countListed 报告准确总数（无规格查询）
+        executedSql.clear();
+        var beyondEnd = storage.findListedCards(merchantId, null, null,
+                StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(5, 2));
+        assertThat(beyondEnd.totalElements()).isEqualTo(4);
+        assertThat(beyondEnd.content()).isEmpty();
+        assertThat(executedSql).hasSize(2);
+        assertThat(executedSql.getLast().toLowerCase(Locale.ROOT)).startsWith("select count(*)");
+
+        // 6. 验证 V195 商户维度部分索引已存在于 commerce.product
+        assertThat(queryIndexDefinition("commerce", "product", "idx_product_merchant_listed_latest"))
+                .isNotNull()
+                .contains("merchant_id, listed_at DESC, id DESC")
+                .contains("LISTED");
+    }
+
+    @Test
+    void latestSortDynamicFiltersCoverMerchantCategoryKeywordAndSkuCombinations() {
+        insertProbeUser(9953L);
+        long otherMerchantId = insertMerchant(9953L, "ACTIVE");
+        try {
+            long cashInStock = listedAt("精选100%_立牌", "限量A_B副标", rootCategoryId,
+                    new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(10));
+            long cashSoldOut = listedAt("精选100%_售罄", "限量A_B副标", childCategoryId,
+                    new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(20));
+            executeSql("UPDATE commerce.product_sku SET stock_quantity = 0 WHERE product_id = " + cashSoldOut);
+            long pointsUnlimited = listedAt("精选100%_积分", "限量A_B副标", childCategoryId,
+                    null, 300L, FIXED_NOW.minusSeconds(30));
+            executeSql("UPDATE commerce.product_sku SET stock_quantity = NULL WHERE product_id = " + pointsUnlimited);
+            long wildcardTrap = listedAt("精选1000X立牌", "限量AXB副标", rootCategoryId,
+                    new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(5));
+            long otherCategory = listedAt("精选100%_别类", "限量A_B副标", otherCategoryId,
+                    new BigDecimal("49.00"), null, FIXED_NOW.minusSeconds(1));
+
+            Product otherMerchantProduct = Product.draft(otherMerchantId,
+                    new ProductListing("精选100%_别店", "限量A_B副标", null, null, rootCategoryId), ProductMedia.empty());
+            otherMerchantProduct.addSku(ProductSku.create(null, "标准款",
+                    new SkuPricing(new BigDecimal("49.00"), 300L, null), 10, 0, null));
+            otherMerchantProduct.submitForListing(false, FIXED_NOW);
+            long otherShopId = storage.save(otherMerchantProduct).id();
+
+            // 空 categoryIds 列表等同于不过滤分类，且不拼出 category_id IN 子句
+            executedSql.clear();
+            var emptyCategoryListPage = storage.findListedCards(merchantId, List.of(), null,
+                    StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(0, 20));
+            assertThat(emptyCategoryListPage.totalElements()).isEqualTo(5);
+            assertThat(emptyCategoryListPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(otherCategory, wildcardTrap, cashInStock, cashSoldOut, pointsUnlimited);
+            assertThat(executedSql.getFirst().toLowerCase(Locale.ROOT)).doesNotContain("category_id in");
+
+            // 商户隔离：指定 merchantId 不含 otherShopId，指定 otherMerchantId 仅含 otherShopId
+            var otherShopPage = storage.findListedCards(otherMerchantId, List.of(rootCategoryId), "100%_",
+                    StorefrontSort.LATEST, StorefrontFilter.NONE, new PageWindow(0, 20));
+            assertThat(otherShopPage.totalElements()).isEqualTo(1);
+            assertThat(otherShopPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(otherShopId);
+
+            // 关键词 % 与 _ 转义 + 分类列表 + 现金区间 + 有货组合筛选
+            StorefrontFilter cashInStockFilter = new StorefrontFilter(
+                    StorefrontCurrency.CASH, new BigDecimal("20"), new BigDecimal("80"), true);
+            var combinedCashPage = storage.findListedCards(merchantId, List.of(rootCategoryId, childCategoryId), "100%_",
+                    StorefrontSort.LATEST, cashInStockFilter, new PageWindow(0, 20));
+            assertThat(combinedCashPage.totalElements()).isEqualTo(1);
+            assertThat(combinedCashPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(cashInStock);
+
+            // 副标题大小写不敏感 + _ 字面量匹配 + 积分区间 + 有货（含不限量库存 NULL）
+            StorefrontFilter pointsInStockFilter = new StorefrontFilter(
+                    StorefrontCurrency.POINTS, new BigDecimal("200"), new BigDecimal("400"), true);
+            var combinedPointsPage = storage.findListedCards(merchantId, List.of(rootCategoryId, childCategoryId), "a_b",
+                    StorefrontSort.LATEST, pointsInStockFilter, new PageWindow(0, 20));
+            assertThat(combinedPointsPage.totalElements()).isEqualTo(1);
+            assertThat(combinedPointsPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(pointsUnlimited);
+
+            // 超出 Long.MAX_VALUE 的积分下限直接短路返回空页
+            StorefrontFilter overflowPoints = new StorefrontFilter(
+                    StorefrontCurrency.POINTS, BigDecimal.valueOf(Long.MAX_VALUE).add(BigDecimal.ONE), null, false);
+            var overflowPage = storage.findListedCards(merchantId, null, null,
+                    StorefrontSort.LATEST, overflowPoints, new PageWindow(0, 20));
+            assertThat(overflowPage.totalElements()).isEqualTo(0);
+            assertThat(overflowPage.content()).isEmpty();
+        } finally {
+            executeSql("DELETE FROM commerce.product_sku WHERE product_id IN"
+                    + " (SELECT id FROM commerce.product WHERE merchant_id = " + otherMerchantId + ")");
+            executeSql("DELETE FROM commerce.product WHERE merchant_id = " + otherMerchantId);
+            executeSql("DELETE FROM commerce.merchant WHERE id = " + otherMerchantId);
+        }
+    }
+
     private long listedAt(String title, String subtitle, Long categoryId, BigDecimal cash, Long points, Instant listedAt) {
         Product product = Product.draft(merchantId,
                 new ProductListing(title, subtitle, null, null, categoryId), ProductMedia.empty());
@@ -1173,6 +1321,18 @@ class StorefrontQueryIntegrationTest {
             if (!rs.next()) return null;
             long value = rs.getLong(1);
             return rs.wasNull() ? null : value;
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private String queryIndexDefinition(String schema, String table, String indexName) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT indexdef FROM pg_indexes WHERE schemaname = '" + schema
+                             + "' AND tablename = '" + table + "' AND indexname = '" + indexName + "'")) {
+            return rs.next() ? rs.getString(1) : null;
         } catch (SQLException exception) {
             throw new IllegalStateException(exception.getMessage(), exception);
         }
