@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.StreamCursor;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.StreamFilter;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.StreamSort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
@@ -8,11 +9,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
+import javax.sql.DataSource;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -48,9 +53,11 @@ class JdbcForumTopicFilterIntegrationTest {
         assertEquals("", rows.getFirst().contentHtml());
     }
     private static final long BOARD_ID = 9_500_001L;
+    private static final long MAX_SEEDED_BOARD_ID = 9_500_011L;
     private static final long AUTHOR_ID = 9_500_101L;
     private static final long FOLLOWER_ID = 9_500_102L;
 
+    private DataSource dataSource;
     private JdbcTemplate jdbc;
     private JdbcForumTopicAdapter adapter;
     private long plain;
@@ -61,7 +68,7 @@ class JdbcForumTopicFilterIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        var dataSource = PostgresIntegrationDatabase.dataSource();
+        dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         adapter = new JdbcForumTopicAdapter(new NamedParameterJdbcTemplate(dataSource),
                 new com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer());
@@ -185,13 +192,169 @@ class JdbcForumTopicFilterIntegrationTest {
         assertEquals(List.of(), adapter.listPinned(BOARD_ID, StreamFilter.FOLLOWING, null, false));
     }
 
+    @Test
+    void boardScopedHotScoreAndNewestStreamsUseCompositeIndexes() {
+        jdbc.update("""
+                INSERT INTO forum.board (id, slug, name, sort, status)
+                SELECT b, 'filter-probe-' || b, '筛选测试版块-' || b, (b - ?)::integer, 'ACTIVE'
+                  FROM generate_series(?, ?) AS b
+                """, BOARD_ID, BOARD_ID + 1, MAX_SEEDED_BOARD_ID);
+
+        // Seed 2000 published topics on the target board with varied hot_score, score_total, and created_at
+        jdbc.update("""
+                INSERT INTO forum.topic (
+                    board_id, author_id, type, title, content_html, status,
+                    published_at, created_at, hot_score, score_total, pinned_scope
+                )
+                SELECT ?, ?, 'DISCUSSION', '目标版块帖-' || g, '<p>正文</p>', 'PUBLISHED',
+                       TIMESTAMPTZ '2026-01-01 00:00:00+00' + (g * INTERVAL '1 minute'),
+                       TIMESTAMPTZ '2026-01-01 00:00:00+00' + (g * INTERVAL '1 minute'),
+                       (g * 7) % 1000,
+                       (g * 13) % 500,
+                       'NONE'
+                  FROM generate_series(1, 2000) AS g
+                """, BOARD_ID, AUTHOR_ID);
+
+        // Seed 2000 published topics across 10 other boards so board-scoped partial indexes beat global/seq scans
+        jdbc.update("""
+                INSERT INTO forum.topic (
+                    board_id, author_id, type, title, content_html, status,
+                    published_at, created_at, hot_score, score_total, pinned_scope
+                )
+                SELECT b, ?, 'DISCUSSION', '其他版块帖-' || b || '-' || g, '<p>正文</p>', 'PUBLISHED',
+                       TIMESTAMPTZ '2026-01-01 00:00:00+00' + (g * INTERVAL '1 minute'),
+                       TIMESTAMPTZ '2026-01-01 00:00:00+00' + (g * INTERVAL '1 minute'),
+                       (g * 11) % 2000,
+                       (g * 17) % 1000,
+                       'NONE'
+                  FROM generate_series(?, ?) AS b
+                  CROSS JOIN generate_series(1, 200) AS g
+                """, AUTHOR_ID, BOARD_ID + 1, MAX_SEEDED_BOARD_ID);
+
+        jdbc.execute("VACUUM ANALYZE forum.topic");
+        jdbc.execute("VACUUM ANALYZE forum.board");
+        jdbc.execute("VACUUM ANALYZE identity.user_account");
+
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcForumTopicAdapter probed = new JdbcForumTopicAdapter(capturingJdbc,
+                new com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer());
+
+        // 1. HOT: first page + keyset cursor page
+        List<TopicRecord> hotPage1 = probed.listStream(BOARD_ID, StreamSort.HOT, StreamFilter.ALL, null, false, null, 20);
+        assertEquals(20, hotPage1.size());
+        assertHotOrdered(hotPage1);
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_hot", "HOT first page");
+
+        TopicRecord hotLast = hotPage1.getLast();
+        List<TopicRecord> hotPage2 = probed.listStream(BOARD_ID, StreamSort.HOT, StreamFilter.ALL, null, false,
+                StreamCursor.byScore(hotLast.hotScore(), hotLast.id()), 20);
+        assertEquals(20, hotPage2.size());
+        assertHotOrdered(hotPage2);
+        assertTrue(hotLast.hotScore() > hotPage2.getFirst().hotScore()
+                || (hotLast.hotScore() == hotPage2.getFirst().hotScore() && hotLast.id() > hotPage2.getFirst().id()));
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_hot", "HOT cursor page");
+
+        // 2. SCORE: first page + keyset cursor page
+        List<TopicRecord> scorePage1 = probed.listStream(BOARD_ID, StreamSort.SCORE, StreamFilter.ALL, null, false, null, 20);
+        assertEquals(20, scorePage1.size());
+        assertScoreOrdered(scorePage1);
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_score", "SCORE first page");
+
+        TopicRecord scoreLast = scorePage1.getLast();
+        List<TopicRecord> scorePage2 = probed.listStream(BOARD_ID, StreamSort.SCORE, StreamFilter.ALL, null, false,
+                StreamCursor.byScore(scoreLast.scoreTotal(), scoreLast.id()), 20);
+        assertEquals(20, scorePage2.size());
+        assertScoreOrdered(scorePage2);
+        assertTrue(scoreLast.scoreTotal() > scorePage2.getFirst().scoreTotal()
+                || (scoreLast.scoreTotal() == scorePage2.getFirst().scoreTotal()
+                && scoreLast.id() > scorePage2.getFirst().id()));
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_score", "SCORE cursor page");
+
+        // 3. NEWEST: first page + keyset cursor page
+        List<TopicRecord> newestPage1 = probed.listStream(BOARD_ID, StreamSort.NEWEST, StreamFilter.ALL, null, false, null, 20);
+        assertEquals(20, newestPage1.size());
+        assertNewestOrdered(newestPage1);
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_newest", "NEWEST first page");
+
+        TopicRecord newestLast = newestPage1.getLast();
+        List<TopicRecord> newestPage2 = probed.listStream(BOARD_ID, StreamSort.NEWEST, StreamFilter.ALL, null, false,
+                StreamCursor.byTime(newestLast.createdAt(), newestLast.id()), 20);
+        assertEquals(20, newestPage2.size());
+        assertNewestOrdered(newestPage2);
+        assertTrue(newestLast.createdAt().isAfter(newestPage2.getFirst().createdAt())
+                || (newestLast.createdAt().equals(newestPage2.getFirst().createdAt())
+                && newestLast.id() > newestPage2.getFirst().id()));
+        assertUsesCompositeIndexWithoutSort(capturingJdbc.explainLast(), "idx_forum_topic_board_newest", "NEWEST cursor page");
+    }
+
+    private static void assertHotOrdered(List<TopicRecord> rows) {
+        for (int i = 1; i < rows.size(); i++) {
+            TopicRecord prev = rows.get(i - 1);
+            TopicRecord curr = rows.get(i);
+            assertEquals(BOARD_ID, curr.boardId());
+            assertTrue(prev.hotScore() > curr.hotScore()
+                    || (prev.hotScore() == curr.hotScore() && prev.id() > curr.id()));
+        }
+    }
+
+    private static void assertScoreOrdered(List<TopicRecord> rows) {
+        for (int i = 1; i < rows.size(); i++) {
+            TopicRecord prev = rows.get(i - 1);
+            TopicRecord curr = rows.get(i);
+            assertEquals(BOARD_ID, curr.boardId());
+            assertTrue(prev.scoreTotal() > curr.scoreTotal()
+                    || (prev.scoreTotal() == curr.scoreTotal() && prev.id() > curr.id()));
+        }
+    }
+
+    private static void assertNewestOrdered(List<TopicRecord> rows) {
+        for (int i = 1; i < rows.size(); i++) {
+            TopicRecord prev = rows.get(i - 1);
+            TopicRecord curr = rows.get(i);
+            assertEquals(BOARD_ID, curr.boardId());
+            assertTrue(prev.createdAt().isAfter(curr.createdAt())
+                    || (prev.createdAt().equals(curr.createdAt()) && prev.id() > curr.id()));
+        }
+    }
+
+    private static void assertUsesCompositeIndexWithoutSort(String plan, String indexName, String label) {
+        assertTrue(plan.contains("Index Scan") && plan.contains(indexName),
+                "Expected " + label + " to use " + indexName + ":\n" + plan);
+        assertFalse(plan.contains("Sort"),
+                "Expected " + label + " to avoid Sort:\n" + plan);
+    }
+
+    private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
+        private String lastSql;
+        private SqlParameterSource lastParams;
+
+        private CapturingNamedJdbc(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        private String explainLast() {
+            List<String> lines = super.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + lastSql, lastParams, String.class);
+            return String.join("\n", lines);
+        }
+    }
+
     private void cleanup() {
-        jdbc.update("DELETE FROM forum.poll WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id = ?)", BOARD_ID);
-        jdbc.update("UPDATE forum.topic SET accepted_reply_id = NULL WHERE board_id = ?", BOARD_ID);
-        jdbc.update("DELETE FROM forum.reply WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id = ?)", BOARD_ID);
-        jdbc.update("DELETE FROM forum.board_follow WHERE board_id = ?", BOARD_ID);
-        jdbc.update("DELETE FROM forum.topic WHERE board_id = ?", BOARD_ID);
-        jdbc.update("DELETE FROM forum.board WHERE id = ?", BOARD_ID);
+        jdbc.update("DELETE FROM forum.poll WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
+                BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("UPDATE forum.topic SET accepted_reply_id = NULL WHERE board_id BETWEEN ? AND ?",
+                BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("DELETE FROM forum.reply WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
+                BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("DELETE FROM forum.board_follow WHERE board_id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("DELETE FROM forum.topic WHERE board_id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("DELETE FROM forum.board WHERE id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_ID, FOLLOWER_ID);
     }
 }
