@@ -146,26 +146,30 @@ class JdbcForumReplyBlockIntegrationTest {
 
     @Test
     void usesCoveringAndHotIndexesInExplainAnalyzePlans() {
-        List<Long> floorIds = new ArrayList<>();
-        for (int i = 1; i <= 20; i++) {
-            long floorId = replies.insertFloor(topicId, OTHER, "<p>Floor " + i + "</p>").orElseThrow().id();
-            long reactionCount = (i * 7L) % 13L;
-            jdbc.update("UPDATE forum.reply SET reaction_count = ? WHERE id = ?", reactionCount, floorId);
-            floorIds.add(floorId);
-        }
+        // Seed 120 floors with 60 interleaved children each (7,200 child rows) so parent_reply_id
+        // selectivity (<1%) reflects a multi-floor table rather than a tiny 20-parent table where
+        // PostgreSQL's LIMIT-3 cost model can prefer scanning reply_pkey when correlation dips.
+        List<Long> floorIds = jdbc.queryForList("""
+                INSERT INTO forum.reply (topic_id, author_id, floor_no, reaction_count, content_html, status)
+                SELECT ?, ?, g, (g * 7) % 13, '<p>Floor ' || g || '</p>', 'PUBLISHED'
+                  FROM generate_series(1, 120) AS g
+                RETURNING id
+                """, Long.class, topicId, OTHER);
         jdbc.update("""
                 INSERT INTO forum.reply (topic_id, author_id, parent_reply_id, reply_to_user_id, content_html, status)
                 SELECT ?, ?, p.id, ?, '<p>child-' || g.n || '</p>', 'PUBLISHED'
-                  FROM forum.reply p
-                 CROSS JOIN generate_series(1, 200) AS g(n)
+                  FROM generate_series(1, 60) AS g(n)
+                 CROSS JOIN forum.reply p
                  WHERE p.topic_id = ? AND p.parent_reply_id IS NULL
+                 ORDER BY g.n, p.id
                 """, topicId, OTHER, OTHER, topicId);
         jdbc.execute("VACUUM ANALYZE forum.reply");
 
+        List<Long> pageFloorIds = floorIds.subList(0, 20);
         CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
         JdbcForumReplyAdapter probed = new JdbcForumReplyAdapter(capturingJdbc);
 
-        List<ReplyRecord> previews = probed.listChildren(floorIds, 3);
+        List<ReplyRecord> previews = probed.listChildren(pageFloorIds, 3);
         assertThat(previews).hasSize(60);
         String listChildrenPlan = capturingJdbc.explainLast();
         assertThat(listChildrenPlan)
@@ -174,9 +178,9 @@ class JdbcForumReplyBlockIntegrationTest {
                 .contains("idx_forum_reply_parent_published")
                 .doesNotContain("WindowAgg");
 
-        Map<Long, Long> counts = probed.countChildren(floorIds);
+        Map<Long, Long> counts = probed.countChildren(pageFloorIds);
         assertThat(counts).hasSize(20);
-        assertThat(counts.values()).containsOnly(200L);
+        assertThat(counts.values()).containsOnly(60L);
         String countChildrenPlan = capturingJdbc.explainLast();
         assertThat(countChildrenPlan)
                 .as("countChildren EXPLAIN plan:\n%s", countChildrenPlan)
@@ -184,7 +188,7 @@ class JdbcForumReplyBlockIntegrationTest {
                 .contains("idx_forum_reply_parent_published");
 
         List<ReplyRecord> hotFloors = probed.listFloors(topicId, null, 21, ReplySort.HOT, null);
-        assertThat(hotFloors).hasSize(20);
+        assertThat(hotFloors).hasSize(21);
         assertThat(hotFloors).isSortedAccordingTo(
                 Comparator.comparingLong(ReplyRecord::reactionCount).reversed()
                         .thenComparing(Comparator.comparingLong(ReplyRecord::id).reversed()));
