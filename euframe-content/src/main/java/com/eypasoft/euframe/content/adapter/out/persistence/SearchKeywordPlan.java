@@ -121,25 +121,36 @@ final class SearchKeywordPlan {
                 String term = group.terms().get(termIndex);
                 String likeParam = "kw_" + index + "_" + termIndex;
                 parameters.addValue(likeParam, "%" + SqlLikePatterns.escape(term) + "%");
-                titleOrs.add("a.title ILIKE :" + likeParam + " ESCAPE '\\'");
+                titleOrs.add("matched.title ILIKE :" + likeParam + " ESCAPE '\\'");
                 tagOrs.add("t.name ILIKE :" + likeParam + " ESCAPE '\\'");
                 creditOrs.add("cr.credited_name ILIKE :" + likeParam + " ESCAPE '\\'");
             }
-            StringBuilder clause = new StringBuilder("(")
-                    .append(String.join(" OR ", titleOrs))
-                    .append(" OR EXISTS (SELECT 1 FROM content.article_tag at JOIN content.tag t ON t.id = at.tag_id"
-                            + " WHERE at.article_id = a.id AND (")
-                    .append(String.join(" OR ", tagOrs)).append("))")
-                    .append(" OR EXISTS (SELECT 1 FROM content.article_credit cr WHERE cr.article_id = a.id AND (")
-                    .append(String.join(" OR ", creditOrs)).append("))");
+            StringBuilder union = new StringBuilder();
+            union.append("""
+                    a.id IN (
+                        SELECT matched.id FROM content.article matched
+                        WHERE matched.status = 'PUBLISHED' AND matched.visibility = 'PUBLIC' AND matched.deleted_at IS NULL
+                          AND (%s)
+                        UNION
+                        SELECT at.article_id FROM content.article_tag at
+                        JOIN content.tag t ON t.id = at.tag_id
+                        WHERE (%s)
+                        UNION
+                        SELECT cr.article_id FROM content.article_credit cr
+                        WHERE (%s)
+                    """.formatted(
+                    String.join(" OR ", titleOrs),
+                    String.join(" OR ", tagOrs),
+                    String.join(" OR ", creditOrs)
+            ));
             if (group.canonicalTagId() != null) {
                 String canonicalParam = "canonicalTag_" + index;
                 parameters.addValue(canonicalParam, group.canonicalTagId());
-                clause.append(" OR EXISTS (SELECT 1 FROM content.article_tag at WHERE at.article_id = a.id AND at.tag_id = :")
-                        .append(canonicalParam).append(")");
+                union.append(" UNION SELECT at.article_id FROM content.article_tag at WHERE at.tag_id = :")
+                        .append(canonicalParam);
             }
-            clause.append(")");
-            tokenClauses.add(clause.toString());
+            union.append(")");
+            tokenClauses.add(union.toString());
         }
         return String.join("\n AND ", tokenClauses);
     }
