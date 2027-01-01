@@ -2,6 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,8 +38,7 @@ class JdbcAccessSessionVerifierIntegrationTest {
     void setUp() {
         DataSource dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.update("DELETE FROM identity.auth_session WHERE user_id = ?", USER_ID);
-        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", USER_ID);
+        cleanup();
         jdbc.update("""
                 INSERT INTO identity.user_account(id, username, nickname, password, role, status,
                                                   created_at, updated_at, version, token_version)
@@ -47,6 +47,17 @@ class JdbcAccessSessionVerifierIntegrationTest {
         service = new JdbcAccessSessionVerifier(
                 mock(AuthSessionRepository.class),
                 new NamedParameterJdbcTemplate(new JdbcTemplate(countingStatements(dataSource))));
+    }
+
+    @AfterEach
+    void tearDown() {
+        cleanup();
+    }
+
+    private void cleanup() {
+        if (jdbc == null) return;
+        jdbc.update("DELETE FROM identity.auth_session WHERE user_id = ?", USER_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", USER_ID);
     }
 
     @Test

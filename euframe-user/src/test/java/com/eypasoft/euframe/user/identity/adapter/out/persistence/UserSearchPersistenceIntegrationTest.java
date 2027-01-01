@@ -52,11 +52,15 @@ class UserSearchPersistenceIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        for (Long id : createdIds) {
-            jdbc.update("DELETE FROM identity.user_account WHERE id = ?", id);
+        if (jdbc != null) {
+            for (Long id : createdIds) {
+                jdbc.update("DELETE FROM identity.user_account WHERE id = ?", id);
+            }
         }
         createdIds.clear();
-        factory.destroy();
+        if (factory != null) {
+            factory.destroy();
+        }
     }
 
     @Test
