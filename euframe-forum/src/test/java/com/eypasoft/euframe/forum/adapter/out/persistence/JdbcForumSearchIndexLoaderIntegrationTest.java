@@ -138,6 +138,105 @@ class JdbcForumSearchIndexLoaderIntegrationTest {
     }
 
     @Test
+    void matchesRestrictedAuthorAndModeratorTopicsByTagAndMultiToken() {
+        long publicTopicId = seedTopic(PUBLIC_BOARD_ID, AUTHOR_ID, "公开标签帖", "publictagbody9580", "PUBLIC");
+        long signinTopicId = seedTopic(PUBLIC_BOARD_ID, AUTHOR_ID, "受限标签帖", "signintagbody9580", "SIGNIN");
+        long hiddenTopicId = seedTopic(HIDDEN_BOARD_ID, AUTHOR_ID, "隐藏版块标签帖", "hiddentagbody9580", "PUBLIC");
+
+        attachTag(publicTopicId, "probe-pubtag9580");
+        attachTag(signinTopicId, "probe-restrtag9580");
+        attachTag(hiddenTopicId, "probe-hiddentag9580");
+
+        ForumSearchViewer standard = ForumSearchViewer.ofAccount(STANDARD_VIEWER_ID, "USER");
+        ForumSearchViewer author = ForumSearchViewer.ofAccount(AUTHOR_ID, "USER");
+        ForumSearchViewer boardMod = ForumSearchViewer.ofAccount(BOARD_MOD_ID, "USER");
+
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcForumSearchIndexLoader probed = new JdbcForumSearchIndexLoader(capturingJdbc);
+
+        // Restricted topic matched purely via tag name
+        assertTrue(probed.hasPrivilegedOrRestrictedBodyMatch("probe-restrtag9580", standard));
+        assertFalse(capturingJdbc.queries.isEmpty());
+        String restrictedSql = capturingJdbc.queries.getFirst().sql();
+        assertTrue(restrictedSql.contains("t.id IN (") && restrictedSql.contains(" UNION "),
+                "Expected trigram-indexable token to use t.id IN (... UNION ...):\n" + restrictedSql);
+        assertFalse(restrictedSql.contains("OR EXISTS (SELECT 1 FROM forum.topic_tag"),
+                "Expected trigram-indexable token to avoid correlated OR EXISTS on topic_tag:\n" + restrictedSql);
+
+        // Multi-token query spanning body + tag on restricted topic
+        assertTrue(loader.hasPrivilegedOrRestrictedBodyMatch("signintagbody9580 probe-restrtag9580", standard));
+        assertFalse(loader.hasPrivilegedOrRestrictedBodyMatch("signintagbody9580 probe-pubtag9580", standard));
+
+        // Public topic tag does not trigger fallback for standard user, but does for its author
+        assertFalse(loader.hasPrivilegedOrRestrictedBodyMatch("probe-pubtag9580", standard));
+        assertTrue(loader.hasPrivilegedOrRestrictedBodyMatch("probe-pubtag9580", author));
+
+        // Hidden board topic tag matches author and board moderator, not standard user
+        assertFalse(loader.hasPrivilegedOrRestrictedBodyMatch("probe-hiddentag9580", standard));
+        assertTrue(loader.hasPrivilegedOrRestrictedBodyMatch("probe-hiddentag9580", author));
+        assertTrue(loader.hasPrivilegedOrRestrictedBodyMatch("probe-hiddentag9580", boardMod));
+    }
+
+    @Test
+    void trigramUnionProbeUsesTrigramIndexesInsteadOfScanningRestrictedTopics() {
+        // Seed 3,000 restricted published topics so scanning all restricted topics is much costlier than trigram lookup
+        jdbc.update("""
+                INSERT INTO forum.topic (
+                    board_id, author_id, type, title, content_html, search_text,
+                    status, view_access, published_at, last_reply_at, created_at, updated_at
+                )
+                SELECT ?, ?, 'DISCUSSION', '大量受限帖标题-' || g, '<p>受限正文内容</p>', '受限正文内容-' || g,
+                       'PUBLISHED', 'SIGNIN', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                  FROM generate_series(1, 3000) AS g
+                """, PUBLIC_BOARD_ID, BULK_AUTHOR_ID);
+
+        // Seed 2,500 tags and topic_tag links so planner prefers idx_forum_tag_name_trgm over small-table Seq Scan
+        jdbc.update("""
+                INSERT INTO forum.tag (kind, name, created_by)
+                SELECT 'TAG', 'probe-trgm-' || g, ?
+                  FROM generate_series(1, 2500) AS g
+                """, BULK_AUTHOR_ID);
+        jdbc.update("""
+                INSERT INTO forum.topic_tag (topic_id, tag_id)
+                SELECT t.id, tg.id
+                  FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM forum.topic WHERE board_id = ? LIMIT 1000) t
+                  JOIN (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM forum.tag WHERE name LIKE 'probe-trgm-%') tg
+                    ON tg.rn = t.rn
+                """, PUBLIC_BOARD_ID);
+
+        jdbc.execute("VACUUM ANALYZE forum.topic");
+        jdbc.execute("VACUUM ANALYZE forum.tag");
+        jdbc.execute("VACUUM ANALYZE forum.topic_tag");
+        jdbc.execute("VACUUM ANALYZE forum.board");
+        jdbc.execute("VACUUM ANALYZE identity.user_account");
+
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcForumSearchIndexLoader probed = new JdbcForumSearchIndexLoader(capturingJdbc);
+
+        boolean matched = probed.hasPrivilegedOrRestrictedBodyMatch(
+                "xqz958", ForumSearchViewer.ofAccount(STANDARD_VIEWER_ID, "USER"));
+        assertFalse(matched);
+        assertEquals(3, capturingJdbc.queries.size(),
+                "Expected 3 split probes (restricted, author, board moderator) when none match");
+
+        String restrictedSql = capturingJdbc.queries.getFirst().sql();
+        assertTrue(restrictedSql.contains("t.id IN (") && restrictedSql.contains(" UNION "),
+                "Expected restricted probe SQL to use t.id IN (... UNION ...):\n" + restrictedSql);
+        assertFalse(restrictedSql.contains("OR EXISTS (SELECT 1 FROM forum.topic_tag"),
+                "Expected restricted probe SQL to avoid correlated OR EXISTS:\n" + restrictedSql);
+
+        String restrictedPlan = capturingJdbc.explain(0);
+        assertTrue(restrictedPlan.contains("idx_topic_title_trgm"),
+                "Expected restricted probe to use idx_topic_title_trgm:\n" + restrictedPlan);
+        assertTrue(restrictedPlan.contains("idx_topic_search_text_trgm"),
+                "Expected restricted probe to use idx_topic_search_text_trgm:\n" + restrictedPlan);
+        assertTrue(restrictedPlan.contains("idx_forum_tag_name_trgm"),
+                "Expected restricted probe to use idx_forum_tag_name_trgm:\n" + restrictedPlan);
+        assertFalse(restrictedPlan.contains("Seq Scan on topic"),
+                "Expected restricted probe to avoid Seq Scan on topic:\n" + restrictedPlan);
+    }
+
+    @Test
     void splitProbesUsePartialRestrictedAuthorAndBoardModeratorIndexes() {
         jdbc.update("""
                 INSERT INTO forum.board (id, slug, name, sort, status, view_access, post_access)
@@ -239,8 +338,23 @@ class JdbcForumSearchIndexLoaderIntegrationTest {
                 """, Long.class, boardId, authorId, title, searchText, searchText, viewAccess);
     }
 
+    private void attachTag(long topicId, String tagName) {
+        Long tagId = jdbc.queryForObject("""
+                INSERT INTO forum.tag (kind, name, created_by)
+                VALUES ('TAG', ?, ?)
+                RETURNING id
+                """, Long.class, tagName, AUTHOR_ID);
+        jdbc.update("""
+                INSERT INTO forum.topic_tag (topic_id, tag_id)
+                VALUES (?, ?)
+                """, topicId, tagId);
+    }
+
     private void cleanup() {
         if (jdbc == null) return;
+        jdbc.update("DELETE FROM forum.topic_tag WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
+                PUBLIC_BOARD_ID, BULK_BOARD_END_ID);
+        jdbc.update("DELETE FROM forum.tag WHERE name LIKE 'probe-%'");
         jdbc.update("DELETE FROM forum.reply WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
                 PUBLIC_BOARD_ID, BULK_BOARD_END_ID);
         jdbc.update("DELETE FROM forum.board_moderator WHERE board_id BETWEEN ? AND ?",
