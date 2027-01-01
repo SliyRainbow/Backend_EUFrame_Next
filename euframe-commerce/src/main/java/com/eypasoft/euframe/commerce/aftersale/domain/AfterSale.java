@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.aftersale.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
@@ -105,7 +106,8 @@ public final class AfterSale {
                     "当前状态的订单不能申请售后");
         }
         return new AfterSale(UNSAVED_ID, orderId, type, REQUESTED,
-                requireText(reason, "commerce.after_sale.reason_required", "请写明申请售后的原因"),
+                CommerceTextRules.requireText(reason, TEXT_MAX_LENGTH,
+                        "commerce.after_sale.reason_required", "请写明申请售后的原因"),
                 null, now.plus(MERCHANT_ANSWER_WINDOW), null, null, null, null, now, null);
     }
 
@@ -168,7 +170,8 @@ public final class AfterSale {
     /** 店主拒绝。必须写明原因，买家看得到；买家可以在期限内申请平台介入。 */
     public void reject(String note, Instant now) {
         requireStatus("拒绝", REQUESTED);
-        this.resolutionNote = requireText(note, "commerce.after_sale.note_required", "拒绝售后必须写明原因");
+        this.resolutionNote = CommerceTextRules.requireText(note, TEXT_MAX_LENGTH,
+                "commerce.after_sale.note_required", "拒绝售后必须写明原因");
         moveTo(REJECTED, now.plus(ESCALATION_WINDOW));
     }
 
@@ -184,7 +187,8 @@ public final class AfterSale {
     /** 平台驳回：售后关闭。驳回的理由写给买家。 */
     public void deny(String note, Instant now) {
         requireStatus("驳回", ESCALATED);
-        this.resolutionNote = requireText(note, "commerce.after_sale.note_required", "驳回必须写明理由");
+        this.resolutionNote = CommerceTextRules.requireText(note, TEXT_MAX_LENGTH,
+                "commerce.after_sale.note_required", "驳回必须写明理由");
         close(now);
     }
 
@@ -195,8 +199,10 @@ public final class AfterSale {
         if (dueAt != null && now.isAfter(dueAt)) {
             throw new BusinessException(409, "commerce.after_sale.window_passed", "已超过寄回退货的期限");
         }
-        this.returnCarrier = requireText(carrier, "commerce.after_sale.carrier_required", "请填写承运商", 40);
-        this.returnTrackingNo = requireText(trackingNo, "commerce.after_sale.tracking_required", "请填写运单号", 60);
+        this.returnCarrier = CommerceTextRules.requireText(carrier, 40,
+                "commerce.after_sale.carrier_required", "请填写承运商");
+        this.returnTrackingNo = CommerceTextRules.requireText(trackingNo, 60,
+                "commerce.after_sale.tracking_required", "请填写运单号");
         this.returnShippedAt = now;
         moveTo(RETURN_SHIPPED, now.plus(RETURN_RECEIPT_WINDOW));
     }
@@ -343,18 +349,5 @@ public final class AfterSale {
         if (Arrays.stream(allowed).noneMatch(candidate -> candidate == status)) {
             throw new BusinessException(409, "commerce.after_sale.invalid_transition", "当前状态的售后不能" + action);
         }
-    }
-
-    private static String requireText(String value, String key, String message) {
-        return requireText(value, key, message, TEXT_MAX_LENGTH);
-    }
-
-    private static String requireText(String value, String key, String message, int maxLength) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) throw new BusinessException(400, key, message);
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, key, message + "（最多 " + maxLength + " 字）");
-        }
-        return trimmed;
     }
 }

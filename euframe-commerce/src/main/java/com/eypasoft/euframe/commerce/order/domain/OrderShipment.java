@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.order.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 import java.time.Instant;
@@ -54,9 +55,9 @@ public final class OrderShipment {
         if (shippedAt != null) {
             throw new BusinessException(409, "commerce.order.already_shipped", "该订单已经发过货了");
         }
-        this.carrier = requireText(carrier, CARRIER_MAX_LENGTH,
+        this.carrier = CommerceTextRules.requireText(carrier, CARRIER_MAX_LENGTH,
                 "commerce.order.carrier_required", "请填写承运商");
-        this.trackingNo = requireText(trackingNo, TRACKING_NO_MAX_LENGTH,
+        this.trackingNo = CommerceTextRules.requireText(trackingNo, TRACKING_NO_MAX_LENGTH,
                 "commerce.order.tracking_no_required", "请填写运单号");
         this.merchantNote = optionalText(note);
         this.shippedAt = Objects.requireNonNull(now, "now");
@@ -97,17 +98,6 @@ public final class OrderShipment {
 
     public Instant confirmedAt() {
         return confirmedAt;
-    }
-
-    private static String requireText(String value, int maxLength, String messageKey, String message) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) {
-            throw new BusinessException(400, messageKey, message);
-        }
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, messageKey, message + "（最多 " + maxLength + " 字）");
-        }
-        return trimmed;
     }
 
     private static String optionalText(String value) {

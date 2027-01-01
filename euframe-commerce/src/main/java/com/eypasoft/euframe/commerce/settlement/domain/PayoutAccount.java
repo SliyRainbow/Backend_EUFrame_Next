@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.settlement.domain;
 
+import com.eypasoft.euframe.commerce.common.CommerceTextRules;
 import com.eypasoft.euframe.commerce.domain.PayoutMethod;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
@@ -20,15 +21,18 @@ public record PayoutAccount(PayoutMethod method, String holderName, String accou
 
     public PayoutAccount {
         Objects.requireNonNull(method, "method");
-        holderName = requireText(holderName, HOLDER_NAME_MAX_LENGTH, "commerce.payout.holder_required", "请填写户名");
+        holderName = CommerceTextRules.requireText(holderName, HOLDER_NAME_MAX_LENGTH,
+                "commerce.payout.holder_required", "请填写户名");
         // 卡号常被写成四位一组：空格去掉再存，打码时露的才是真正的后四位
-        accountNo = requireText(accountNo, ACCOUNT_NO_MAX_LENGTH, "commerce.payout.account_required", "请填写收款账号")
+        accountNo = CommerceTextRules.requireText(accountNo, ACCOUNT_NO_MAX_LENGTH,
+                "commerce.payout.account_required", "请填写收款账号")
                 .replaceAll("\\s+", "");
         if (accountNo.length() < 4) {
             throw new BusinessException(400, "commerce.payout.account_invalid", "收款账号格式不正确");
         }
         if (method == PayoutMethod.BANK_CARD) {
-            bankName = requireText(bankName, BANK_NAME_MAX_LENGTH, "commerce.payout.bank_required", "请填写开户行");
+            bankName = CommerceTextRules.requireText(bankName, BANK_NAME_MAX_LENGTH,
+                    "commerce.payout.bank_required", "请填写开户行");
         } else {
             bankName = null;
         }
@@ -44,14 +48,5 @@ public record PayoutAccount(PayoutMethod method, String holderName, String accou
         int first = holderName.offsetByCodePoints(0, 1);
         return holderName.substring(0, first) + "*".repeat(Math.max(1, holderName.codePointCount(first,
                 holderName.length())));
-    }
-
-    private static String requireText(String value, int maxLength, String key, String message) {
-        String trimmed = value == null ? "" : value.strip();
-        if (trimmed.isEmpty()) throw new BusinessException(400, key, message);
-        if (trimmed.length() > maxLength) {
-            throw new BusinessException(400, key, message + "（最多 " + maxLength + " 字）");
-        }
-        return trimmed;
     }
 }
