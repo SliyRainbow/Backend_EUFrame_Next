@@ -3,6 +3,7 @@ package com.eypasoft.euframe.engagement.interaction.adapter.out.persistence;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentViewerPolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.InteractionPersistencePort;
 import com.eypasoft.euframe.user.api.AccountStandingSql;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -282,7 +283,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 FROM interaction.comment c
                 WHERE c.id = :commentId AND c.article_id = :articleId AND c.status = 'VISIBLE'
                 """.formatted(COMMENTER_IN_GOOD_STANDING), Map.of("articleId", articleId, "commentId", commentId), (rs, rowNumber) -> new CommentTarget(
-                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "parent_id"),
+                rs.getLong("id"), rs.getLong("user_id"), JdbcValues.nullableLong(rs, "parent_id"),
                 rs.getBoolean("author_in_good_standing"), rs.getString("guest_author_name"), rs.getString("content_text")
         )).stream().findFirst();
     }
@@ -441,7 +442,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type"),
                 rs.getLong("like_count"),
-                nullableLong(rs, "effective_reply_to_user_id"),
+                JdbcValues.nullableLong(rs, "effective_reply_to_user_id"),
                 rs.getString("effective_guest_reply_to_name"),
                 rs.getString("reply_excerpt")
         ));
@@ -527,7 +528,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 """.formatted(COMMENTER_IN_GOOD_STANDING),
                 Map.of("articleId", articleId, "commentId", commentId),
                 (rs, rowNum) -> new CommentState(
-                        rs.getLong("user_id"), nullableLong(rs, "parent_id"),
+                        rs.getLong("user_id"), JdbcValues.nullableLong(rs, "parent_id"),
                         rs.getString("status"), rs.getBoolean("author_in_good_standing"),
                         rs.getString("guest_author_name")
                 )).stream().findFirst();
@@ -554,7 +555,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 .addValue("actorId", actorId)
                 .addValue("contentText", contentText)
                 .addValue("contentHtml", contentHtml),
-                (rs, rowNum) -> nullableLong(rs, "parent_id"));
+                (rs, rowNum) -> JdbcValues.nullableLong(rs, "parent_id"));
         if (updatedParentIds.isEmpty()) return Optional.empty();
         if (updatedParentIds.getFirst() == null) {
             return findRoots(articleId, actorId, null, 1, false, commentId, Set.of()).roots().stream().findFirst();
@@ -615,7 +616,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     private CommentRecord mapComment(ResultSet rs, int rowNumber) throws SQLException {
         OffsetDateTime editedAt = rs.getObject("edited_at", OffsetDateTime.class);
         return new CommentRecord(
-                rs.getLong("id"), rs.getLong("user_id"), nullableLong(rs, "reply_to_user_id"),
+                rs.getLong("id"), rs.getLong("user_id"), JdbcValues.nullableLong(rs, "reply_to_user_id"),
                 rs.getString("content_text"), rs.getString("content_html"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of(),
@@ -647,10 +648,5 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         } finally {
             array.free();
         }
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 }

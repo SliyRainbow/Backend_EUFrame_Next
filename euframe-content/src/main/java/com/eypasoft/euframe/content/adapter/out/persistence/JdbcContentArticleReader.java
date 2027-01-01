@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -126,7 +127,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
             long episodeId = rs.getLong("id");
             return new VideoContent.VideoEpisode(
                     episodeId, rs.getString("title"), rs.getInt("position"), rs.getLong("video_asset_id"),
-                    nullableLong(rs, "poster_asset_id"), nullableLong(rs, "duration_ms"),
+                    JdbcValues.nullableLong(rs, "poster_asset_id"), JdbcValues.nullableLong(rs, "duration_ms"),
                     subtitles.getOrDefault(episodeId, List.of())
             );
         });
@@ -154,7 +155,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 long trackId = rs.getLong("track_id");
                 lyrics.computeIfAbsent(trackId, ignored -> new ArrayList<>()).add(new MusicContent.MusicLyrics(
                         rs.getLong("id"), rs.getString("language_tag"), LyricsFormat.valueOf(rs.getString("lyrics_format")),
-                        rs.getString("content_text"), nullableLong(rs, "source_asset_id"), rs.getInt("offset_ms"),
+                        rs.getString("content_text"), JdbcValues.nullableLong(rs, "source_asset_id"), rs.getInt("offset_ms"),
                         rs.getBoolean("is_default")
                 ));
             }
@@ -172,7 +173,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
             return new MusicContent.MusicTrack(
                     trackId, rs.getString("title"), rs.getString("artist"), rs.getInt("disc_number"),
                     rs.getInt("track_number"), rs.getInt("position"), rs.getLong("audio_asset_id"),
-                    nullableLong(rs, "cover_asset_id"), nullableLong(rs, "duration_ms"),
+                    JdbcValues.nullableLong(rs, "cover_asset_id"), JdbcValues.nullableLong(rs, "duration_ms"),
                     lyrics.getOrDefault(trackId, List.of())
             );
         });
@@ -193,7 +194,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 ORDER BY position
                 """, parameters, (rs, rowNumber) -> new LiteratureContent.Chapter(
                 rs.getLong("id"), rs.getInt("position"), rs.getString("title"), rs.getInt("word_count"),
-                nullableInstant(rs, "published_at")
+                JdbcValues.offsetInstant(rs, "published_at")
         ));
         return new LiteratureContent(totals.wordCount(), totals.readingMinutes(), chapters);
     }
@@ -208,7 +209,7 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 SELECT id, image_asset_id, thumbnail_asset_id, position, title, caption, alt_text
                 FROM content.gallery_image WHERE article_id = :id ORDER BY position, id
                 """, parameters, (rs, rowNumber) -> new GalleryContent.GalleryImage(
-                rs.getLong("id"), rs.getLong("image_asset_id"), nullableLong(rs, "thumbnail_asset_id"),
+                rs.getLong("id"), rs.getLong("image_asset_id"), JdbcValues.nullableLong(rs, "thumbnail_asset_id"),
                 rs.getInt("position"), rs.getString("title"), rs.getString("caption"), rs.getString("alt_text")
         ));
         return new GalleryContent(layout, images);
@@ -278,8 +279,8 @@ public class JdbcContentArticleReader implements ContentArticleReader {
                 rs.getLong("id"), rs.getLong("author_id"), ArticleType.valueOf(rs.getString("article_type")),
                 ArticleStatus.valueOf(rs.getString("status")), ArticleVisibility.valueOf(rs.getString("visibility")),
                 rs.getString("title"), rs.getString("summary"), rs.getString("body_html"),
-                nullableLong(rs, "cover_asset_id"), ContentRating.valueOf(rs.getString("content_rating")),
-                nullableInstant(rs, "published_at"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                JdbcValues.nullableLong(rs, "cover_asset_id"), ContentRating.valueOf(rs.getString("content_rating")),
+                JdbcValues.offsetInstant(rs, "published_at"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(), rs.getLong("version"),
                 new ArticleStatistics(rs.getLong("view_count"), rs.getLong("like_count"),
                         rs.getLong("comment_count"), rs.getLong("favorite_count")),
@@ -289,16 +290,6 @@ public class JdbcContentArticleReader implements ContentArticleReader {
 
     private static IllegalStateException missingExtension(long articleId, ArticleType type) {
         return new IllegalStateException("Article " + articleId + " is missing its " + type + " extension row");
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
-    }
-
-    private static java.time.Instant nullableInstant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
     }
 
     private record ArticleRow(

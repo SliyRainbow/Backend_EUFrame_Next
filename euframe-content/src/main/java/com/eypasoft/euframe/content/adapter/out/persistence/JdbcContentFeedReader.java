@@ -4,6 +4,7 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -473,9 +474,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     private MutableFeedRow mapRow(ResultSet rs, int rowNumber) throws SQLException {
         ArticleType type = ArticleType.valueOf(rs.getString("article_type"));
         PreviewData preview = switch (type) {
-            case VIDEO -> new VideoData(nullableLong(rs, "video_duration_ms"));
+            case VIDEO -> new VideoData(JdbcValues.nullableLong(rs, "video_duration_ms"));
             case MUSIC -> new MusicData(
-                    rs.getString("music_artist"), rs.getString("album_title"), nullableLong(rs, "music_duration_ms")
+                    rs.getString("music_artist"), rs.getString("album_title"), JdbcValues.nullableLong(rs, "music_duration_ms")
             );
             case LITERATURE -> new LiteratureData(rs.getInt("word_count"), rs.getInt("reading_minutes"));
             case GALLERY -> new GalleryData(rs.getString("layout_style"));
@@ -483,16 +484,11 @@ public class JdbcContentFeedReader implements ContentFeedReader {
         };
         return new MutableFeedRow(
                 rs.getLong("id"), rs.getLong("author_id"), type, rs.getString("title"), rs.getString("summary"),
-                nullableLong(rs, "effective_cover_asset_id"),
+                JdbcValues.nullableLong(rs, "effective_cover_asset_id"),
                 rs.getObject("published_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("view_count"), rs.getLong("like_count"), rs.getLong("comment_count"),
                 rs.getLong("favorite_count"), preview, rs.getDouble("rank_key"), rs.getString("editor_recommendation")
         );
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 
     private record MutableFeedRow(

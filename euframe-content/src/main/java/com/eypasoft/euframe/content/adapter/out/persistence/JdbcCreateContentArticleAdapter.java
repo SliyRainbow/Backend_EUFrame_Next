@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePort;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,7 +69,7 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 SELECT actor_id, request_sha256, article_id
                 FROM content.article_command WHERE request_id = :requestId
                 """, Map.of("requestId", requestId), (rs, rowNumber) -> new CommandRow(
-                rs.getLong("actor_id"), rs.getString("request_sha256"), nullableLong(rs, "article_id")
+                rs.getLong("actor_id"), rs.getString("request_sha256"), JdbcValues.nullableLong(rs, "article_id")
         )).stream().findFirst().orElseThrow(() -> new BusinessException(409, "幂等请求状态不存在"));
         if (command.actorId() != actorId || !command.requestSha256().equals(requestSha256)) {
             throw new BusinessException(409, "Idempotency-Key 已被其他请求使用");
@@ -122,11 +123,6 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 )
                 ON CONFLICT (article_id) DO NOTHING
                 """, parameters);
-    }
-
-    private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 
     private record CommandRow(long actorId, String requestSha256, Long articleId) { }

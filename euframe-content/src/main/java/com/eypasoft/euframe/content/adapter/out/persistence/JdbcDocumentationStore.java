@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.port.out.DocumentationStore;
 import com.eypasoft.euframe.content.api.query.DocumentationView;
@@ -12,7 +13,6 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,7 +44,7 @@ public class JdbcDocumentationStore implements DocumentationStore {
                 + filter + " ORDER BY c.position,c.id,d.position,d.id LIMIT :limit OFFSET :offset", params,
                 (rs, n) -> new DocumentationView.Summary(rs.getString("id"), rs.getString("category_id"), rs.getString("category_title"),
                         rs.getString("slug"), rs.getString("title"), rs.getString("summary"), DocumentationView.Status.valueOf(rs.getString("status")),
-                        rs.getInt("position"), rs.getLong("version"), instant(rs, "updated_at")));
+                        rs.getInt("position"), rs.getLong("version"), JdbcValues.timestampInstant(rs, "updated_at")));
         return PageResult.of(items, page, count);
     }
 
@@ -60,7 +60,7 @@ public class JdbcDocumentationStore implements DocumentationStore {
                 Map.of("value", value), (rs, n) -> new DocumentationView.Detail(rs.getString("id"), rs.getString("category_id"), rs.getString("category_title"),
                         rs.getString("slug"), rs.getString("title"), rs.getString("summary"), rs.getString("body_html"),
                         DocumentationView.Status.valueOf(rs.getString("status")), rs.getInt("position"), rs.getLong("version"),
-                        instant(rs, "updated_at"), instant(rs, "published_at"))).stream().findFirst();
+                        JdbcValues.timestampInstant(rs, "updated_at"), JdbcValues.timestampInstant(rs, "published_at"))).stream().findFirst();
     }
 
     @Override
@@ -162,9 +162,5 @@ public class JdbcDocumentationStore implements DocumentationStore {
     private static DocumentationView.Category category(ResultSet rs) throws SQLException {
         return new DocumentationView.Category(rs.getString("id"), rs.getString("slug"), rs.getString("title"),
                 rs.getString("description"), rs.getInt("position"), rs.getLong("version"));
-    }
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        var timestamp = rs.getTimestamp(column);
-        return timestamp == null ? null : timestamp.toInstant();
     }
 }

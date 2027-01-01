@@ -1,13 +1,12 @@
 package com.eypasoft.euframe.moderation.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.moderation.application.port.out.UserSanctionPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -32,9 +31,9 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
             rs.getString("type"),
             rs.getString("reason"),
             rs.getLong("issued_by"),
-            instant(rs, "starts_at"),
-            instant(rs, "expires_at"),
-            instant(rs, "revoked_at"),
+            JdbcValues.offsetInstant(rs, "starts_at"),
+            JdbcValues.offsetInstant(rs, "expires_at"),
+            JdbcValues.offsetInstant(rs, "revoked_at"),
             rs.getBoolean("active")
     );
 
@@ -142,10 +141,5 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
                 WHERE user_id = :userId ORDER BY created_at DESC, id DESC LIMIT :limit
                 """.formatted(COLUMNS),
                 Map.of("userId", userId, "limit", limit), ROW_MAPPER);
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
     }
 }

@@ -6,14 +6,12 @@ import com.eypasoft.euframe.account.application.port.out.AccountRecordsReader;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.time.Instant;
 import java.util.List;
 
 /** Account read projection in the composition module. It never copies or mutates business records. */
@@ -92,7 +90,8 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
             var pass = kind == AccountOrderView.Kind.CONTENT_PASS ? new AccountOrderView.PassOrder(rs.getLong("id"),
                     rs.getString("purchase_no"), rs.getString("plan_name"), rs.getObject("duration_days", Integer.class),
                     rs.getString("payment_method"), rs.getObject("paid_points", Long.class), rs.getBigDecimal("paid_amount"),
-                    instant(rs, "expires_at"), rs.getBoolean("expiry_known"), instant(rs, "created_at")) : null;
+                    JdbcValues.timestampInstant(rs, "expires_at"), rs.getBoolean("expiry_known"),
+                    JdbcValues.timestampInstant(rs, "created_at")) : null;
             return new OrderReference(rs.getLong("id"), kind, pass);
         });
         long total;
@@ -153,13 +152,8 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                     rs.getString("channel"), rs.getBigDecimal("recharge_amount"));
             return new WalletRecordView(rs.getString("kind") + ":" + rs.getLong("id"), userId, asset,
                     rs.getBigDecimal("amount"), rs.getBigDecimal("balance_after"), rs.getString("description"),
-                    instant(rs, "created_at"), recharge);
+                    JdbcValues.timestampInstant(rs, "created_at"), recharge);
         });
         return PageResult.of(rows, window, total);
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        var value = rs.getTimestamp(column);
-        return value == null ? null : value.toInstant();
     }
 }

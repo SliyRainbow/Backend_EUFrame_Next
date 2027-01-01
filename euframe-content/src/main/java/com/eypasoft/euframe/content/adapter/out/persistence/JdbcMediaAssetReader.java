@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
@@ -72,9 +73,9 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
                 rs.getString("mime_type"),
                 rs.getLong("byte_size"),
                 rs.getString("sha256"),
-                nullableInteger(rs, "width"),
-                nullableInteger(rs, "height"),
-                nullableLong(rs, "duration_ms"),
+                JdbcValues.nullableInt(rs, "width"),
+                JdbcValues.nullableInt(rs, "height"),
+                JdbcValues.nullableLong(rs, "duration_ms"),
                 MediaAssetStatus.valueOf(rs.getString("status")),
                 readMetadata(rs.getString("metadata")),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
@@ -90,15 +91,5 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
         } catch (JacksonException exception) {
             throw new SQLException("Invalid media asset metadata JSON", exception);
         }
-    }
-
-    private static Integer nullableInteger(ResultSet rs, String column) throws SQLException {
-        int value = rs.getInt(column);
-        return rs.wasNull() ? null : value;
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 }

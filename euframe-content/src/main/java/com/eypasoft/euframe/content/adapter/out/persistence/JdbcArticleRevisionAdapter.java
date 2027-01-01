@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
@@ -15,8 +16,6 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
@@ -174,7 +173,8 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
     private StoredRevision mapRevision(ResultSet rs, int rowNumber) throws SQLException {
         return new StoredRevision(
                 ArticleRevisionStatus.valueOf(rs.getString("status")), read(rs.getString("content")),
-                rs.getString("rejection_reason"), instant(rs, "submitted_at"), instant(rs, "updated_at")
+                rs.getString("rejection_reason"), JdbcValues.offsetInstant(rs, "submitted_at"),
+                JdbcValues.offsetInstant(rs, "updated_at")
         );
     }
 
@@ -192,11 +192,6 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
         } catch (JacksonException exception) {
             throw new IllegalStateException("Stored article revision is not a readable write command", exception);
         }
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
     }
 
     /** 每个品类都要登记在这里，漏了的品类存得进、读不出——测试按密封接口的全部实现逐一核对 */
