@@ -3,6 +3,7 @@ package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
+import com.eypasoft.euframe.user.api.AccountStatus;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.identity.domain.IdentityAccount;
 import org.springframework.data.domain.Page;
@@ -50,17 +51,24 @@ public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort
     public PageResult<IdentityAccount> searchPublicUsers(String keyword, PageWindow page) {
         page.offset();
         String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        PageRequest pageable = PageRequest.of(page.number(), page.size());
+        if (safeKeyword.isEmpty()) {
+            return result(repository.findByStatusOrderByIdDesc(AccountStatus.ACTIVE.code(), pageable));
+        }
         String escaped = SqlLikePatterns.escape(safeKeyword);
-        return result(repository.searchPublicUsers(safeKeyword, escaped, PageRequest.of(page.number(), page.size())));
+        return result(repository.searchPublicUsers(safeKeyword, escaped, pageable));
     }
 
     @Override
     public PageResult<IdentityAccount> searchAdminUsers(String keyword, PageWindow page) {
         page.offset();
         String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        PageRequest pageable = PageRequest.of(page.number(), page.size(), Sort.by("id").descending());
+        if (safeKeyword.isEmpty()) {
+            return result(repository.findAll(pageable));
+        }
         String escaped = SqlLikePatterns.escape(safeKeyword);
-        return result(repository.searchAdminUsers(safeKeyword, escaped,
-                PageRequest.of(page.number(), page.size(), Sort.by("id").descending())));
+        return result(repository.searchAdminUsers(escaped, pageable));
     }
     private static PageResult<IdentityAccount> result(Page<User> page) {
         return new PageResult<>(page.getContent().stream().map(JpaIdentityAccountAdapter::toAccount).toList(),
