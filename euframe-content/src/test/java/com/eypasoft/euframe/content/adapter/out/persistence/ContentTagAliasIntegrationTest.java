@@ -6,6 +6,7 @@ import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 import com.eypasoft.euframe.content.application.command.ContentTagAdministrationService;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
+import com.eypasoft.euframe.content.api.ManageContentTagsUseCase.TagFilter;
 import com.eypasoft.euframe.content.api.query.ContentTagView;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
@@ -184,6 +185,196 @@ class ContentTagAliasIntegrationTest {
         PageResult<ContentSearchReader.SearchRow> page = searchReader.search(
                 PREFIX + "Twilight Sparkle 同人音乐", null, new PageWindow(0, 10), false, ContentRating.GENERAL);
         assertThat(page.content()).extracting(ContentSearchReader.SearchRow::id).containsExactly(W4, W1);
+    }
+
+    @Test
+    void maintainsUsageCountAcrossArticleTagInsertsUpdatesDeletesAndMoveArticles() {
+        assertThat(usageCountOf(TWILIGHT)).isEqualTo(3);
+        assertThat(usageCountOf(PONY)).isEqualTo(1);
+        assertThat(usageCountOf(FUNNY)).isEqualTo(1);
+        assertThat(usageCountOf(TS)).isZero();
+        assertThat(usageCountOf(PERCENT)).isZero();
+
+        // Direct insert on content.article_tag
+        jdbc.update("INSERT INTO content.article_tag (article_id, tag_id, position) VALUES (?, ?, 0)", W4, FUNNY);
+        assertThat(usageCountOf(FUNNY)).isEqualTo(2);
+
+        // UPDATE tag_id in ascending order (FUNNY < PERCENT)
+        jdbc.update("UPDATE content.article_tag SET tag_id = ? WHERE article_id = ? AND tag_id = ?",
+                PERCENT, W4, FUNNY);
+        assertThat(usageCountOf(FUNNY)).isEqualTo(1);
+        assertThat(usageCountOf(PERCENT)).isEqualTo(1);
+
+        // UPDATE tag_id in descending order (PERCENT > PONY)
+        jdbc.update("UPDATE content.article_tag SET tag_id = ? WHERE article_id = ? AND tag_id = ?",
+                PONY, W4, PERCENT);
+        assertThat(usageCountOf(PERCENT)).isZero();
+        assertThat(usageCountOf(PONY)).isEqualTo(2);
+
+        // Direct delete on content.article_tag
+        jdbc.update("DELETE FROM content.article_tag WHERE article_id = ? AND tag_id = ?", W4, PONY);
+        assertThat(usageCountOf(PONY)).isEqualTo(1);
+
+        // moveArticles with overlap on W2 (already has PONY -> ON CONFLICT DO NOTHING)
+        int moved = tags.moveArticles(TWILIGHT, PONY);
+        assertThat(moved).isEqualTo(3);
+        assertThat(usageCountOf(TWILIGHT)).isZero();
+        assertThat(usageCountOf(PONY)).isEqualTo(3);
+
+        // Cascade delete from content.article decrements usage_count
+        jdbc.update("DELETE FROM content.article WHERE id = ?", W3);
+        assertThat(usageCountOf(PONY)).isEqualTo(2);
+
+        // Verify find and loadCandidatePool reflect maintained counts and exact ordering (usage_count DESC, id ASC)
+        PageResult<ContentTagView.TagSummary> page = tags.find(
+                PREFIX, TagFilter.ALL, List.of(PONY, TWILIGHT, FUNNY, TS, PERCENT), new PageWindow(0, 10));
+        assertThat(page.content())
+                .extracting(ContentTagView.TagSummary::id, ContentTagView.TagSummary::usageCount)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(PONY, 2),
+                        org.assertj.core.groups.Tuple.tuple(FUNNY, 1),
+                        org.assertj.core.groups.Tuple.tuple(TWILIGHT, 0),
+                        org.assertj.core.groups.Tuple.tuple(TS, 0),
+                        org.assertj.core.groups.Tuple.tuple(PERCENT, 0));
+
+        List<ContentTagView.TagSummary> pool = tags.loadCandidatePool(100);
+        Map<Long, Integer> poolUsage = pool.stream()
+                .filter(summary -> List.of(PONY, TWILIGHT, FUNNY, TS, PERCENT).contains(summary.id()))
+                .collect(java.util.stream.Collectors.toMap(
+                        ContentTagView.TagSummary::id, ContentTagView.TagSummary::usageCount));
+        assertThat(poolUsage).containsOnly(
+                Map.entry(PONY, 2),
+                Map.entry(FUNNY, 1),
+                Map.entry(TWILIGHT, 0),
+                Map.entry(TS, 0),
+                Map.entry(PERCENT, 0));
+    }
+
+    @Test
+    void maintainsAliasCountAcrossSaveAliasUpsertRepointAliasesAndDeleteAlias() {
+        // Fresh insert via saveAlias
+        tags.saveAlias(TS, PERCENT, OPERATOR);
+        assertThat(aliasCountOf(PERCENT)).isEqualTo(1);
+        assertThat(aliasCountOf(PONY)).isZero();
+
+        // Idempotent upsert with same canonical_tag_id must not double-count
+        tags.saveAlias(TS, PERCENT, OPERATOR);
+        assertThat(aliasCountOf(PERCENT)).isEqualTo(1);
+
+        // Upsert switching canonical_tag_id in descending order (PERCENT > PONY)
+        tags.saveAlias(TS, PONY, OPERATOR);
+        assertThat(aliasCountOf(PERCENT)).isZero();
+        assertThat(aliasCountOf(PONY)).isEqualTo(1);
+
+        // Upsert switching canonical_tag_id in ascending order (PONY < FUNNY)
+        tags.saveAlias(TS, FUNNY, OPERATOR);
+        assertThat(aliasCountOf(PONY)).isZero();
+        assertThat(aliasCountOf(FUNNY)).isEqualTo(1);
+
+        // Add second alias to FUNNY, then repointAliases in descending order (FUNNY > PONY)
+        tags.saveAlias(PERCENT, FUNNY, OPERATOR);
+        assertThat(aliasCountOf(FUNNY)).isEqualTo(2);
+
+        tags.repointAliases(FUNNY, PONY);
+        assertThat(aliasCountOf(FUNNY)).isZero();
+        assertThat(aliasCountOf(PONY)).isEqualTo(2);
+
+        // Verify TagFilter.WITH_ALIASES and TagFilter.ALIASED
+        PageResult<ContentTagView.TagSummary> withAliases = tags.find(
+                PREFIX, TagFilter.WITH_ALIASES, null, new PageWindow(0, 10));
+        assertThat(withAliases.content())
+                .extracting(ContentTagView.TagSummary::id, ContentTagView.TagSummary::aliasCount)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(PONY, 2));
+
+        PageResult<ContentTagView.TagSummary> aliased = tags.find(
+                PREFIX, TagFilter.ALIASED, null, new PageWindow(0, 10));
+        assertThat(aliased.content())
+                .extracting(ContentTagView.TagSummary::id)
+                .containsExactly(TS, PERCENT);
+
+        // repointAliases in ascending order (PONY < FUNNY)
+        tags.repointAliases(PONY, FUNNY);
+        assertThat(aliasCountOf(PONY)).isZero();
+        assertThat(aliasCountOf(FUNNY)).isEqualTo(2);
+
+        // deleteAlias decrements canonical alias_count
+        tags.deleteAlias(TS);
+        assertThat(aliasCountOf(FUNNY)).isEqualTo(1);
+        tags.deleteAlias(PERCENT);
+        assertThat(aliasCountOf(FUNNY)).isZero();
+    }
+
+    @Test
+    void unfilteredFindAndCandidatePoolUseMaintainedCountsIndexWithoutScanningArticleTag() {
+        jdbc.execute("ANALYZE content.tag");
+        jdbc.execute("ANALYZE content.tag_alias");
+
+        List<String> findAllPlan = jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<List<String>>) conn -> {
+            boolean previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (var stmt = conn.createStatement()) {
+                stmt.execute("SET LOCAL enable_seqscan = off");
+                try (var rs = stmt.executeQuery("""
+                        EXPLAIN (FORMAT TEXT)
+                        SELECT t.id, t.name, t.usage_count,
+                               alias.canonical_tag_id, canonical.name AS canonical_name,
+                               t.alias_count
+                        FROM content.tag t
+                        LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
+                        LEFT JOIN content.tag canonical ON canonical.id = alias.canonical_tag_id
+                        ORDER BY t.usage_count DESC, t.id ASC
+                        LIMIT 10 OFFSET 0
+                        """)) {
+                    List<String> lines = new java.util.ArrayList<>();
+                    while (rs.next()) lines.add(rs.getString(1));
+                    return lines;
+                }
+            } finally {
+                conn.rollback();
+                conn.setAutoCommit(previousAutoCommit);
+            }
+        });
+        assertThat(String.join("\n", findAllPlan))
+                .contains("idx_content_tag_usage_id")
+                .doesNotContain("article_tag");
+
+        List<String> candidatePoolPlan = jdbc.execute(
+                (org.springframework.jdbc.core.ConnectionCallback<List<String>>) conn -> {
+                    boolean previousAutoCommit = conn.getAutoCommit();
+                    conn.setAutoCommit(false);
+                    try (var stmt = conn.createStatement()) {
+                        stmt.execute("SET LOCAL enable_seqscan = off");
+                        try (var rs = stmt.executeQuery("""
+                                EXPLAIN (FORMAT TEXT)
+                                SELECT t.id, t.name, t.usage_count, t.alias_count
+                                FROM content.tag t
+                                LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
+                                WHERE alias.tag_id IS NULL
+                                ORDER BY t.usage_count DESC, t.id ASC
+                                LIMIT 10
+                                """)) {
+                            List<String> lines = new java.util.ArrayList<>();
+                            while (rs.next()) lines.add(rs.getString(1));
+                            return lines;
+                        }
+                    } finally {
+                        conn.rollback();
+                        conn.setAutoCommit(previousAutoCommit);
+                    }
+                });
+        assertThat(String.join("\n", candidatePoolPlan))
+                .contains("idx_content_tag_usage_id")
+                .doesNotContain("article_tag");
+    }
+
+    private int usageCountOf(long tagId) {
+        Integer count = jdbc.queryForObject("SELECT usage_count FROM content.tag WHERE id = ?", Integer.class, tagId);
+        return count == null ? -1 : count;
+    }
+
+    private int aliasCountOf(long tagId) {
+        Integer count = jdbc.queryForObject("SELECT alias_count FROM content.tag WHERE id = ?", Integer.class, tagId);
+        return count == null ? -1 : count;
     }
 
     private List<Long> tagsOf(long articleId) {

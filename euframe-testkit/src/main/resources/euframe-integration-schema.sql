@@ -1199,6 +1199,94 @@ $$;
 
 
 --
+-- Name: trg_sync_tag_alias_count(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.trg_sync_tag_alias_count() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        UPDATE content.tag
+        SET alias_count = alias_count + 1
+        WHERE id = NEW.canonical_tag_id;
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        UPDATE content.tag
+        SET alias_count = GREATEST(0, alias_count - 1)
+        WHERE id = OLD.canonical_tag_id;
+        RETURN NULL;
+    END IF;
+
+    IF OLD.canonical_tag_id IS DISTINCT FROM NEW.canonical_tag_id THEN
+        IF OLD.canonical_tag_id < NEW.canonical_tag_id THEN
+            UPDATE content.tag
+            SET alias_count = GREATEST(0, alias_count - 1)
+            WHERE id = OLD.canonical_tag_id;
+            UPDATE content.tag
+            SET alias_count = alias_count + 1
+            WHERE id = NEW.canonical_tag_id;
+        ELSE
+            UPDATE content.tag
+            SET alias_count = alias_count + 1
+            WHERE id = NEW.canonical_tag_id;
+            UPDATE content.tag
+            SET alias_count = GREATEST(0, alias_count - 1)
+            WHERE id = OLD.canonical_tag_id;
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: trg_sync_tag_usage_count(); Type: FUNCTION; Schema: content; Owner: -
+--
+
+CREATE FUNCTION content.trg_sync_tag_usage_count() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        UPDATE content.tag
+        SET usage_count = usage_count + 1
+        WHERE id = NEW.tag_id;
+        RETURN NULL;
+    END IF;
+
+    IF TG_OP = 'DELETE' THEN
+        UPDATE content.tag
+        SET usage_count = GREATEST(0, usage_count - 1)
+        WHERE id = OLD.tag_id;
+        RETURN NULL;
+    END IF;
+
+    IF OLD.tag_id IS DISTINCT FROM NEW.tag_id THEN
+        IF OLD.tag_id < NEW.tag_id THEN
+            UPDATE content.tag
+            SET usage_count = GREATEST(0, usage_count - 1)
+            WHERE id = OLD.tag_id;
+            UPDATE content.tag
+            SET usage_count = usage_count + 1
+            WHERE id = NEW.tag_id;
+        ELSE
+            UPDATE content.tag
+            SET usage_count = usage_count + 1
+            WHERE id = NEW.tag_id;
+            UPDATE content.tag
+            SET usage_count = GREATEST(0, usage_count - 1)
+            WHERE id = OLD.tag_id;
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: enforce_two_level_comment_thread(); Type: FUNCTION; Schema: interaction; Owner: -
 --
 
@@ -4447,6 +4535,10 @@ CREATE TABLE content.tag (
     name character varying(60) NOT NULL,
     normalized_name character varying(60) NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    usage_count integer DEFAULT 0 NOT NULL,
+    alias_count integer DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_content_tag_alias_count CHECK ((alias_count >= 0)),
+    CONSTRAINT ck_content_tag_usage_count CHECK ((usage_count >= 0)),
     CONSTRAINT ck_tag_name CHECK (((length(btrim((name)::text)) > 0) AND (length(btrim((normalized_name)::text)) > 0)))
 );
 
@@ -9958,6 +10050,13 @@ CREATE INDEX idx_content_tag_name_trgm ON content.tag USING gin (name public.gin
 
 
 --
+-- Name: idx_content_tag_usage_id; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_content_tag_usage_id ON content.tag USING btree (usage_count DESC, id);
+
+
+--
 -- Name: idx_contributor_name; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -11855,6 +11954,13 @@ CREATE TRIGGER trg_article_tag_search_dirty AFTER INSERT OR DELETE OR UPDATE OF 
 
 
 --
+-- Name: article_tag trg_article_tag_sync_tag_usage_count; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_article_tag_sync_tag_usage_count AFTER INSERT OR DELETE OR UPDATE ON content.article_tag FOR EACH ROW EXECUTE FUNCTION content.trg_sync_tag_usage_count();
+
+
+--
 -- Name: tag_alias trg_content_tag_alias_search_dirty; Type: TRIGGER; Schema: content; Owner: -
 --
 
@@ -12027,6 +12133,13 @@ CREATE TRIGGER trg_sync_media_video_subtitle AFTER INSERT OR DELETE OR UPDATE ON
 --
 
 CREATE TRIGGER trg_sync_revision_media AFTER INSERT OR UPDATE OF content ON content.article_revision FOR EACH ROW EXECUTE FUNCTION content.sync_revision_media();
+
+
+--
+-- Name: tag_alias trg_tag_alias_sync_tag_alias_count; Type: TRIGGER; Schema: content; Owner: -
+--
+
+CREATE TRIGGER trg_tag_alias_sync_tag_alias_count AFTER INSERT OR DELETE OR UPDATE ON content.tag_alias FOR EACH ROW EXECUTE FUNCTION content.trg_sync_tag_alias_count();
 
 
 --
