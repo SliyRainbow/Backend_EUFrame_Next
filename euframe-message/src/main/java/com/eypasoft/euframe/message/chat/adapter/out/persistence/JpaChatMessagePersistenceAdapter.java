@@ -4,7 +4,6 @@ import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -46,9 +45,21 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
     @Override
     public PageResult<ChatMessageView> history(long userId, long otherUserId, Long beforeId, PageWindow page) {
         // 触发 OffsetPaginationPolicy 深度分页偏移边界校验，防止恶意超大页码拖垮数据库
-        page.offset();
-        var result = messages.findHistoryPage(userId, otherUserId, beforeId, PageRequest.of(page.number(), page.size()));
-        return PageResult.of(result.getContent().stream().map(this::view).toList(), page, result.getTotalElements());
+        long offset = page.offset();
+        long firstUserId = Math.min(userId, otherUserId);
+        long secondUserId = Math.max(userId, otherUserId);
+        int probeLimit = page.size() + 1;
+        List<ChatMessage> rows = beforeId == null
+                ? messages.findHistorySlice(firstUserId, secondUserId, offset, probeLimit)
+                : messages.findHistorySliceBefore(firstUserId, secondUserId, beforeId, offset, probeLimit);
+        if (rows.isEmpty()) {
+            return PageResult.empty(page.number(), page.size());
+        }
+        boolean hasMore = rows.size() > page.size();
+        List<ChatMessageView> content = (hasMore ? rows.subList(0, page.size()) : rows).stream()
+                .map(this::view)
+                .toList();
+        return PageResult.of(content, page, offset + content.size() + (hasMore ? 1L : 0L));
     }
 
     @Override

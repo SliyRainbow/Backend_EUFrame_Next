@@ -1,15 +1,12 @@
 package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
+import java.util.List;
 import java.util.Optional;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-
-import java.util.List;
 
 @Repository
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
@@ -17,21 +14,41 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     Optional<ChatMessage> findBySenderIdAndReceiverIdAndClientId(long senderId, long receiverId, String clientId);
 
     /**
-     * 分页加载与某用户的历史消息（按时间倒序，前端反转后正序展示）。
-     * 使用 Pageable 避免一次性 ORDER BY ASC 全拉。
+     * 按规范化参与者对 (LEAST, GREATEST, id DESC) 切片加载最新历史消息（单次有序索引扫描，无 COUNT(*)）。
      */
-    @Query("""
-        SELECT m FROM ChatMessage m
-        WHERE ((m.senderId = :userA AND m.receiverId = :userB)
-           OR (m.senderId = :userB AND m.receiverId = :userA))
-          AND (:beforeId IS NULL OR m.id < :beforeId)
+    @Query(value = """
+        SELECT m.*
+        FROM message.chat_message m
+        WHERE LEAST(m.sender_id, m.receiver_id) = :firstUserId
+          AND GREATEST(m.sender_id, m.receiver_id) = :secondUserId
         ORDER BY m.id DESC
-        """)
-    Page<ChatMessage> findHistoryPage(
-            @Param("userA") Long userA,
-            @Param("userB") Long userB,
-            @Param("beforeId") Long beforeId,
-            Pageable pageable
+        LIMIT :limit OFFSET :offset
+        """, nativeQuery = true)
+    List<ChatMessage> findHistorySlice(
+            @Param("firstUserId") long firstUserId,
+            @Param("secondUserId") long secondUserId,
+            @Param("offset") long offset,
+            @Param("limit") int limit
+    );
+
+    /**
+     * 按规范化参与者对与 beforeId 游标切片加载更早的历史消息，确保 id < :beforeId 直接落入索引条件。
+     */
+    @Query(value = """
+        SELECT m.*
+        FROM message.chat_message m
+        WHERE LEAST(m.sender_id, m.receiver_id) = :firstUserId
+          AND GREATEST(m.sender_id, m.receiver_id) = :secondUserId
+          AND m.id < :beforeId
+        ORDER BY m.id DESC
+        LIMIT :limit OFFSET :offset
+        """, nativeQuery = true)
+    List<ChatMessage> findHistorySliceBefore(
+            @Param("firstUserId") long firstUserId,
+            @Param("secondUserId") long secondUserId,
+            @Param("beforeId") long beforeId,
+            @Param("offset") long offset,
+            @Param("limit") int limit
     );
 
     /**

@@ -1,10 +1,12 @@
 package com.eypasoft.euframe.message.chat;
 
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessageRepository;
+import com.eypasoft.euframe.message.chat.adapter.out.persistence.JpaChatMessagePersistenceAdapter;
+import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
@@ -33,6 +35,7 @@ class ChatHistoryPersistenceIntegrationTest {
         try {
             var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory.getObject()))
                     .getRepository(ChatMessageRepository.class);
+            var adapter = new JpaChatMessagePersistenceAdapter(repository, null);
             for (long user : new long[]{first, second, outsider}) {
                 jdbc.update("""
                         INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version)
@@ -41,17 +44,55 @@ class ChatHistoryPersistenceIntegrationTest {
             }
             var ids = new ArrayList<Long>();
             for (int i = 0; i < 5; i++) ids.add(insert(jdbc, i % 2 == 0 ? first : second, i % 2 == 0 ? second : first));
-            var latest = repository.findHistoryPage(first, second, null, PageRequest.of(0, 2));
-            assertThat(latest.getContent()).extracting(ChatMessage::getId).containsExactly(ids.get(4), ids.get(3));
-            assertThat(latest.getTotalElements()).isEqualTo(5);
-            insert(jdbc, first, second);
+
+            var latest = adapter.history(first, second, null, new PageWindow(0, 2));
+            assertThat(latest.content()).extracting(ChatMessageView::id).containsExactly(ids.get(4), ids.get(3));
+            assertThat(latest.last()).isFalse();
+            assertThat(latest.totalElements()).isEqualTo(3L);
+
+            var mirrored = adapter.history(second, first, null, new PageWindow(0, 2));
+            assertThat(mirrored.content()).extracting(ChatMessageView::id).containsExactly(ids.get(4), ids.get(3));
+            assertThat(mirrored.last()).isFalse();
+
+            long arrival = insert(jdbc, first, second);
             insert(jdbc, outsider, first);
-            var earlier = repository.findHistoryPage(first, second, ids.get(3), PageRequest.of(0, 2));
-            assertThat(earlier.getContent()).extracting(ChatMessage::getId).containsExactly(ids.get(2), ids.get(1));
-            assertThat(earlier.hasNext()).isTrue();
-            assertThat(repository.findHistoryPage(first, second, ids.get(1), PageRequest.of(0, 2)).getContent())
-                    .extracting(ChatMessage::getId).containsExactly(ids.getFirst());
-            assertThat(repository.findHistoryPage(outsider, second, null, PageRequest.of(0, 2))).isEmpty();
+
+            var earlier = adapter.history(first, second, ids.get(3), new PageWindow(0, 2));
+            assertThat(earlier.content()).extracting(ChatMessageView::id).containsExactly(ids.get(2), ids.get(1));
+            assertThat(earlier.last()).isFalse();
+            assertThat(earlier.totalElements()).isEqualTo(3L);
+
+            var tail = adapter.history(first, second, ids.get(1), new PageWindow(0, 2));
+            assertThat(tail.content()).extracting(ChatMessageView::id).containsExactly(ids.getFirst());
+            assertThat(tail.last()).isTrue();
+            assertThat(tail.totalElements()).isEqualTo(1L);
+
+            var exactMultiple = adapter.history(first, second, ids.get(2), new PageWindow(0, 2));
+            assertThat(exactMultiple.content()).extracting(ChatMessageView::id).containsExactly(ids.get(1), ids.getFirst());
+            assertThat(exactMultiple.last()).isTrue();
+            assertThat(exactMultiple.totalElements()).isEqualTo(2L);
+
+            var exactOffsetLastPage = adapter.history(first, second, null, new PageWindow(2, 2));
+            assertThat(exactOffsetLastPage.content()).extracting(ChatMessageView::id).containsExactly(ids.get(1), ids.getFirst());
+            assertThat(exactOffsetLastPage.last()).isTrue();
+            assertThat(exactOffsetLastPage.totalElements()).isEqualTo(6L);
+            assertThat(adapter.history(first, second, null, new PageWindow(0, 1)).content())
+                    .extracting(ChatMessageView::id).containsExactly(arrival);
+
+            var beforeOldest = adapter.history(first, second, ids.getFirst(), new PageWindow(0, 2));
+            assertThat(beforeOldest.content()).isEmpty();
+            assertThat(beforeOldest.last()).isTrue();
+            assertThat(beforeOldest.totalElements()).isZero();
+
+            var isolated = adapter.history(outsider, second, null, new PageWindow(0, 2));
+            assertThat(isolated.content()).isEmpty();
+            assertThat(isolated.last()).isTrue();
+            assertThat(isolated.totalElements()).isZero();
+
+            var selfChat = adapter.history(first, first, null, new PageWindow(0, 2));
+            assertThat(selfChat.content()).isEmpty();
+            assertThat(selfChat.last()).isTrue();
+            assertThat(selfChat.totalElements()).isZero();
         } finally {
             jdbc.update("DELETE FROM message.chat_message WHERE sender_id IN (?,?,?) OR receiver_id IN (?,?,?)",
                     first, second, outsider, first, second, outsider);
