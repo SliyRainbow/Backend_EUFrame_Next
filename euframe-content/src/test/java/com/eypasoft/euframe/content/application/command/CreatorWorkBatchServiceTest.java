@@ -10,6 +10,7 @@ import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePor
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort.VersionedArticle;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -133,6 +135,66 @@ class CreatorWorkBatchServiceTest {
         assertEquals(409, result.failed().getFirst().status());
         assertEquals("文章已在别处改过，请刷新后再删除", result.failed().getFirst().reason());
         verify(revisions).deleteBatch(Set.of(31L));
+    }
+
+    @Test
+    void batchUpdateStatusRejectsNullNonPositiveNegativeVersionAndDuplicateItems() {
+        when(articles.findBatchStates(List.of(40L))).thenReturn(Map.of(
+                40L, state(40L, 9L, ArticleStatus.PUBLISHED, 1L)
+        ));
+        when(articles.batchUpdateStatus(9L, ArticleStatus.ARCHIVED, List.of(new VersionedArticle(40L, 1L))))
+                .thenReturn(Set.of(40L));
+
+        var result = batchService.batchUpdateStatus(9L, ArticleStatus.ARCHIVED, Arrays.asList(
+                null,
+                new WorkTarget(0L, 0L),
+                new WorkTarget(-5L, 0L),
+                new WorkTarget(40L, 1L),
+                new WorkTarget(40L, 1L),
+                new WorkTarget(41L, -1L)
+        ));
+
+        assertEquals(List.of("40"), result.succeeded());
+        assertEquals(5, result.failed().size());
+
+        assertEquals("", result.failed().get(0).id());
+        assertEquals(400, result.failed().get(0).status());
+        assertEquals("文章 ID 无效", result.failed().get(0).reason());
+
+        assertEquals("0", result.failed().get(1).id());
+        assertEquals(400, result.failed().get(1).status());
+        assertEquals("文章 ID 无效", result.failed().get(1).reason());
+
+        assertEquals("-5", result.failed().get(2).id());
+        assertEquals(400, result.failed().get(2).status());
+        assertEquals("文章 ID 无效", result.failed().get(2).reason());
+
+        assertEquals("40", result.failed().get(3).id());
+        assertEquals(400, result.failed().get(3).status());
+        assertEquals("重复的文章 ID", result.failed().get(3).reason());
+
+        assertEquals("41", result.failed().get(4).id());
+        assertEquals(400, result.failed().get(4).status());
+        assertEquals("expectedVersion 不能为负数", result.failed().get(4).reason());
+
+        verify(articles).findBatchStates(List.of(40L));
+        verify(articles).batchUpdateStatus(9L, ArticleStatus.ARCHIVED, List.of(new VersionedArticle(40L, 1L)));
+    }
+
+    @Test
+    void batchUpdateStatusShortCircuitsWhenAllItemsFailValidation() {
+        var result = batchService.batchUpdateStatus(9L, ArticleStatus.ARCHIVED, Arrays.asList(
+                null,
+                new WorkTarget(0L, 0L),
+                new WorkTarget(50L, -2L)
+        ));
+
+        assertEquals(List.of(), result.succeeded());
+        assertEquals(3, result.failed().size());
+        assertEquals(400, result.failed().get(0).status());
+        assertEquals(400, result.failed().get(1).status());
+        assertEquals(400, result.failed().get(2).status());
+        verify(articles, never()).findBatchStates(anyList());
     }
 
     private static BatchArticleState state(long id, long authorId, ArticleStatus status, long version) {

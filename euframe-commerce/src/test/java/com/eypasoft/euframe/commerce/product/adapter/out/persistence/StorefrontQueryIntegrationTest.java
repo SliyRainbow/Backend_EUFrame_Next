@@ -294,7 +294,7 @@ class StorefrontQueryIntegrationTest {
         executeSql("UPDATE commerce.product_sku SET stock_quantity=0 WHERE product_id=" + soldOut);
         executeSql("UPDATE commerce.product_sku SET is_active=false WHERE product_id=" + disabled);
         executeSql("UPDATE commerce.product SET status='DRAFT' WHERE id=" + draft);
-        assertThat(storage.findAvailableLatest(2)).extracting(Product::id).containsExactly(other, child);
+        assertThat(storage.findAvailableLatestIds(2)).containsExactly(other, child);
         var previews = storage.findCategoryPreviews(2, 2);
         assertThat(previews).hasSize(2);
         assertThat(previews.getFirst().categoryId()).isEqualTo(rootCategoryId);
@@ -308,7 +308,6 @@ class StorefrontQueryIntegrationTest {
         assertThat(storage.findCategoryPreviews(2, 2)).singleElement().satisfies(preview ->
                 assertThat(preview.categoryId()).isEqualTo(otherCategoryId));
         executeSql("UPDATE commerce.merchant SET status='SUSPENDED' WHERE id=" + merchantId);
-        assertThat(storage.findAvailableLatest(3)).isEmpty();
         assertThat(storage.findAvailableLatestIds(3)).isEmpty();
         assertThat(storage.findCategoryPreviews(4, 2)).isEmpty();
     }
@@ -372,33 +371,26 @@ class StorefrontQueryIntegrationTest {
                 .content().stream().map(ProductPersistencePort.ProductCard::id).toList();
         assertThat(priceDescIds).isEqualTo(expectedLatestIds.subList(0, 20));
 
-        // 3. 对比导购合并加载（findAvailableLatestIds + findCategoryPreviews + findListedCardsByIds）
-        executedSql.clear();
-        var oldArrivals = storage.findAvailableLatest(3);
-        var oldPreviews = storage.findCategoryPreviews(4, 2);
-        var oldExtraIds = oldPreviews.stream().flatMap(p -> p.productIds().stream())
-                .filter(id -> oldArrivals.stream().noneMatch(p -> p.id() == id)).distinct().toList();
-        storage.findListedByIds(oldExtraIds);
-        List<String> oldDiscoverySql = List.copyOf(executedSql);
-
+        // 3. 验证导购合并加载（findAvailableLatestIds + findCategoryPreviews + findListedCardsByIds）
         executedSql.clear();
         var arrivalIds = storage.findAvailableLatestIds(3);
         var previews = storage.findCategoryPreviews(4, 2);
         var mergedIds = Stream.concat(arrivalIds.stream(), previews.stream().flatMap(p -> p.productIds().stream()))
                 .distinct().toList();
         var discoveryCards = storage.findListedCardsByIds(mergedIds);
-        List<String> newDiscoverySql = List.copyOf(executedSql);
+        List<String> discoverySql = List.copyOf(executedSql);
 
         System.out.printf(Locale.ROOT,
-                "Storefront discovery: full=%d queries, merged-cards=%d queries%n",
-                oldDiscoverySql.size(), newDiscoverySql.size());
+                "Storefront discovery: merged-cards=%d queries%n",
+                discoverySql.size());
 
-        assertThat(arrivalIds).isEqualTo(oldArrivals.stream().map(Product::id).toList());
+        assertThat(arrivalIds).isEqualTo(expectedLatestIds.subList(0, 3));
         assertThat(discoveryCards).hasSize(mergedIds.size());
-        assertThat(newDiscoverySql.size()).isLessThan(oldDiscoverySql.size());
-        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_image"));
-        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_attribute"));
-        assertThat(newDiscoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
+        assertThat(discoverySql.size()).isLessThanOrEqualTo(4);
+        assertThat(discoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_image"));
+        assertThat(discoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("product_attribute"));
+        assertThat(discoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("description"));
+        assertThat(discoverySql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("video_url"));
     }
 
     // ------------------------------------------------------------------

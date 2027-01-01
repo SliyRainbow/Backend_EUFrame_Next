@@ -20,8 +20,6 @@ public interface PayoutPersistencePort {
     /** 新建或更新。新建撞 {@code uk_merchant_withdrawal_pending} 说明这家店已有一笔待处理的提现。 */
     MerchantWithdrawal save(MerchantWithdrawal withdrawal);
 
-    Optional<MerchantWithdrawal> findWithdrawal(long withdrawalId);
-
     /** 锁住再读：改提现状态（认领、登记、驳回、撤回）都走这里，同一笔的并发操作排队。 */
     Optional<MerchantWithdrawal> findWithdrawalForUpdate(long withdrawalId);
 
