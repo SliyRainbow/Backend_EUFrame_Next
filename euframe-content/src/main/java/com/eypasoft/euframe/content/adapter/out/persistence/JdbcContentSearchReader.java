@@ -144,6 +144,34 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     }
 
     /**
+     * 按外部检索引擎给出的有序作品 ID 列表单次轻量回填可见标题，仅供搜索联想使用，不触发卡片多表连接与游戏扩展加载。
+     */
+    public Map<Long, String> hydrateVisibleTitlesByIds(List<Long> orderedIds, ContentRating viewerRating) {
+        if (orderedIds == null || orderedIds.isEmpty()) return Map.of();
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("articleIds", orderedIds)
+                .addValue("viewerRatings", ratingNames(viewerRating));
+        String predicate = "a.id IN (:articleIds) AND " + ContentVisibilitySql.VISIBLE_TO_VIEWER
+                + ContentVisibilitySql.enabledTypes(access, parameters);
+        Map<Long, String> loadedById = new LinkedHashMap<>();
+        jdbc.query("SELECT a.id, a.title FROM content.article a WHERE " + predicate, parameters, rs -> {
+            String title = rs.getString("title");
+            if (title != null && !title.isBlank()) {
+                loadedById.put(rs.getLong("id"), title);
+            }
+        });
+        if (loadedById.isEmpty()) return Map.of();
+        Map<Long, String> ordered = new LinkedHashMap<>(loadedById.size());
+        for (Long id : orderedIds) {
+            String title = loadedById.get(id);
+            if (title != null) {
+                ordered.put(id, title);
+            }
+        }
+        return Collections.unmodifiableMap(ordered);
+    }
+
+    /**
      * 解析标签筛选参数对应的规范标签 ID（若该标签是同义词则自动归并至目标规范标签）。
      */
     public Optional<Long> resolveCanonicalTagId(String normalizedTag) {

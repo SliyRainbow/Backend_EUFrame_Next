@@ -235,15 +235,14 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
                     MeiliSearchQuery.ofPage(trimmed, filter, null, 1, Math.min(size * 2, 30), List.of("articleId", "title")));
             List<Long> ids = result.extractLongIds("articleId");
             if (ids.isEmpty()) return List.of();
-            List<SearchRow> visibleRows = fallback.hydrateByIds(ids, viewerRating);
-            if (visibleRows.size() < ids.size()) {
-                Set<Long> visibleIds = visibleRows.stream().map(SearchRow::id).collect(Collectors.toSet());
-                scheduleSelfHealingIfNeeded(ids.stream().filter(id -> !visibleIds.contains(id)).toList());
+            Map<Long, String> visibleTitles = fallback.hydrateVisibleTitlesByIds(ids, viewerRating);
+            if (visibleTitles.size() < ids.size()) {
+                scheduleSelfHealingIfNeeded(ids.stream().filter(id -> !visibleTitles.containsKey(id)).toList());
             }
             LinkedHashSet<String> titles = new LinkedHashSet<>();
-            for (SearchRow row : visibleRows) {
-                if (row.title() != null && !row.title().isBlank()) {
-                    titles.add(row.title());
+            for (String title : visibleTitles.values()) {
+                if (title != null && !title.isBlank()) {
+                    titles.add(title);
                     if (titles.size() >= size) break;
                 }
             }

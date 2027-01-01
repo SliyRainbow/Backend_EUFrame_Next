@@ -2,7 +2,9 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 import com.eypasoft.euframe.content.adapter.out.persistence.JdbcContentSearchReader.ResolvedTagFilter;
+import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -19,7 +21,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class JdbcContentSearchReaderTest {
@@ -118,6 +123,62 @@ class JdbcContentSearchReaderTest {
         );
 
         assertThat(resolved).isEmpty();
+    }
+
+    @Test
+    void hydrateVisibleTitlesByIdsReturnsEmptyWithoutQueryingDatabaseWhenIdsAreEmptyOrNull() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        JdbcContentSearchReader reader = new JdbcContentSearchReader(jdbc, ContentPolicyTestFixture.allowingReads());
+
+        assertThat(reader.hydrateVisibleTitlesByIds(null, ContentRating.GENERAL)).isEmpty();
+        assertThat(reader.hydrateVisibleTitlesByIds(List.of(), ContentRating.GENERAL)).isEmpty();
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void hydrateVisibleTitlesByIdsRunsSingleLightweightArticleQueryPreservesOrderAndFiltersBlankTitles() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        doAnswer(invocation -> {
+            RowCallbackHandler handler = invocation.getArgument(2);
+            List<Map.Entry<Long, String>> dbRows = List.of(
+                    Map.entry(100L, "Title 100"),
+                    Map.entry(200L, "   "),
+                    Map.entry(300L, "Title 300")
+            );
+            for (Map.Entry<Long, String> entry : dbRows) {
+                ResultSet rs = mock(ResultSet.class);
+                when(rs.getLong("id")).thenReturn(entry.getKey());
+                when(rs.getString("title")).thenReturn(entry.getValue());
+                handler.processRow(rs);
+            }
+            ResultSet nullTitleRow = mock(ResultSet.class);
+            when(nullTitleRow.getLong("id")).thenReturn(400L);
+            when(nullTitleRow.getString("title")).thenReturn(null);
+            handler.processRow(nullTitleRow);
+            return null;
+        }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
+
+        JdbcContentSearchReader reader = new JdbcContentSearchReader(jdbc, ContentPolicyTestFixture.allowingReads());
+        Map<Long, String> result = reader.hydrateVisibleTitlesByIds(
+                List.of(300L, 100L, 200L, 400L, 500L), ContentRating.GENERAL);
+
+        assertThat(List.copyOf(result.keySet())).containsExactly(300L, 100L);
+        assertThat(List.copyOf(result.values())).containsExactly("Title 300", "Title 100");
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<MapSqlParameterSource> paramsCaptor = ArgumentCaptor.forClass(MapSqlParameterSource.class);
+        verify(jdbc, times(1)).query(sqlCaptor.capture(), paramsCaptor.capture(), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
+
+        String sql = sqlCaptor.getValue();
+        assertThat(sql).startsWith("SELECT a.id, a.title FROM content.article a WHERE a.id IN (:articleIds) AND ");
+        assertThat(sql).contains(ContentVisibilitySql.VISIBLE_TO_VIEWER);
+        assertThat(sql).doesNotContainIgnoringCase("JOIN");
+        assertThat(sql).doesNotContainIgnoringCase("LATERAL");
+        assertThat(sql).doesNotContainIgnoringCase("game_platform");
+        assertThat(sql).doesNotContainIgnoringCase("game_screenshot");
+        assertThat(paramsCaptor.getValue().getValue("articleIds")).isEqualTo(List.of(300L, 100L, 200L, 400L, 500L));
+        assertThat(paramsCaptor.getValue().getValue("viewerRatings")).isEqualTo(ContentRating.GENERAL.atMostNames());
     }
 
     private static NamedParameterJdbcTemplate mockJdbcTagResolution(Map<String, Long> tagToCanonicalId) {
