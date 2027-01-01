@@ -199,12 +199,25 @@ public class JdbcForumSearchIndexLoader {
 
         List<String> tokenClauses = new ArrayList<>(tokens.size());
         for (int index = 0; index < tokens.size(); index++) {
+            String token = tokens.get(index);
             String param = "pkw_" + index;
-            params.addValue(param, "%" + SqlLikePatterns.escape(tokens.get(index)) + "%");
-            tokenClauses.add("(t.title ILIKE :" + param + " ESCAPE '\\'"
-                    + " OR t.search_text ILIKE :" + param + " ESCAPE '\\'"
-                    + " OR EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
-                    + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\'))");
+            params.addValue(param, "%" + SqlLikePatterns.escape(token) + "%");
+            if (isTrigramIndexable(token)) {
+                tokenClauses.add("t.id IN ("
+                        + "SELECT matched.id FROM forum.topic matched"
+                        + " WHERE matched.status = 'PUBLISHED'"
+                        + " AND (matched.title ILIKE :" + param + " ESCAPE '\\'"
+                        + " OR matched.search_text ILIKE :" + param + " ESCAPE '\\')"
+                        + " UNION "
+                        + "SELECT tt.topic_id FROM forum.topic_tag tt"
+                        + " JOIN forum.tag tg ON tg.id = tt.tag_id"
+                        + " WHERE tg.name ILIKE :" + param + " ESCAPE '\\')");
+            } else {
+                tokenClauses.add("(t.title ILIKE :" + param + " ESCAPE '\\'"
+                        + " OR t.search_text ILIKE :" + param + " ESCAPE '\\'"
+                        + " OR EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
+                        + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\'))");
+            }
         }
         String tokenWhere = String.join(" AND ", tokenClauses);
 
@@ -301,6 +314,23 @@ public class JdbcForumSearchIndexLoader {
             ));
         }
         return List.copyOf(docs);
+    }
+
+    private static boolean isTrigramIndexable(String token) {
+        int run = 0;
+        for (int i = 0; i < token.length(); ) {
+            int cp = token.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isLetterOrDigit(cp)) {
+                run++;
+                if (run >= 3) {
+                    return true;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        return false;
     }
 
     private static List<String> splitTokens(String keyword) {
