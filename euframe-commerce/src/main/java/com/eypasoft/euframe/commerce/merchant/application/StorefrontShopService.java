@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
@@ -40,7 +41,7 @@ public class StorefrontShopService {
     }
 
     private Merchant requireShop(long merchantId) {
-        if (!settings.mallEnabled()) throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
+        MallAvailabilityGuard.requireEnabled(settings);
         return merchants.requireActive(merchantId);
     }
 

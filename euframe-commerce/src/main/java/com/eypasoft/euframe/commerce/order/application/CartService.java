@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSalePolicy;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
@@ -57,7 +58,7 @@ public class CartService {
     /** 我的购物车：每条联出商品/规格/商户的展示信息与可用性；单价是此刻的有效价（含限时折扣）。 */
     @Transactional(readOnly = true)
     public List<CartItemView> list(long buyerId) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         List<CartItem> items = carts.findByUser(buyerId);
         // 一次取齐涉及的店铺名片，而不是每条查一次
         Map<Long, PurchaseSku> purchaseSkus = products.findPurchaseSkus(items.stream().map(CartItem::skuId).toList());
@@ -86,7 +87,7 @@ public class CartService {
      */
     @Transactional
     public CartItemView add(long buyerId, long skuId, int quantity) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         // 先单独校验这一次的数量：与已有数量相加之前拦住超大的值，加法就不会溢出
         OrderLine.requireValidQuantity(quantity);
         PurchaseSku target = java.util.Optional.ofNullable(products.findPurchaseSkus(List.of(skuId)).get(skuId)).orElseThrow(() ->
@@ -103,7 +104,7 @@ public class CartService {
     /** 改数量。条目必须是买家自己的——拿别人的条目改数量等于动别人的购物车。 */
     @Transactional
     public CartItemView changeQuantity(long buyerId, long itemId, int quantity) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         OrderLine.requireValidQuantity(quantity);
         carts.lockForWrite(buyerId);
         CartItem item = carts.findByUserAndIds(buyerId, List.of(itemId)).stream()
@@ -119,15 +120,9 @@ public class CartService {
     /** 删除多条。条目归属由存储端口的 (userId, ids) 双条件保证。 */
     @Transactional
     public void remove(long buyerId, List<Long> itemIds) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         carts.lockForWrite(buyerId);
         carts.deleteByIds(buyerId, itemIds);
-    }
-
-    private void requireMallEnabled() {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
     }
 
     private CartItemView toView(CartItem item, PurchaseSku product, Map<Long, MerchantSummary> sellers,
