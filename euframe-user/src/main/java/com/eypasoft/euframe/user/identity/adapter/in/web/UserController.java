@@ -13,7 +13,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,20 +36,11 @@ public class UserController {
         this.followRelations = followRelations;
     }
 
-    private AuthenticatedUser currentPrincipal() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        Object principal = authentication == null ? null : authentication.getPrincipal();
-        return principal instanceof AuthenticatedUser user ? user : null;
-    }
-
-    private Long getCurrentUserId() {
-        AuthenticatedUser user = currentPrincipal();
-        return user == null ? null : user.getId();
-    }
-
     @GetMapping(value = "/api/v1/users/{id}", produces = "application/json")
-    public ApiData<UserProfileResponse> getUserProfile(@PathVariable @Positive Long id) {
-        Long currentUserId = getCurrentUserId();
+    public ApiData<UserProfileResponse> getUserProfile(
+            @PathVariable @Positive Long id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        Long currentUserId = user == null ? null : user.getId();
         UserProfileResponse profile = UserProfileResponse.from(userService.getUserProfile(id, currentUserId));
         if (profile == null) throw new BusinessException(404, "用户不存在");
         return new ApiData<>(profile);
@@ -59,16 +50,20 @@ public class UserController {
     public ApiData<PageResult<UserProfileResponse>> getUserFollowers(
             @PathVariable @Positive Long id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return new ApiData<>(userService.getFollowers(id, getCurrentUserId(), page, size).map(UserProfileResponse::from));
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        Long currentUserId = user == null ? null : user.getId();
+        return new ApiData<>(userService.getFollowers(id, currentUserId, page, size).map(UserProfileResponse::from));
     }
 
     @GetMapping(value = "/api/v1/users/{id}/following", produces = "application/json")
     public ApiData<PageResult<UserProfileResponse>> getUserFollowing(
             @PathVariable @Positive Long id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return new ApiData<>(userService.getFollowing(id, getCurrentUserId(), page, size).map(UserProfileResponse::from));
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        Long currentUserId = user == null ? null : user.getId();
+        return new ApiData<>(userService.getFollowing(id, currentUserId, page, size).map(UserProfileResponse::from));
     }
 
     /**
@@ -78,16 +73,20 @@ public class UserController {
      * （在另一个标签页里取关过），「取消关注」就会变成重新关注。</p>
      */
     @PutMapping(value = "/api/v1/users/{id}/follow", produces = "application/json")
-    public ApiData<Map<String, Boolean>> follow(@PathVariable @Positive Long id) {
-        long currentUserId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
+    public ApiData<Map<String, Boolean>> follow(
+            @PathVariable @Positive Long id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        long currentUserId = AuthenticatedPrincipals.requireUserId(user, "未登录");
         followRelations.follow(currentUserId, id);
         return new ApiData<>(Map.of("followed", true));
     }
 
     /** 取消关注（幂等）：本来没关注时照样返回成功。 */
     @DeleteMapping(value = "/api/v1/users/{id}/follow", produces = "application/json")
-    public ApiData<Map<String, Boolean>> unfollow(@PathVariable @Positive Long id) {
-        long currentUserId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
+    public ApiData<Map<String, Boolean>> unfollow(
+            @PathVariable @Positive Long id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        long currentUserId = AuthenticatedPrincipals.requireUserId(user, "未登录");
         followRelations.unfollow(currentUserId, id);
         return new ApiData<>(Map.of("followed", false));
     }
@@ -96,8 +95,9 @@ public class UserController {
     public ApiData<PageResult<WalletEntryDTO>> getWalletHistory(
             @RequestParam(defaultValue = "BALANCE") @Pattern(regexp = "^(BALANCE|POINTS)$") String type,
             @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        long userId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录");
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        long userId = AuthenticatedPrincipals.requireUserId(user, "未登录");
         return new ApiData<>(userService.getWalletHistory(userId, type, page, size).map(WalletEntryDTO::from));
     }
 }
