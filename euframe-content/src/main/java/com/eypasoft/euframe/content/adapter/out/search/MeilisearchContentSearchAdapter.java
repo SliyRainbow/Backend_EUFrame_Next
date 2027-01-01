@@ -32,7 +32,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -291,28 +290,10 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
         if (!isMeilisearchActive()) {
             return fallback.search(criteria, pageable, viewerRating);
         }
-        Set<Long> includeTagIds = new LinkedHashSet<>();
-        Set<Long> excludeTagIds = new LinkedHashSet<>();
-        if (!criteria.tags().isEmpty() || !criteria.excludeTags().isEmpty()) {
-            Set<String> allTags = new LinkedHashSet<>(criteria.tags());
-            allTags.addAll(criteria.excludeTags());
-            Map<String, Long> resolvedTags = fallback.resolveCanonicalTagIds(allTags);
-            for (String includeTag : criteria.tags()) {
-                Long canonicalId = resolvedTags.get(includeTag);
-                if (canonicalId == null) {
-                    return PageResult.empty(pageable.number(), pageable.size());
-                }
-                includeTagIds.add(canonicalId);
-            }
-            for (String excludeTag : criteria.excludeTags()) {
-                Long canonicalId = resolvedTags.get(excludeTag);
-                if (canonicalId != null) {
-                    excludeTagIds.add(canonicalId);
-                }
-            }
-            if (!Collections.disjoint(includeTagIds, excludeTagIds)) {
-                return PageResult.empty(pageable.number(), pageable.size());
-            }
+        Optional<JdbcContentSearchReader.ResolvedTagFilter> resolvedTagFilter =
+                fallback.resolveTagFilter(criteria.tags(), criteria.excludeTags());
+        if (resolvedTagFilter.isEmpty()) {
+            return PageResult.empty(pageable.number(), pageable.size());
         }
         Instant publishedAfter = criteria.publishedAfter(Instant.now());
         return executeMeilisearchPage(
@@ -321,8 +302,8 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
                 pageable,
                 criteria.sort(),
                 viewerRating,
-                includeTagIds,
-                excludeTagIds,
+                resolvedTagFilter.get().includeTagIds(),
+                resolvedTagFilter.get().excludeTagIds(),
                 publishedAfter,
                 () -> fallback.search(criteria, pageable, viewerRating)
         );
