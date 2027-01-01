@@ -17,15 +17,7 @@ public record ContentScope(ArticleType type, String category) {
     }
 
     public static ContentScope parse(String type, String category) {
-        ArticleType articleType = null;
-        if (type != null && !type.isBlank() && !"all".equalsIgnoreCase(type)) {
-            try {
-                articleType = ArticleType.valueOf(type.trim().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException exception) {
-                throw new BusinessException(400, "不支持的内容类型");
-            }
-        }
-        return new ContentScope(articleType, category);
+        return new ContentScope(ArticleType.parseOptionalFilter(type), category);
     }
 
     public String key() {

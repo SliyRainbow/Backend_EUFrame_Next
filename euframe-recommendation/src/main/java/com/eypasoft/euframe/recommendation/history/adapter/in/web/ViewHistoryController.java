@@ -1,6 +1,5 @@
 package com.eypasoft.euframe.recommendation.history.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
@@ -23,8 +22,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Locale;
 
 /**
  * 自己的浏览历史。只有「我的」，路径里没有用户 id：别人的历史没有任何读法。
@@ -63,19 +60,8 @@ public class ViewHistoryController {
                 cursor,
                 size,
                 viewerRatings.viewerRating(viewer),
-                parseType(type),
+                ArticleType.parseOptionalFilter(type),
                 keyword));
-    }
-
-    private static ArticleType parseType(String raw) {
-        if (raw == null || raw.isBlank()) return null;
-        String normalized = raw.trim().toUpperCase(Locale.ROOT);
-        if ("ALL".equals(normalized)) return null;
-        try {
-            return ArticleType.valueOf(normalized);
-        } catch (IllegalArgumentException exception) {
-            throw new BusinessException(400, "不支持的内容类型");
-        }
     }
 
     @DeleteMapping("/{articleId}")
