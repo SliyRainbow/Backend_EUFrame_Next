@@ -39,13 +39,6 @@ public interface UpdateContentArticlePort {
     Set<Long> batchSoftDelete(long authorId, Collection<VersionedArticle> targets);
 
     /**
-     * 作者变更自己作品的状态（例如归档或转为草稿），使用乐观锁保护。
-     *
-     * @return 作品不在、不归这位作者或版本已变时为 false
-     */
-    boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status);
-
-    /**
      * 集合化批量状态变更，按每条预期版本号执行乐观锁校验，返回实际成功更新的作品 ID 集合。
      */
     Set<Long> batchUpdateStatus(long authorId, ArticleStatus status, Collection<VersionedArticle> targets);

@@ -57,13 +57,13 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
     @Transactional
     public BatchResult batchUpdateStatus(long actorId, ArticleStatus targetStatus, List<WorkTarget> items) {
         validateBatchInput(actorId, items);
-        TransitionContentArticleStatusService.validateSupportedTarget(targetStatus);
+        validateSupportedTarget(targetStatus);
         return executeBatch(
                 actorId,
                 items,
                 "无权操作他人的文章",
                 "文章已在别处改过，请刷新后再操作",
-                current -> TransitionContentArticleStatusService.validateTransition(current.status(), targetStatus),
+                current -> validateTransition(current.status(), targetStatus),
                 versionedTargets -> articles.batchUpdateStatus(actorId, targetStatus, versionedTargets)
         );
     }
@@ -169,6 +169,27 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
         if (items == null || items.isEmpty()) throw new BusinessException("请选择至少一部作品");
         if (items.size() > MAX_BATCH_SIZE) {
             throw new BusinessException("单次最多批量操作 " + MAX_BATCH_SIZE + " 部作品");
+        }
+    }
+
+    private static void validateSupportedTarget(ArticleStatus targetStatus) {
+        if (targetStatus != ArticleStatus.ARCHIVED && targetStatus != ArticleStatus.DRAFT) {
+            throw new BusinessException("批量状态变更仅支持归档（ARCHIVED）或转为草稿（DRAFT）");
+        }
+    }
+
+    private static void validateTransition(ArticleStatus current, ArticleStatus target) {
+        if (current == target) {
+            throw new BusinessException(409, "文章已处于目标状态");
+        }
+        if (target == ArticleStatus.ARCHIVED) {
+            if (current == ArticleStatus.IN_REVIEW) {
+                throw new BusinessException(409, "审核中的文章不能直接归档，请先撤回草稿");
+            }
+            return;
+        }
+        if (target == ArticleStatus.DRAFT && current == ArticleStatus.PUBLISHED) {
+            throw new BusinessException(409, "已发布文章不能直接转为草稿，请先归档或提交修订");
         }
     }
 
