@@ -7,6 +7,7 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SearchKeywords;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +29,7 @@ public class AccountRecordsService {
     }
 
     public PageResult<AccountOrderView> orders(long userId, OrderStatus status, String keyword, PageWindow window) {
-        String normalizedKeyword = normalizeKeyword(keyword);
+        String normalizedKeyword = SearchKeywords.normalize(keyword);
         var page = records.orders(userId, status, normalizedKeyword, window);
         var ids = page.content().stream().filter(row -> row.kind() == AccountOrderView.Kind.SHOP)
                 .map(AccountRecordsReader.OrderReference::id).toList();
@@ -41,12 +42,6 @@ public class AccountRecordsService {
             return new AccountOrderView(row.kind().name() + ":" + row.id(), row.kind(),
                     row.kind() == AccountOrderView.Kind.SHOP ? details.get(row.id()) : null, row.pass());
         });
-    }
-
-    private static String normalizeKeyword(String keyword) {
-        if (keyword == null) return null;
-        String trimmed = keyword.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     public PageResult<WalletRecordView> wallet(long userId, String asset, PageWindow window) {
