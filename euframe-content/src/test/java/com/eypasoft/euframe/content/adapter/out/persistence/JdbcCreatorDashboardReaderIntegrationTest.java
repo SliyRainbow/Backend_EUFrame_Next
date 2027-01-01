@@ -178,6 +178,129 @@ class JdbcCreatorDashboardReaderIntegrationTest {
     }
 
     @Test
+    void worksKeywordHandlesNullSummariesAndCaseInsensitiveTitleAndSummary() {
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "NullSummary TitleMatch", 1, stats(10, 1, 0, 0));
+        jdbc.update("UPDATE content.article SET summary = NULL WHERE id = ?", ARTICLE_ID_BASE + 1);
+        insertArticle(2, OWNER_ID, "VIDEO", "PUBLISHED", "NullSummary Other", 2, stats(20, 2, 0, 0));
+        jdbc.update("UPDATE content.article SET summary = NULL WHERE id = ?", ARTICLE_ID_BASE + 2);
+        insertArticle(3, OWNER_ID, "MUSIC", "PUBLISHED", "Unrelated Heading", 3, stats(30, 3, 0, 0));
+        jdbc.update("UPDATE content.article SET summary = ? WHERE id = ?",
+                "UniqueSummary_Needle%42", ARTICLE_ID_BASE + 3);
+
+        var titleMatchWithNullSummary = service.works(OWNER_ID, null, null, "titlematch", WorkSort.UPDATED, 1, 20);
+        assertEquals(1, titleMatchWithNullSummary.totalElements());
+        assertEquals("NullSummary TitleMatch", titleMatchWithNullSummary.content().getFirst().title());
+        assertNull(titleMatchWithNullSummary.content().getFirst().summary());
+
+        var summaryMatchIgnoringNullSummaries = service.works(
+                OWNER_ID, null, null, "UNIQUESUMMARY_needle%42", WorkSort.UPDATED, 1, 20);
+        assertEquals(1, summaryMatchIgnoringNullSummaries.totalElements());
+        assertEquals("Unrelated Heading", summaryMatchIgnoringNullSummaries.content().getFirst().title());
+
+        var noMatch = service.works(OWNER_ID, null, null, "nonexistent_token", WorkSort.UPDATED, 1, 20);
+        assertEquals(0, noMatch.totalElements());
+        assertTrue(noMatch.content().isEmpty());
+    }
+
+    @Test
+    void worksSkipsCountQueryOnShortFirstPageAndRunsCountOnFullOrLaterPages() {
+        var executedSql = new ArrayList<String>();
+        CreatorDashboardQueryService countingService = new CreatorDashboardQueryService(
+                new JdbcCreatorDashboardReader(new NamedParameterJdbcTemplate(
+                        countingDataSource(PostgresIntegrationDatabase.dataSource(), executedSql))));
+
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Work A", 1, stats(10, 5, 1, 1));
+        insertRevision(ARTICLE_ID_BASE + 1, "DRAFT", null);
+        insertArticle(2, OWNER_ID, "VIDEO", "PUBLISHED", "Work B", 2, stats(20, 15, 2, 2));
+        insertRevision(ARTICLE_ID_BASE + 2, "IN_REVIEW", null);
+        insertArticle(3, OWNER_ID, "VIDEO", "PUBLISHED", "Work C", 3, null);
+
+        // Short first page (3 < 20): skips SELECT COUNT(*)
+        executedSql.clear();
+        var shortFirstPage = countingService.works(OWNER_ID, null, null, WorkSort.UPDATED, 1, 20);
+        assertEquals(1, executedSql.size());
+        assertEquals(3, shortFirstPage.totalElements());
+        assertEquals(1, shortFirstPage.totalPages());
+        assertEquals("Work C", shortFirstPage.content().get(0).title());
+        assertNull(shortFirstPage.content().get(0).revisionStatus());
+        assertEquals(0L, shortFirstPage.content().get(0).views());
+        assertEquals("Work B", shortFirstPage.content().get(1).title());
+        assertEquals("IN_REVIEW", shortFirstPage.content().get(1).revisionStatus());
+        assertEquals(20L, shortFirstPage.content().get(1).views());
+        assertEquals("Work A", shortFirstPage.content().get(2).title());
+        assertEquals("DRAFT", shortFirstPage.content().get(2).revisionStatus());
+
+        // Empty first page (0 < 20): skips SELECT COUNT(*)
+        executedSql.clear();
+        var emptyFirstPage = countingService.works(OWNER_ID, ArticleType.MUSIC, null, WorkSort.UPDATED, 1, 20);
+        assertEquals(1, executedSql.size());
+        assertEquals(0, emptyFirstPage.totalElements());
+        assertTrue(emptyFirstPage.content().isEmpty());
+
+        // Full first page (2 == 2): runs SELECT COUNT(*) for exact total
+        executedSql.clear();
+        var fullFirstPage = countingService.works(OWNER_ID, null, null, WorkSort.VIEWS, 1, 2);
+        assertEquals(2, executedSql.size());
+        assertEquals(3, fullFirstPage.totalElements());
+        assertEquals(2, fullFirstPage.totalPages());
+        assertEquals("Work B", fullFirstPage.content().get(0).title());
+        assertEquals("IN_REVIEW", fullFirstPage.content().get(0).revisionStatus());
+        assertEquals("Work A", fullFirstPage.content().get(1).title());
+        assertEquals("DRAFT", fullFirstPage.content().get(1).revisionStatus());
+
+        // Page 2 (offset > 0): runs SELECT COUNT(*) even when items.size() < pageSize
+        executedSql.clear();
+        var secondPage = countingService.works(OWNER_ID, null, null, WorkSort.LIKES, 2, 2);
+        assertEquals(2, executedSql.size());
+        assertEquals(3, secondPage.totalElements());
+        assertEquals(1, secondPage.content().size());
+        assertEquals("Work C", secondPage.content().getFirst().title());
+        assertEquals(0L, secondPage.content().getFirst().likes());
+    }
+
+    @Test
+    void dashboardItemsDeferredJoinsPreserveRevisionStatusStatsAndSectionOrdering() {
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Top with rev", 1, stats(100, 10, 2, 3));
+        insertRevision(ARTICLE_ID_BASE + 1, "DRAFT", null);
+        insertArticle(2, OWNER_ID, "MUSIC", "PUBLISHED", "Top tie higher likes", 2, stats(50, 20, 1, 1));
+        insertArticle(3, OWNER_ID, "GALLERY", "PUBLISHED", "Top tie lower likes", 3, stats(50, 5, 4, 2));
+        insertRevision(ARTICLE_ID_BASE + 3, "REJECTED", "Fix tags");
+        insertArticle(4, OWNER_ID, "LITERATURE", "DRAFT", "Recent draft no stats", 4, null);
+
+        CreatorDashboardView.Dashboard dashboard = service.dashboard(OWNER_ID);
+
+        // PENDING: REJECTED revision first, then DRAFT article and DRAFT revision ordered by updated_at DESC
+        assertEquals(3, dashboard.pendingItems().size());
+        assertEquals("Top tie lower likes", dashboard.pendingItems().get(0).title());
+        assertEquals("REJECTED", dashboard.pendingItems().get(0).revisionStatus());
+        assertEquals(50L, dashboard.pendingItems().get(0).views());
+        assertEquals("Recent draft no stats", dashboard.pendingItems().get(1).title());
+        assertEquals(0L, dashboard.pendingItems().get(1).views());
+        assertEquals("Top with rev", dashboard.pendingItems().get(2).title());
+        assertEquals("DRAFT", dashboard.pendingItems().get(2).revisionStatus());
+        assertEquals(100L, dashboard.pendingItems().get(2).views());
+
+        // RECENT: ordered by updated_at DESC with deferred stats and revisionStatus populated
+        assertEquals(4, dashboard.recentItems().size());
+        assertEquals("Recent draft no stats", dashboard.recentItems().get(0).title());
+        assertNull(dashboard.recentItems().get(0).revisionStatus());
+        assertEquals("Top tie lower likes", dashboard.recentItems().get(1).title());
+        assertEquals("REJECTED", dashboard.recentItems().get(1).revisionStatus());
+        assertEquals(50L, dashboard.recentItems().get(1).views());
+        assertEquals("Top with rev", dashboard.recentItems().get(3).title());
+        assertEquals("DRAFT", dashboard.recentItems().get(3).revisionStatus());
+
+        // TOP: PUBLISHED ordered by views DESC, likes DESC, id DESC with deferred revisionStatus populated
+        assertEquals(3, dashboard.topItems().size());
+        assertEquals("Top with rev", dashboard.topItems().get(0).title());
+        assertEquals("DRAFT", dashboard.topItems().get(0).revisionStatus());
+        assertEquals("Top tie higher likes", dashboard.topItems().get(1).title());
+        assertNull(dashboard.topItems().get(1).revisionStatus());
+        assertEquals("Top tie lower likes", dashboard.topItems().get(2).title());
+        assertEquals("REJECTED", dashboard.topItems().get(2).revisionStatus());
+    }
+
+    @Test
     void dashboardExecutesAtMostTwoSqlStatementsAndHandlesEmptyCatalogAndRevisions() {
         var executedSql = new ArrayList<String>();
         CreatorDashboardQueryService countingService = new CreatorDashboardQueryService(

@@ -20,7 +20,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @Repository
@@ -42,21 +41,19 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
     private static final String DASHBOARD_ITEMS_SQL = """
             SELECT a.section, a.id, a.article_type, a.status, a.title, a.summary,
                    %s AS effective_cover_asset_id,
-                   a.updated_at, a.created_at, a.version, a.revision_status,
-                   a.view_count, a.like_count, a.comment_count, a.favorite_count
+                   a.updated_at, a.created_at, a.version,
+                   revision.status AS revision_status,
+                   COALESCE(s.view_count, 0) AS view_count,
+                   COALESCE(s.like_count, 0) AS like_count,
+                   COALESCE(s.comment_count, 0) AS comment_count,
+                   COALESCE(s.favorite_count, 0) AS favorite_count
             FROM (
                 (
                     SELECT 'PENDING' AS section,
                            a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
                            a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           COALESCE(s.view_count, 0) AS view_count,
-                           COALESCE(s.like_count, 0) AS like_count,
-                           COALESCE(s.comment_count, 0) AS comment_count,
-                           COALESCE(s.favorite_count, 0) AS favorite_count,
                            CASE WHEN a.status = 'REJECTED' OR revision.status = 'REJECTED' THEN 0 ELSE 1 END AS pending_priority
                     FROM content.article a
-                    LEFT JOIN content.article_stat s ON s.article_id = a.id
                     LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                     WHERE a.author_id = :ownerId
                       AND (a.status IN ('REJECTED', 'DRAFT', 'IN_REVIEW') OR revision.status IS NOT NULL)
@@ -70,15 +67,8 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                     SELECT 'RECENT' AS section,
                            a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
                            a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           COALESCE(s.view_count, 0) AS view_count,
-                           COALESCE(s.like_count, 0) AS like_count,
-                           COALESCE(s.comment_count, 0) AS comment_count,
-                           COALESCE(s.favorite_count, 0) AS favorite_count,
                            0 AS pending_priority
                     FROM content.article a
-                    LEFT JOIN content.article_stat s ON s.article_id = a.id
-                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                     WHERE a.author_id = :ownerId AND a.deleted_at IS NULL
                     ORDER BY a.updated_at DESC, a.id DESC
                     LIMIT :recentLimit
@@ -88,24 +78,20 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                     SELECT 'TOP' AS section,
                            a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
                            a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           COALESCE(s.view_count, 0) AS view_count,
-                           COALESCE(s.like_count, 0) AS like_count,
-                           COALESCE(s.comment_count, 0) AS comment_count,
-                           COALESCE(s.favorite_count, 0) AS favorite_count,
                            0 AS pending_priority
                     FROM content.article a
                     LEFT JOIN content.article_stat s ON s.article_id = a.id
-                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                     WHERE a.author_id = :ownerId AND a.status = 'PUBLISHED' AND a.deleted_at IS NULL
                     ORDER BY COALESCE(s.view_count, 0) DESC, COALESCE(s.like_count, 0) DESC, a.id DESC
                     LIMIT :topLimit
                 )
             ) a
+            LEFT JOIN content.article_stat s ON s.article_id = a.id
+            LEFT JOIN content.article_revision revision ON revision.article_id = a.id
             ORDER BY CASE a.section WHEN 'PENDING' THEN 0 WHEN 'RECENT' THEN 1 ELSE 2 END,
                      CASE WHEN a.section = 'PENDING' THEN a.pending_priority ELSE 0 END ASC,
-                     CASE WHEN a.section = 'TOP' THEN a.view_count ELSE 0 END DESC,
-                     CASE WHEN a.section = 'TOP' THEN a.like_count ELSE 0 END DESC,
+                     CASE WHEN a.section = 'TOP' THEN COALESCE(s.view_count, 0) ELSE 0 END DESC,
+                     CASE WHEN a.section = 'TOP' THEN COALESCE(s.like_count, 0) ELSE 0 END DESC,
                      CASE WHEN a.section IN ('PENDING', 'RECENT') THEN a.updated_at END DESC,
                      a.id DESC
             """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL);
@@ -194,56 +180,81 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             parameters.addValue("status", status.name());
         }
         if (keyword != null && !keyword.isBlank()) {
-            predicate.append(" AND (LOWER(COALESCE(a.title, '')) LIKE :keywordPattern ESCAPE '\\' ")
-                    .append("OR LOWER(COALESCE(a.summary, '')) LIKE :keywordPattern ESCAPE '\\') ");
+            predicate.append(" AND (a.title ILIKE :keywordPattern ESCAPE '\\' ")
+                    .append("OR a.summary ILIKE :keywordPattern ESCAPE '\\') ");
             parameters.addValue("keywordPattern",
-                    "%" + SqlLikePatterns.escape(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
+                    "%" + SqlLikePatterns.escape(keyword.trim()) + "%");
         }
-        String innerOrder = switch (sort) {
-            case VIEWS -> " COALESCE(s.view_count, 0) DESC, a.id DESC ";
-            case LIKES -> " COALESCE(s.like_count, 0) DESC, a.id DESC ";
-            case UPDATED -> " a.updated_at DESC, a.id DESC ";
-        };
-        String outerOrder = switch (sort) {
-            case VIEWS -> " a.view_count DESC, a.id DESC ";
-            case LIKES -> " a.like_count DESC, a.id DESC ";
-            case UPDATED -> " a.updated_at DESC, a.id DESC ";
-        };
-        List<CreatorDashboardView.Item> items = queryWorksPage(
-                predicate.toString(), innerOrder, outerOrder, parameters);
-        Long total = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM content.article a WHERE " + predicate, parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+        List<CreatorDashboardView.Item> items = queryWorksPage(predicate.toString(), sort, parameters);
+        long total;
+        if (pageable.offset() == 0 && items.size() < pageable.size()) {
+            total = items.size();
+        } else {
+            Long count = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM content.article a WHERE " + predicate, parameters, Long.class);
+            total = count == null ? 0L : count;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     private List<CreatorDashboardView.Item> queryWorksPage(
             String whereClause,
-            String innerOrderClause,
-            String outerOrderClause,
+            WorkSort sort,
             MapSqlParameterSource parameters
     ) {
-        String sql = """
-                SELECT a.id, a.article_type, a.status, a.title, a.summary,
-                       %s AS effective_cover_asset_id,
-                       a.updated_at, a.created_at, a.version, a.revision_status,
-                       a.view_count, a.like_count, a.comment_count, a.favorite_count
-                FROM (
-                    SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
+        String sql;
+        if (sort == WorkSort.UPDATED) {
+            sql = """
+                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
+                           %s AS effective_cover_asset_id,
                            a.updated_at, a.created_at, a.version,
                            revision.status AS revision_status,
                            COALESCE(s.view_count, 0) AS view_count,
                            COALESCE(s.like_count, 0) AS like_count,
                            COALESCE(s.comment_count, 0) AS comment_count,
                            COALESCE(s.favorite_count, 0) AS favorite_count
-                    FROM content.article a
+                    FROM (
+                        SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
+                               a.updated_at, a.created_at, a.version
+                        FROM content.article a
+                        WHERE %s
+                        ORDER BY a.updated_at DESC, a.id DESC
+                        LIMIT :limit OFFSET :offset
+                    ) a
                     LEFT JOIN content.article_stat s ON s.article_id = a.id
                     LEFT JOIN content.article_revision revision ON revision.article_id = a.id
-                    WHERE %s
+                    ORDER BY a.updated_at DESC, a.id DESC
+                    """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL, whereClause);
+        } else {
+            String innerOrder = sort == WorkSort.VIEWS
+                    ? " COALESCE(s.view_count, 0) DESC, a.id DESC "
+                    : " COALESCE(s.like_count, 0) DESC, a.id DESC ";
+            String outerOrder = sort == WorkSort.VIEWS
+                    ? " a.view_count DESC, a.id DESC "
+                    : " a.like_count DESC, a.id DESC ";
+            sql = """
+                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
+                           %s AS effective_cover_asset_id,
+                           a.updated_at, a.created_at, a.version,
+                           revision.status AS revision_status,
+                           a.view_count, a.like_count, a.comment_count, a.favorite_count
+                    FROM (
+                        SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
+                               a.updated_at, a.created_at, a.version,
+                               COALESCE(s.view_count, 0) AS view_count,
+                               COALESCE(s.like_count, 0) AS like_count,
+                               COALESCE(s.comment_count, 0) AS comment_count,
+                               COALESCE(s.favorite_count, 0) AS favorite_count
+                        FROM content.article a
+                        LEFT JOIN content.article_stat s ON s.article_id = a.id
+                        WHERE %s
+                        ORDER BY %s
+                        LIMIT :limit OFFSET :offset
+                    ) a
+                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                     ORDER BY %s
-                    LIMIT :limit OFFSET :offset
-                ) a
-                ORDER BY %s
-                """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL, whereClause, innerOrderClause, outerOrderClause);
+                    """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL, whereClause, innerOrder, outerOrder);
+        }
         return jdbc.query(sql, parameters, (rs, rowNumber) -> mapItem(rs));
     }
 
