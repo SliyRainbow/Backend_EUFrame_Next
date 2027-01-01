@@ -8,9 +8,19 @@ public record IdentityAccountView(
         String role, Integer status, Long tokenVersion, Integer level
 ) implements AuthenticatedAccount {
     public String displayName() {
+        return resolveDisplayName(nickname, username, id);
+    }
+
+    public static String displayNameOf(IdentityAccountView account, long fallbackId) {
+        if (account == null) return "用户" + fallbackId;
+        return resolveDisplayName(account.nickname(), account.username(),
+                account.id() != null ? account.id() : fallbackId);
+    }
+
+    private static String resolveDisplayName(String nickname, String username, Object fallbackId) {
         if (nickname != null && !nickname.isBlank()) return nickname.trim();
         if (username != null && !username.isBlank()) return username.trim();
-        return "用户" + id;
+        return "用户" + fallbackId;
     }
     @Override public Long getId() { return id; }
     @Override public String getUsername() { return username; }

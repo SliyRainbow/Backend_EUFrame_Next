@@ -213,15 +213,15 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
                 target == null ? "" : target.link(),
                 target == null,
                 authorId,
-                authorId == null ? null : displayName(people.get(authorId), authorId),
+                authorId == null ? null : IdentityAccountView.displayNameOf(people.get(authorId), authorId),
                 authorId != null && mutedAuthors.contains(authorId),
                 row.reporterId(),
-                displayName(people.get(row.reporterId()), row.reporterId()),
+                IdentityAccountView.displayNameOf(people.get(row.reporterId()), row.reporterId()),
                 row.reason(),
                 row.detail(),
                 row.status(),
                 row.handledBy(),
-                row.handledBy() == null ? null : displayName(people.get(row.handledBy()), row.handledBy()),
+                row.handledBy() == null ? null : IdentityAccountView.displayNameOf(people.get(row.handledBy()), row.handledBy()),
                 row.handledNote(),
                 row.handledAt(),
                 row.createdAt());
@@ -245,13 +245,6 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
                 row.handledNote(),
                 row.createdAt(),
                 row.handledAt());
-    }
-
-    private static String displayName(IdentityAccountView account, long fallbackId) {
-        if (account == null) return "用户" + fallbackId;
-        if (account.nickname() != null && !account.nickname().isBlank()) return account.nickname().trim();
-        if (account.username() != null && !account.username().isBlank()) return account.username().trim();
-        return "用户" + fallbackId;
     }
 
     // ---------- 输入规整 ----------
