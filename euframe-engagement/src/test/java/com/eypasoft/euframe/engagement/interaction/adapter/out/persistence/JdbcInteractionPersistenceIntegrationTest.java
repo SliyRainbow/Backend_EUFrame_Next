@@ -6,22 +6,29 @@ import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+
+import javax.sql.DataSource;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.springframework.dao.DataIntegrityViolationException;
-import java.util.List;
 
 class JdbcInteractionPersistenceIntegrationTest {
     private static final long ARTICLE_ID = 9_400_001L;
+    private static final long MAX_SEEDED_ARTICLE_ID = 9_400_006L;
     private static final long USER_ID = 9_400_101L;
     private static final long REPLY_USER_ID = 9_400_102L;
 
+    private DataSource dataSource;
     private JdbcTemplate jdbc;
     private JdbcInteractionPersistenceAdapter persistence;
 
@@ -32,7 +39,7 @@ class JdbcInteractionPersistenceIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        var dataSource = PostgresIntegrationDatabase.dataSource();
+        dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         persistence = new JdbcInteractionPersistenceAdapter(new NamedParameterJdbcTemplate(dataSource));
         cleanup();
@@ -269,6 +276,138 @@ class JdbcInteractionPersistenceIntegrationTest {
         assertTrue(editedChild.editedAt() != null);
     }
 
+    @Test
+    void usesPinnedRootListingIndexesInExplainAnalyzePlans() {
+        for (long extraArticleId = ARTICLE_ID + 1; extraArticleId <= MAX_SEEDED_ARTICLE_ID; extraArticleId++) {
+            jdbc.update("""
+                    INSERT INTO content.article (
+                        id, author_id, article_type, status, visibility, title, body_html, published_at
+                    ) VALUES (?, ?, 'LITERATURE', 'PUBLISHED', 'PUBLIC', ?, '', CURRENT_TIMESTAMP)
+                    """, extraArticleId, USER_ID, "Interaction sibling " + extraArticleId);
+            jdbc.update("INSERT INTO content.literature_article (article_id) VALUES (?)", extraArticleId);
+            jdbc.update("INSERT INTO content.article_stat (article_id) VALUES (?)", extraArticleId);
+        }
+
+        List<Long> targetRootIds = jdbc.queryForList("""
+                INSERT INTO interaction.comment (article_id, user_id, content_text, content_html, like_count, status)
+                SELECT ?, ?, 'Root ' || g, '<p>Root ' || g || '</p>', (g * 7) % 29, 'VISIBLE'
+                  FROM generate_series(1, 200) AS g
+                RETURNING id
+                """, Long.class, ARTICLE_ID, USER_ID);
+        jdbc.update("""
+                INSERT INTO interaction.comment (article_id, user_id, content_text, content_html, like_count, status)
+                SELECT a.id, ?, 'Other ' || g.n, '<p>Other ' || g.n || '</p>', (g.n * 5) % 23, 'VISIBLE'
+                  FROM generate_series(?, ?) AS a(id)
+                 CROSS JOIN generate_series(1, 200) AS g(n)
+                """, USER_ID, ARTICLE_ID + 1, MAX_SEEDED_ARTICLE_ID);
+        jdbc.update("""
+                INSERT INTO interaction.comment (article_id, user_id, parent_id, reply_to_user_id, content_text, content_html, status)
+                SELECT ?, ?, ?, ?, 'Child ' || g, '<p>Child ' || g || '</p>', 'VISIBLE'
+                  FROM generate_series(1, 200) AS g
+                """, ARTICLE_ID, REPLY_USER_ID, targetRootIds.getFirst(), USER_ID);
+
+        // Pin an older, low-like root comment so both LATEST and HOT must cross pinned=true -> pinned=false
+        long pinnedId = targetRootIds.get(9);
+        persistence.pinComment(ARTICLE_ID, pinnedId, USER_ID).orElseThrow();
+        jdbc.execute("VACUUM ANALYZE interaction.comment");
+
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcInteractionPersistenceAdapter probed = new JdbcInteractionPersistenceAdapter(capturingJdbc);
+
+        // 1. LATEST first page
+        var latestPage1 = probed.findComments(ARTICLE_ID, USER_ID, null, 1, false);
+        assertEquals(List.of(pinnedId), latestPage1.roots().stream().map(r -> r.id()).toList());
+        assertTrue(latestPage1.roots().getFirst().pinned());
+        assertTrue(latestPage1.hasMore());
+        String latestFirstPlan = capturingJdbc.explainLast();
+        assertTrue(latestFirstPlan.contains("Index Scan") && latestFirstPlan.contains("idx_comment_root_latest"),
+                "Expected LATEST first page to use idx_comment_root_latest:\n" + latestFirstPlan);
+        assertFalse(latestFirstPlan.contains("Sort"),
+                "Expected LATEST first page to avoid Sort:\n" + latestFirstPlan);
+
+        // 2. LATEST keyset cursor page across pinned -> unpinned boundary
+        var latestPage2 = probed.findComments(ARTICLE_ID, USER_ID, latestPage1.nextCursor(), 20, false);
+        assertEquals(20, latestPage2.roots().size());
+        for (int i = 0; i < latestPage2.roots().size(); i++) {
+            var current = latestPage2.roots().get(i);
+            assertFalse(current.pinned());
+            assertNotEquals(pinnedId, current.id());
+            if (i > 0) {
+                assertTrue(latestPage2.roots().get(i - 1).id() > current.id());
+            }
+        }
+        String latestCursorPlan = capturingJdbc.explainLast();
+        assertTrue(latestCursorPlan.contains("Index Scan") && latestCursorPlan.contains("idx_comment_root_latest"),
+                "Expected LATEST cursor page to use idx_comment_root_latest:\n" + latestCursorPlan);
+        assertFalse(latestCursorPlan.contains("Sort"),
+                "Expected LATEST cursor page to avoid Sort:\n" + latestCursorPlan);
+
+        // 3. HOT first page
+        var hotPage1 = probed.findComments(ARTICLE_ID, USER_ID, null, 1, true);
+        assertEquals(List.of(pinnedId), hotPage1.roots().stream().map(r -> r.id()).toList());
+        assertTrue(hotPage1.roots().getFirst().pinned());
+        assertTrue(hotPage1.hasMore());
+        String hotFirstPlan = capturingJdbc.explainLast();
+        assertTrue(hotFirstPlan.contains("Index Scan") && hotFirstPlan.contains("idx_comment_root_hot"),
+                "Expected HOT first page to use idx_comment_root_hot:\n" + hotFirstPlan);
+        assertFalse(hotFirstPlan.contains("Sort"),
+                "Expected HOT first page to avoid Sort:\n" + hotFirstPlan);
+
+        // 4. HOT keyset cursor page across pinned -> unpinned boundary
+        var hotPage2 = probed.findComments(ARTICLE_ID, USER_ID, hotPage1.nextCursor(), 20, true);
+        assertEquals(20, hotPage2.roots().size());
+        for (int i = 0; i < hotPage2.roots().size(); i++) {
+            var current = hotPage2.roots().get(i);
+            assertFalse(current.pinned());
+            assertNotEquals(pinnedId, current.id());
+            if (i > 0) {
+                var prev = hotPage2.roots().get(i - 1);
+                assertTrue(prev.likeCount() > current.likeCount()
+                        || (prev.likeCount() == current.likeCount() && prev.id() > current.id()));
+            }
+        }
+        String hotCursorPlan = capturingJdbc.explainLast();
+        assertTrue(hotCursorPlan.contains("Index Scan") && hotCursorPlan.contains("idx_comment_root_hot"),
+                "Expected HOT cursor page to use idx_comment_root_hot:\n" + hotCursorPlan);
+        assertFalse(hotCursorPlan.contains("Sort"),
+                "Expected HOT cursor page to avoid Sort:\n" + hotCursorPlan);
+
+        // 5. HOT keyset cursor page within unpinned comments
+        var hotPage3 = probed.findComments(ARTICLE_ID, USER_ID, hotPage2.nextCursor(), 20, true);
+        assertEquals(20, hotPage3.roots().size());
+        var lastOfPage2 = hotPage2.roots().getLast();
+        var firstOfPage3 = hotPage3.roots().getFirst();
+        assertFalse(firstOfPage3.pinned());
+        assertTrue(lastOfPage2.likeCount() > firstOfPage3.likeCount()
+                || (lastOfPage2.likeCount() == firstOfPage3.likeCount() && lastOfPage2.id() > firstOfPage3.id()));
+        String hotPage3Plan = capturingJdbc.explainLast();
+        assertTrue(hotPage3Plan.contains("Index Scan") && hotPage3Plan.contains("idx_comment_root_hot"),
+                "Expected HOT unpinned cursor page to use idx_comment_root_hot:\n" + hotPage3Plan);
+        assertFalse(hotPage3Plan.contains("Sort"),
+                "Expected HOT unpinned cursor page to avoid Sort:\n" + hotPage3Plan);
+    }
+
+    private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
+        private String lastSql;
+        private SqlParameterSource lastParams;
+
+        private CapturingNamedJdbc(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        private String explainLast() {
+            List<String> lines = super.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + lastSql, lastParams, String.class);
+            return String.join("\n", lines);
+        }
+    }
+
     private void seedUser(long userId, String prefix) {
         String username = prefix + userId;
         jdbc.update("""
@@ -282,7 +421,7 @@ class JdbcInteractionPersistenceIntegrationTest {
 
     private void cleanup() {
         if (jdbc == null) return;
-        jdbc.update("DELETE FROM content.article WHERE id = ?", ARTICLE_ID);
+        jdbc.update("DELETE FROM content.article WHERE id BETWEEN ? AND ?", ARTICLE_ID, MAX_SEEDED_ARTICLE_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", USER_ID, REPLY_USER_ID);
     }
 }
