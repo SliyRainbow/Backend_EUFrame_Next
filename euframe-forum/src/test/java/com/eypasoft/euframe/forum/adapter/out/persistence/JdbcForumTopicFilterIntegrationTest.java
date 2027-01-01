@@ -4,6 +4,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.StreamFilter;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.StreamSort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
+import com.eypasoft.euframe.forum.application.query.ForumSearchViewer;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,9 +54,12 @@ class JdbcForumTopicFilterIntegrationTest {
         assertEquals("", rows.getFirst().contentHtml());
     }
     private static final long BOARD_ID = 9_500_001L;
+    private static final long SECOND_BOARD_ID = 9_500_002L;
     private static final long MAX_SEEDED_BOARD_ID = 9_500_011L;
     private static final long AUTHOR_ID = 9_500_101L;
     private static final long FOLLOWER_ID = 9_500_102L;
+    private static final long BANNED_AUTHOR_ID = 9_500_103L;
+    private static final long TAG_ID = 9_500_201L;
 
     private DataSource dataSource;
     private JdbcTemplate jdbc;
@@ -190,6 +194,152 @@ class JdbcForumTopicFilterIntegrationTest {
         assertEquals(List.of(featured), featuredPinned);
 
         assertEquals(List.of(), adapter.listPinned(BOARD_ID, StreamFilter.FOLLOWING, null, false));
+    }
+
+    @Test
+    void pageForAdminAndCountForAdminFilterPaginateAndProjectAuthorStanding() {
+        jdbc.update("""
+                INSERT INTO identity.user_account (
+                    id, username, password, role, status,
+                    created_at, updated_at, version, token_version
+                ) VALUES (?, ?, 'integration-test', 'USER', 0,
+                          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, BANNED_AUTHOR_ID, "forum-filter-banned-" + BANNED_AUTHOR_ID);
+        jdbc.update("""
+                INSERT INTO forum.board (id, slug, name, sort, status)
+                VALUES (?, 'filter-probe-second', '筛选测试二号版块', 1, 'ACTIVE')
+                """, SECOND_BOARD_ID);
+
+        long pendingBoard1 = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, created_at)
+                VALUES (?, ?, 'DISCUSSION', 'admin-kw-alpha-pending', '<p>pending</p>', 'PENDING',
+                        TIMESTAMPTZ '2026-02-01 10:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, BANNED_AUTHOR_ID);
+        long publishedBoard2 = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, published_at, created_at)
+                VALUES (?, ?, 'DISCUSSION', 'admin-kw-beta-board2', '<p>board2</p>', 'PUBLISHED',
+                        TIMESTAMPTZ '2026-02-01 11:00:00+00', TIMESTAMPTZ '2026-02-01 11:00:00+00') RETURNING id
+                """, Long.class, SECOND_BOARD_ID, AUTHOR_ID);
+        long publishedBoard1 = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, published_at, created_at)
+                VALUES (?, ?, 'DISCUSSION', 'admin-kw-gamma-board1', '<p>board1</p>', 'PUBLISHED',
+                        TIMESTAMPTZ '2026-02-01 12:00:00+00', TIMESTAMPTZ '2026-02-01 12:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        long deletedBoard1 = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, created_at)
+                VALUES (?, ?, 'DISCUSSION', 'admin-kw-delta-deleted', '<p>deleted</p>', 'DELETED',
+                        TIMESTAMPTZ '2026-02-01 13:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        jdbc.update("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, status, created_at)
+                VALUES (?, ?, 'DISCUSSION', 'admin-kw-draft', '<p>draft</p>', 'DRAFT',
+                        TIMESTAMPTZ '2026-02-01 14:00:00+00')
+                """, BOARD_ID, AUTHOR_ID);
+
+        // Default status excludes DRAFT and DELETED
+        assertEquals(3L, adapter.countForAdmin(null, null, "admin-kw-"));
+        assertEquals(0L, adapter.countForAdmin("DRAFT", null, "admin-kw-"));
+        assertEquals(1L, adapter.countForAdmin("DELETED", null, "admin-kw-"));
+        assertEquals(1L, adapter.countForAdmin("PENDING", BOARD_ID, "admin-kw-"));
+        assertEquals(1L, adapter.countForAdmin(null, SECOND_BOARD_ID, "admin-kw-"));
+
+        // Offset pagination preserves created_at DESC, id DESC order and projects author_in_good_standing
+        List<TopicRecord> page0 = adapter.pageForAdmin(null, null, "admin-kw-", 0, 2);
+        assertEquals(List.of(publishedBoard1, publishedBoard2), page0.stream().map(TopicRecord::id).toList());
+        assertTrue(page0.getFirst().authorInGoodStanding());
+        assertEquals("filter-probe", page0.getFirst().boardSlug());
+        assertEquals("filter-probe-second", page0.get(1).boardSlug());
+
+        List<TopicRecord> page1 = adapter.pageForAdmin(null, null, "admin-kw-", 2, 2);
+        assertEquals(List.of(pendingBoard1), page1.stream().map(TopicRecord::id).toList());
+        assertFalse(page1.getFirst().authorInGoodStanding());
+
+        // Explicit DELETED status filter returns deleted topics
+        List<TopicRecord> deletedRows = adapter.pageForAdmin("DELETED", BOARD_ID, "admin-kw-", 0, 10);
+        assertEquals(List.of(deletedBoard1), deletedRows.stream().map(TopicRecord::id).toList());
+
+        // Verify countForAdmin does not join forum.board and pageForAdmin materializes selected CTE
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcForumTopicAdapter probed = new JdbcForumTopicAdapter(capturingJdbc,
+                new com.eypasoft.euframe.forum.adapter.out.sanitization.JsoupForumContentSanitizer());
+        assertEquals(3L, probed.countForAdmin(null, null, "admin-kw-"));
+        String countPlan = capturingJdbc.explainLast();
+        assertFalse(countPlan.contains("forum.board") || countPlan.contains(" board "),
+                "Expected countForAdmin not to join forum.board:\n" + countPlan);
+
+        probed.pageForAdmin(null, null, "admin-kw-", 0, 2);
+        String pagePlan = capturingJdbc.explainLast();
+        assertTrue(pagePlan.contains("CTE Scan on selected") || pagePlan.contains("selected"),
+                "Expected pageForAdmin to materialize selected CTE:\n" + pagePlan);
+    }
+
+    @Test
+    void searchPublishedOrdersByRelevanceRedactsRestrictedBodiesAndPaginates() {
+        var anonymous = ForumSearchViewer.anonymous();
+        var member = new ForumSearchViewer(FOLLOWER_ID, false, false);
+        var moderator = new ForumSearchViewer(FOLLOWER_ID, false, true);
+
+        long bodyOnly = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'unrelated-body-topic', '<p>relprobe body match</p>', 'relprobe body match',
+                        'PUBLISHED', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 15:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        long tagOnly = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'unrelated-tag-topic', '<p>plain text</p>', 'plain text',
+                        'PUBLISHED', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 14:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        jdbc.update("INSERT INTO forum.tag (id, kind, name) VALUES (?, 'TAG', 'relprobe-tag')", TAG_ID);
+        jdbc.update("INSERT INTO forum.topic_tag (topic_id, tag_id) VALUES (?, ?)", tagOnly, TAG_ID);
+
+        long phraseTitle = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         view_access, published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'about relprobe guide', '<p>locked body</p>', 'locked body',
+                        'PUBLISHED', 'REPLY', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 13:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        long prefixTitleOlder = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'relprobe tutorial older', '<p>prefix older</p>', 'prefix older',
+                        'PUBLISHED', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 11:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        long prefixTitleNewer = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'relprobe tutorial newer', '<p>prefix newer</p>', 'prefix newer',
+                        'PUBLISHED', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 12:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+        long exactTitle = jdbc.queryForObject("""
+                INSERT INTO forum.topic (board_id, author_id, type, title, content_html, search_text, status,
+                                         published_at, last_reply_at)
+                VALUES (?, ?, 'DISCUSSION', 'RelProbe', '<p>exact match</p>', 'exact match',
+                        'PUBLISHED', CURRENT_TIMESTAMP, TIMESTAMPTZ '2026-03-01 10:00:00+00') RETURNING id
+                """, Long.class, BOARD_ID, AUTHOR_ID);
+
+        List<Long> expectedOrder = List.of(exactTitle, prefixTitleNewer, prefixTitleOlder, phraseTitle, tagOnly, bodyOnly);
+        List<TopicRecord> allRows = adapter.searchPublished("relprobe", 0, 20, member);
+        assertEquals(expectedOrder, allRows.stream().map(TopicRecord::id).toList());
+
+        // Restricted topic body is redacted for unauthorized member, visible to moderator
+        TopicRecord redactedRow = allRows.get(3);
+        assertEquals(phraseTitle, redactedRow.id());
+        assertEquals("", redactedRow.contentHtml());
+        List<TopicRecord> moderatorRows = adapter.searchPublished("relprobe", 3, 1, moderator);
+        assertEquals(List.of(phraseTitle), moderatorRows.stream().map(TopicRecord::id).toList());
+        assertEquals("locked body", moderatorRows.getFirst().contentHtml());
+
+        // Pagination slices preserve exact relevance order
+        List<TopicRecord> searchPage0 = adapter.searchPublished("relprobe", 0, 2, anonymous);
+        List<TopicRecord> searchPage1 = adapter.searchPublished("relprobe", 2, 2, anonymous);
+        List<TopicRecord> searchPage2 = adapter.searchPublished("relprobe", 4, 2, anonymous);
+        assertEquals(List.of(exactTitle, prefixTitleNewer), searchPage0.stream().map(TopicRecord::id).toList());
+        assertEquals(List.of(prefixTitleOlder, phraseTitle), searchPage1.stream().map(TopicRecord::id).toList());
+        assertEquals("", searchPage1.get(1).contentHtml());
+        assertEquals(List.of(tagOnly, bodyOnly), searchPage2.stream().map(TopicRecord::id).toList());
+        assertEquals("relprobe body match", searchPage2.get(1).contentHtml());
     }
 
     @Test
@@ -339,6 +489,13 @@ class JdbcForumTopicFilterIntegrationTest {
             return super.query(sql, paramSource, rowMapper);
         }
 
+        @Override
+        public <T> T queryForObject(String sql, SqlParameterSource paramSource, Class<T> requiredType) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.queryForObject(sql, paramSource, requiredType);
+        }
+
         private String explainLast() {
             List<String> lines = super.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + lastSql, lastParams, String.class);
             return String.join("\n", lines);
@@ -346,6 +503,9 @@ class JdbcForumTopicFilterIntegrationTest {
     }
 
     private void cleanup() {
+        jdbc.update("DELETE FROM forum.topic_tag WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
+                BOARD_ID, MAX_SEEDED_BOARD_ID);
+        jdbc.update("DELETE FROM forum.tag WHERE id = ?", TAG_ID);
         jdbc.update("DELETE FROM forum.poll WHERE topic_id IN (SELECT id FROM forum.topic WHERE board_id BETWEEN ? AND ?)",
                 BOARD_ID, MAX_SEEDED_BOARD_ID);
         jdbc.update("UPDATE forum.topic SET accepted_reply_id = NULL WHERE board_id BETWEEN ? AND ?",
@@ -355,6 +515,6 @@ class JdbcForumTopicFilterIntegrationTest {
         jdbc.update("DELETE FROM forum.board_follow WHERE board_id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
         jdbc.update("DELETE FROM forum.topic WHERE board_id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
         jdbc.update("DELETE FROM forum.board WHERE id BETWEEN ? AND ?", BOARD_ID, MAX_SEEDED_BOARD_ID);
-        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_ID, FOLLOWER_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?, ?)", AUTHOR_ID, FOLLOWER_ID, BANNED_AUTHOR_ID);
     }
 }
