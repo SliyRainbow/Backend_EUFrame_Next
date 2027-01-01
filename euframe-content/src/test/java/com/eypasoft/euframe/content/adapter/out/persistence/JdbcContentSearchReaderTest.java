@@ -7,6 +7,7 @@ import com.eypasoft.euframe.content.adapter.out.persistence.JdbcContentSearchRea
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.query.AuthorWorkSort;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader.SearchRow;
 import org.junit.jupiter.api.Test;
@@ -360,6 +361,69 @@ class JdbcContentSearchReaderTest {
         String sql = sqlCaptor.getValue();
         assertThat(sql).contains("ORDER BY a.updated_at DESC, a.id DESC");
         assertThat(sql).contains("ORDER BY selected.updated_at DESC, selected.id DESC");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void findByAuthorUsesUncorrelatedTagArrayInitPlanAndEscapesWildcards() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        when(jdbc.query(anyString(), any(MapSqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of());
+
+        JdbcContentSearchReader reader = new JdbcContentSearchReader(jdbc, ContentPolicyTestFixture.allowingReads());
+        PageResult<SearchRow> result = reader.findByAuthor(
+                42L, ArticleType.MUSIC, AuthorWorkSort.LATEST, " 100%_\\test ",
+                new PageWindow(0, 10), ContentRating.GENERAL);
+
+        assertThat(result.content()).isEmpty();
+        assertThat(result.totalElements()).isZero();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<MapSqlParameterSource> paramsCaptor = ArgumentCaptor.forClass(MapSqlParameterSource.class);
+        verify(jdbc, times(1)).query(sqlCaptor.capture(), paramsCaptor.capture(), any(RowMapper.class));
+        verifyNoMoreInteractions(jdbc);
+
+        String sql = sqlCaptor.getValue();
+        String matchedCte = sql.substring(0, sql.indexOf("), total_count AS"));
+        assertThat(matchedCte).contains("a.title ILIKE :keywordPattern ESCAPE '\\'");
+        assertThat(matchedCte).contains("OR a.id = ANY(ARRAY(");
+        assertThat(matchedCte).contains("SELECT at.article_id");
+        assertThat(matchedCte).contains("WHERE t.name ILIKE :keywordPattern ESCAPE '\\'");
+        assertThat(matchedCte).doesNotContain("OR EXISTS");
+        assertThat(matchedCte).doesNotContain("WHERE at.article_id = a.id");
+        assertThat(paramsCaptor.getValue().getValue("keywordPattern")).isEqualTo("%100\\%\\_\\\\test%");
+        assertThat(paramsCaptor.getValue().getValue("articleType")).isEqualTo("MUSIC");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void findFavoritesUsesUncorrelatedTagArrayInitPlanAndPreservesVisibilityPredicates() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        when(jdbc.query(anyString(), any(MapSqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of());
+
+        JdbcContentSearchReader reader = new JdbcContentSearchReader(jdbc, ContentPolicyTestFixture.allowingReads());
+        PageResult<SearchRow> result = reader.findFavorites(
+                42L, 99L, 7L, ArticleType.VIDEO, "tag%_\\key",
+                new PageWindow(0, 10), ContentRating.GENERAL);
+
+        assertThat(result.content()).isEmpty();
+        assertThat(result.totalElements()).isZero();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<MapSqlParameterSource> paramsCaptor = ArgumentCaptor.forClass(MapSqlParameterSource.class);
+        verify(jdbc, times(1)).query(sqlCaptor.capture(), paramsCaptor.capture(), any(RowMapper.class));
+        verifyNoMoreInteractions(jdbc);
+
+        String sql = sqlCaptor.getValue();
+        String matchedCte = sql.substring(0, sql.indexOf("), total_count AS"));
+        assertThat(matchedCte).contains("AND (collection.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)");
+        assertThat(matchedCte).contains("AND (a.visibility = 'PUBLIC' OR collection.owner_id = :viewerId)");
+        assertThat(matchedCte).contains("OR a.id = ANY(ARRAY(");
+        assertThat(matchedCte).doesNotContain("OR EXISTS");
+        assertThat(matchedCte).doesNotContain("WHERE at.article_id = a.id");
+        assertThat(paramsCaptor.getValue().getValue("keywordPattern")).isEqualTo("%tag\\%\\_\\\\key%");
+        assertThat(paramsCaptor.getValue().getValue("collectionId")).isEqualTo(7L);
     }
 
     private static SearchRow searchRow(long id, long authorId, ArticleType type, Instant updatedAt) {

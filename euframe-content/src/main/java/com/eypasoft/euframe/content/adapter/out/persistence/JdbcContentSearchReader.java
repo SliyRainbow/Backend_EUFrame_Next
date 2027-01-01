@@ -671,13 +671,12 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             predicate.append("""
                      AND (
                         a.title ILIKE :keywordPattern ESCAPE '\\'
-                        OR EXISTS (
-                            SELECT 1
+                        OR a.id = ANY(ARRAY(
+                            SELECT at.article_id
                             FROM content.article_tag at
                             JOIN content.tag t ON t.id = at.tag_id
-                            WHERE at.article_id = a.id
-                              AND t.name ILIKE :keywordPattern ESCAPE '\\'
-                        )
+                            WHERE t.name ILIKE :keywordPattern ESCAPE '\\'
+                        ))
                     )
                     """);
             parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(normalizedKeyword) + "%");
