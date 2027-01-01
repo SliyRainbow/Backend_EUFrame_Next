@@ -73,13 +73,13 @@ public record MediaAsset(
 
     public MediaAsset {
         if (id <= 0 || ownerId <= 0) throw new IllegalArgumentException("asset and owner IDs must be positive");
-        storageLocationCode = requireText(storageLocationCode, "storage location code");
+        storageLocationCode = ContentModelAssertions.requireText(storageLocationCode, "storage location code");
         bucketName = bucketName == null ? "" : bucketName.trim();
-        storageKey = requireText(storageKey, "storage key");
+        storageKey = ContentModelAssertions.requireText(storageKey, "storage key");
         providerObjectId = providerObjectId == null || providerObjectId.isBlank()
                 ? null : providerObjectId.trim();
         kind = Objects.requireNonNull(kind, "kind");
-        mimeType = requireText(mimeType, "MIME type");
+        mimeType = ContentModelAssertions.requireText(mimeType, "MIME type");
         if (byteSize < 0) throw new IllegalArgumentException("asset size must not be negative");
         if (sha256 != null && !SHA_256.matcher(sha256).matches()) throw new IllegalArgumentException("SHA-256 must be lowercase hexadecimal");
         if ((width != null && width <= 0) || (height != null && height <= 0)) throw new IllegalArgumentException("asset dimensions must be positive");
@@ -93,10 +93,5 @@ public record MediaAsset(
 
     public boolean isExternalLink() {
         return EXTERNAL_LINK_LOCATION.equals(storageLocationCode);
-    }
-
-    private static String requireText(String value, String field) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " must not be blank");
-        return value.trim();
     }
 }
