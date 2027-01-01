@@ -68,13 +68,6 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     Page<ShopOrderEntity> findByBuyerUserIdAndStatusOrderByIdDesc(Long buyerUserId, String status, Pageable pageable);
 
-    /** {@link #searchByBuyerWindowed} 的单次扫描投影。 */
-    interface OrderSearchHit {
-        Long getId();
-
-        long getTotalCount();
-    }
-
     String BUYER_KEYWORD_WHERE = """
             WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '\\'
                OR EXISTS (
@@ -99,17 +92,17 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                 WHERE o.buyer_user_id = :buyerUserId
                   AND (CAST(:status AS varchar) IS NULL OR o.status = :status)
             )
-            SELECT o.id AS id, COUNT(*) OVER() AS "totalCount"
+            SELECT o.id
             FROM candidate_orders o
             """ + BUYER_KEYWORD_WHERE + """
             ORDER BY o.id DESC
             LIMIT :limit OFFSET :offset
             """, nativeQuery = true)
-    List<OrderSearchHit> searchByBuyerWindowed(@Param("buyerUserId") Long buyerUserId,
-                                               @Param("status") String status,
-                                               @Param("pattern") String pattern,
-                                               @Param("limit") int limit,
-                                               @Param("offset") long offset);
+    List<Long> searchByBuyerIds(@Param("buyerUserId") Long buyerUserId,
+                                @Param("status") String status,
+                                @Param("pattern") String pattern,
+                                @Param("limit") int limit,
+                                @Param("offset") long offset);
 
     @Query(value = """
             WITH candidate_orders AS (
