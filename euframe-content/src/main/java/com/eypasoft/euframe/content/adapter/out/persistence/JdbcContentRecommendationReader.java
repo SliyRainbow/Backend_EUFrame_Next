@@ -25,9 +25,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 推荐的只读查询。可见性一律走 {@link ContentVisibilitySql}：召回的每一路、补特征，都只碰查看者看得到的作品。
@@ -60,26 +62,91 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
             GROUP BY at.tag_id
             """.formatted(ContentVisibilitySql.PUBLIC);
 
+    /** 每个标签最多沿 idx_article_tag_tag_article 倒序扫前 perTagLimit 篇，汇总后预截断到 candidateCap 再查可见性与总标签数。 */
+    private static final int MIN_MATCHING_TAG_PER_TAG_LIMIT = 500;
+    private static final int MIN_MATCHING_TAG_CANDIDATE_CAP = 1_000;
+    private static final int DISCOVERY_PIVOTS = 12;
+
     /** 第二个占位符是可选的排除条件（没有要排除的作品时为空，免得绑定一个空的 IN 列表）。 */
     private static final String MATCHING_TAGS = """
             WITH profile AS (
                 SELECT * FROM unnest(CAST(ARRAY[:tagIds] AS bigint[]), CAST(ARRAY[:weights] AS float8[]))
                     AS p(tag_id, weight)
             ),
-            matched AS (
-                SELECT at.article_id, sum(p.weight) AS affinity
+            tag_postings AS (
+                SELECT at.article_id, p.weight
                 FROM profile p
-                JOIN content.article_tag at ON at.tag_id = p.tag_id
-                GROUP BY at.article_id
+                CROSS JOIN LATERAL (
+                    SELECT at.article_id
+                    FROM content.article_tag at
+                    WHERE at.tag_id = p.tag_id
+                    ORDER BY at.article_id DESC
+                    LIMIT :perTagLimit
+                ) at
+            ),
+            matched AS (
+                SELECT tp.article_id, sum(tp.weight) AS affinity
+                FROM tag_postings tp
+                GROUP BY tp.article_id
+                ORDER BY affinity DESC, tp.article_id DESC
+                LIMIT :candidateCap
+            ),
+            visible AS (
+                SELECT m.article_id, m.affinity
+                FROM matched m
+                JOIN content.article a ON a.id = m.article_id
+                WHERE %s%s
             )
-            SELECT m.article_id AS id, m.affinity / sqrt(tag_count.tags) AS score
-            FROM matched m
-            JOIN content.article a ON a.id = m.article_id
+            SELECT v.article_id AS id, v.affinity / sqrt(tag_count.tags) AS score
+            FROM visible v
             CROSS JOIN LATERAL (
-                SELECT count(*) AS tags FROM content.article_tag x WHERE x.article_id = m.article_id
+                SELECT count(*) AS tags FROM content.article_tag x WHERE x.article_id = v.article_id
             ) tag_count
-            WHERE %s%s
-            ORDER BY score DESC, m.article_id DESC
+            ORDER BY score DESC, v.article_id DESC
+            LIMIT :limit
+            """;
+
+    private static final String DISCOVER_BOUNDS = """
+            SELECT
+                (SELECT a.id FROM content.article a WHERE %s ORDER BY a.id ASC LIMIT 1) AS min_id,
+                (SELECT a.id FROM content.article a WHERE %s ORDER BY a.id DESC LIMIT 1) AS max_id
+            """;
+
+    /**
+     * 按种子确定性生成的多个 id 枢轴，沿 idx_article_public_id / idx_article_type_public_id 各取前 perPivotLimit 篇，
+     * 小库或稀疏区间不足 limit 篇时从 minId 回绕补齐，仅对有界样本算 hashtextextended 排序。
+     */
+    private static final String DISCOVER_SAMPLED = """
+            WITH pivot_sample AS (
+                SELECT picked.id
+                FROM unnest(CAST(ARRAY[:pivots] AS bigint[])) AS p(pivot_id)
+                CROSS JOIN LATERAL (
+                    SELECT a.id
+                    FROM content.article a
+                    WHERE %s AND a.id >= p.pivot_id
+                    ORDER BY a.id ASC
+                    LIMIT :perPivotLimit
+                ) picked
+            ),
+            dedup_pivots AS MATERIALIZED (
+                SELECT DISTINCT id FROM pivot_sample
+            ),
+            candidates AS (
+                SELECT id FROM dedup_pivots
+                UNION
+                SELECT wrap.id
+                FROM (
+                    SELECT a.id
+                    FROM content.article a
+                    WHERE %s AND a.id >= :minId
+                      AND (SELECT count(*) FROM dedup_pivots) < :limit
+                    ORDER BY a.id ASC
+                    LIMIT :limit
+                ) wrap
+            )
+            SELECT c.id, (hashtextextended(c.id::text, :seed) & 9223372036854775807)::float8 AS score
+            FROM candidates c
+            ORDER BY score DESC, c.id DESC
             LIMIT :limit
             """;
 
@@ -179,10 +246,15 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     @Override
     public List<ScoredContent> matchingTags(Map<Long, Double> tagWeights, ContentRating viewerRating,
                                             Collection<Long> excludedIds, int limit, ContentScope scope) {
+        if (tagWeights.isEmpty() || limit <= 0) return List.of();
         List<Long> tagIds = new ArrayList<>(tagWeights.keySet());
+        int perTagLimit = Math.max(limit * 4, MIN_MATCHING_TAG_PER_TAG_LIMIT);
+        int candidateCap = Math.max(limit * 10, MIN_MATCHING_TAG_CANDIDATE_CAP);
         MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("tagIds", tagIds)
                 .addValue("weights", tagIds.stream().map(tagWeights::get).toList())
+                .addValue("perTagLimit", perTagLimit)
+                .addValue("candidateCap", candidateCap)
                 .addValue("limit", limit);
         String exclusion = "";
         if (!excludedIds.isEmpty()) {
@@ -208,15 +280,47 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     @Override
     public List<ScoredContent> discover(ContentRating viewerRating, Collection<Long> excludedIds,
                                         long seed, int limit, ContentScope scope) {
+        if (limit <= 0) return List.of();
         MapSqlParameterSource parameters = viewer(viewerRating).addValue("seed", seed).addValue("limit", limit);
         String filter = visibility(scope, parameters);
         if (!excludedIds.isEmpty()) {
             filter += " AND a.id NOT IN (:excludedIds)";
             parameters.addValue("excludedIds", excludedIds);
         }
-        return jdbc.query("SELECT a.id, (hashtextextended(a.id::text, :seed) & 9223372036854775807)::float8 AS score"
-                + " FROM content.article a WHERE " + filter + " ORDER BY score DESC, a.id DESC LIMIT :limit",
-                parameters, SCORED);
+        long[] bounds = jdbc.queryForObject(DISCOVER_BOUNDS.formatted(filter, filter), parameters, (rs, rowNum) -> {
+            Long minId = rs.getObject("min_id", Long.class);
+            Long maxId = rs.getObject("max_id", Long.class);
+            return minId == null || maxId == null ? null : new long[]{minId, maxId};
+        });
+        if (bounds == null) return List.of();
+
+        long minId = bounds[0];
+        long maxId = bounds[1];
+        List<Long> pivots = discoveryPivots(minId, maxId, seed);
+        int perPivotLimit = Math.max(2, (limit * 2 + DISCOVERY_PIVOTS - 1) / DISCOVERY_PIVOTS);
+        parameters.addValue("pivots", pivots)
+                .addValue("perPivotLimit", perPivotLimit)
+                .addValue("minId", minId);
+        return jdbc.query(DISCOVER_SAMPLED.formatted(filter, filter), parameters, SCORED);
+    }
+
+    private static List<Long> discoveryPivots(long minId, long maxId, long seed) {
+        if (minId >= maxId) return List.of(minId);
+        long span = maxId - minId;
+        long range = span + 1L;
+        Set<Long> pivots = new LinkedHashSet<>(DISCOVERY_PIVOTS);
+        for (int i = 0; i < DISCOVERY_PIVOTS; i++) {
+            long mixed = splitMix64(seed + i * 0x9E3779B97F4A7C15L);
+            long offset = range == 0L ? mixed : Long.remainderUnsigned(mixed, range);
+            pivots.add(minId + offset);
+        }
+        return new ArrayList<>(pivots);
+    }
+
+    private static long splitMix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
     }
 
     @Override
