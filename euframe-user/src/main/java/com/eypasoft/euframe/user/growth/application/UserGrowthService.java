@@ -219,7 +219,7 @@ public class UserGrowthService implements UserGrowthUseCase {
         state = new SignInState(state.id(), userId, consecutive, today);
 
         List<GrowthRuleDTO.SignIn> configs = rules.signInConfigs();
-        int cycleDay = configs.isEmpty() ? 0 : (consecutive - 1) % configs.get(configs.size() - 1).dayNumber() + 1;
+        int cycleDay = configs.isEmpty() ? 0 : (consecutive - 1) % configs.getLast().dayNumber() + 1;
         GrowthRuleDTO.SignIn config = configs.stream().filter(value -> value.dayNumber() == cycleDay).findFirst().orElse(null);
         int rewardPoints = config == null ? DEFAULT_REWARD_POINTS : nullToZero(config.rewardPoints());
         int rewardExp = config == null ? DEFAULT_REWARD_EXP : nullToZero(config.rewardExp());
@@ -340,7 +340,7 @@ public class UserGrowthService implements UserGrowthUseCase {
     private static int computeNextCycleDay(int consecutiveDays, LocalDate lastSignInDate, LocalDate today,
                                           List<GrowthRuleDTO.SignIn> configs) {
         if (configs.isEmpty()) return 0;
-        int max = configs.get(configs.size() - 1).dayNumber();
+        int max = configs.getLast().dayNumber();
         boolean continuous = today.equals(lastSignInDate) || today.minusDays(1).equals(lastSignInDate);
         int base = continuous ? consecutiveDays + 1 : 1;
         return (base - 1) % max + 1;
