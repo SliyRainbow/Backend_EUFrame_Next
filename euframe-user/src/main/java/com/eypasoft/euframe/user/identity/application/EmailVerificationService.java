@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.MailDeliveryException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.SystemMailSender;
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.security.RateLimiter;
 import com.eypasoft.euframe.user.identity.application.port.out.EmailVerificationStore;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +16,6 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -138,13 +138,8 @@ public class EmailVerificationService {
 
     private static byte[] deriveKey(String serverSecret) {
         if (serverSecret == null || serverSecret.isBlank()) throw new IllegalStateException("jwt.secret is required");
-        try {
-            // 与签 JWT 的密钥分开：同一个秘密派生出专用于验证码的一把
-            return MessageDigest.getInstance("SHA-256")
-                    .digest(("euframe:email-verification\n" + serverSecret).getBytes(StandardCharsets.UTF_8));
-        } catch (GeneralSecurityException impossible) {
-            throw new IllegalStateException("SHA-256 is unavailable", impossible);
-        }
+        // 与签 JWT 的密钥分开：同一个秘密派生出专用于验证码的一把
+        return Sha256.digest("euframe:email-verification\n" + serverSecret);
     }
 
     private static String subject(EmailVerificationPurpose purpose) {

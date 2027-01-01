@@ -5,6 +5,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.content.application.port.in.CreateContentArticleUseCase;
 import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
@@ -17,11 +18,8 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -220,9 +218,8 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
 
     private String requestHash(CreateContentArticleCommand command) {
         try {
-            byte[] bytes = objectMapper.writeValueAsBytes(command);
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (JacksonException | NoSuchAlgorithmException exception) {
+            return Sha256.hex(objectMapper.writeValueAsBytes(command));
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Unable to calculate article request hash", exception);
         }
     }
