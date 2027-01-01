@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.config;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -34,7 +34,7 @@ class ApiAccessDeniedHandlerTest {
         assertThat(response.getContentType()).startsWith("application/problem+json");
         String raw = response.getContentAsString(StandardCharsets.UTF_8);
         assertThat(raw).doesNotContain("Access is denied");
-        JsonNode body = new ObjectMapper().readTree(raw);
+        JsonNode body = JsonMapper.builder().build().readTree(raw);
         assertThat(body.get("status").asInt()).isEqualTo(403);
         assertThat(body.get("code").asText()).isEqualTo("api.forbidden");
         assertThat(body.get("detail").asText()).isEqualTo("无权执行当前操作");

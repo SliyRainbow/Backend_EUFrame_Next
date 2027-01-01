@@ -8,7 +8,7 @@ import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.application.port.in.BatchManageCreatorWorksUseCase;
 import com.eypasoft.euframe.content.application.port.in.GetCreatorDashboardUseCase;
 import com.eypasoft.euframe.content.application.query.CreatorDashboardView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -131,8 +131,8 @@ class CreatorDashboardControllerTest {
         return MockMvcBuilders.standaloneSetup(new CreatorDashboardController(useCase))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalResolver(null))
                 .setControllerAdvice(new UnauthorizedAdvice())
-                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(
-                        new ObjectMapper().findAndRegisterModules()))
+                .setMessageConverters(new org.springframework.http.converter.json.JacksonJsonHttpMessageConverter(
+                        JsonMapper.builder().build()))
                 .build();
     }
 

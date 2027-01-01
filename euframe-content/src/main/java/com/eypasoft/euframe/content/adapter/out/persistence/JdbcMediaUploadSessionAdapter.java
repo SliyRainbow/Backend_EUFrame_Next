@@ -8,8 +8,8 @@ import com.eypasoft.euframe.content.domain.model.UploadPurpose;
 import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StoredPart;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -453,7 +453,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
     private String metadataJson(StoredMediaObject object) {
         try {
             return objectMapper.writeValueAsString(object.metadata() == null ? Map.of() : object.metadata());
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("无法序列化媒体元数据", exception);
         }
     }

@@ -6,21 +6,21 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
 @Builder
 public class WalletEntryDTO {
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private Long id;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private Long userId;
     private String type;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private BigDecimal amount;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private BigDecimal balanceBefore;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private BigDecimal balanceAfter;
     private String businessType;
     private String businessKey;

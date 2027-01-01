@@ -10,7 +10,7 @@ import com.eypasoft.euframe.system.repository.StorageLocationRepository;
 import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase;
 import com.eypasoft.euframe.system.application.port.in.ManageStorageLocationsUseCase.SaveLocation;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,7 +65,7 @@ class StorageBindingConcurrencyIntegrationTest {
         manager.setDataSource(source);
         tx = new TransactionTemplate(manager);
         var cipher = new ConfigurationSecretCipher("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-                new MockEnvironment(), new ObjectMapper());
+                new MockEnvironment(), JsonMapper.builder().build());
         var catalogProxy = new ProxyFactory(new StorageLocationCatalogService(repository, cipher));
         catalogProxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
         catalog = (StorageLocationCatalog) catalogProxy.getProxy();

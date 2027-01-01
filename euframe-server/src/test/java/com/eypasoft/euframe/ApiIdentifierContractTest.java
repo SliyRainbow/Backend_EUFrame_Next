@@ -1,6 +1,6 @@
 package com.eypasoft.euframe;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,7 +21,7 @@ class ApiIdentifierContractTest {
                 com.eypasoft.euframe.recommendation.engine.application.query.RecommendationExplanationView.class,
                 com.eypasoft.euframe.recommendation.feedback.application.query.RecommendationFeedbackView.class,
                 com.eypasoft.euframe.recommendation.interest.application.query.InterestView.class);
-        var mapper = new ObjectMapper().findAndRegisterModules();
+        var mapper = JsonMapper.builder().build();
         int verified = 0;
         for (Class<?> root : roots) {
             for (Class<?> type : root.getDeclaredClasses()) {

@@ -18,8 +18,9 @@ import com.eypasoft.euframe.commerce.shared.adapter.in.web.CommerceRateGuard;
 import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
@@ -51,7 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PaymentLaunchControllerTest {
 
     private static final long BUYER_ID = 77L;
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
 
     private PaymentService paymentService;
     private OrderPaymentService orderPaymentService;

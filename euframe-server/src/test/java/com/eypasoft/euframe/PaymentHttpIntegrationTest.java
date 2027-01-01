@@ -8,8 +8,9 @@ import com.eypasoft.euframe.testsupport.MiddlewareImages;
 
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.system.service.SysConfigService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -57,7 +58,7 @@ class PaymentHttpIntegrationTest {
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
             .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
     private static final String KEY = PaymentTestKeys.PLATFORM_PRIVATE;
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Map<String, GatewayOrder> GATEWAY_ORDERS = new ConcurrentHashMap<>();
     private static HttpServer gateway;
 

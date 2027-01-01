@@ -127,19 +127,26 @@ class AdminDashboardBadgesIntegrationTest extends ApplicationHttpTestSupport {
     static final class SqlQueryRecorder {
         private final AtomicBoolean active = new AtomicBoolean(false);
         private final CopyOnWriteArrayList<String> queries = new CopyOnWriteArrayList<>();
+        private volatile Thread ownerThread;
 
         void start() {
             queries.clear();
+            ownerThread = Thread.currentThread();
             active.set(true);
         }
 
         List<String> stopAndSnapshot() {
             active.set(false);
+            ownerThread = null;
             return List.copyOf(queries);
         }
 
         void record(String sql) {
-            if (active.get() && sql != null && !sql.isBlank()) {
+            if (!active.get() || sql == null || sql.isBlank()) {
+                return;
+            }
+            Thread current = Thread.currentThread();
+            if (current == ownerThread || current.getName().startsWith("admin-badge-")) {
                 queries.add(sql.replaceAll("\\s+", " ").trim());
             }
         }

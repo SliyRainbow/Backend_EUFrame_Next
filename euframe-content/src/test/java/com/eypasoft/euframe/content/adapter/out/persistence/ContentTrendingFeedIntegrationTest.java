@@ -7,7 +7,7 @@ import com.eypasoft.euframe.content.application.query.ContentFeedQueryService;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +62,7 @@ class ContentTrendingFeedIntegrationTest {
         service = new ContentFeedQueryService(
                 new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
                 ContentPolicyTestFixture.allowingReads()),
-                new JdbcMediaAssetReader(named, new ObjectMapper()),
+                new JdbcMediaAssetReader(named, JsonMapper.builder().build()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset ->
                         new com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), Instant.parse("2026-07-19T01:00:00Z"))),

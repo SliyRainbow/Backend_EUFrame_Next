@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.realtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
@@ -36,16 +37,24 @@ public class RealtimeEventConsumer {
         }
     }
 
+    private <T> T convertPayload(RealtimeEvent event, Class<T> payloadType) {
+        try {
+            return objectMapper.convertValue(event.payload(), payloadType);
+        } catch (JacksonException exception) {
+            throw new IllegalArgumentException("Invalid realtime event payload for " + event.eventType(), exception);
+        }
+    }
+
     private void notification(RealtimeEvent event) {
-        RealtimeEventPayloads.NotificationCreated payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.NotificationCreated.class);
+        RealtimeEventPayloads.NotificationCreated payload = convertPayload(
+                event, RealtimeEventPayloads.NotificationCreated.class);
         messages.convertAndSendToUser(String.valueOf(payload.userId()),
                 "/exchange/amq.direct/notifications", payload.notification());
     }
 
     private void privateMessage(RealtimeEvent event) {
-        RealtimeEventPayloads.PrivateMessageCreated payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.PrivateMessageCreated.class);
+        RealtimeEventPayloads.PrivateMessageCreated payload = convertPayload(
+                event, RealtimeEventPayloads.PrivateMessageCreated.class);
         RealtimeEventPayloads.PrivateMessagePayload message = payload.message();
         messages.convertAndSendToUser(
                 String.valueOf(message.receiverId()),
@@ -60,8 +69,8 @@ public class RealtimeEventConsumer {
     }
 
     private void messageRecalled(RealtimeEvent event) {
-        RealtimeEventPayloads.PrivateMessageRecalled payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.PrivateMessageRecalled.class);
+        RealtimeEventPayloads.PrivateMessageRecalled payload = convertPayload(
+                event, RealtimeEventPayloads.PrivateMessageRecalled.class);
         RealtimeEventPayloads.PrivateMessagePayload message = payload.message();
         messages.convertAndSendToUser(
                 String.valueOf(message.receiverId()),
@@ -76,23 +85,23 @@ public class RealtimeEventConsumer {
     }
 
     private void messageRead(RealtimeEvent event) {
-        RealtimeEventPayloads.MessageRead payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.MessageRead.class);
+        RealtimeEventPayloads.MessageRead payload = convertPayload(
+                event, RealtimeEventPayloads.MessageRead.class);
         messages.convertAndSendToUser(String.valueOf(payload.senderId()),
                 "/exchange/amq.direct/read", String.valueOf(payload.messageId()));
     }
 
     private void conversationRead(RealtimeEvent event) {
-        RealtimeEventPayloads.ConversationRead payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.ConversationRead.class);
+        RealtimeEventPayloads.ConversationRead payload = convertPayload(
+                event, RealtimeEventPayloads.ConversationRead.class);
         var receipt = java.util.Map.of("readerId", String.valueOf(payload.readerId()),
                 "readThroughId", String.valueOf(payload.readThroughId()));
         messages.convertAndSendToUser(String.valueOf(payload.senderId()), "/exchange/amq.direct/read-bulk", receipt);
     }
 
     private void danmaku(RealtimeEvent event) {
-        RealtimeEventPayloads.DanmakuCreated payload = objectMapper.convertValue(
-                event.payload(), RealtimeEventPayloads.DanmakuCreated.class);
+        RealtimeEventPayloads.DanmakuCreated payload = convertPayload(
+                event, RealtimeEventPayloads.DanmakuCreated.class);
         messages.convertAndSend("/topic/video-episode." + payload.episodeId(), payload.danmaku());
     }
 }

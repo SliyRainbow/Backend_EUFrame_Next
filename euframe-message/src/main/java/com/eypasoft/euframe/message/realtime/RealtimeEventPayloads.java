@@ -3,8 +3,8 @@ package com.eypasoft.euframe.message.realtime;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeDanmakuView;
 import com.eypasoft.euframe.message.notification.application.query.NotificationView;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 import java.time.Instant;
 

@@ -2,7 +2,8 @@ package com.eypasoft.euframe.server.exception;
 
 import com.eypasoft.euframe.common.exception.FailureReason;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -16,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 public final class ApiErrorResponses {
 
     /** 信封只有固定几个字段，用不着应用的 ObjectMapper 配置。 */
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
 
     private ApiErrorResponses() {
     }

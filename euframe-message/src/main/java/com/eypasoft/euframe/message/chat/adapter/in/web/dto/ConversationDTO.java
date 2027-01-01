@@ -2,8 +2,8 @@ package com.eypasoft.euframe.message.chat.adapter.in.web.dto;
 
 import lombok.Data;
 import java.time.Instant;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 import com.eypasoft.euframe.message.chat.application.query.ConversationView;
 
 @Data

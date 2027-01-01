@@ -5,8 +5,9 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.system.service.SysConfigService;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -25,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 通过真实 HTTP 验证作品、章节、公开评论与分区关闭使用一致的读者权限。 */
 class ContentAccessHttpIntegrationTest extends ApplicationHttpTestSupport {
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
 
     @Test
     void maintenanceNoticeFollowsTheRequestLanguage(@Autowired SysConfigService settings) throws Exception {
