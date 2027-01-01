@@ -10218,6 +10218,13 @@ CREATE INDEX idx_media_asset_deletion_pending ON content.media_asset_deletion US
 
 
 --
+-- Name: idx_media_asset_original_filename_trgm; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_asset_original_filename_trgm ON content.media_asset USING gin (original_filename public.gin_trgm_ops) WHERE (original_filename IS NOT NULL);
+
+
+--
 -- Name: idx_media_asset_owner_created; Type: INDEX; Schema: content; Owner: -
 --
 
@@ -10278,6 +10285,13 @@ CREATE INDEX idx_media_upload_owner_active ON content.media_upload_session USING
 --
 
 CREATE INDEX idx_media_upload_owner_created ON content.media_upload_session USING btree (owner_id, created_at DESC, session_id);
+
+
+--
+-- Name: idx_media_upload_session_owner_asset_non_work; Type: INDEX; Schema: content; Owner: -
+--
+
+CREATE INDEX idx_media_upload_session_owner_asset_non_work ON content.media_upload_session USING btree (owner_id, asset_id) WHERE ((asset_id IS NOT NULL) AND ((purpose)::text <> 'WORK'::text));
 
 
 --

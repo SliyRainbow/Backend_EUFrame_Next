@@ -17,12 +17,16 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @Repository
 public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
-    private static final String BASE_COLUMNS = """
+    private static final String PAGE_COLUMNS = """
+            SELECT asset.id, asset.original_filename, asset.media_kind, asset.mime_type, asset.byte_size,
+                   asset.width, asset.height, asset.duration_ms, asset.status, asset.created_at
+            """;
+
+    private static final String SUMMARY_COLUMNS = """
             SELECT asset.id, asset.original_filename, asset.media_kind, asset.mime_type, asset.byte_size,
                    asset.width, asset.height, asset.duration_ms, asset.status, asset.created_at, %s AS in_use,
             """.formatted(MediaAssetUsageSql.IN_USE);
@@ -95,39 +99,35 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
             parameters.addValue("scopedArticleId", query.scopedArticleId());
         }
 
-        StringBuilder sql = new StringBuilder(BASE_COLUMNS)
-                .append(hasScopedArticle ? USED_IN_SCOPED_ARTICLE : "false")
-                .append(" AS used_in_article FROM content.media_asset asset ")
-                .append(" WHERE asset.owner_id = :ownerId AND asset.status = :status ");
+        StringBuilder whereClause = new StringBuilder(" WHERE asset.owner_id = :ownerId AND asset.status = :status ");
 
         List<MediaKind> kinds = query.kinds();
         if (kinds.size() == 1) {
-            sql.append(" AND asset.media_kind = :kind ");
+            whereClause.append(" AND asset.media_kind = :kind ");
             parameters.addValue("kind", kinds.getFirst().name());
         } else if (kinds.size() > 1) {
-            sql.append(" AND asset.media_kind IN (:kinds) ");
+            whereClause.append(" AND asset.media_kind IN (:kinds) ");
             parameters.addValue("kinds", kinds.stream().map(Enum::name).distinct().toList());
         }
 
         if (query.authorWorkOnly() && hasScopedArticle) {
-            sql.append(' ').append(AUTHOR_WORK_ISOLATION).append(' ');
+            whereClause.append(' ').append(AUTHOR_WORK_ISOLATION).append(' ');
         }
-        return fetchPage(sql, parameters, query.keyword(), query.cursor());
+        return fetchPage(whereClause, parameters, query.keyword(), query.cursor(), hasScopedArticle);
     }
 
     @Override
     public List<SummaryRow> findTopicImages(long topicId, long operatorId, ForumImageCatalog.Scope scope,
                                             String keyword, Cursor cursor, int limit) {
         MapSqlParameterSource parameters = new MapSqlParameterSource("limit", limit);
-        StringBuilder sql = new StringBuilder(BASE_COLUMNS)
-                .append(" false AS used_in_article FROM content.media_asset asset WHERE ").append(PUBLIC_IMAGE);
+        StringBuilder whereClause = new StringBuilder(" WHERE ").append(PUBLIC_IMAGE);
         switch (scope) {
             case SELF -> {
-                sql.append(" AND asset.owner_id = :operatorId ");
+                whereClause.append(" AND asset.owner_id = :operatorId ");
                 parameters.addValue("operatorId", operatorId);
             }
             case TOPIC -> {
-                sql.append("""
+                whereClause.append("""
                         AND EXISTS (SELECT 1 FROM content.site_media_reference ref
                                     WHERE ref.source_kind = 'forum.topic' AND ref.source_id = :topicId
                                       AND ref.asset_id = asset.id)
@@ -135,7 +135,7 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
                 parameters.addValue("topicId", Long.toString(topicId));
             }
         }
-        return fetchPage(sql, parameters, keyword, cursor);
+        return fetchPage(whereClause, parameters, keyword, cursor, false);
     }
 
     @Override
@@ -149,19 +149,34 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
         return jdbc.queryForList(sql, Map.of("ownerId", ownerId, "ids", assetIds), Long.class).size();
     }
 
-    private List<SummaryRow> fetchPage(StringBuilder sql, MapSqlParameterSource parameters,
-                                       String keyword, Cursor cursor) {
+    private List<SummaryRow> fetchPage(StringBuilder whereClause, MapSqlParameterSource parameters,
+                                       String keyword, Cursor cursor, boolean includeScopedArticleUsage) {
         if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND LOWER(COALESCE(asset.original_filename, '')) LIKE :keywordPattern ESCAPE '\\' ");
-            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(keyword.trim().toLowerCase(Locale.ROOT)) + "%");
+            whereClause.append(" AND asset.original_filename ILIKE :keywordPattern ESCAPE '\\' ");
+            parameters.addValue("keywordPattern", "%" + SqlLikePatterns.escape(keyword.trim()) + "%");
         }
         if (cursor != null) {
-            sql.append(" AND (asset.created_at, asset.id) < (:cursorCreatedAt, :cursorId) ");
+            whereClause.append(" AND (asset.created_at, asset.id) < (:cursorCreatedAt, :cursorId) ");
             parameters.addValue("cursorCreatedAt", OffsetDateTime.ofInstant(cursor.createdAt(), ZoneOffset.UTC));
             parameters.addValue("cursorId", cursor.id());
         }
-        sql.append(" ORDER BY asset.created_at DESC, asset.id DESC LIMIT :limit ");
-        return jdbc.query(sql.toString(), parameters, this::mapSummary);
+        String sql = """
+                WITH page AS MATERIALIZED (
+                    %s
+                    FROM content.media_asset asset
+                    %s
+                    ORDER BY asset.created_at DESC, asset.id DESC
+                    LIMIT :limit
+                )
+                %s %s AS used_in_article
+                FROM page asset
+                ORDER BY asset.created_at DESC, asset.id DESC
+                """.formatted(
+                PAGE_COLUMNS,
+                whereClause,
+                SUMMARY_COLUMNS,
+                includeScopedArticleUsage ? USED_IN_SCOPED_ARTICLE : "false");
+        return jdbc.query(sql, parameters, this::mapSummary);
     }
 
     @Override
@@ -170,7 +185,7 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
                 .addValue("ids", assetIds);
-        String sql = BASE_COLUMNS + " false AS used_in_article FROM content.media_asset asset "
+        String sql = SUMMARY_COLUMNS + " false AS used_in_article FROM content.media_asset asset "
                 + " WHERE asset.owner_id = :ownerId AND asset.id IN (:ids)";
         Map<Long, SummaryRow> result = new LinkedHashMap<>();
         for (SummaryRow row : jdbc.query(sql, parameters, this::mapSummary)) {
