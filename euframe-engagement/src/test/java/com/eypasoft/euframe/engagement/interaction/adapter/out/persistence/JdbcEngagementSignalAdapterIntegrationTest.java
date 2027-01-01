@@ -202,9 +202,10 @@ class JdbcEngagementSignalAdapterIntegrationTest {
 
         assertThat(plan)
                 .as("Query plan should use indexes and avoid sequential scans on engagement tables:\n%s", plan)
+                .contains("idx_article_reaction_article_like_recent")
                 .contains("idx_article_reaction_user_created")
-                .contains("uk_article_reaction_user_type")
                 .contains("idx_comment_user_latest")
+                .contains("Limit")
                 .doesNotContain("Seq Scan on article_reaction")
                 .doesNotContain("Seq Scan on comment");
         assertThat(plan)
@@ -215,6 +216,119 @@ class JdbcEngagementSignalAdapterIntegrationTest {
                 new CoEngagement(SEED, SIBLING, 2, 3, 2),
                 new CoEngagement(SEED, CAROL_ONLY, 1, 3, 1),
                 new CoEngagement(SEED, BOB_ONLY, 1, 3, 1));
+    }
+
+    @Test
+    void viralSeedUsesOrderedIndexScansWithLimitAndBoundsSampleToMostRecentEngagers() {
+        long viralSeed = 9_410_010L;
+        long oldTarget = 9_410_011L;
+        long recentTarget = 9_410_012L;
+        article(viralSeed);
+        article(oldTarget);
+        article(recentTarget);
+
+        // 构造 600 位真人用户对同一爆款种子点赞与评论，超过 MAX_SEED_ENGAGERS (500) 上限
+        jdbc.update("""
+                INSERT INTO identity.user_account (id, username, password, role, status,
+                                                   created_at, updated_at, version, token_version)
+                SELECT g, 'engagement-noise-user-' || g, 'integration-test', 'USER', 1,
+                       CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0
+                FROM generate_series(?, ?) AS g
+                """, NOISE_USER_START, NOISE_USER_START + 599);
+        jdbc.update("""
+                INSERT INTO interaction.article_reaction (article_id, user_id, reaction_type, created_at)
+                SELECT ?, ? + (g - 1), 'LIKE',
+                       TIMESTAMPTZ '2026-08-01T00:00:00Z' + (g || ' seconds')::interval
+                FROM generate_series(1, 600) AS g
+                """, viralSeed, NOISE_USER_START);
+        jdbc.update("""
+                INSERT INTO interaction.comment (article_id, user_id, content_text, status, created_at, updated_at)
+                SELECT ?, ? + (g - 1), 'viral-comment-' || g, 'VISIBLE',
+                       TIMESTAMPTZ '2026-08-01T00:00:00Z' + (g || ' seconds')::interval,
+                       TIMESTAMPTZ '2026-08-01T00:00:00Z' + (g || ' seconds')::interval
+                FROM generate_series(1, 600) AS g
+                """, viralSeed, NOISE_USER_START);
+        // 最早的 5 位用户（排名 596..600，在 500 采样窗口之外）赞了 oldTarget；
+        // 最新的 2 位用户（排名 1..2，在 500 采样窗口内）赞了 recentTarget。
+        for (int i = 0; i < 5; i++) {
+            like(NOISE_USER_START + i, oldTarget, "2026-09-01T00:00:00Z");
+        }
+        like(NOISE_USER_START + 598, recentTarget, "2026-09-01T00:00:00Z");
+        like(NOISE_USER_START + 599, recentTarget, "2026-09-01T00:00:00Z");
+
+        jdbc.execute("ANALYZE interaction.article_reaction");
+        jdbc.execute("ANALYZE interaction.comment");
+
+        String plan = String.join("\n", namedJdbc.queryForList(
+                "EXPLAIN (FORMAT TEXT) " + JdbcEngagementSignalAdapter.CO_ENGAGEMENTS_SQL,
+                new MapSqlParameterSource("seedIds", List.of(viralSeed))
+                        .addValue("viewerId", VIEWER)
+                        .addValue("perSeedLimit", 10)
+                        .addValue("maxSeedEngagers", 50),
+                String.class));
+
+        String seedEngagersPlan = plan.substring(
+                plan.indexOf("CTE seed_engagers"),
+                plan.indexOf("CTE distinct_seed_users"));
+        assertThat(seedEngagersPlan)
+                .as("Viral seed raw_seed_engagers plan should use ordered index scans under Limit for both reactions and comments:\n%s",
+                        seedEngagersPlan)
+                .contains("Limit")
+                .containsAnyOf(
+                        "Index Scan using idx_article_reaction_article_like_recent",
+                        "Index Only Scan using idx_article_reaction_article_like_recent")
+                .contains("Index Scan using idx_comment_article_latest")
+                .doesNotContain("Seq Scan");
+
+        // 仅采样最近 500 位互动者：oldTarget 不应出现在共现结果中，recentTarget 应命中且 seedEngagers 保留全量 600
+        assertThat(signals.findCoEngagements(List.of(viralSeed), VIEWER, 10)).containsExactly(
+                new CoEngagement(viralSeed, recentTarget, 2, 600, 2));
+    }
+
+    @Test
+    void boundedSamplingDeduplicatesAndBreaksTimestampTiesByUserIdDesc() {
+        long tieSeed = 9_410_020L;
+        long lowTarget = 9_410_021L;
+        long midTarget = 9_410_022L;
+        long highTarget = 9_410_023L;
+        long lowUser = NOISE_USER_START;
+        long midUser = NOISE_USER_START + 1;
+        long highUser = NOISE_USER_START + 2;
+        user(lowUser);
+        user(midUser);
+        user(highUser);
+        article(tieSeed);
+        article(lowTarget);
+        article(midTarget);
+        article(highTarget);
+
+        // lowUser < midUser < highUser，三人在同一时刻与 tieSeed 互动；highUser 同时点赞并多次评论，只应占 1 个采样名额
+        String sameTime = "2026-09-10T00:00:00Z";
+        like(lowUser, tieSeed, sameTime);
+        like(midUser, tieSeed, sameTime);
+        like(highUser, tieSeed, sameTime);
+        comment(highUser, tieSeed, "VISIBLE", sameTime);
+        comment(highUser, tieSeed, "VISIBLE", "2026-09-09T00:00:00Z");
+
+        like(lowUser, lowTarget, "2026-09-11T00:00:00Z");
+        like(midUser, midTarget, "2026-09-11T00:00:00Z");
+        like(highUser, highTarget, "2026-09-11T00:00:00Z");
+
+        // maxSeedEngagers = 2 时，按 (created_at DESC, user_id DESC) 保留 highUser 和 midUser，排除 lowUser；
+        // 同时传入重复的 seedIds，验证去重后结果完全一致。
+        List<CoEngagement> bounded = namedJdbc.query(
+                JdbcEngagementSignalAdapter.CO_ENGAGEMENTS_SQL,
+                new MapSqlParameterSource("seedIds", List.of(tieSeed, tieSeed))
+                        .addValue("viewerId", VIEWER)
+                        .addValue("perSeedLimit", 10)
+                        .addValue("maxSeedEngagers", 2),
+                (rs, rowNumber) -> new CoEngagement(
+                        rs.getLong("seed_id"), rs.getLong("article_id"), rs.getInt("shared"),
+                        rs.getInt("seed_engagers"), rs.getInt("article_engagers")));
+
+        assertThat(bounded).containsExactly(
+                new CoEngagement(tieSeed, highTarget, 1, 3, 1),
+                new CoEngagement(tieSeed, midTarget, 1, 3, 1));
     }
 
     private void user(long id) {
