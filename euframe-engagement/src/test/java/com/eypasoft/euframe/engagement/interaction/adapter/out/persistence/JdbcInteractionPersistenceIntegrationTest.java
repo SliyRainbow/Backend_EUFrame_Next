@@ -27,6 +27,8 @@ class JdbcInteractionPersistenceIntegrationTest {
     private static final long MAX_SEEDED_ARTICLE_ID = 9_400_006L;
     private static final long USER_ID = 9_400_101L;
     private static final long REPLY_USER_ID = 9_400_102L;
+    private static final long BANNED_ROOT_USER_ID = 9_400_103L;
+    private static final long GUEST_SYSTEM_USER_ID = 9_400_104L;
 
     private DataSource dataSource;
     private JdbcTemplate jdbc;
@@ -147,6 +149,91 @@ class JdbcInteractionPersistenceIntegrationTest {
         assertEquals(ARTICLE_ID, slice.items().getFirst().articleId());
         assertEquals("Interaction integration", slice.items().getFirst().articleTitle());
         assertEquals("LITERATURE", slice.items().getFirst().articleType());
+    }
+
+    @Test
+    void findUserCommentsHydratesDeferredRootRepliesAndSkipsCountOnlyOnShortFirstPages() {
+        seedUser(BANNED_ROOT_USER_ID, "interaction-banned-root-");
+        seedUser(GUEST_SYSTEM_USER_ID, "interaction-guest-root-");
+        jdbc.update("UPDATE identity.user_account SET status = 2 WHERE id = ?", GUEST_SYSTEM_USER_ID);
+
+        String longRootText = "A".repeat(130);
+        var visibleRoot = persistence.createComment(ARTICLE_ID, USER_ID, null, null, longRootText, "", List.of());
+        var hiddenRoot = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Hidden root", "", List.of());
+        var bannedRoot = persistence.createComment(ARTICLE_ID, BANNED_ROOT_USER_ID, null, null, "Banned root", "", List.of());
+        var guestRoot = persistence.createComment(ARTICLE_ID, GUEST_SYSTEM_USER_ID, null, null, "Guest root text", "", List.of());
+        jdbc.update("UPDATE interaction.comment SET guest_author_name = '游客甲' WHERE id = ?", guestRoot.id());
+
+        var topLevel = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, null, null, "Top level", "", List.of());
+        var replyToVisible = persistence.createComment(
+                ARTICLE_ID, REPLY_USER_ID, visibleRoot.id(), USER_ID, "Reply visible", "", List.of());
+        var replyToHidden = persistence.createComment(
+                ARTICLE_ID, REPLY_USER_ID, hiddenRoot.id(), USER_ID, "Reply hidden", "", List.of());
+        var replyToBanned = persistence.createComment(
+                ARTICLE_ID, REPLY_USER_ID, bannedRoot.id(), BANNED_ROOT_USER_ID, "Reply banned", "", List.of());
+        var replyToGuest = persistence.createComment(
+                ARTICLE_ID, REPLY_USER_ID, guestRoot.id(), null, "Reply guest", "", List.of());
+
+        jdbc.update("UPDATE interaction.comment SET status = 'HIDDEN' WHERE id = ?", hiddenRoot.id());
+        jdbc.update("UPDATE identity.user_account SET status = 0 WHERE id = ?", BANNED_ROOT_USER_ID);
+
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcInteractionPersistenceAdapter probed = new JdbcInteractionPersistenceAdapter(capturingJdbc);
+
+        // Short first page skips COUNT(*) and returns exact hydrated fields
+        capturingJdbc.resetCount();
+        var shortFirst = probed.findUserComments(REPLY_USER_ID, 0, 10, audience());
+        assertEquals(1, capturingJdbc.queryCount());
+        assertEquals(4L, shortFirst.total());
+        assertEquals(List.of(replyToGuest.id(), replyToBanned.id(), replyToVisible.id(), topLevel.id()),
+                shortFirst.items().stream().map(r -> r.id()).toList());
+        assertFalse(shortFirst.items().stream().anyMatch(r -> r.id() == replyToHidden.id()));
+
+        var guestItem = shortFirst.items().get(0);
+        assertEquals(GUEST_SYSTEM_USER_ID, guestItem.replyToUserId());
+        assertEquals("游客甲", guestItem.guestReplyToName());
+        assertEquals("Guest root text", guestItem.replyExcerpt());
+        assertEquals(ARTICLE_ID, guestItem.articleId());
+        assertEquals("Interaction integration", guestItem.articleTitle());
+        assertEquals("LITERATURE", guestItem.articleType());
+
+        var bannedItem = shortFirst.items().get(1);
+        assertEquals(BANNED_ROOT_USER_ID, bannedItem.replyToUserId());
+        assertNull(bannedItem.guestReplyToName());
+        assertNull(bannedItem.replyExcerpt());
+
+        var visibleItem = shortFirst.items().get(2);
+        assertEquals(USER_ID, visibleItem.replyToUserId());
+        assertNull(visibleItem.guestReplyToName());
+        assertEquals("A".repeat(120), visibleItem.replyExcerpt());
+
+        var topLevelItem = shortFirst.items().get(3);
+        assertNull(topLevelItem.replyToUserId());
+        assertNull(topLevelItem.guestReplyToName());
+        assertNull(topLevelItem.replyExcerpt());
+
+        // Full first page runs COUNT(*)
+        capturingJdbc.resetCount();
+        var page1 = probed.findUserComments(REPLY_USER_ID, 0, 2, audience());
+        assertEquals(2, capturingJdbc.queryCount());
+        assertEquals(4L, page1.total());
+        assertEquals(List.of(replyToGuest.id(), replyToBanned.id()),
+                page1.items().stream().map(r -> r.id()).toList());
+
+        // Non-empty offset > 0 page runs COUNT(*)
+        capturingJdbc.resetCount();
+        var page2 = probed.findUserComments(REPLY_USER_ID, 2, 2, audience());
+        assertEquals(2, capturingJdbc.queryCount());
+        assertEquals(4L, page2.total());
+        assertEquals(List.of(replyToVisible.id(), topLevel.id()),
+                page2.items().stream().map(r -> r.id()).toList());
+
+        // Empty offset > 0 page still runs COUNT(*)
+        capturingJdbc.resetCount();
+        var page3 = probed.findUserComments(REPLY_USER_ID, 4, 2, audience());
+        assertEquals(2, capturingJdbc.queryCount());
+        assertEquals(4L, page3.total());
+        assertTrue(page3.items().isEmpty());
     }
 
     private long count(String column) {
@@ -390,6 +477,7 @@ class JdbcInteractionPersistenceIntegrationTest {
     private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
         private String lastSql;
         private SqlParameterSource lastParams;
+        private int queryCount;
 
         private CapturingNamedJdbc(DataSource dataSource) {
             super(dataSource);
@@ -399,7 +487,24 @@ class JdbcInteractionPersistenceIntegrationTest {
         public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
             this.lastSql = sql;
             this.lastParams = paramSource;
+            this.queryCount++;
             return super.query(sql, paramSource, rowMapper);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            this.queryCount++;
+            return super.queryForObject(sql, paramSource, rowMapper);
+        }
+
+        private void resetCount() {
+            this.queryCount = 0;
+        }
+
+        private int queryCount() {
+            return queryCount;
         }
 
         private String explainLast() {
@@ -422,6 +527,7 @@ class JdbcInteractionPersistenceIntegrationTest {
     private void cleanup() {
         if (jdbc == null) return;
         jdbc.update("DELETE FROM content.article WHERE id BETWEEN ? AND ?", ARTICLE_ID, MAX_SEEDED_ARTICLE_ID);
-        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", USER_ID, REPLY_USER_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?, ?, ?)",
+                USER_ID, REPLY_USER_ID, BANNED_ROOT_USER_ID, GUEST_SYSTEM_USER_ID);
     }
 }

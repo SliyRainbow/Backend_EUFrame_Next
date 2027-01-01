@@ -415,6 +415,14 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 AND a.deleted_at IS NULL
                 """ + " AND " + COMMENTER_IN_GOOD_STANDING + " AND " + AccountStandingSql.inGoodStanding("a.author_id") + " ";
         List<UserCommentRecord> items = jdbc.query("""
+                WITH selected AS MATERIALIZED (
+                    SELECT c.id, c.created_at, a.id AS article_id, a.title AS article_title, a.article_type
+                    FROM interaction.comment c
+                    JOIN content.article a ON a.id = c.article_id
+                    WHERE """ + " " + predicate + """
+                    ORDER BY c.created_at DESC, c.id DESC
+                    LIMIT :limit OFFSET :offset
+                )
                 SELECT c.id, c.content_text, c.created_at, c.like_count,
                        CASE WHEN c.parent_id IS NOT NULL THEN COALESCE(c.reply_to_user_id, root.user_id) ELSE NULL END AS effective_reply_to_user_id,
                        CASE
@@ -430,14 +438,12 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                            THEN LEFT(root.content_text, 120)
                            ELSE NULL
                        END AS reply_excerpt,
-                       a.id AS article_id, a.title AS article_title, a.article_type
-                FROM interaction.comment c
-                JOIN content.article a ON a.id = c.article_id
+                       selected.article_id, selected.article_title, selected.article_type
+                FROM selected
+                JOIN interaction.comment c ON c.id = selected.id
                 LEFT JOIN interaction.comment root ON root.id = c.parent_id AND root.status = 'VISIBLE'
-                WHERE """.formatted(AccountStandingSql.inGoodStanding("root.user_id")) + " " + predicate + """
-                ORDER BY c.created_at DESC, c.id DESC
-                LIMIT :limit OFFSET :offset
-                """, parameters, (rs, rowNumber) -> new UserCommentRecord(
+                ORDER BY selected.created_at DESC, selected.id DESC
+                """.formatted(AccountStandingSql.inGoodStanding("root.user_id")), parameters, (rs, rowNumber) -> new UserCommentRecord(
                 rs.getLong("id"), rs.getString("content_text"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getLong("article_id"), rs.getString("article_title"), rs.getString("article_type"),
@@ -446,6 +452,9 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 rs.getString("effective_guest_reply_to_name"),
                 rs.getString("reply_excerpt")
         ));
+        if (offset == 0 && items.size() < size) {
+            return new UserCommentSlice(items, items.size());
+        }
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM interaction.comment c
