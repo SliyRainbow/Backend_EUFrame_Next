@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** 共享密码与用户名校验策略的边界长度、区间钳制与字符集单元测试。 */
+/** 共享密码、用户名与邮箱校验策略的边界长度、区间钳制与字符集单元测试。 */
 class CredentialPolicyTest {
 
     @Test
@@ -140,6 +140,33 @@ class CredentialPolicyTest {
                     () -> UsernamePolicy.requireAcceptable(invalid, 3));
             assertEquals(400, ex.getStatus());
             assertEquals("用户名仅支持字母、数字、下划线、短横线，长度 3–30", ex.getMessage());
+        }
+    }
+
+    @Test
+    void emailPolicyEnforcesNullMaxLengthAndSyntax() {
+        BusinessException nullEmail = assertThrows(BusinessException.class,
+                () -> EmailPolicy.requireAcceptable(null));
+        assertEquals(400, nullEmail.getStatus());
+        assertEquals("邮箱格式不正确", nullEmail.getMessage());
+
+        assertDoesNotThrow(() -> EmailPolicy.requireAcceptable("user.name+tag_1-2@sub.example-domain.test"));
+        assertDoesNotThrow(() -> EmailPolicy.requireAcceptable("a".repeat(88) + "@example.com"));
+
+        BusinessException tooLong = assertThrows(BusinessException.class,
+                () -> EmailPolicy.requireAcceptable("a".repeat(89) + "@example.com"));
+        assertEquals(400, tooLong.getStatus());
+        assertEquals("邮箱格式不正确", tooLong.getMessage());
+
+        for (String invalid : new String[]{
+                "", "   ", "not-an-email", "user@localhost", "@example.com",
+                "user@", "user name@example.com", "user@example..com",
+                "user@.example.com", "user@example.com."
+        }) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> EmailPolicy.requireAcceptable(invalid));
+            assertEquals(400, ex.getStatus());
+            assertEquals("邮箱格式不正确", ex.getMessage());
         }
     }
 }

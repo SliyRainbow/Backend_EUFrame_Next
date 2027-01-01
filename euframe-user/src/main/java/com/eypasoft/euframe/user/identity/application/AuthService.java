@@ -73,7 +73,7 @@ public class AuthService implements AuthenticationUseCase {
     public void sendRegistrationCode(String email) {
         if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
         if (!runtimeSettings.requireEmailVerification()) throw new BusinessException("当前注册不需要验证邮箱");
-        validateEmail(email);
+        EmailPolicy.requireAcceptable(email);
         if (accounts.existsByEmail(email)) throw new BusinessException("该邮箱已被注册");
         emailVerification.send(EmailVerificationPurpose.REGISTER, email, null, null);
     }
@@ -83,7 +83,7 @@ public class AuthService implements AuthenticationUseCase {
     public AccountSummary register(RegisterAccountCommand req) {
         if (!runtimeSettings.allowRegistration()) throw new BusinessException(400, "auth.registration_disabled", "当前已关闭新用户注册");
         validateUsername(req.username());
-        validateEmail(req.email());
+        EmailPolicy.requireAcceptable(req.email());
         String nickname = req.nickname() == null ? "" : req.nickname().strip();
         if (nickname.length() > 30) throw new BusinessException("昵称不能超过 30 个字符");
         var matcher = com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings);
@@ -191,18 +191,10 @@ public class AuthService implements AuthenticationUseCase {
         });
     }
 
-    // 邮箱格式；用户名规则由 UsernamePolicy 校验，密码强度由注册、改密、找回密码与建站初始化共用的 PasswordPolicy 校验。
-
-    private static final java.util.regex.Pattern EMAIL_RE = java.util.regex.Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
+    // 邮箱规则由 EmailPolicy 校验；用户名规则由 UsernamePolicy 校验，密码强度由注册、改密、找回密码与建站初始化共用的 PasswordPolicy 校验。
 
     private void validateUsername(String username) {
         UsernamePolicy.requireAcceptable(username, runtimeSettings.usernameMinLength());
-    }
-
-    private void validateEmail(String email) {
-        if (email == null || email.length() > 100 || !EMAIL_RE.matcher(email).matches()) {
-            throw new BusinessException("邮箱格式不正确");
-        }
     }
 
     private static long tokenVersion(IdentityAccount user) {
