@@ -11198,6 +11198,13 @@ CREATE INDEX idx_comment_article_user_visible ON interaction.comment USING btree
 
 
 --
+-- Name: idx_comment_content_text_trgm; Type: INDEX; Schema: interaction; Owner: -
+--
+
+CREATE INDEX idx_comment_content_text_trgm ON interaction.comment USING gin (content_text public.gin_trgm_ops);
+
+
+--
 -- Name: idx_comment_deleted_by; Type: INDEX; Schema: interaction; Owner: -
 --
 
