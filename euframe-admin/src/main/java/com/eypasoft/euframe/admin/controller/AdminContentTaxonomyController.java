@@ -1,8 +1,8 @@
 package com.eypasoft.euframe.admin.controller;
 
 import com.eypasoft.euframe.admin.service.AdminContentTaxonomyService;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import com.eypasoft.euframe.content.api.ManageContentTaxonomyUseCase;
 import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
-import java.util.Locale;
 
 /**
  * 管理后台作品分类目录控制器：按五大内容主分区（视频/音乐/文学/图集/游戏）维护两级子分类树。
@@ -48,7 +47,7 @@ public class AdminContentTaxonomyController {
     public ApiData<ContentTaxonomyView.Catalog> catalog(
             @RequestParam(required = false) String type
     ) {
-        return new ApiData<>(taxonomy.catalog(parseOptionalType(type)));
+        return new ApiData<>(taxonomy.catalog(EnumQueryParams.parseOptional(type, ArticleType.class, "不支持的内容主分区")));
     }
 
     @PostMapping(value = "/terms", produces = "application/json")
@@ -57,7 +56,10 @@ public class AdminContentTaxonomyController {
             @RequestParam String type,
             @Valid @RequestBody TermRequest request
     ) {
-        var term = taxonomy.createTerm(parseRequiredType(type), request.toCommand());
+        ArticleType parsedType = EnumQueryParams.parseRequiredWithMessages(
+                type, ArticleType.class, "必须指定内容主分区", "不支持的内容主分区"
+        );
+        var term = taxonomy.createTerm(parsedType, request.toCommand());
         return ResponseEntity.created(URI.create("/api/v1/admin/content/taxonomy/terms/" + term.id()))
                 .body(new ApiData<>(term));
     }
@@ -74,22 +76,6 @@ public class AdminContentTaxonomyController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteTerm(@PathVariable @Positive long id) {
         taxonomy.deleteTerm(id);
-    }
-
-    private static ArticleType parseOptionalType(String value) {
-        if (value == null || value.isBlank()) return null;
-        return parseRequiredType(value);
-    }
-
-    private static ArticleType parseRequiredType(String value) {
-        if (value == null || value.isBlank()) {
-            throw new BusinessException(400, "必须指定内容主分区");
-        }
-        try {
-            return ArticleType.valueOf(value.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException exception) {
-            throw new BusinessException(400, "不支持的内容主分区");
-        }
     }
 
     public record TermRequest(
