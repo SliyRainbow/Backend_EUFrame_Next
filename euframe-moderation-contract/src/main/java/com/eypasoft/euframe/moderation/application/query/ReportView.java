@@ -2,7 +2,7 @@ package com.eypasoft.euframe.moderation.application.query;
 
 import java.time.Instant;
 import java.util.Map;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /** 管理端读模型。 */
 public final class ReportView {
@@ -15,9 +15,9 @@ public final class ReportView {
      * @param targetMissing 目标已不存在——处置人据此知道"内容已经没了"
      */
     public record Item(
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long id,
             String targetType,
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long targetId,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long targetId,
             String targetExcerpt,
             String targetLink,
             boolean targetMissing,
@@ -25,16 +25,16 @@ public final class ReportView {
              * 被举报内容的作者（USER 类型举报时就是被举报人本人）；目标已删除时为 null。
              * 管理端据此在处置时一键禁言，不必再去业务页面翻是谁发的。
              */
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long targetAuthorId,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) Long targetAuthorId,
             String targetAuthorName,
             /** 该作者当前是否处于禁言中，避免管理员重复处置。 */
             boolean targetAuthorMuted,
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long reporterId,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long reporterId,
             String reporterName,
             String reason,
             String detail,
             String status,
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) Long handledBy,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) Long handledBy,
             String handledByName,
             String handledNote,
             Instant handledAt,
@@ -45,9 +45,9 @@ public final class ReportView {
      * 用户侧「我的举报」读模型；不暴露内部审核员身份。
      */
     public record MyItem(
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long id,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long id,
             String targetType,
-            @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class) long targetId,
+            @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class) long targetId,
             String targetExcerpt,
             String targetLink,
             boolean targetMissing,

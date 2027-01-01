@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.architecture;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
@@ -28,8 +28,7 @@ class MavenModuleBoundariesTest {
         JsonNode manifest = readManifest();
         assertThat(manifest.path("schemaVersion").asInt()).isEqualTo(1);
         JsonNode modules = manifest.path("modules");
-        Set<String> approved = new HashSet<>();
-        modules.fieldNames().forEachRemaining(approved::add);
+        Set<String> approved = new HashSet<>(modules.propertyNames());
         assertThat(strings(xml(ROOT.resolve("pom.xml")), "/project/modules/module"))
                 .containsExactlyInAnyOrderElementsOf(approved);
         try (var directories = Files.list(ROOT)) {
@@ -69,9 +68,7 @@ class MavenModuleBoundariesTest {
 
     @Test void contractArtifactsDoNotAcquireImplementationDependencies() throws Exception {
         JsonNode modules = readManifest().path("modules");
-        var entries = modules.fields();
-        while (entries.hasNext()) {
-            var entry = entries.next();
+        for (var entry : modules.properties()) {
             if (!"contract".equals(entry.getValue().path("kind").asText())) continue;
             for (JsonNode dependency : entry.getValue().path("allowedProductionDependencies")) {
                 assertThat(modules.path(dependency.asText()).path("kind").asText())
@@ -83,7 +80,7 @@ class MavenModuleBoundariesTest {
     @Test void productionModulesDoNotSplitJavaPackages() throws Exception {
         JsonNode modules = readManifest().path("modules");
         var packageOwners = new java.util.TreeMap<String, Set<String>>();
-        modules.fieldNames().forEachRemaining(moduleName -> {
+        modules.propertyNames().forEach(moduleName -> {
             Path mainJava = ROOT.resolve(moduleName).resolve("src/main/java");
             if (!Files.isDirectory(mainJava)) return;
             try (var stream = Files.walk(mainJava)) {
@@ -113,7 +110,7 @@ class MavenModuleBoundariesTest {
     private static JsonNode readManifest() throws Exception {
         try (var input = MavenModuleBoundariesTest.class.getResourceAsStream("/architecture/module-boundaries.json")) {
             if (input == null) throw new IllegalStateException("Missing reviewed module boundary manifest");
-            return new ObjectMapper().readTree(input);
+            return JsonMapper.builder().build().readTree(input);
         }
     }
 

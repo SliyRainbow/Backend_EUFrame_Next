@@ -6,6 +6,9 @@ spring:
   # Keep config-data loading independent of the developer's working directory.
   application:
     name: euframe_next
+  jackson:
+    deserialization:
+      fail-on-null-for-primitives: false
   task:
     scheduling:
       # Outbox confirms can wait for the broker. A pool prevents that wait from
@@ -191,4 +194,4 @@ springdoc:
   swagger-ui:
     enabled: false
     # Keep Springdoc's resource lookup aligned with the explicitly managed WebJar version.
-    version: 5.32.8
+    version: 5.36.0

@@ -5,7 +5,7 @@ import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient.Ref
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
 import com.eypasoft.euframe.testsupport.PaymentTestKeys;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +47,7 @@ class JdkEpayClientTest {
             values.putIfAbsent("timestamp", Long.toString(Instant.now().getEpochSecond()));
             values.put("sign_type", "RSA");
             if (sign) values.put("sign", EpaySigner.sign(values, PaymentTestKeys.PLATFORM_PRIVATE));
-            byte[] body = rawResponse == null ? new ObjectMapper().writeValueAsBytes(values) : rawResponse.getBytes(StandardCharsets.UTF_8);
+            byte[] body = rawResponse == null ? JsonMapper.builder().build().writeValueAsBytes(values) : rawResponse.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
             try (var out = exchange.getResponseBody()) { out.write(body); }
         });

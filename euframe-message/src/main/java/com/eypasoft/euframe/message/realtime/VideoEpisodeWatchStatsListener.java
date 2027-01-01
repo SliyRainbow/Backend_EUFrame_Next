@@ -119,7 +119,7 @@ public class VideoEpisodeWatchStatsListener {
             return count == 0 ? null : count;
         });
         if (shouldSend[0]) {
-            messaging.convertAndSend("/topic/video-episode.stats." + episodeId, Map.of("watching", count));
+            messaging.convertAndSend("/topic/video-episode.stats." + episodeId, (Object) Map.of("watching", count));
         }
     }
 }

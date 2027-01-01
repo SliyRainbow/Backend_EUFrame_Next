@@ -9,7 +9,7 @@ import com.eypasoft.euframe.objectstorage.InitiatedUpload;
 import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +40,7 @@ class JdbcMediaUploadWorkIntegrationTest {
         var named = new NamedParameterJdbcTemplate(source);
         var manager = new DataSourceTransactionManager(source);
         transactions = new TransactionTemplate(manager);
-        sessions = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
+        sessions = proxy(new JdbcMediaUploadSessionAdapter(named, JsonMapper.builder().build()), manager, MediaUploadSessionPort.class);
         work = proxy(new JdbcMediaUploadWorkAdapter(named, sessions), manager, MediaUploadWorkPort.class);
         jdbc.update("INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version) "
                 + "VALUES(?,'work-probe','x','USER',1,now(),now(),0,0)", OWNER);

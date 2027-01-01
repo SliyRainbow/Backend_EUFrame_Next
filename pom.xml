@@ -41,7 +41,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.16</version> <!-- Spring Boot 3.5 maintenance line -->
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -50,23 +50,14 @@
         <!-- Functional test forks have explicit bounds; capacity jobs may override this property. -->
         <test.jvm.args>-Xms64m -Xmx512m</test.jvm.args>
         <euframe.version>1.1.0</euframe.version>
-        <!-- Security patch levels not yet included in the Boot 3.5.16 BOM. -->
-        <tomcat.version>10.1.63</tomcat.version>
-        <postgresql.version>42.7.13</postgresql.version>
-        <commons-lang3.version>3.20.0</commons-lang3.version>
-        <log4j2.version>2.26.1</log4j2.version>
-        <jackson-bom.version>2.21.8</jackson-bom.version>
-        <netty.version>4.1.137.Final</netty.version>
-        <rabbit-amqp-client.version>5.37.0</rabbit-amqp-client.version>
         <jsoup.version>1.24.1</jsoup.version>
-        <kotlin.version>2.4.10</kotlin.version>
         <okio.version>3.19.0</okio.version>
         <okhttp.version>5.5.1</okhttp.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <greenmail.version>2.1.19</greenmail.version>
-        <swagger-ui.version>5.32.8</swagger-ui.version>
-        <awssdk.version>2.29.52</awssdk.version>
-        <checkstyle.version>10.21.4</checkstyle.version>
+        <swagger-ui.version>5.36.0</swagger-ui.version>
+        <awssdk.version>2.61.7</awssdk.version>
+        <checkstyle.version>14.6.0</checkstyle.version>
     </properties>
 
     <!-- 版本管理：子模块引用时不需要写 version -->
@@ -229,17 +220,17 @@
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-api</artifactId>
-                <version>0.12.7</version>
+                <version>0.13.0</version>
             </dependency>
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-impl</artifactId>
-                <version>0.12.7</version>
+                <version>0.13.0</version>
             </dependency>
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId>
-                <version>0.12.7</version>
+                <version>0.13.0</version>
             </dependency>
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>
@@ -317,7 +308,7 @@
             <plugin>
                 <groupId>org.owasp</groupId>
                 <artifactId>dependency-check-maven</artifactId>
-                <version>12.1.8</version>
+                <version>13.1.0</version>
                 <configuration>
                     <!-- Java reactor only; frontend JavaScript dependencies are gated by npm audit/Trivy. -->
                     <assemblyAnalyzerEnabled>false</assemblyAnalyzerEnabled>

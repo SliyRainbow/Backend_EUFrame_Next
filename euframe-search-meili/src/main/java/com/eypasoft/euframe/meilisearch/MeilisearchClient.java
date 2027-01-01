@@ -1,9 +1,10 @@
 package com.eypasoft.euframe.meilisearch;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,14 +52,14 @@ public class MeilisearchClient implements AutoCloseable {
         this.config = config == null ? MeilisearchConfig.disabled() : config;
         this.http = null;
         this.ownsHttpClient = true;
-        this.mapper = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        this.mapper = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     }
 
     public MeilisearchClient(MeilisearchConfig config, HttpClient http) {
         this.config = config == null ? MeilisearchConfig.disabled() : config;
         this.http = Objects.requireNonNull(http, "http must not be null");
         this.ownsHttpClient = false;
-        this.mapper = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        this.mapper = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     }
 
     public MeilisearchConfig config() {

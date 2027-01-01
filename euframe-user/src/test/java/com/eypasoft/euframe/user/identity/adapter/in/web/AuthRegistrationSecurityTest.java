@@ -12,7 +12,7 @@ import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.application.QqOAuthService;
 import com.eypasoft.euframe.user.identity.application.RefreshSessionService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -59,7 +59,7 @@ class AuthRegistrationSecurityTest {
         assertEquals(201, created.getStatusCode().value());
         assertEquals("/api/v1/users/7", created.getHeaders().getLocation().toString());
         ApiData<LoginResponse> result = created.getBody();
-        String json = new ObjectMapper().writeValueAsString(result);
+        String json = JsonMapper.builder().build().writeValueAsString(result);
 
         assertEquals(7L, result.data().getId());
         assertTrue(json.contains("new_user"));

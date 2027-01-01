@@ -9,8 +9,9 @@ import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ class ArticleTrendingScoreIntegrationTest {
     private static final long AUTHOR = 9_745_001L;
     private static final long BASE_ARTICLE = 9_745_100L;
     private static final int FIXTURE_COUNT = 2_000;
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
     private DataSource dataSource;
     private JdbcTemplate jdbc;

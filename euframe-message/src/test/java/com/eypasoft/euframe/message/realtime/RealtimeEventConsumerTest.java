@@ -1,7 +1,8 @@
 package com.eypasoft.euframe.message.realtime;
 
 import com.eypasoft.euframe.content.api.danmaku.VideoEpisodeDanmakuView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
@@ -48,7 +49,7 @@ class RealtimeEventConsumerTest {
                 java.util.Map.of("readerId", "7", "readThroughId", "9223372036854775807"));
     }
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JsonMapper.builder().build();
     private final SimpMessagingTemplate messages = mock(SimpMessagingTemplate.class);
     private final RealtimeEventConsumer consumer = new RealtimeEventConsumer(messages, objectMapper);
 
@@ -67,7 +68,7 @@ class RealtimeEventConsumerTest {
 
     @Test
     void fansOutRecalledMessageToBothParticipants() {
-        var mapper = new ObjectMapper().findAndRegisterModules();
+        var mapper = JsonMapper.builder().build();
         var consumerWithTime = new RealtimeEventConsumer(messages, mapper);
         var recalled = new RealtimeEventPayloads.PrivateMessagePayload(
                 9007199254740993L, 11L, 22L, "", 2, 1,

@@ -3,15 +3,6 @@ package com.eypasoft.euframe.config;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
-import com.fasterxml.jackson.core.TreeNode;
-import com.fasterxml.jackson.databind.JavaType;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
-import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
-import com.fasterxml.jackson.databind.jsontype.TypeResolverBuilder;
-import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,9 +12,18 @@ import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.cache.RedisCacheWriter;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+import tools.jackson.core.TreeNode;
+import tools.jackson.databind.DefaultTyping;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.cfg.DateTimeFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import tools.jackson.databind.jsontype.PolymorphicTypeValidator;
+import tools.jackson.databind.jsontype.TypeResolverBuilder;
+import tools.jackson.databind.jsontype.impl.DefaultTypeResolverBuilder;
 
 import java.time.Duration;
 import java.util.Collection;
@@ -83,7 +83,7 @@ public class RedisCacheConfig {
         template.setConnectionFactory(connectionFactory);
         template.setKeySerializer(new StringRedisSerializer());
         template.setHashKeySerializer(new StringRedisSerializer());
-        GenericJackson2JsonRedisSerializer values = valueSerializer();
+        GenericJacksonJsonRedisSerializer values = valueSerializer();
         template.setValueSerializer(values);
         template.setHashValueSerializer(values);
         template.afterPropertiesSet();
@@ -99,12 +99,7 @@ public class RedisCacheConfig {
                 .computePrefixWith(name -> "euframe:cache:v2:" + name + ":");
     }
 
-    private GenericJackson2JsonRedisSerializer valueSerializer() {
-        ObjectMapper om = new ObjectMapper();
-        om.registerModule(new JavaTimeModule());
-        om.registerModule(new Jdk8Module());
-        om.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        om.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
+    private GenericJacksonJsonRedisSerializer valueSerializer() {
         // Do not trust Object as a base type. Only concrete project DTOs and the small set of
         // JDK container/value packages used by those DTOs are eligible polymorphic subtypes.
         PolymorphicTypeValidator typeValidator = BasicPolymorphicTypeValidator.builder()
@@ -118,23 +113,25 @@ public class RedisCacheConfig {
                 .allowIfSubType(Byte.class)
                 .allowIfSubType(Float.class)
                 .build();
-        TypeResolverBuilder<?> typeResolver = new CacheTypeResolverBuilder(typeValidator)
-                .init(JsonTypeInfo.Id.CLASS, null)
-                .inclusion(JsonTypeInfo.As.WRAPPER_ARRAY);
-        om.setDefaultTyping(typeResolver);
-        return new GenericJackson2JsonRedisSerializer(om);
+        TypeResolverBuilder<?> typeResolver = new CacheTypeResolverBuilder(typeValidator);
+        JsonMapper mapper = JsonMapper.builder()
+                .disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
+                .changeDefaultVisibility(vc -> vc.withVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY))
+                .setDefaultTyping(typeResolver)
+                .build();
+        return new GenericJacksonJsonRedisSerializer(mapper);
     }
 
     /**
-     * 替代已废弃的 {@link ObjectMapper.DefaultTyping#EVERYTHING}：以 {@link ObjectMapper.DefaultTyping#NON_FINAL}
+     * 替代已废弃的 {@link DefaultTyping#EVERYTHING}：以 {@link DefaultTyping#NON_FINAL}
      * 为基础，额外为项目内的 {@code final} DTO / Java {@code record}，以及 {@code java.time.*}、
      * {@code java.math.*} 与不可变集合保留类型信息，同时完整保留 {@link BasicPolymorphicTypeValidator} 白名单校验。
      */
-    private static final class CacheTypeResolverBuilder extends ObjectMapper.DefaultTypeResolverBuilder {
+    private static final class CacheTypeResolverBuilder extends DefaultTypeResolverBuilder {
         private static final long serialVersionUID = 1L;
 
         CacheTypeResolverBuilder(PolymorphicTypeValidator ptv) {
-            super(ObjectMapper.DefaultTyping.NON_FINAL, ptv);
+            super(ptv, DefaultTyping.NON_FINAL, JsonTypeInfo.As.WRAPPER_ARRAY);
         }
 
         private CacheTypeResolverBuilder(CacheTypeResolverBuilder base, Class<?> defaultImpl) {
@@ -142,7 +139,7 @@ public class RedisCacheConfig {
         }
 
         @Override
-        public ObjectMapper.DefaultTypeResolverBuilder withDefaultImpl(Class<?> defaultImpl) {
+        public DefaultTypeResolverBuilder withDefaultImpl(Class<?> defaultImpl) {
             if (_defaultImpl == defaultImpl) {
                 return this;
             }

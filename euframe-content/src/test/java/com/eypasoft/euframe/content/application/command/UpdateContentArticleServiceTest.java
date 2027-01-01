@@ -7,7 +7,7 @@ import com.eypasoft.euframe.content.application.port.out.CreateContentArticlePor
 import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePort;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -62,7 +62,7 @@ class UpdateContentArticleServiceTest {
         when(assets.findAllById(any())).thenReturn(Map.of(101L, asset()));
         CreateContentArticleService preparer = new CreateContentArticleService(
                 assets, mock(CreateContentArticlePort.class), mock(TaxonomyCatalogPort.class), new StubRichTextSanitizer(), settings,
-                new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC)
+                JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC)
         );
         service = new UpdateContentArticleService(updates, revisions, preparer, settings, Clock.fixed(NOW, ZoneOffset.UTC));
     }

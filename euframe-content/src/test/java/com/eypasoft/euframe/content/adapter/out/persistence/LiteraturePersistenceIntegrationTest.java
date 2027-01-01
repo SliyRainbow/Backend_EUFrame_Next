@@ -17,8 +17,7 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.domain.model.LiteratureContent;
 import com.eypasoft.euframe.content.domain.model.LiteratureWordCount;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,7 +73,7 @@ class LiteraturePersistenceIntegrationTest {
         search = new JdbcContentSearchReader(namedJdbc,
                 ContentPolicyTestFixture.allowingReads());
         revisions = new JdbcArticleRevisionAdapter(namedJdbc,
-                JsonMapper.builder().findAndAddModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build());
+                JsonMapper.builder().build());
         administration = new JdbcContentAdministrationAdapter(namedJdbc);
         cleanup();
         seed();

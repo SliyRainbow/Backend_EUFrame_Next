@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.message.realtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.core.Message;
@@ -33,7 +33,7 @@ class RealtimeOutboxDispatcherTest {
     private final RealtimeOutboxService outbox = mock(RealtimeOutboxService.class);
     private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
     private final RealtimeOutboxDispatcher dispatcher = new RealtimeOutboxDispatcher(
-            outbox, rabbit, new ObjectMapper(), Duration.ofMillis(100));
+            outbox, rabbit, JsonMapper.builder().build(), Duration.ofMillis(100));
 
     @Test
     @SuppressWarnings("unchecked")

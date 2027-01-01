@@ -11,7 +11,7 @@ import com.eypasoft.euframe.content.application.query.ContentBodyAccessService;
 import com.eypasoft.euframe.content.application.query.MediaAssetAccessService;
 import com.eypasoft.euframe.content.application.query.MediaAssetAuthorizationService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +50,7 @@ class ChatMessageMediaAuthorizationIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
 
-        JdbcMediaAssetReader assetReader = new JdbcMediaAssetReader(namedJdbc, new ObjectMapper());
+        JdbcMediaAssetReader assetReader = new JdbcMediaAssetReader(namedJdbc, JsonMapper.builder().build());
         JdbcMediaAssetVisibilityReader visibilityReader = new JdbcMediaAssetVisibilityReader(namedJdbc);
         JdbcContentDownloadReader downloadReader = new JdbcContentDownloadReader(namedJdbc);
         ContentAccessPolicy accessPolicy = mock(ContentAccessPolicy.class);

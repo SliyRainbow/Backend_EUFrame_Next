@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.recommendation.api;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 /**
  * 兴趣引导里的一个选项：一个标签。

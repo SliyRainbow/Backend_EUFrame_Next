@@ -6,16 +6,23 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      spring-ecosystem:
+        patterns:
+          - "org.springframework*"
+          - "org.springdoc:*"
+        update-types:
+          - "major"
+          - "minor"
+          - "patch"
       maven-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "org.springframework*"
+          - "org.springdoc:*"
         update-types:
           - "minor"
           - "patch"
-    ignore:
-      - dependency-name: "org.springframework.boot:spring-boot-starter-parent"
-        update-types:
-          - "version-update:semver-major"
 
   - package-ecosystem: github-actions
     directory: /

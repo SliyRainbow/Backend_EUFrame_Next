@@ -57,7 +57,7 @@ class ApplicationProfileConfigurationTest {
                     assertThat(context.getEnvironment().getProperty("springdoc.swagger-ui.enabled", Boolean.class))
                             .isTrue();
                     String swaggerUiVersion = context.getEnvironment().getProperty("springdoc.swagger-ui.version");
-                    assertThat(swaggerUiVersion).isEqualTo("5.32.8");
+                    assertThat(swaggerUiVersion).isEqualTo("5.36.0");
                     assertThat(context.getResource("classpath:/META-INF/resources/webjars/swagger-ui/"
                             + swaggerUiVersion + "/index.html").exists()).isTrue();
                     assertThat(context.getEnvironment().getProperty("app.security.cookie-secure", Boolean.class))

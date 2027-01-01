@@ -4,9 +4,9 @@ import com.eypasoft.euframe.content.application.port.out.MediaAssetReader;
 import com.eypasoft.euframe.content.domain.model.MediaAsset;
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.api.model.MediaKind;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -87,7 +87,7 @@ public class JdbcMediaAssetReader implements MediaAssetReader {
     private Map<String, Object> readMetadata(String json) throws SQLException {
         try {
             return json == null || json.isBlank() ? Map.of() : objectMapper.readValue(json, METADATA_TYPE);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new SQLException("Invalid media asset metadata JSON", exception);
         }
     }

@@ -1,7 +1,8 @@
 package com.eypasoft.euframe;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.eypasoft.euframe.user.identity.application.AuthService;
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,7 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UserPrivacyHttpIntegrationTest extends ApplicationHttpTestSupport {
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
     private static final String SETTINGS = "/api/v1/me/privacy";
 
     @Test

@@ -6,8 +6,9 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.RedisCallback;
@@ -25,7 +26,7 @@ import static org.mockito.Mockito.when;
 
 /** 校验会话缓存不可用时的回退，以及会话反序列化的类型边界。 */
 class RedisRecommendationSessionStoreTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final RecommendationSession SESSION = new RecommendationSession(42, ContentRating.TEEN, List.of(
             new RecommendedArticle(3, new RecommendationReason(RecallChannel.SIMILAR, 9L)),
             new RecommendedArticle(1, new RecommendationReason(RecallChannel.FOLLOWING, null))));
@@ -46,7 +47,7 @@ class RedisRecommendationSessionStoreTest {
     }
 
     @Test
-    void readsBackOnlyWhatItWrote() throws JsonProcessingException {
+    void readsBackOnlyWhatItWrote() throws JacksonException {
         RedisRecommendationSessionStore store = new RedisRecommendationSessionStore(mock(StringRedisTemplate.class), JSON, clock());
 
         assertThat(store.parse(JSON.writeValueAsString(RedisRecommendationSessionStore.StoredSession.of(

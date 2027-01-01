@@ -18,7 +18,7 @@ import com.eypasoft.euframe.objectstorage.ObjectStorageProviderRegistry;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import com.eypasoft.euframe.objectstorage.local.LocalDiskStorageProvider;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.aop.framework.ProxyFactory;
@@ -58,8 +58,8 @@ class MediaUploadRecoveryIntegrationTest {
         var named = new NamedParameterJdbcTemplate(source);
         var managerA = new DataSourceTransactionManager(source);
         var managerB = new DataSourceTransactionManager(source);
-        var sessionsA = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), managerA, MediaUploadSessionPort.class);
-        var sessionsB = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), managerB, MediaUploadSessionPort.class);
+        var sessionsA = proxy(new JdbcMediaUploadSessionAdapter(named, JsonMapper.builder().build()), managerA, MediaUploadSessionPort.class);
+        var sessionsB = proxy(new JdbcMediaUploadSessionAdapter(named, JsonMapper.builder().build()), managerB, MediaUploadSessionPort.class);
         var workA = proxy(new JdbcMediaUploadWorkAdapter(named, sessionsA), managerA, MediaUploadWorkPort.class);
         var workB = proxy(new JdbcMediaUploadWorkAdapter(named, sessionsB), managerB, MediaUploadWorkPort.class);
         var provider = spy(new LocalDiskStorageProvider("local", directory));
@@ -122,7 +122,7 @@ class MediaUploadRecoveryIntegrationTest {
         var jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         var manager = new DataSourceTransactionManager(source);
-        var sessions = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
+        var sessions = proxy(new JdbcMediaUploadSessionAdapter(named, JsonMapper.builder().build()), manager, MediaUploadSessionPort.class);
         var work = proxy(new JdbcMediaUploadWorkAdapter(named, sessions), manager, MediaUploadWorkPort.class);
         var provider = spy(new LocalDiskStorageProvider("local", directory));
         var registry = mock(ObjectStorageProviderRegistry.class);
