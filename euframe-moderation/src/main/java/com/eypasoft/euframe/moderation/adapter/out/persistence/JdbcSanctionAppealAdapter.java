@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.moderation.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.moderation.application.port.out.SanctionAppealPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -8,8 +9,6 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -114,12 +113,7 @@ public class JdbcSanctionAppealAdapter implements SanctionAppealPersistencePort 
                 rs.getString("status"),
                 hasReviewer ? reviewedBy : null,
                 rs.getString("review_note"),
-                instant(rs, "reviewed_at"),
-                instant(rs, "created_at"));
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
+                JdbcValues.offsetInstant(rs, "reviewed_at"),
+                JdbcValues.offsetInstant(rs, "created_at"));
     }
 }

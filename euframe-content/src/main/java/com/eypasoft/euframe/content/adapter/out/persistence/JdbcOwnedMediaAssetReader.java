@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.api.ForumImageCatalog;
 import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
@@ -185,22 +186,12 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
                 MediaKind.valueOf(rs.getString("media_kind")),
                 rs.getString("mime_type"),
                 rs.getLong("byte_size"),
-                nullableInteger(rs, "width"),
-                nullableInteger(rs, "height"),
-                nullableLong(rs, "duration_ms"),
+                JdbcValues.nullableInt(rs, "width"),
+                JdbcValues.nullableInt(rs, "height"),
+                JdbcValues.nullableLong(rs, "duration_ms"),
                 MediaAssetStatus.valueOf(rs.getString("status")),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getBoolean("in_use"),
                 rs.getBoolean("used_in_article"));
-    }
-
-    private static Integer nullableInteger(ResultSet rs, String column) throws SQLException {
-        int value = rs.getInt(column);
-        return rs.wasNull() ? null : value;
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 }

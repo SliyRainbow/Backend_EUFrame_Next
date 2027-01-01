@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
@@ -743,9 +744,9 @@ public class JdbcContentSearchReader implements ContentSearchReader {
     private SearchRow mapRow(ResultSet rs, int rowNumber) throws SQLException {
         ArticleType type = ArticleType.valueOf(rs.getString("article_type"));
         ContentFeedReader.PreviewData preview = switch (type) {
-            case VIDEO -> new ContentFeedReader.VideoData(nullableLong(rs, "video_duration_ms"));
+            case VIDEO -> new ContentFeedReader.VideoData(JdbcValues.nullableLong(rs, "video_duration_ms"));
             case MUSIC -> new ContentFeedReader.MusicData(rs.getString("music_artist"), rs.getString("album_title"),
-                    nullableLong(rs, "music_duration_ms"));
+                    JdbcValues.nullableLong(rs, "music_duration_ms"));
             case LITERATURE -> new ContentFeedReader.LiteratureData(rs.getInt("word_count"), rs.getInt("reading_minutes"));
             case GALLERY -> new ContentFeedReader.GalleryData(rs.getString("layout_style"));
             case GAME -> new ContentFeedReader.GameData(rs.getString("engine"));
@@ -753,7 +754,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         OffsetDateTime published = rs.getObject("published_at", OffsetDateTime.class);
         return new SearchRow(
                 rs.getLong("id"), rs.getLong("author_id"), rs.getString("title"), rs.getString("summary"),
-                nullableLong(rs, "effective_cover_asset_id"), type,
+                JdbcValues.nullableLong(rs, "effective_cover_asset_id"), type,
                 ArticleStatus.valueOf(rs.getString("status")),
                 ContentRating.valueOf(rs.getString("content_rating")), tags(rs.getArray("tags")),
                 rs.getLong("view_count"), rs.getLong("like_count"),
@@ -767,11 +768,6 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         if (array == null) return List.of();
         Object raw = array.getArray();
         return raw instanceof String[] values ? Arrays.stream(values).filter(Objects::nonNull).toList() : List.of();
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 
     /** 内容分级缺失时按最严格的 GENERAL 兜底，确保默认失败方向为收紧可见范围。 */

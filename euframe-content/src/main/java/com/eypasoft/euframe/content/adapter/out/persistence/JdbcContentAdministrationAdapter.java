@@ -2,6 +2,7 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
@@ -20,9 +21,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -190,9 +189,9 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 new ContentAdministrationView.QueueItem(
                         rs.getLong("id"), ContentAdministrationView.ReviewSubject.valueOf(rs.getString("subject")),
                         ArticleType.valueOf(rs.getString("article_type")), rs.getString("title"), rs.getLong("author_id"),
-                        rs.getString("username"), rs.getString("nickname"), mediaUrl(nullableLong(rs, "cover_asset_id")),
-                        instant(rs, "submitted_at"), rs.getLong("version"),
-                        nullableInt(rs, "chapter_count"), nullableInt(rs, "word_count")
+                        rs.getString("username"), rs.getString("nickname"), mediaUrl(JdbcValues.nullableLong(rs, "cover_asset_id")),
+                        JdbcValues.offsetInstant(rs, "submitted_at"), rs.getLong("version"),
+                        JdbcValues.nullableInt(rs, "chapter_count"), JdbcValues.nullableInt(rs, "word_count")
                 ));
 
         long total;
@@ -257,8 +256,8 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 WHERE a.id=:articleId AND a.deleted_at IS NULL
                 """, Map.of("articleId", articleId), (rs, n) -> new ReviewRecord(
                 rs.getLong("id"), ArticleType.valueOf(rs.getString("article_type")),
-                ArticleStatus.valueOf(rs.getString("status")), rs.getLong("version"), instant(rs, "created_at"),
-                instant(rs, "updated_at"), nullableInstant(rs, "published_at"), rs.getString("rejection_reason"),
+                ArticleStatus.valueOf(rs.getString("status")), rs.getLong("version"), JdbcValues.offsetInstant(rs, "created_at"),
+                JdbcValues.offsetInstant(rs, "updated_at"), JdbcValues.offsetInstant(rs, "published_at"), rs.getString("rejection_reason"),
                 new ContentAdministrationView.ReviewAuthor(rs.getLong("author_id"), rs.getString("username"),
                         rs.getString("nickname"), rs.getLong("submission_count"), rs.getLong("rejected_count")),
                 List.of(), List.of()));
@@ -288,7 +287,7 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 """, Map.of("articleId", articleId), (rs, n) -> new ContentAdministrationView.ReviewEvent(
                 rs.getLong("id"), rs.getLong("reviewer_id"), rs.getString("reviewer_name"), rs.getString("action"),
                 rs.getString("from_status"), rs.getString("to_status"), rs.getString("reason_code"), rs.getString("reason"),
-                rs.getString("internal_note"), instant(rs, "created_at"), rs.getBoolean("revision")));
+                rs.getString("internal_note"), JdbcValues.offsetInstant(rs, "created_at"), rs.getBoolean("revision")));
         return Optional.of(new ReviewRecord(base.id(), base.type(), base.status(), base.version(), base.createdAt(),
                 base.updatedAt(), base.publishedAt(), base.rejectionReason(), base.author(), media, history));
     }
@@ -613,36 +612,19 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     private ContentAdministrationView.Item mapItem(ResultSet rs, int rowNumber) throws SQLException {
         return new ContentAdministrationView.Item(
                 rs.getLong("id"), rs.getLong("author_id"), rs.getString("username"), rs.getString("nickname"),
-                rs.getString("title"), rs.getString("summary"), nullableLong(rs, "cover_asset_id"),
-                mediaUrl(nullableLong(rs, "cover_asset_id")),
+                rs.getString("title"), rs.getString("summary"), JdbcValues.nullableLong(rs, "cover_asset_id"),
+                mediaUrl(JdbcValues.nullableLong(rs, "cover_asset_id")),
                 ArticleType.valueOf(rs.getString("article_type")), ArticleStatus.valueOf(rs.getString("status")),
-                rs.getLong("view_count"), rs.getLong("like_count"), instant(rs, "created_at"), instant(rs, "updated_at"),
+                rs.getLong("view_count"), rs.getLong("like_count"),
+                JdbcValues.offsetInstant(rs, "created_at"), JdbcValues.offsetInstant(rs, "updated_at"),
                 rs.getString("rejection_reason"), revisionStatus(rs),
-                nullableInt(rs, "chapter_count"), nullableInt(rs, "word_count")
+                JdbcValues.nullableInt(rs, "chapter_count"), JdbcValues.nullableInt(rs, "word_count")
         );
     }
 
     private static ArticleRevisionStatus revisionStatus(ResultSet rs) throws SQLException {
         String value = rs.getString("revision_status");
         return value == null ? null : ArticleRevisionStatus.valueOf(value);
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        return rs.getObject(column, OffsetDateTime.class).toInstant();
-    }
-
-    private static Instant nullableInstant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        return (Long) rs.getObject(column);
-    }
-
-    private static Integer nullableInt(ResultSet rs, String column) throws SQLException {
-        Number value = (Number) rs.getObject(column);
-        return value == null ? null : value.intValue();
     }
 
     private static String mediaUrl(Long assetId) {

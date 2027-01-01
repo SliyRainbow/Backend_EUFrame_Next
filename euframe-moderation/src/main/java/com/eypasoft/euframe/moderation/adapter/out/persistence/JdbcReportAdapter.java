@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.moderation.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.moderation.application.port.out.ReportPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -9,8 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -148,12 +147,7 @@ public class JdbcReportAdapter implements ReportPersistencePort {
                 rs.getString("status"),
                 hasHandler ? handledBy : null,
                 rs.getString("handled_note"),
-                instant(rs, "handled_at"),
-                instant(rs, "created_at"));
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        Timestamp value = rs.getTimestamp(column);
-        return value == null ? null : value.toInstant();
+                JdbcValues.timestampInstant(rs, "handled_at"),
+                JdbcValues.timestampInstant(rs, "created_at"));
     }
 }

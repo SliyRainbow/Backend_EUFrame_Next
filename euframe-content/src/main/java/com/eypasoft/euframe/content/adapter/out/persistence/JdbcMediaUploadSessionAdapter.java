@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
@@ -434,12 +435,12 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                 rs.getObject("session_id", UUID.class), rs.getLong("owner_id"),
                 rs.getString("storage_location_code"), rs.getString("bucket_name"), rs.getString("storage_key"),
                 rs.getString("original_filename"), MediaKind.valueOf(rs.getString("media_kind")),
-                rs.getString("expected_mime_type"), rs.getLong("expected_size"), instant(rs, "expires_at"),
-                strategy == null ? null : UploadStrategy.valueOf(strategy), nullableLong(rs, "part_size"),
-                nullableInteger(rs, "total_parts"), rs.getString("provider_upload_id"),
-                rs.getObject("idempotency_key", UUID.class), instant(rs, "last_activity_at"),
-                MediaUploadStatus.valueOf(rs.getString("status")), nullableLong(rs, "asset_id"),
-                rs.getString("failure_code"), rs.getString("failure_reason"), nullableInstant(rs, "aborted_at"),
+                rs.getString("expected_mime_type"), rs.getLong("expected_size"), JdbcValues.offsetInstant(rs, "expires_at"),
+                strategy == null ? null : UploadStrategy.valueOf(strategy), JdbcValues.nullableLong(rs, "part_size"),
+                JdbcValues.nullableInt(rs, "total_parts"), rs.getString("provider_upload_id"),
+                rs.getObject("idempotency_key", UUID.class), JdbcValues.offsetInstant(rs, "last_activity_at"),
+                MediaUploadStatus.valueOf(rs.getString("status")), JdbcValues.nullableLong(rs, "asset_id"),
+                rs.getString("failure_code"), rs.getString("failure_reason"), JdbcValues.offsetInstant(rs, "aborted_at"),
                 UploadPurpose.valueOf(rs.getString("purpose"))
         );
     }
@@ -447,7 +448,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
     private StoredPart mapPart(ResultSet rs, int rowNumber) throws SQLException {
         return new StoredPart(
                 rs.getInt("part_number"), rs.getLong("byte_size"), rs.getString("etag"),
-                instant(rs, "uploaded_at"));
+                JdbcValues.offsetInstant(rs, "uploaded_at"));
     }
 
     private String metadataJson(StoredMediaObject object) {
@@ -456,24 +457,5 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         } catch (JacksonException exception) {
             throw new IllegalStateException("无法序列化媒体元数据", exception);
         }
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        return rs.getObject(column, OffsetDateTime.class).toInstant();
-    }
-
-    private static Instant nullableInstant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
-    }
-
-    private static Integer nullableInteger(ResultSet rs, String column) throws SQLException {
-        int value = rs.getInt(column);
-        return rs.wasNull() ? null : value;
     }
 }

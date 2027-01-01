@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.engagement.interaction.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.engagement.api.ModerateCommentsUseCase;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentModerationPort;
@@ -11,8 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -89,8 +88,8 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
                 rs.getString("article_title"),
                 rs.getString("article_type"),
                 rs.getLong("user_id"),
-                nullableLong(rs, "parent_id"),
-                nullableLong(rs, "reply_to_user_id"),
+                JdbcValues.nullableLong(rs, "parent_id"),
+                JdbcValues.nullableLong(rs, "reply_to_user_id"),
                 rs.getString("guest_reply_to_name"),
                 rs.getString("status"),
                 rs.getString("content_text"),
@@ -198,12 +197,12 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
     }
 
     private CommentRow row(ResultSet rs, int rowNumber) throws SQLException {
-        Long parentId = nullableLong(rs, "parent_id");
+        Long parentId = JdbcValues.nullableLong(rs, "parent_id");
         String rawParentStatus = rs.getString("parent_status");
         ReplyTarget replyTarget = parentId == null ? null : new ReplyTarget(
-                nullableLong(rs, "reply_to_user_id"),
+                JdbcValues.nullableLong(rs, "reply_to_user_id"),
                 rs.getString("guest_reply_to_name"),
-                nullableLong(rs, "parent_user_id"),
+                JdbcValues.nullableLong(rs, "parent_user_id"),
                 rs.getString("parent_guest_author_name"),
                 rs.getString("parent_excerpt"),
                 rawParentStatus == null ? null : ModerateCommentsUseCase.Status.valueOf(rawParentStatus)
@@ -213,19 +212,10 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
                 rs.getLong("user_id"), rs.getString("guest_author_name"), parentId, replyTarget,
                 rs.getInt("reply_count"), rs.getString("content_text"),
                 ModerateCommentsUseCase.Status.valueOf(rs.getString("status")), rs.getLong("like_count"),
-                instant(rs, "created_at"), nullableLong(rs, "deleted_by"), instant(rs, "deleted_at"),
+                JdbcValues.offsetInstant(rs, "created_at"), JdbcValues.nullableLong(rs, "deleted_by"),
+                JdbcValues.offsetInstant(rs, "deleted_at"),
                 rs.getString("delete_reason")
         );
-    }
-
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
-        return value == null ? null : value.toInstant();
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
     }
 
     private static List<Long> mentionIds(ResultSet rs) throws SQLException {
