@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.Period;
 import java.util.Optional;
 
 /**
@@ -26,8 +25,6 @@ import java.util.Optional;
  */
 @Service
 public class ContentAccessPassService implements ContentAccessPassQuery, ContentAccessPassAdministration {
-
-    private static final int ADULT_AGE = 18;
 
     private final AccessPassPersistencePort passes;
     private final IdentityAccountDirectory accounts;
@@ -59,7 +56,7 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         return passes.findCurrent(userId)
                 .filter(pass -> pass.activeAt(now))
                 .map(pass -> {
-                    if (pass.rating() == PassRating.ADULT && isKnownMinor(userId)) {
+                    if (pass.rating() == PassRating.ADULT && AccessPassAgePolicy.isKnownMinor(birthdays, clock, userId)) {
                         return PassRating.TEEN.name();
                     }
                     return pass.rating().name();
@@ -79,7 +76,7 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         requireAdmin(operator);
         PassRating rating = Optional.ofNullable(command).flatMap(given -> PassRating.parse(given.maxRating()))
                 .orElseThrow(() -> new BusinessException(400, "content_pass.rating_invalid", "请选择有效的通行证分级（TEEN 或 ADULT）"));
-        if (rating.adultsOnly() && isKnownMinor(userId)) {
+        if (rating.adultsOnly() && AccessPassAgePolicy.isKnownMinor(birthdays, clock, userId)) {
             throw new BusinessException(403, "content_pass.under_age", "该用户未满 18 周岁，不能授予成人通行证");
         }
         Instant now = clock.now();
@@ -104,12 +101,6 @@ public class ContentAccessPassService implements ContentAccessPassQuery, Content
         AccessPass current = passes.findCurrent(userId)
                 .orElseThrow(() -> new BusinessException(400, "content_pass.nothing_to_revoke", "该用户没有可撤销的通行证"));
         passes.revoke(current.id(), operator.getId(), clock.now());
-    }
-
-    private boolean isKnownMinor(long userId) {
-        return birthdays.birthdayOf(userId)
-                .map(birthday -> Period.between(birthday, clock.today()).getYears() < ADULT_AGE)
-                .orElse(false);
     }
 
     private static void requireAdmin(AuthenticatedAccount operator) {
