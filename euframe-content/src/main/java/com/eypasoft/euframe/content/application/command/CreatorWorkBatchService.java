@@ -15,6 +15,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * 创作者作品批量操作服务：在单次事务中通过集合化 JDBC 查询与更新完成批量删除和状态变更，
@@ -35,48 +37,20 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
     @Transactional
     public BatchResult batchDelete(long actorId, List<WorkTarget> items) {
         validateBatchInput(actorId, items);
-        FailedItem[] failures = new FailedItem[items.size()];
-        boolean[] succeededFlags = new boolean[items.size()];
-        List<IndexedTarget> validItems = validateItems(items, failures);
-        if (validItems.isEmpty()) {
-            return buildResult(items, succeededFlags, failures);
-        }
-
-        List<Long> validIds = validItems.stream().map(item -> item.target().id()).toList();
-        Map<Long, BatchArticleState> states = articles.findBatchStates(validIds);
-        List<IndexedTarget> eligible = new ArrayList<>(validItems.size());
-        List<VersionedArticle> versionedTargets = new ArrayList<>(validItems.size());
-
-        for (IndexedTarget item : validItems) {
-            long id = item.target().id();
-            BatchArticleState current = states.get(id);
-            if (current == null) {
-                failures[item.index()] = new FailedItem(Long.toString(id), 404, "文章不存在");
-            } else if (current.authorId() != actorId) {
-                failures[item.index()] = new FailedItem(Long.toString(id), 403, "无权删除他人的文章");
-            } else if (current.version() != item.target().expectedVersion()) {
-                failures[item.index()] = new FailedItem(Long.toString(id), 409, "文章已在别处改过，请刷新后再删除");
-            } else {
-                eligible.add(item);
-                versionedTargets.add(new VersionedArticle(id, item.target().expectedVersion()));
-            }
-        }
-
-        if (!versionedTargets.isEmpty()) {
-            Set<Long> deletedIds = articles.batchSoftDelete(actorId, versionedTargets);
-            if (!deletedIds.isEmpty()) {
-                revisions.deleteBatch(deletedIds);
-            }
-            for (IndexedTarget item : eligible) {
-                long id = item.target().id();
-                if (deletedIds.contains(id)) {
-                    succeededFlags[item.index()] = true;
-                } else {
-                    failures[item.index()] = new FailedItem(Long.toString(id), 409, "文章已在别处改过，请刷新后再删除");
+        return executeBatch(
+                actorId,
+                items,
+                "无权删除他人的文章",
+                "文章已在别处改过，请刷新后再删除",
+                null,
+                versionedTargets -> {
+                    Set<Long> deletedIds = articles.batchSoftDelete(actorId, versionedTargets);
+                    if (!deletedIds.isEmpty()) {
+                        revisions.deleteBatch(deletedIds);
+                    }
+                    return deletedIds;
                 }
-            }
-        }
-        return buildResult(items, succeededFlags, failures);
+        );
     }
 
     @Override
@@ -84,6 +58,24 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
     public BatchResult batchUpdateStatus(long actorId, ArticleStatus targetStatus, List<WorkTarget> items) {
         validateBatchInput(actorId, items);
         TransitionContentArticleStatusService.validateSupportedTarget(targetStatus);
+        return executeBatch(
+                actorId,
+                items,
+                "无权操作他人的文章",
+                "文章已在别处改过，请刷新后再操作",
+                current -> TransitionContentArticleStatusService.validateTransition(current.status(), targetStatus),
+                versionedTargets -> articles.batchUpdateStatus(actorId, targetStatus, versionedTargets)
+        );
+    }
+
+    private BatchResult executeBatch(
+            long actorId,
+            List<WorkTarget> items,
+            String forbiddenMessage,
+            String conflictMessage,
+            Consumer<BatchArticleState> stateValidator,
+            Function<List<VersionedArticle>, Set<Long>> batchExecutor
+    ) {
         FailedItem[] failures = new FailedItem[items.size()];
         boolean[] succeededFlags = new boolean[items.size()];
         List<IndexedTarget> validItems = validateItems(items, failures);
@@ -104,17 +96,19 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
                 continue;
             }
             if (current.authorId() != actorId) {
-                failures[item.index()] = new FailedItem(Long.toString(id), 403, "无权操作他人的文章");
+                failures[item.index()] = new FailedItem(Long.toString(id), 403, forbiddenMessage);
                 continue;
             }
-            try {
-                TransitionContentArticleStatusService.validateTransition(current.status(), targetStatus);
-            } catch (BusinessException exception) {
-                failures[item.index()] = new FailedItem(Long.toString(id), exception.getStatus(), exception.getMessage());
-                continue;
+            if (stateValidator != null) {
+                try {
+                    stateValidator.accept(current);
+                } catch (BusinessException exception) {
+                    failures[item.index()] = new FailedItem(Long.toString(id), exception.getStatus(), exception.getMessage());
+                    continue;
+                }
             }
             if (current.version() != item.target().expectedVersion()) {
-                failures[item.index()] = new FailedItem(Long.toString(id), 409, "文章已在别处改过，请刷新后再操作");
+                failures[item.index()] = new FailedItem(Long.toString(id), 409, conflictMessage);
                 continue;
             }
             eligible.add(item);
@@ -122,13 +116,13 @@ public class CreatorWorkBatchService implements BatchManageCreatorWorksUseCase {
         }
 
         if (!versionedTargets.isEmpty()) {
-            Set<Long> updatedIds = articles.batchUpdateStatus(actorId, targetStatus, versionedTargets);
+            Set<Long> appliedIds = batchExecutor.apply(versionedTargets);
             for (IndexedTarget item : eligible) {
                 long id = item.target().id();
-                if (updatedIds.contains(id)) {
+                if (appliedIds.contains(id)) {
                     succeededFlags[item.index()] = true;
                 } else {
-                    failures[item.index()] = new FailedItem(Long.toString(id), 409, "文章已在别处改过，请刷新后再操作");
+                    failures[item.index()] = new FailedItem(Long.toString(id), 409, conflictMessage);
                 }
             }
         }
