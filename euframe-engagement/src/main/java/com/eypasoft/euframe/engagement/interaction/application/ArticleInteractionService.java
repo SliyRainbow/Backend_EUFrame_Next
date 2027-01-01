@@ -6,6 +6,7 @@ import com.eypasoft.euframe.common.model.AuthorSummary;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.engagement.interaction.application.port.in.ArticleInteractionUseCase;
 import com.eypasoft.euframe.engagement.interaction.application.port.out.ArticleInteractionAccessPort;
@@ -128,7 +129,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Override
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean addArticleLike(long articleId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         if (persistence.addArticleLike(articleId, actorId)) {
             engagementChanges.engagementChanged(actorId);
@@ -140,7 +141,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Override
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean removeArticleLike(long articleId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         if (persistence.removeArticleLike(articleId, actorId)) engagementChanges.engagementChanged(actorId);
         return false;
@@ -169,7 +170,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     @Transactional
     public CommentView createComment(long articleId, long actorId, CreateComment command) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         // 专用业务码：客户端据此隐藏评论输入区，不能靠匹配文案判断（换语言即失效）
         if (!settings.allowComments()) {
@@ -247,7 +248,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     @Transactional
     public int deleteOwnComment(long articleId, long commentId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (articleId <= 0 || commentId <= 0) {
             throw new BusinessException(400, "评论参数无效");
         }
@@ -261,7 +262,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Override
     @Transactional
     public CommentView editOwnComment(long articleId, long commentId, long actorId, String content) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         if (commentId <= 0) {
             throw new BusinessException(400, "评论参数无效");
@@ -304,7 +305,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     }
 
     private CommentView updateCommentPin(long articleId, long commentId, long actorId, boolean pin) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         if (commentId <= 0) {
             throw new BusinessException(400, "评论参数无效");
@@ -453,7 +454,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
 
     @Override
     public boolean addCommentLike(long articleId, long commentId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         InteractionPersistencePort.CommentTarget target = persistence.findVisibleComment(articleId, commentId)
                 .orElseThrow(() -> new BusinessException(404, "评论不存在"));
@@ -518,7 +519,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
 
     @Override
     public boolean removeCommentLike(long articleId, long commentId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         requireAccessible(articleId, actorId);
         if (!persistence.findVisibleComment(articleId, commentId).isPresent()) {
             throw new BusinessException(404, "评论不存在");
@@ -530,7 +531,7 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     @Override
     @Transactional(readOnly = true)
     public UserCommentPage getUserComments(long userId, Long viewerId, int page, int size) {
-        requireActor(userId);
+        AuthenticatedPrincipals.requireActorId(userId);
         int safePage = Math.max(1, page);
         int safeSize = Math.clamp(size, 1, 50);
         int offset = Math.multiplyExact(safePage - 1, safeSize);
@@ -583,10 +584,6 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         if (articleId <= 0 || !access.canInteract(articleId, actorId)) {
             throw new BusinessException(404, "文章不存在或不可交互");
         }
-    }
-
-    private static void requireActor(long actorId) {
-        if (actorId <= 0) throw new BusinessException(401, "请先登录");
     }
 
     /** 控制字符（零宽、双向覆写这些）在净化前就要剥掉，白名单只管标签管不到它们。 */

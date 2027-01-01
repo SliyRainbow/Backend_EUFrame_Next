@@ -171,6 +171,41 @@ class AuthenticatedPrincipalsTest {
                 "auth.login_required", "请先登录");
     }
 
+    @Test
+    void requireActorIdPrimitiveAcceptsPositiveAndRejectsZeroOrNegative() {
+        assertEquals(1L, AuthenticatedPrincipals.requireActorId(1L));
+        assertEquals(42L, AuthenticatedPrincipals.requireActorId(42L));
+
+        assertPlainUnauthorized(
+                assertThrows(BusinessException.class, () -> AuthenticatedPrincipals.requireActorId(0L)),
+                "请先登录");
+        assertPlainUnauthorized(
+                assertThrows(BusinessException.class, () -> AuthenticatedPrincipals.requireActorId(-1L)),
+                "请先登录");
+        assertPlainUnauthorized(
+                assertThrows(BusinessException.class, () -> AuthenticatedPrincipals.requireActorId(Long.MIN_VALUE)),
+                "请先登录");
+    }
+
+    @Test
+    void requireActorIdKeyedAcceptsPositiveAndRejectsNullZeroOrNegative() {
+        assertEquals(1L, AuthenticatedPrincipals.requireActorId(1L, "api.authentication_required", "请先登录"));
+        assertEquals(99L, AuthenticatedPrincipals.requireActorId(99L, "api.authentication_required", "请先登录"));
+
+        assertKeyedUnauthorized(
+                assertThrows(BusinessException.class,
+                        () -> AuthenticatedPrincipals.requireActorId(null, "api.authentication_required", "请先登录")),
+                "api.authentication_required", "请先登录");
+        assertKeyedUnauthorized(
+                assertThrows(BusinessException.class,
+                        () -> AuthenticatedPrincipals.requireActorId(0L, "api.authentication_required", "请先登录")),
+                "api.authentication_required", "请先登录");
+        assertKeyedUnauthorized(
+                assertThrows(BusinessException.class,
+                        () -> AuthenticatedPrincipals.requireActorId(-7L, "api.authentication_required", "请先登录")),
+                "api.authentication_required", "请先登录");
+    }
+
     private static void assertPlainUnauthorized(BusinessException ex, String expectedMessage) {
         assertEquals(401, ex.getStatus());
         assertEquals(FailureReason.forStatus(401), ex.getReason());

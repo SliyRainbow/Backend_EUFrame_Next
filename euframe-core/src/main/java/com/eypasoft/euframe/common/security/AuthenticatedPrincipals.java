@@ -3,7 +3,7 @@ package com.eypasoft.euframe.common.security;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * Shared 401 principal validation helpers for web controllers.
+ * Shared 401 principal and actor ID validation helpers for web controllers and services.
  */
 public final class AuthenticatedPrincipals {
 
@@ -24,6 +24,20 @@ public final class AuthenticatedPrincipals {
 
     public static long requirePositiveUserId(AuthenticatedUser user, String messageKey, String defaultMessage) {
         return requirePositiveUser(user, messageKey, defaultMessage).getId();
+    }
+
+    public static long requireActorId(long actorId) {
+        if (actorId <= 0) {
+            throw unauthorized("请先登录");
+        }
+        return actorId;
+    }
+
+    public static long requireActorId(Long actorId, String messageKey, String defaultMessage) {
+        if (actorId == null || actorId <= 0) {
+            throw unauthorized(messageKey, defaultMessage);
+        }
+        return actorId;
     }
 
     public static AuthenticatedUser requireUser(AuthenticatedUser user, String defaultMessage) {
