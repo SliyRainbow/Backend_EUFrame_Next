@@ -42,16 +42,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.usernameNormalized = :account")
     Optional<User> findByUsernameForUpdate(String account);
 
+    Page<User> findByStatusOrderByIdDesc(Integer status, Pageable pageable);
+
     @Query(
             value = """
                     select u from User u
                     where u.status = 1
-                      and (:keyword = ''
-                        or u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
+                      and (u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
                         or lower(coalesce(u.nickname, '')) like concat('%', :escapedKeyword, '%') escape '\\')
                     order by
                       case
-                        when :keyword = '' then 0
                         when lower(coalesce(u.nickname, '')) = :keyword or u.usernameNormalized = :keyword then 0
                         when lower(coalesce(u.nickname, '')) like concat(:escapedKeyword, '%') escape '\\'
                           or u.usernameNormalized like concat(:escapedKeyword, '%') escape '\\' then 1
@@ -62,8 +62,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
             countQuery = """
                     select count(u) from User u
                     where u.status = 1
-                      and (:keyword = ''
-                        or u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
+                      and (u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
                         or lower(coalesce(u.nickname, '')) like concat('%', :escapedKeyword, '%') escape '\\')
                     """
     )
@@ -71,12 +70,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     @Query("""
             select u from User u
-            where :keyword = ''
-               or u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
+            where u.usernameNormalized like concat('%', :escapedKeyword, '%') escape '\\'
                or u.emailNormalized like concat('%', :escapedKeyword, '%') escape '\\'
                or lower(coalesce(u.nickname, '')) like concat('%', :escapedKeyword, '%') escape '\\'
             """)
-    Page<User> searchAdminUsers(String keyword, String escapedKeyword, Pageable pageable);
+    Page<User> searchAdminUsers(String escapedKeyword, Pageable pageable);
 
     private static String normalize(String value) {
         return value == null ? null : value.trim().toLowerCase(Locale.ROOT);
