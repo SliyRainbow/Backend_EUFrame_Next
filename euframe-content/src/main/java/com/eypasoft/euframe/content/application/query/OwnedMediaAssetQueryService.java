@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.application.query;
 import com.eypasoft.euframe.content.api.query.MediaAssetCatalogView;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.content.api.ForumImageCatalog;
 import com.eypasoft.euframe.content.application.port.in.GetOwnedMediaAssetsUseCase;
 import com.eypasoft.euframe.content.application.port.out.OwnedMediaAssetReader;
@@ -13,8 +14,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -240,13 +239,7 @@ public class OwnedMediaAssetQueryService implements GetOwnedMediaAssetsUseCase, 
 
     private static String keywordFingerprint(String normalizedKeyword) {
         if (normalizedKeyword == null || normalizedKeyword.isEmpty()) return "-";
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(normalizedKeyword.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest, 0, 8);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
+        return HexFormat.of().formatHex(Sha256.digest(normalizedKeyword.toLowerCase(Locale.ROOT)), 0, 8);
     }
 
     private static void requireOwner(long ownerId) {

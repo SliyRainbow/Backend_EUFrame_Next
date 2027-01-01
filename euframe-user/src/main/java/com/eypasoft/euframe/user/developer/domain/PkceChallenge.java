@@ -1,9 +1,9 @@
 package com.eypasoft.euframe.user.developer.domain;
 
+import com.eypasoft.euframe.common.utils.Sha256;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Base64;
 import java.util.regex.Pattern;
 
 /**
@@ -43,12 +43,6 @@ public final class PkceChallenge {
     }
 
     public static String computeS256(String codeVerifier) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(codeVerifier.getBytes(StandardCharsets.US_ASCII));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
+        return Sha256.base64Url(codeVerifier, StandardCharsets.US_ASCII);
     }
 }

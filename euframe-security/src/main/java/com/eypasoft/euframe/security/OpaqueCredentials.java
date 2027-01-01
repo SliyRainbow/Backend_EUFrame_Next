@@ -1,8 +1,7 @@
 package com.eypasoft.euframe.security;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.eypasoft.euframe.common.utils.Sha256;
+
 import java.security.SecureRandom;
 import java.util.Base64;
 
@@ -19,10 +18,6 @@ public final class OpaqueCredentials {
     }
 
     public static byte[] digest(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
+        return Sha256.digest(value);
     }
 }

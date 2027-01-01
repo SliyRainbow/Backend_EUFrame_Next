@@ -2,12 +2,9 @@ package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.order.application.CheckoutService.ConfirmedTotal;
 import com.eypasoft.euframe.commerce.order.application.CheckoutService.Item;
+import com.eypasoft.euframe.common.utils.Sha256;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 
 /** Includes the requested goods, destination and confirmed prices. Reordering inputs does not create a new intent. */
@@ -29,10 +26,6 @@ final class CheckoutFingerprint {
                     .forEach(total -> value.append('|').append(total.merchantId()).append('/')
                             .append(total.totalAmount().stripTrailingZeros()).append('/').append(total.totalPoints()));
         }
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.toString().getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
+        return Sha256.hex(value.toString());
     }
 }
