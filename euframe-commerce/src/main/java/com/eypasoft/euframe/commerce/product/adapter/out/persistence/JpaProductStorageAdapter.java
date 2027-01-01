@@ -21,7 +21,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -145,24 +146,36 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                                                    StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         StorefrontFilter effective = filter == null ? StorefrontFilter.NONE : filter;
         if (effective.minPointsExceedsLongMax()) return PageResult.of(List.of(), window, 0);
-        PageRequest request = PageRequest.of(window.number(), window.size());
-        String listed = ProductStatus.LISTED.name();
         List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
         String pattern = SqlLikePatterns.containsLower(keyword);
-        boolean applySkuFilter = effective.hasSkuPredicates();
-        String currencyType = effective.currencyType() == null ? null : effective.currencyType().name();
-        BigDecimal minCashPrice = effective.isPointsPricing() ? null : effective.minPrice();
-        BigDecimal maxCashPrice = effective.isPointsPricing() ? null : effective.maxPrice();
-        Long minPointsPrice = effective.minPointsBound();
-        Long maxPointsPrice = effective.maxPointsBound();
-        boolean inStockOnly = effective.inStockOnly();
-        if (sort != StorefrontSort.LATEST) {
-            return findListedCardsByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
+        if (sort == StorefrontSort.LATEST) {
+            return findListedCardsLatest(merchantId, categoryFilter, pattern, effective, window);
         }
-        Page<ProductRepository.ProductCardRow> page = products.findListedCardsLatest(
-                listed, merchantId, categoryFilter, pattern, applySkuFilter,
-                currencyType, minCashPrice, maxCashPrice, minPointsPrice, maxPointsPrice, inStockOnly, request);
-        return PageResult.of(toCardBatch(page.getContent()), window, page.getTotalElements());
+        return findListedCardsByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
+    }
+
+    /** 按最新上架倒序分页查询轻量商品卡片，通过动态谓词与早停分页命中部分索引并批量装配在售规格。 */
+    private PageResult<ProductCard> findListedCardsLatest(Long merchantId, List<Long> categoryIds, String pattern,
+                                                          StorefrontFilter filter, PageWindow window) {
+        Map<String, Object> params = new HashMap<>();
+        String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
+        long offset = (long) window.number() * window.size();
+        params.put("limit", window.size());
+        params.put("offset", offset);
+        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
+                + " FROM commerce.product p"
+                + whereClause
+                + " ORDER BY p.listed_at DESC, p.id DESC"
+                + " LIMIT :limit OFFSET :offset";
+        List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params,
+                (rs, rowNum) -> mapProductCardRow(rs));
+        long total = offset == 0 && rows.size() < window.size()
+                ? rows.size()
+                : countListed(whereClause, params);
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), window, total);
+        }
+        return PageResult.of(toCardBatch(rows), window, total);
     }
 
     /** 按价格、销量或评分指标分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
@@ -179,20 +192,8 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                 + " FROM commerce.product p "
                 + metricJoinAndOrder(sort, filter, whereClause)
                 + " LIMIT :limit OFFSET :offset";
-        List<MetricProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) -> {
-            long id = rs.getLong("id");
-            long mId = rs.getLong("merchant_id");
-            Long categoryId = rs.getObject("category_id", Long.class);
-            String title = rs.getString("title");
-            String subtitle = rs.getString("subtitle");
-            String coverUrl = rs.getString("cover_url");
-            Timestamp listedTs = rs.getTimestamp("listed_at");
-            Instant listedAt = listedTs == null ? null : listedTs.toInstant();
-            long totalCount = rs.getLong("total_count");
-            return new MetricProductCardRow(
-                    new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt),
-                    totalCount);
-        });
+        List<MetricProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) ->
+                new MetricProductCardRow(mapProductCardRow(rs), rs.getLong("total_count")));
         if (rows.isEmpty()) {
             long total = offset == 0 ? 0L : countListed(whereClause, params);
             return PageResult.of(List.of(), window, total);
@@ -202,6 +203,18 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                 .map(MetricProductCardRow::card)
                 .toList();
         return PageResult.of(toCardBatch(cardRows), window, total);
+    }
+
+    private static ProductRepository.ProductCardRow mapProductCardRow(ResultSet rs) throws SQLException {
+        long id = rs.getLong("id");
+        long mId = rs.getLong("merchant_id");
+        Long categoryId = rs.getObject("category_id", Long.class);
+        String title = rs.getString("title");
+        String subtitle = rs.getString("subtitle");
+        String coverUrl = rs.getString("cover_url");
+        Timestamp listedTs = rs.getTimestamp("listed_at");
+        Instant listedAt = listedTs == null ? null : listedTs.toInstant();
+        return new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt);
     }
 
     private long countListed(String whereClause, Map<String, Object> params) {

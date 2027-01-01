@@ -3,12 +3,12 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.commerce.application.port.in.MerchantApplicationView;
 import com.eypasoft.euframe.commerce.application.port.in.ReviewMerchantApplicationUseCase;
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -24,7 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import java.util.Locale;
 
 /**
  * 商户入驻审核台。
@@ -55,7 +54,9 @@ public class AdminMerchantApplicationController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return new ApiData<>(review.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(review.list(
+                EnumQueryParams.parseRequired(status, MerchantApplicationStatus.class, "commerce.merchant.invalid_status", "入驻申请状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/{applicationId}", produces = "application/json")
@@ -83,13 +84,6 @@ public class AdminMerchantApplicationController {
                 AuthenticatedPrincipals.requireUserId(reviewer, "commerce.merchant.login_required", "请先登录"), request.reason()));
     }
 
-    private static MerchantApplicationStatus parseStatus(String status) {
-        try {
-            return MerchantApplicationStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.merchant.invalid_status", "入驻申请状态无效");
-        }
-    }
     record ApproveRequest(@Size(max = 500) String note) { }
 
     record RejectRequest(@NotBlank @Size(max = 500) String reason) { }

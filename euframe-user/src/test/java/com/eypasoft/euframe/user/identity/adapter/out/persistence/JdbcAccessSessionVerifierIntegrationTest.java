@@ -54,12 +54,6 @@ class JdbcAccessSessionVerifierIntegrationTest {
         cleanup();
     }
 
-    private void cleanup() {
-        if (jdbc == null) return;
-        jdbc.update("DELETE FROM identity.auth_session WHERE user_id = ?", USER_ID);
-        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", USER_ID);
-    }
-
     @Test
     void authenticatesAnActiveSessionWithOneStatement() {
         insertSession(SESSION_ID, TOKEN_VERSION, "now() + interval '1 hour'", null);
@@ -106,6 +100,12 @@ class JdbcAccessSessionVerifierIntegrationTest {
                 VALUES (?, ?, ?, ?, repeat('a', 64), ?, now(), %s, %s)
                 """.formatted(expiresAt, revokedAt == null ? "NULL" : revokedAt),
                 sessionId, USER_ID, sessionId, "selector-" + sessionId, tokenVersion);
+    }
+
+    private void cleanup() {
+        if (jdbc == null) return;
+        jdbc.update("DELETE FROM identity.auth_session WHERE user_id = ?", USER_ID);
+        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", USER_ID);
     }
 
     /** 只统计语句准备次数：JdbcTemplate 每条 SQL 调一次 prepareStatement。 */

@@ -5,12 +5,12 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.order.application.MerchantOrderService;
 import com.eypasoft.euframe.commerce.order.application.OrderShippingService;
 import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Locale;
 
 /**
  * 商户经营自家订单的入口：查单、发货。
@@ -57,7 +56,9 @@ public class MerchantOrderController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         return new ApiData<>(orderService.list(
-                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), parseStatus(status), new PageWindow(page - 1, size)));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                EnumQueryParams.parseOptional(status, OrderStatus.class, "commerce.order.invalid_status", "订单状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     /**
@@ -90,15 +91,6 @@ public class MerchantOrderController {
                 request.carrier(), request.trackingNo(), request.note()));
     }
 
-    /** 不传状态表示不筛选，返回全部。 */
-    private static OrderStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.order.invalid_status", "订单状态无效");
-        }
-    }
     /**
      * 发货请求的结构与格式校验；发货状态规则由 {@link OrderShipment} 负责。
      */

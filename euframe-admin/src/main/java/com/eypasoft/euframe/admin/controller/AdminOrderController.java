@@ -9,10 +9,10 @@ import com.eypasoft.euframe.commerce.application.port.in.OverseeOrdersUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.OverseeOrdersUseCase.OrderEventView;
 import com.eypasoft.euframe.commerce.application.port.in.RefundView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 订单总览：全站订单、单张订单的状态变迁、现金支付、售后与退款，以及收到了钱却没入账、等着退回的款项。
@@ -65,7 +64,9 @@ public class AdminOrderController {
             List<OrderView> found = orders.findByOrderNo(orderNo).stream().toList();
             return new ApiData<>(PageResult.of(found, window, found.size()));
         }
-        return new ApiData<>(orders.list(parseStatus(status), merchantId, window));
+        return new ApiData<>(orders.list(
+                EnumQueryParams.parseOptional(status, OrderStatus.class, "commerce.order.invalid_status", "订单状态无效"),
+                merchantId, window));
     }
 
     /**
@@ -84,15 +85,6 @@ public class AdminOrderController {
     public ApiData<OrderDetail> get(@PathVariable long orderId) {
         return new ApiData<>(new OrderDetail(orders.get(orderId), orders.timeline(orderId),
                 payments.paymentsOf(orderId), afterSales.ofOrder(orderId), afterSales.refundsOfOrder(orderId)));
-    }
-
-    private static OrderStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.order.invalid_status", "订单状态无效");
-        }
     }
 
     /** 后台的订单详情：订单本身、状态变迁、开过的现金支付链接、售后与退款。 */

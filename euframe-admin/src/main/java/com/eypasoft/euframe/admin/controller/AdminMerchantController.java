@@ -7,12 +7,12 @@ import com.eypasoft.euframe.commerce.application.port.in.AdministerMerchantUseCa
 import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUseCase.MerchantFundsView;
 import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUseCase;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 店铺处置台：查看店铺与它的钱、暂停、恢复、关店、调整抽成分级。
@@ -61,7 +60,9 @@ public class AdminMerchantController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return new ApiData<>(merchants.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(merchants.list(
+                EnumQueryParams.parseOptional(status, MerchantStatus.class, "commerce.merchant.invalid_status", "店铺状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/tiers", produces = "application/json")
@@ -118,14 +119,6 @@ public class AdminMerchantController {
                 request.reason()));
     }
 
-    private static MerchantStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return MerchantStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.merchant.invalid_status", "店铺状态无效");
-        }
-    }
     record ReasonRequest(@NotBlank @Size(max = 500) String reason) { }
 
     record NoteRequest(@Size(max = 500) String reason) { }

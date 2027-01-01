@@ -8,12 +8,12 @@ import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -32,7 +32,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 店主处理本店的售后：同意、拒绝、确认收到退货，以及查看；还有本店的退货地址（同意退货时买家照着它寄回）。
@@ -60,7 +59,9 @@ public class MerchantAfterSaleController {
                                                   @RequestParam(defaultValue = "1") @Min(1) int page,
                                                   @RequestParam(defaultValue = "20") @Min(1) @Max(60) int size,
                                                   @AuthenticationPrincipal AuthenticatedUser user) {
-        return new ApiData<>(afterSales.list(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), parseStatus(status),
+        return new ApiData<>(afterSales.list(
+                AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
+                EnumQueryParams.parseOptional(status, AfterSaleStatus.class, "commerce.after_sale.invalid_status", "售后状态无效"),
                 new PageWindow(page - 1, size)));
     }
 
@@ -112,14 +113,6 @@ public class MerchantAfterSaleController {
                 returnAddresses.save(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), request.toConsignee())));
     }
 
-    private static AfterSaleStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return AfterSaleStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
-        }
-    }
     record RejectRequest(@NotBlank @Size(max = AfterSale.TEXT_MAX_LENGTH) String note,
                          @Size(max = AfterSaleEvidenceMediaPort.MAX_EVIDENCE_PER_EVENT)
                          List<@NotNull @Min(1) Long> evidenceAssetIds) {

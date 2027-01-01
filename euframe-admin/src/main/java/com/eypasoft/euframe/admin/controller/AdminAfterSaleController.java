@@ -4,12 +4,12 @@ import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.application.port.in.ArbitrateAfterSaleUseCase;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import java.util.Locale;
 
 /**
  * 售后裁定台：买家申请平台介入的售后由这里裁定，退款失败的由这里重新发起。
@@ -53,7 +52,9 @@ public class AdminAfterSaleController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return new ApiData<>(afterSales.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(afterSales.list(
+                EnumQueryParams.parseOptional(status, AfterSaleStatus.class, "commerce.after_sale.invalid_status", "售后状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/{afterSaleId}", produces = "application/json")
@@ -86,14 +87,6 @@ public class AdminAfterSaleController {
         return new ApiData<>(afterSales.retryRefund(afterSaleId, AuthenticatedPrincipals.requireUserId(admin, "commerce.after_sale.login_required", "请先登录")));
     }
 
-    private static AfterSaleStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return AfterSaleStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.after_sale.invalid_status", "售后状态无效");
-        }
-    }
     record NoteRequest(@Size(max = 500) String note) { }
 
     record ReasonRequest(@NotBlank @Size(max = 500) String note) { }

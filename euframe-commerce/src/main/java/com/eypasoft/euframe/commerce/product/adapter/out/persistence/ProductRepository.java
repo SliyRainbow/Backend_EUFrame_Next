@@ -6,7 +6,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -104,55 +103,10 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
         Long getProductId();
     }
 
-    /**
-     * 店面规格级筛选条件：在同一个在售规格上同时满足有货、货币类型与价格区间，
-     * 避免现金价与积分价混比，也避免「A 规格在价位内但售罄、B 规格有货但超价位」误命中。
-     */
-    String STOREFRONT_SKU_FILTER = " AND (:applySkuFilter = false OR EXISTS ("
-            + "SELECT 1 FROM ProductSkuEntity s WHERE s.productId = p.id AND s.active = true"
-            + " AND (:inStockOnly = false OR s.stockQuantity IS NULL OR s.stockQuantity > 0)"
-            + " AND ((:currencyType IS NULL"
-            + " AND (:minCashPrice IS NULL OR s.priceAmount >= :minCashPrice)"
-            + " AND (:maxCashPrice IS NULL OR s.priceAmount <= :maxCashPrice))"
-            + " OR (:currencyType = 'CASH' AND s.priceAmount IS NOT NULL"
-            + " AND (:minCashPrice IS NULL OR s.priceAmount >= :minCashPrice)"
-            + " AND (:maxCashPrice IS NULL OR s.priceAmount <= :maxCashPrice))"
-            + " OR (:currencyType = 'POINTS' AND s.pricePoints IS NOT NULL"
-            + " AND (:minPointsPrice IS NULL OR s.pricePoints >= :minPointsPrice)"
-            + " AND (:maxPointsPrice IS NULL OR s.pricePoints <= :maxPointsPrice)))))";
-
-    /**
-     * 店面各排序查询共用的可见性过滤条件。
-     *
-     * <p>keyword 已由适配器转义并加入匹配通配符。</p>
-     */
-    String STOREFRONT_WHERE = " WHERE p.status = :status" + ACTIVE_SHOP
-            + " AND (:merchantId IS NULL OR p.merchantId = :merchantId)"
-            + " AND (:categoryIds IS NULL OR p.categoryId IN :categoryIds)"
-            + " AND (:keyword IS NULL OR LOWER(p.title) LIKE :keyword ESCAPE '\\'"
-            + " OR LOWER(p.subtitle) LIKE :keyword ESCAPE '\\')"
-            + STOREFRONT_SKU_FILTER;
-
     /** 卡片列表投影的 SELECT 子句，跳过无界 description 与 videoUrl 等详情列。 */
     String CARD_SELECT = "SELECT p.id AS id, p.merchantId AS merchantId, p.categoryId AS categoryId,"
             + " p.title AS title, p.subtitle AS subtitle, p.coverUrl AS coverUrl, p.listedAt AS listedAt"
             + " FROM ProductEntity p";
-
-    /** 店面卡片分页：最新上架倒序。 */
-    @Query(value = CARD_SELECT + STOREFRONT_WHERE + " ORDER BY p.listedAt DESC, p.id DESC",
-            countQuery = "SELECT COUNT(p) FROM ProductEntity p" + STOREFRONT_WHERE)
-    Page<ProductCardRow> findListedCardsLatest(@Param("status") String status,
-                                               @Param("merchantId") Long merchantId,
-                                               @Param("categoryIds") List<Long> categoryIds,
-                                               @Param("keyword") String keyword,
-                                               @Param("applySkuFilter") boolean applySkuFilter,
-                                               @Param("currencyType") String currencyType,
-                                               @Param("minCashPrice") BigDecimal minCashPrice,
-                                               @Param("maxCashPrice") BigDecimal maxCashPrice,
-                                               @Param("minPointsPrice") Long minPointsPrice,
-                                               @Param("maxPointsPrice") Long maxPointsPrice,
-                                               @Param("inStockOnly") boolean inStockOnly,
-                                               Pageable pageable);
 
     /** 按 id 批量取某状态的商品卡片行，供首页导购一次查齐。 */
     @Query(CARD_SELECT + " WHERE p.id IN :ids AND p.status = :status" + ACTIVE_SHOP)
