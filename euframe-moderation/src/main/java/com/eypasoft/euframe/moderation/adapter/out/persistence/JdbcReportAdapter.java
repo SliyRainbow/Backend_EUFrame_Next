@@ -135,8 +135,6 @@ public class JdbcReportAdapter implements ReportPersistencePort {
     }
 
     private static ReportRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
-        long handledBy = rs.getLong("handled_by");
-        boolean hasHandler = !rs.wasNull();
         return new ReportRecord(
                 rs.getLong("id"),
                 rs.getString("target_type"),
@@ -145,7 +143,7 @@ public class JdbcReportAdapter implements ReportPersistencePort {
                 rs.getString("reason"),
                 rs.getString("detail"),
                 rs.getString("status"),
-                hasHandler ? handledBy : null,
+                JdbcValues.nullableLong(rs, "handled_by"),
                 rs.getString("handled_note"),
                 JdbcValues.timestampInstant(rs, "handled_at"),
                 JdbcValues.timestampInstant(rs, "created_at"));

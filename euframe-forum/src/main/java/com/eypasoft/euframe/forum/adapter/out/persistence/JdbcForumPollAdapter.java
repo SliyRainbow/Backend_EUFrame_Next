@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -36,12 +37,11 @@ public class JdbcForumPollAdapter implements ForumPollPersistencePort {
                 ORDER BY o.sort, o.id
                 """, Map.of("topicId", topicId), rs -> {
             if (polls.isEmpty()) {
-                Timestamp endAt = rs.getTimestamp("end_at");
                 polls.add(new PollRecord(
                         rs.getLong("id"),
                         rs.getLong("topic_id"),
                         rs.getString("kind"),
-                        endAt == null ? null : endAt.toInstant(),
+                        JdbcValues.timestampInstant(rs, "end_at"),
                         rs.getLong("voter_count"),
                         options
                 ));

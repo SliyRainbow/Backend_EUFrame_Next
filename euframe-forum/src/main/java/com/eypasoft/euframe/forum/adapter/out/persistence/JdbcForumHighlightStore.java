@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.Highlight;
 import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.Slot;
 import com.eypasoft.euframe.forum.api.ForumHighlightsUseCase.WriteSlot;
@@ -46,14 +47,11 @@ public class JdbcForumHighlightStore implements ForumHighlightStore {
                 LEFT JOIN forum.topic t ON t.id = h.topic_id
                 LEFT JOIN forum.board b ON b.id = t.board_id
                 ORDER BY h.position
-                """.formatted(AVAILABLE) + (forUpdate ? " FOR UPDATE OF h" : ""), Map.of(), (rs, row) -> {
-                    Timestamp starts = rs.getTimestamp("starts_at");
-                    Timestamp ends = rs.getTimestamp("ends_at");
-                    return new Slot(rs.getInt("position"), rs.getString("topic_id"), rs.getString("title"),
-                            rs.getString("cover_image"), rs.getBoolean("available"), rs.getString("recommendation"),
-                            rs.getBoolean("enabled"), starts == null ? null : starts.toInstant(),
-                            ends == null ? null : ends.toInstant(), rs.getLong("version"));
-                });
+                """.formatted(AVAILABLE) + (forUpdate ? " FOR UPDATE OF h" : ""), Map.of(), (rs, row) -> new Slot(
+                        rs.getInt("position"), rs.getString("topic_id"), rs.getString("title"),
+                        rs.getString("cover_image"), rs.getBoolean("available"), rs.getString("recommendation"),
+                        rs.getBoolean("enabled"), JdbcValues.timestampInstant(rs, "starts_at"),
+                        JdbcValues.timestampInstant(rs, "ends_at"), rs.getLong("version")));
     }
 
     @Override

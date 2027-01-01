@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort;
@@ -12,7 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -509,25 +509,19 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     }
 
     private static ReplyRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
-        long parentReplyId = rs.getLong("parent_reply_id");
-        boolean hasParent = !rs.wasNull();
-        long replyToUserId = rs.getLong("reply_to_user_id");
-        boolean hasReplyTo = !rs.wasNull();
-        int floorNo = rs.getInt("floor_no");
-        boolean hasFloor = !rs.wasNull();
         return new ReplyRecord(
                 rs.getLong("id"),
                 rs.getLong("topic_id"),
                 rs.getLong("author_id"),
-                hasParent ? parentReplyId : null,
-                hasReplyTo ? replyToUserId : null,
-                hasFloor ? floorNo : null,
+                JdbcValues.nullableLong(rs, "parent_reply_id"),
+                JdbcValues.nullableLong(rs, "reply_to_user_id"),
+                JdbcValues.nullableInt(rs, "floor_no"),
                 rs.getString("content_html"),
                 rs.getLong("reaction_count"),
                 rs.getBoolean("highlighted"),
-                JdbcForumBoardAdapter.instant(rs, "created_at"),
+                JdbcValues.timestampInstant(rs, "created_at"),
                 rs.getBoolean("author_in_good_standing"),
-                JdbcForumBoardAdapter.instant(rs, "edited_at")
+                JdbcValues.timestampInstant(rs, "edited_at")
         );
     }
 
@@ -571,19 +565,6 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     }
 
     private static AdminReplyRecord mapAdminRow(ResultSet rs, int rowNum) throws SQLException {
-        long parentReplyId = rs.getLong("parent_reply_id");
-        boolean hasParent = !rs.wasNull();
-        int floorNo = rs.getInt("floor_no");
-        boolean hasFloor = !rs.wasNull();
-        int parentFloorNo = rs.getInt("parent_floor_no");
-        boolean hasParentFloor = !rs.wasNull();
-        long parentAuthorId = rs.getLong("parent_author_id");
-        boolean hasParentAuthor = !rs.wasNull();
-        long replyToUserId = rs.getLong("reply_to_user_id");
-        boolean hasReplyTo = !rs.wasNull();
-        long deletedBy = rs.getLong("deleted_by");
-        boolean hasDeletedBy = !rs.wasNull();
-        Instant deletedAt = JdbcForumBoardAdapter.instant(rs, "deleted_at");
         String deleteReason = rs.getString("delete_reason");
         return new AdminReplyRecord(
                 rs.getLong("id"),
@@ -592,22 +573,22 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                 rs.getString("board_slug"),
                 rs.getString("board_name"),
                 rs.getLong("author_id"),
-                hasParent ? parentReplyId : null,
-                hasFloor ? floorNo : null,
-                hasParentFloor ? parentFloorNo : null,
-                hasParentAuthor ? parentAuthorId : null,
+                JdbcValues.nullableLong(rs, "parent_reply_id"),
+                JdbcValues.nullableInt(rs, "floor_no"),
+                JdbcValues.nullableInt(rs, "parent_floor_no"),
+                JdbcValues.nullableLong(rs, "parent_author_id"),
                 rs.getString("parent_content_html"),
                 rs.getString("parent_status"),
-                hasReplyTo ? replyToUserId : null,
+                JdbcValues.nullableLong(rs, "reply_to_user_id"),
                 rs.getString("content_html"),
                 rs.getString("status"),
                 rs.getLong("reaction_count"),
                 rs.getLong("child_count"),
                 rs.getBoolean("highlighted"),
                 rs.getBoolean("accepted"),
-                JdbcForumBoardAdapter.instant(rs, "created_at"),
-                hasDeletedBy ? deletedBy : null,
-                deletedAt,
+                JdbcValues.timestampInstant(rs, "created_at"),
+                JdbcValues.nullableLong(rs, "deleted_by"),
+                JdbcValues.timestampInstant(rs, "deleted_at"),
                 deleteReason == null || deleteReason.isBlank() ? null : deleteReason
         );
     }
