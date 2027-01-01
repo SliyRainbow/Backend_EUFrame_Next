@@ -191,8 +191,14 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
             String pattern = SqlLikePatterns.containsLower(query.keyword());
             if (pattern != null) {
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("content")), pattern, '\\'),
-                        cb.like(cb.lower(root.get("replyContent")), pattern, '\\')
+                        cb.and(
+                                cb.isNotNull(root.get("content")),
+                                cb.like(cb.lower(root.get("content")), pattern, '\\')
+                        ),
+                        cb.and(
+                                cb.isNotNull(root.get("replyContent")),
+                                cb.like(cb.lower(root.get("replyContent")), pattern, '\\')
+                        )
                 ));
             }
             return cb.and(predicates.toArray(Predicate[]::new));

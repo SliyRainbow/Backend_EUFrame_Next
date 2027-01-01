@@ -276,6 +276,103 @@ class ProductEvaluationPersistenceIntegrationTest {
     }
 
     @Test
+    void matchesModerationKeywordAcrossContentReplyContentAndNullFields() {
+        ProductEvaluation contentOnly = storage.save(ProductEvaluation.submit(
+                productId, insertOrderLine(productId, AUTHOR_ID), AUTHOR_ID,
+                5, "BlueSky Acrylic Stand", EvaluationImages.none(), false, T0
+        ));
+
+        ProductEvaluation replyOnly = storage.save(ProductEvaluation.submit(
+                productId, insertOrderLine(productId, OTHER_AUTHOR_ID), OTHER_AUTHOR_ID,
+                4, null, EvaluationImages.none(), false, T0.plusSeconds(10)
+        ));
+        replyOnly.reply("ExpressCourier Dispatched", T0.plusSeconds(20));
+        storage.save(replyOnly);
+
+        // 评价正文和回复均为空（例如系统默认好评），不应命中任何关键字查询
+        insertSystemDefault(productId, T0.plusSeconds(30));
+
+        PageWindow window = new PageWindow(0, 10);
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "BLUESKY", null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(contentOnly.id());
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "expresscourier", null, null
+        ), window).content())
+                .extracting(ProductEvaluation::id)
+                .containsExactly(replyOnly.id());
+
+        assertThat(storage.findForModeration(new ModerateEvaluationUseCase.Query(
+                EvaluationVisibility.ALL, ModerateEvaluationUseCase.ModerationFocus.ALL, "nonexistent_token", null, null
+        ), window).content())
+                .isEmpty();
+    }
+
+    @Test
+    void usesBothTrigramIndexesViaBitmapOrForModerationKeywordSearch() {
+        String contentIndexDef = queryString("SELECT indexdef FROM pg_indexes"
+                + " WHERE schemaname = 'commerce' AND tablename = 'product_evaluation'"
+                + " AND indexname = 'idx_product_evaluation_content_trgm'");
+        String replyIndexDef = queryString("SELECT indexdef FROM pg_indexes"
+                + " WHERE schemaname = 'commerce' AND tablename = 'product_evaluation'"
+                + " AND indexname = 'idx_product_evaluation_reply_content_trgm'");
+
+        assertThat(contentIndexDef)
+                .contains("USING gin")
+                .contains("lower((content)::text)")
+                .contains("gin_trgm_ops")
+                .contains("WHERE (content IS NOT NULL)");
+        assertThat(replyIndexDef)
+                .contains("USING gin")
+                .contains("lower((reply_content)::text)")
+                .contains("gin_trgm_ops")
+                .contains("WHERE (reply_content IS NOT NULL)");
+
+        // 写入足够多的无关评价与 2 条命中评价（分别命中 content 与 reply_content），清理 GIN pending list 并更新统计信息后验证计划
+        executeSql("INSERT INTO commerce.product_evaluation"
+                + " (product_id, order_line_id, author_user_id, score, content, reply_content, replied_at, created_at, updated_at)"
+                + " SELECT " + productId + ", NULL, " + AUTHOR_ID + ", 5,"
+                + " 'regular buyer review number ' || gs,"
+                + " CASE WHEN gs % 2 = 0 THEN 'regular merchant reply number ' || gs ELSE NULL END,"
+                + " CASE WHEN gs % 2 = 0 THEN now() - (gs || ' seconds')::interval ELSE NULL END,"
+                + " now() - (gs || ' seconds')::interval, now() - (gs || ' seconds')::interval"
+                + " FROM generate_series(1, 2000) gs");
+        executeSql("INSERT INTO commerce.product_evaluation"
+                + " (product_id, order_line_id, author_user_id, score, content, reply_content, replied_at, created_at, updated_at)"
+                + " VALUES (" + productId + ", NULL, " + AUTHOR_ID + ", 4,"
+                + " 'package arrived with Xyzw intact', NULL, NULL, now(), now()),"
+                + " (" + productId + ", NULL, " + OTHER_AUTHOR_ID + ", 3,"
+                + " NULL, 'merchant resent via Xyzw courier', now(), now(), now())");
+        queryLong("SELECT gin_clean_pending_list('commerce.idx_product_evaluation_content_trgm')");
+        queryLong("SELECT gin_clean_pending_list('commerce.idx_product_evaluation_reply_content_trgm')");
+        executeSql("ANALYZE commerce.product_evaluation");
+
+        String whereClause = "WHERE (content IS NOT NULL AND lower(content) LIKE '%xyzw%' ESCAPE '\\')"
+                + " OR (reply_content IS NOT NULL AND lower(reply_content) LIKE '%xyzw%' ESCAPE '\\')";
+
+        String pagePlan = explainAnalyze("SELECT id FROM commerce.product_evaluation "
+                + whereClause + " ORDER BY created_at DESC, id DESC LIMIT 20");
+        String countPlan = explainAnalyze("SELECT count(*) FROM commerce.product_evaluation " + whereClause);
+
+        assertThat(countPlan)
+                .as("Count query EXPLAIN (ANALYZE, BUFFERS):\n%s\n\nPage query EXPLAIN (ANALYZE, BUFFERS):\n%s",
+                        countPlan, pagePlan)
+                .contains("BitmapOr")
+                .contains("idx_product_evaluation_content_trgm")
+                .contains("idx_product_evaluation_reply_content_trgm");
+        assertThat(pagePlan)
+                .as("Page query EXPLAIN (ANALYZE, BUFFERS):\n%s\n\nCount query EXPLAIN (ANALYZE, BUFFERS):\n%s",
+                        pagePlan, countPlan)
+                .contains("BitmapOr")
+                .contains("idx_product_evaluation_content_trgm")
+                .contains("idx_product_evaluation_reply_content_trgm");
+    }
+
+    @Test
     void putsWhatBuyersWroteAheadOfSystemDefaultsAndCountsTheDefaults() {
         // 默认好评只来自导入，直接按导入的写法落库；它比买家写的评价更新
         storage.save(evaluation(productId, 2, false, T0, List.of()));
@@ -380,6 +477,43 @@ class ProductEvaluationPersistenceIntegrationTest {
             try (ResultSet rs = statement.getResultSet()) {
                 rs.next();
                 return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private static String queryString(String sql) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+            try (ResultSet rs = statement.getResultSet()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private static String explainAnalyze(String sql) {
+        StringBuilder plan = new StringBuilder();
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection()) {
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET LOCAL enable_seqscan = off");
+                try (ResultSet rs = statement.executeQuery("EXPLAIN (ANALYZE, BUFFERS) " + sql)) {
+                    while (rs.next()) {
+                        if (!plan.isEmpty()) {
+                            plan.append('\n');
+                        }
+                        plan.append(rs.getString(1));
+                    }
+                }
+                connection.rollback();
+                return plan.toString();
+            } finally {
+                connection.setAutoCommit(previousAutoCommit);
             }
         } catch (SQLException exception) {
             throw new IllegalStateException(exception.getMessage(), exception);
