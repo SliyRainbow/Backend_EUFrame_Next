@@ -1,4 +1,4 @@
--- V192: 为共现推荐查询（JdbcEngagementSignalAdapter.CO_ENGAGEMENTS_SQL）补充按作品与时间倒序的点赞部分索引。
+-- V193: 为共现推荐查询（JdbcEngagementSignalAdapter.CO_ENGAGEMENTS_SQL）补充按作品与时间倒序的点赞部分索引。
 --
 -- raw_seed_engagers 通过 CROSS JOIN LATERAL 对每个种子作品分别采样最近 :maxSeedEngagers 条 LIKE 点赞与
 -- VISIBLE 评论（ORDER BY created_at DESC, user_id DESC LIMIT :maxSeedEngagers）。

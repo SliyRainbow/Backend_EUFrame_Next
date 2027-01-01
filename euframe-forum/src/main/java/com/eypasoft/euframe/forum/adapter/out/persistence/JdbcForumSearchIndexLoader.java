@@ -191,11 +191,11 @@ public class JdbcForumSearchIndexLoader {
         if (viewer == null || viewer.userId() == null || viewer.userId() <= 0) return false;
         List<String> tokens = splitTokens(keyword);
         if (tokens.isEmpty()) return false;
+        if (viewer.moderator()) return true;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("viewerId", viewer.userId())
-                .addValue("vip", viewer.vip())
-                .addValue("moderator", viewer.moderator());
+                .addValue("vip", viewer.vip());
 
         List<String> tokenClauses = new ArrayList<>(tokens.size());
         for (int index = 0; index < tokens.size(); index++) {
@@ -206,36 +206,68 @@ public class JdbcForumSearchIndexLoader {
                     + " OR EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
                     + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\'))");
         }
+        String tokenWhere = String.join(" AND ", tokenClauses);
 
-        String privileged = "(:moderator OR t.author_id = :viewerId OR EXISTS ("
-                + "SELECT 1 FROM forum.board_moderator bm WHERE bm.board_id = t.board_id AND bm.user_id = :viewerId))";
-        String boardAllowed = "(" + privileged + " OR (b.status = 'ACTIVE' AND ("
-                + "b.view_access = 'PUBLIC' OR b.view_access = 'SIGNIN' OR (b.view_access = 'VIP' AND :vip))))";
-        String bodyAllowed = "(" + privileged + " OR ("
-                + "t.view_access = 'PUBLIC' OR t.view_access = 'SIGNIN' OR (t.view_access = 'VIP' AND :vip)"
-                + " OR (t.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r"
-                + " WHERE r.topic_id = t.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))";
-        String uncoveredByExternalIndex = "(t.view_access <> 'PUBLIC' OR " + privileged + ")";
+        return hasRestrictedBodyMatch(params, tokenWhere)
+                || hasAuthorTopicMatch(params, tokenWhere)
+                || hasBoardModeratorTopicMatch(params, tokenWhere);
+    }
 
+    private boolean hasRestrictedBodyMatch(MapSqlParameterSource params, String tokenWhere) {
         Boolean exists = jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1
                     FROM forum.topic t
                     JOIN forum.board b ON b.id = t.board_id
                     WHERE t.status = 'PUBLISHED'
+                      AND t.view_access <> 'PUBLIC'
                       AND %s
+                      AND b.status = 'ACTIVE'
+                      AND (b.view_access = 'PUBLIC' OR b.view_access = 'SIGNIN' OR (b.view_access = 'VIP' AND :vip))
+                      AND (t.view_access = 'SIGNIN'
+                           OR (t.view_access = 'VIP' AND :vip)
+                           OR (t.view_access = 'REPLY' AND EXISTS (
+                               SELECT 1 FROM forum.reply r
+                               WHERE r.topic_id = t.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED')))
                       AND %s
-                      AND %s
+                )
+                """.formatted(AUTHOR_STANDING, tokenWhere), params, Boolean.class);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    private boolean hasAuthorTopicMatch(MapSqlParameterSource params, String tokenWhere) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM forum.topic t
+                    WHERE t.status = 'PUBLISHED'
+                      AND t.author_id = :viewerId
                       AND %s
                       AND %s
                 )
-                """.formatted(
-                AUTHOR_STANDING,
-                boardAllowed,
-                bodyAllowed,
-                uncoveredByExternalIndex,
-                String.join(" AND ", tokenClauses)
-        ), params, Boolean.class);
+                """.formatted(AUTHOR_STANDING, tokenWhere), params, Boolean.class);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    private boolean hasBoardModeratorTopicMatch(MapSqlParameterSource params, String tokenWhere) {
+        List<Long> moderatedBoardIds = jdbc.queryForList("""
+                SELECT bm.board_id
+                FROM forum.board_moderator bm
+                WHERE bm.user_id = :viewerId
+                """, params, Long.class);
+        if (moderatedBoardIds.isEmpty()) return false;
+        MapSqlParameterSource boardParams = new MapSqlParameterSource(params.getValues())
+                .addValue("moderatedBoardIds", moderatedBoardIds);
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM forum.topic t
+                    WHERE t.board_id IN (:moderatedBoardIds)
+                      AND t.status = 'PUBLISHED'
+                      AND %s
+                      AND %s
+                )
+                """.formatted(AUTHOR_STANDING, tokenWhere), boardParams, Boolean.class);
         return Boolean.TRUE.equals(exists);
     }
 
