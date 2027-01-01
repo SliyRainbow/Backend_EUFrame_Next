@@ -82,3 +82,15 @@ lefthook run pre-commit
 - `.github/workflows/quality.yml`: Runs on `push` to `main`, `pull_request` (ignoring `stitch/pr-assets`), and manual `workflow_dispatch`. Uses PR-only concurrency cancellation so `main` builds are never canceled, writes dependency audit summaries to `$GITHUB_STEP_SUMMARY`, and uploads failure artifacts only with 3-day retention.
 - `.github/workflows/api-contract-audit.yml`: Lightweight cross-repo API contract caller audit running on `pull_request` (ignoring `stitch/pr-assets`), `push` to `main`, weekly `schedule`, and `workflow_dispatch` (optional `frontend_ref`, defaulting to `main`). Because both `Backend_EUFrame_Next` and `Frontend_EUFrame_Next` are public repositories, it checks out `Frontend_EUFrame_Next` anonymously without requiring a token, sets up Node.js 24 (without Java, Maven, Docker, or Playwright), runs `tools/audit-api-callers.mjs`, uses PR-only concurrency cancellation, and writes audit metrics to `$GITHUB_STEP_SUMMARY`. Every non-Dependabot pull request runs the audit automatically; Dependabot pull requests are skipped with a passing summary (full verification runs on `push` to `main` after merge).
 - `.github/workflows/browser-integration.yml`: Opt-in cross-repo browser integration workflow (`workflow_dispatch` only); runs `tools/audit-api-callers.mjs` as a fail-fast gate right after `npm ci` and before installing Playwright Chromium and running `LiveBrowserSmokeIT`, and uploads failure/cancelled diagnostic evidence with 3-day retention.
+
+## Branch Protection
+
+Repository administrators should maintain an active GitHub `main` branch ruleset matching `.github/rulesets/main-protection.json` (targeting `~DEFAULT_BRANCH`, requiring pull requests before merge with `0` approving reviews so solo-maintainer workflows remain unblocked, blocking force pushes and branch deletion, and requiring the `build` GitHub Actions status check from `.github/workflows/quality.yml`):
+
+```sh
+# Apply the ruleset initially
+gh api --method POST /repos/SliyRainbow/Backend_EUFrame_Next/rulesets --input .github/rulesets/main-protection.json
+
+# Update an existing ruleset
+gh api --method PUT /repos/SliyRainbow/Backend_EUFrame_Next/rulesets/<ruleset_id> --input .github/rulesets/main-protection.json
+```
