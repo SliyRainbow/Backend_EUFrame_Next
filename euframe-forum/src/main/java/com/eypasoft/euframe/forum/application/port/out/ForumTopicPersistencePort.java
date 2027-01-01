@@ -64,7 +64,6 @@ public interface ForumTopicPersistencePort {
     /** 管理端全量列表（offset 分页，keyword 匹配标题）；status 为空时排除 DELETED。 */
     List<TopicRecord> pageForAdmin(String status, Long boardId, String keyword, int offset, int limit);
     long countForAdmin(String status, Long boardId, String keyword);
-    long countByStatus(String status);
     /** 站内搜索：PUBLISHED 帖按标题/正文 ILIKE，最近活跃优先。 */
     List<TopicRecord> searchPublished(String keyword, long offset, int limit, ForumSearchViewer viewer);
     long countPublishedByKeyword(String keyword, ForumSearchViewer viewer);
