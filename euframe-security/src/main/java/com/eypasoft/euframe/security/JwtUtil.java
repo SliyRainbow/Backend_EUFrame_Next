@@ -2,8 +2,9 @@ package com.eypasoft.euframe.security;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.MediaTicketContext;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.JwtParser;
@@ -25,7 +26,7 @@ public class JwtUtil {
 
     public static final String ACCESS_SCOPE = "access";
     public static final String WEBSOCKET_SCOPE = "ws";
-    private static final ObjectMapper HEADER_MAPPER = new ObjectMapper();
+    private static final ObjectMapper HEADER_MAPPER = JsonMapper.builder().build();
 
     @Value("${jwt.secret}")
     private String secretKey;

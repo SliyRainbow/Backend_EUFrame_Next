@@ -5,7 +5,7 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,7 +33,7 @@ class ContentTrendingCapacityIntegrationTest {
         var jdbc = new RecordingJdbc(PostgresIntegrationDatabase.dataSource());
         var reader = new JdbcContentFeedReader(jdbc, FeedTestClock.INSTANCE,
                 ContentPolicyTestFixture.allowingReads());
-        var mapper = new ObjectMapper();
+        var mapper = JsonMapper.builder().build();
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("serverVersion", jdbc.getJdbcTemplate().queryForObject("SHOW server_version", String.class));
         var samples = new ArrayList<Map<String, Object>>();

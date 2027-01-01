@@ -3,8 +3,8 @@ package com.eypasoft.euframe.message.chat.adapter.in.web.dto;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 
 import java.time.Instant;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 public record ChatMessageDTO(
         @JsonSerialize(using = ToStringSerializer.class) Long id,

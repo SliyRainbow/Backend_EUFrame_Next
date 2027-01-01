@@ -28,7 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 /**
  管理端统一 DTO 容器
  */
@@ -423,7 +423,7 @@ public class AdminDTO {
     @Data
     @NoArgsConstructor
     public static class AdminUserView {
-        @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+        @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
         private Long id;
         private String username;
         private String email;

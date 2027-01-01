@@ -5,8 +5,9 @@ import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -22,7 +23,7 @@ import java.util.Optional;
 @Component
 class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final List<String> OPEN = List.of(PaymentAttemptStatus.CREATED.name());
     private static final List<String> UNPAID =
             List.of(PaymentAttemptStatus.CREATED.name(), PaymentAttemptStatus.CLOSED.name());
@@ -143,7 +144,7 @@ class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
         if (rawNotify == null) return "";
         try {
             return JSON.writeValueAsString(rawNotify);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("failed to serialize rawNotify for batch payment attempt insert", ex);
         }
     }

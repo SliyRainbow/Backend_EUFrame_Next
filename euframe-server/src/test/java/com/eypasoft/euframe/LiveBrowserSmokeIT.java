@@ -283,7 +283,7 @@ class LiveBrowserSmokeIT extends ApplicationHttpTestSupport {
                         "cleaned", false, "errorType", failure.getClass().getSimpleName()));
             }
         }
-        new com.fasterxml.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
+        new tools.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
                 .writeValue(frontend.resolve("target/r2-browser-cleanup.json").toFile(), records);
         assertThat(records).allSatisfy(record -> assertThat(record.get("cleaned")).isEqualTo(true));
     }

@@ -2,8 +2,9 @@ package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 验证公开个人资料接口对创作者店铺摘要的展示与非公开店铺的隐藏规则。 */
 class UserProfileStorefrontHttpIntegrationTest extends ApplicationHttpTestSupport {
 
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
     private final HttpClient guest = HttpClient.newHttpClient();
 
     @Test

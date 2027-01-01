@@ -2,14 +2,15 @@ package com.eypasoft.euframe.user.identity.adapter.in.web;
 
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.UserProfileResponse;
 import com.eypasoft.euframe.user.identity.application.query.UserProfileView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UserProfileResponseJsonContractTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = JsonMapper.builder().build();
 
     @Test
     void storefrontMerchantIdSerializesAsStringAndIncludesSummaryFields() throws Exception {

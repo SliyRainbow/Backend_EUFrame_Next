@@ -10,8 +10,9 @@ import com.eypasoft.euframe.objectstorage.StorageAdapterDescriptor;
 import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.StorageLocationDefinition;
 import com.eypasoft.euframe.system.service.StorageLocationAdminService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,7 +42,7 @@ import static org.mockito.Mockito.when;
 @Import(MediaAccessGrantHttpIntegrationTest.Plugin.class)
 class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
     @TempDir Path root;
 
     @Test

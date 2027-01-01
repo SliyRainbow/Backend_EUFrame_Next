@@ -2,8 +2,9 @@ package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.user.identity.adapter.in.web.dto.RegisterRequest;
 import com.eypasoft.euframe.user.identity.application.AuthService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 验证店面商品列表的货币、价格区间、有货筛选、积分排序以及 400 参数校验。 */
 class StorefrontFilterHttpIntegrationTest extends ApplicationHttpTestSupport {
 
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
     private final HttpClient guest = HttpClient.newHttpClient();
 
     @Test

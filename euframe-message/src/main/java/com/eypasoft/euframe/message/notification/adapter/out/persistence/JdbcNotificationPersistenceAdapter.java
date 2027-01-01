@@ -3,9 +3,9 @@ package com.eypasoft.euframe.message.notification.adapter.out.persistence;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -186,7 +186,7 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
     private String writePayload(Map<String, String> payload) {
         try {
             return objectMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalArgumentException("Notification payload cannot be serialized", exception);
         }
     }
@@ -195,7 +195,7 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
         if (json == null || json.isBlank()) return Map.of();
         try {
             return objectMapper.readValue(json, PAYLOAD_TYPE);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             // Keep the existing display fallback for legacy malformed snapshots.
             return Map.of();
         }

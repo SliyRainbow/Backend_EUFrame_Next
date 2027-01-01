@@ -1,7 +1,8 @@
 package com.eypasoft.euframe;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 使用真实事务、HTTP 鉴权与媒体引用验证商品图文从草稿到发布的可见性。 */
 class ProductDescriptionHttpIntegrationTest extends ApplicationHttpTestSupport {
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper json = JsonMapper.builder().build();
 
     @Test
     void richDescriptionRoundtripsWithOwnershipPublicationAndDeletionProtection(@Autowired JdbcTemplate jdbc) throws Exception {

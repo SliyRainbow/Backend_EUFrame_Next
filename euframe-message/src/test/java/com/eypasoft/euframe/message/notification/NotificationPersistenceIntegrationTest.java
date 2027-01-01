@@ -9,7 +9,8 @@ import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,7 +53,7 @@ class NotificationPersistenceIntegrationTest {
         jdbc = new JdbcTemplate(source);
         var namedJdbc = new NamedParameterJdbcTemplate(source);
         manager = new DataSourceTransactionManager(source);
-        mapper = new ObjectMapper().findAndRegisterModules();
+        mapper = JsonMapper.builder().build();
         persistence = new JdbcNotificationPersistenceAdapter(namedJdbc, mapper);
         events = new NotificationOutboxAdapter(new RealtimeOutboxService(namedJdbc, mapper));
         accounts = mock(IdentityAccountDirectory.class);
