@@ -67,9 +67,9 @@ class JdbcUserBlockAdapterIntegrationTest {
         assertThat(follows.unfollow(USER_A, USER_B)).isTrue();
         assertThat(follows.unfollow(USER_B, USER_A)).isTrue();
 
-        assertThat(follows.isFollowing(USER_A, USER_B)).isFalse();
-        assertThat(follows.isFollowing(USER_B, USER_A)).isFalse();
-        assertThat(follows.isFollowing(USER_A, USER_C)).isTrue();
+        assertThat(follows.profileSummary(USER_B, USER_A).viewerFollowsTarget()).isFalse();
+        assertThat(follows.profileSummary(USER_A, USER_B).viewerFollowsTarget()).isFalse();
+        assertThat(follows.profileSummary(USER_C, USER_A).viewerFollowsTarget()).isTrue();
     }
 
     private void seedUser(long id) {

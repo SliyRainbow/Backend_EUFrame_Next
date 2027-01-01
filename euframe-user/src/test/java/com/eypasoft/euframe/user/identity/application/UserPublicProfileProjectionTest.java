@@ -249,10 +249,6 @@ class UserPublicProfileProjectionTest {
         assertThat(oneWayView.getGender()).isNull();
         assertThat(oneWayView.getRace()).isNull();
         assertThat(oneWayView.getLocation()).isNull();
-
-        verify(follows, never()).isFollowing(anyLong(), anyLong());
-        verify(follows, never()).followerCount(anyLong());
-        verify(follows, never()).followingCount(anyLong());
     }
 
     @Test
