@@ -6,8 +6,6 @@ import com.eypasoft.euframe.user.identity.application.port.out.AccountCredential
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import java.util.regex.Pattern;
-
 /**
  * 更换账号邮箱：验证码发到新地址，证明新邮箱是本人的；换的时候还要输当前密码。
  *
@@ -16,9 +14,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class AccountEmailService {
-
-    private static final Pattern EMAIL = Pattern.compile("^[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+$");
-    private static final int MAX_EMAIL_LENGTH = 100;
 
     private final AccountCredentialStore accounts;
     private final PasswordEncoder passwords;
@@ -57,7 +52,7 @@ public class AccountEmailService {
 
     private String requireNewEmail(Account account, String newEmail) {
         String email = EmailVerificationService.normalize(newEmail);
-        if (email.length() > MAX_EMAIL_LENGTH || !EMAIL.matcher(email).matches()) throw new BusinessException("邮箱格式不正确");
+        EmailPolicy.requireAcceptable(email);
         if (account.email() != null && email.equalsIgnoreCase(account.email().trim())) {
             throw new BusinessException("新邮箱与当前邮箱相同");
         }
