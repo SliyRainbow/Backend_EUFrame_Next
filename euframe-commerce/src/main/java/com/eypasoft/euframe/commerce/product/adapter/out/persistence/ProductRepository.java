@@ -50,28 +50,52 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
             + " AND (s.stockQuantity IS NULL OR s.stockQuantity > 0)) ORDER BY p.listedAt DESC, p.id DESC")
     List<Long> findAvailableLatestIds(Pageable pageable);
 
-    /** 分类和商品均先过滤，再按根分类分组限额；避免逐类读取整个商品目录。 */
+    /** 按根分类顺序通过 LATERAL top-K 查找各分类最新可售商品，避免全目录扫描与全局排序。 */
     @Query(value = """
-            WITH available AS (
-                SELECT p.id, p.listed_at, root.id AS category_id, root.position AS category_position
-                FROM commerce.product p
-                JOIN commerce.merchant m ON m.id = p.merchant_id AND m.status = 'ACTIVE'
-                JOIN commerce.product_category assigned ON assigned.id = p.category_id AND assigned.is_active
-                JOIN commerce.product_category root ON root.id = coalesce(assigned.parent_id, assigned.id)
-                    AND root.is_active AND root.parent_id IS NULL
-                WHERE p.status = 'LISTED' AND EXISTS (
-                    SELECT 1 FROM commerce.product_sku s WHERE s.product_id = p.id AND s.is_active
-                        AND (s.stock_quantity IS NULL OR s.stock_quantity > 0)
-                )
-            ), selected_categories AS (
-                SELECT category_id, category_position FROM available GROUP BY category_id, category_position
-                ORDER BY category_position, category_id LIMIT :categoryLimit
-            ), ranked AS (
-                SELECT a.*, row_number() OVER (PARTITION BY a.category_id ORDER BY a.listed_at DESC, a.id DESC) AS ordinal
-                FROM available a JOIN selected_categories c USING (category_id)
+            WITH active_roots AS (
+                SELECT r.id, r.position,
+                       ARRAY[r.id] || ARRAY(
+                           SELECT c.id
+                           FROM commerce.product_category c
+                           WHERE c.parent_id = r.id AND c.is_active
+                       ) AS category_ids
+                FROM commerce.product_category r
+                WHERE r.parent_id IS NULL AND r.is_active
+                ORDER BY r.position, r.id
+            ), selected_roots AS (
+                SELECT r.id, r.position, top_products.product_ids
+                FROM active_roots r
+                CROSS JOIN LATERAL (
+                    SELECT array_agg(top_p.id ORDER BY top_p.listed_at DESC, top_p.id DESC) AS product_ids
+                    FROM (
+                        SELECT prod.id, prod.listed_at
+                        FROM unnest(r.category_ids) AS cat(category_id)
+                        CROSS JOIN LATERAL (
+                            SELECT p.id, p.listed_at
+                            FROM commerce.product p
+                            JOIN commerce.merchant m ON m.id = p.merchant_id AND m.status = 'ACTIVE'
+                            WHERE p.status = 'LISTED'
+                              AND p.category_id = cat.category_id
+                              AND EXISTS (
+                                  SELECT 1 FROM commerce.product_sku s
+                                  WHERE s.product_id = p.id AND s.is_active
+                                    AND (s.stock_quantity IS NULL OR s.stock_quantity > 0)
+                              )
+                            ORDER BY p.listed_at DESC, p.id DESC
+                            LIMIT :productLimit
+                        ) prod
+                        ORDER BY prod.listed_at DESC, prod.id DESC
+                        LIMIT :productLimit
+                    ) top_p
+                ) top_products
+                WHERE top_products.product_ids IS NOT NULL
+                ORDER BY r.position, r.id
+                LIMIT :categoryLimit
             )
-            SELECT category_id AS "categoryId", id AS "productId"
-            FROM ranked WHERE ordinal <= :productLimit ORDER BY category_position, category_id, ordinal
+            SELECT r.id AS "categoryId", prod.product_id AS "productId"
+            FROM selected_roots r
+            CROSS JOIN LATERAL unnest(r.product_ids) WITH ORDINALITY AS prod(product_id, ordinal)
+            ORDER BY r.position, r.id, prod.ordinal
             """, nativeQuery = true)
     List<CategoryPreviewProduct> findCategoryPreviews(@Param("categoryLimit") int categoryLimit, @Param("productLimit") int productLimit);
 
