@@ -130,29 +130,12 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
 
     @Override
     public Set<Long> batchSoftDelete(long authorId, Collection<VersionedArticle> targets) {
-        if (targets == null || targets.isEmpty()) return Set.of();
-        List<VersionedArticle> ordered = targets.stream()
-                .sorted(Comparator.comparingLong(VersionedArticle::articleId))
-                .toList();
-        Long[] ids = new Long[ordered.size()];
-        Long[] versions = new Long[ordered.size()];
-        for (int i = 0; i < ordered.size(); i++) {
-            ids[i] = ordered.get(i).articleId();
-            versions[i] = ordered.get(i).expectedVersion();
-        }
-        return new HashSet<>(jdbc.query("""
-                UPDATE content.article a
-                SET deleted_at = CURRENT_TIMESTAMP, version = a.version + 1
-                FROM UNNEST(CAST(:ids AS bigint[]), CAST(:versions AS bigint[])) AS t(id, expected_version)
-                WHERE a.id = t.id
-                  AND a.author_id = :authorId
-                  AND a.version = t.expected_version
-                  AND a.deleted_at IS NULL
-                RETURNING a.id
-                """, new MapSqlParameterSource()
-                .addValue("authorId", authorId)
-                .addValue("ids", bigintArray(ids))
-                .addValue("versions", bigintArray(versions)), (rs, rowNumber) -> rs.getLong("id")));
+        return executeVersionedBatchUpdate(
+                authorId,
+                targets,
+                "deleted_at = CURRENT_TIMESTAMP, version = a.version + 1",
+                Map.of()
+        );
     }
 
     @Override
@@ -167,6 +150,20 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
 
     @Override
     public Set<Long> batchUpdateStatus(long authorId, ArticleStatus status, Collection<VersionedArticle> targets) {
+        return executeVersionedBatchUpdate(
+                authorId,
+                targets,
+                "status = :status, updated_at = CURRENT_TIMESTAMP, version = a.version + 1",
+                Map.of("status", status.name())
+        );
+    }
+
+    private Set<Long> executeVersionedBatchUpdate(
+            long authorId,
+            Collection<VersionedArticle> targets,
+            String setClause,
+            Map<String, ?> extraParameters
+    ) {
         if (targets == null || targets.isEmpty()) return Set.of();
         List<VersionedArticle> ordered = targets.stream()
                 .sorted(Comparator.comparingLong(VersionedArticle::articleId))
@@ -177,20 +174,24 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
             ids[i] = ordered.get(i).articleId();
             versions[i] = ordered.get(i).expectedVersion();
         }
-        return new HashSet<>(jdbc.query("""
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("authorId", authorId)
+                .addValue("ids", bigintArray(ids))
+                .addValue("versions", bigintArray(versions));
+        if (extraParameters != null) {
+            extraParameters.forEach(parameters::addValue);
+        }
+        String sql = """
                 UPDATE content.article a
-                SET status = :status, updated_at = CURRENT_TIMESTAMP, version = a.version + 1
+                SET %s
                 FROM UNNEST(CAST(:ids AS bigint[]), CAST(:versions AS bigint[])) AS t(id, expected_version)
                 WHERE a.id = t.id
                   AND a.author_id = :authorId
                   AND a.version = t.expected_version
                   AND a.deleted_at IS NULL
                 RETURNING a.id
-                """, new MapSqlParameterSource()
-                .addValue("authorId", authorId)
-                .addValue("status", status.name())
-                .addValue("ids", bigintArray(ids))
-                .addValue("versions", bigintArray(versions)), (rs, rowNumber) -> rs.getLong("id")));
+                """.formatted(setClause);
+        return new HashSet<>(jdbc.query(sql, parameters, (rs, rowNumber) -> rs.getLong("id")));
     }
 
     private static SqlTypeValue bigintArray(Long[] values) {
