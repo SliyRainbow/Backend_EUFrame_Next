@@ -47,28 +47,28 @@ public class SystemSettingsService {
         out.put("payments", Map.of("formOrigins", runtimeSettings.epayFormOrigins()));
         out.put("recharge", RechargeDisplaySettings.read(sysConfigService.getConfig("mall_payment")));
         Map<String, Object> oauthConfig = sysConfigService.getConfig("oauth_config");
-        out.put("oauth", Map.of("qqEnabled", bool(oauthConfig, "qqEnabled", false)));
+        out.put("oauth", Map.of("qqEnabled", ConfigMapValues.booleanValue(oauthConfig, "qqEnabled", false)));
         return out;
     }
 
     private Map<String, Object> buildSite() {
         Map<String, Object> c = sysConfigService.getConfig("site_basic");
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("siteName", str(c, "siteName", "EUFrame"));
-        m.put("siteUrl", str(c, "siteUrl", ""));
-        m.put("logoUrl", str(c, "logoUrl", ""));
-        m.put("faviconUrl", str(c, "faviconUrl", ""));
-        m.put("homeHeroUrl", str(c, "homeHeroUrl", ""));
-        m.put("authBannerUrl", str(c, "authBannerUrl", ""));
-        m.put("ogImageUrl", str(c, "ogImageUrl", ""));
-        m.put("mascotName", str(c, "mascotName", ""));
-        m.put("slogan", str(c, "slogan", ""));
-        m.put("description", str(c, "description", ""));
-        m.put("keywords", str(c, "keywords", ""));
-        m.put("icpBeian", str(c, "icpBeian", ""));
-        m.put("policeBeian", str(c, "policeBeian", ""));
-        m.put("copyright", str(c, "copyright", ""));
-        m.put("contactEmail", str(c, "contactEmail", ""));
+        m.put("siteName", ConfigMapValues.stringValue(c, "siteName", "EUFrame"));
+        m.put("siteUrl", ConfigMapValues.stringValue(c, "siteUrl", ""));
+        m.put("logoUrl", ConfigMapValues.stringValue(c, "logoUrl", ""));
+        m.put("faviconUrl", ConfigMapValues.stringValue(c, "faviconUrl", ""));
+        m.put("homeHeroUrl", ConfigMapValues.stringValue(c, "homeHeroUrl", ""));
+        m.put("authBannerUrl", ConfigMapValues.stringValue(c, "authBannerUrl", ""));
+        m.put("ogImageUrl", ConfigMapValues.stringValue(c, "ogImageUrl", ""));
+        m.put("mascotName", ConfigMapValues.stringValue(c, "mascotName", ""));
+        m.put("slogan", ConfigMapValues.stringValue(c, "slogan", ""));
+        m.put("description", ConfigMapValues.stringValue(c, "description", ""));
+        m.put("keywords", ConfigMapValues.stringValue(c, "keywords", ""));
+        m.put("icpBeian", ConfigMapValues.stringValue(c, "icpBeian", ""));
+        m.put("policeBeian", ConfigMapValues.stringValue(c, "policeBeian", ""));
+        m.put("copyright", ConfigMapValues.stringValue(c, "copyright", ""));
+        m.put("contactEmail", ConfigMapValues.stringValue(c, "contactEmail", ""));
         return m;
     }
 
@@ -76,31 +76,31 @@ public class SystemSettingsService {
         Map<String, Object> c = sysConfigService.getConfig("feature_modules");
         FeatureModules modules = FeatureModules.of(runtimeSettings);
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("video", bool(c, "video", modules.video()));
-        m.put("music", bool(c, "music", modules.music()));
-        m.put("gallery", bool(c, "gallery", modules.gallery()));
-        m.put("literature", bool(c, "literature", modules.literature()));
-        m.put("games", bool(c, "games", modules.games()));
-        m.put("community", bool(c, "community", modules.community()));
-        m.put("market", bool(c, "market", true) && runtimeSettings.mallEnabled());
-        m.put("search", bool(c, "search", modules.search()));
-        m.put("mascot", bool(c, "mascot", modules.mascot()));
-        m.put("checkin", bool(c, "checkin", modules.checkin()));
-        m.put("contentPass", bool(c, "contentPass", modules.contentPass()));
-        m.put("decorations", bool(c, "decorations", modules.decorations()));
-        m.put("userTheme", bool(c, "userTheme", modules.userTheme()));
-        m.put("messages", bool(c, "messages", modules.messages()));
+        m.put("video", ConfigMapValues.booleanValue(c, "video", modules.video()));
+        m.put("music", ConfigMapValues.booleanValue(c, "music", modules.music()));
+        m.put("gallery", ConfigMapValues.booleanValue(c, "gallery", modules.gallery()));
+        m.put("literature", ConfigMapValues.booleanValue(c, "literature", modules.literature()));
+        m.put("games", ConfigMapValues.booleanValue(c, "games", modules.games()));
+        m.put("community", ConfigMapValues.booleanValue(c, "community", modules.community()));
+        m.put("market", ConfigMapValues.booleanValue(c, "market", true) && runtimeSettings.mallEnabled());
+        m.put("search", ConfigMapValues.booleanValue(c, "search", modules.search()));
+        m.put("mascot", ConfigMapValues.booleanValue(c, "mascot", modules.mascot()));
+        m.put("checkin", ConfigMapValues.booleanValue(c, "checkin", modules.checkin()));
+        m.put("contentPass", ConfigMapValues.booleanValue(c, "contentPass", modules.contentPass()));
+        m.put("decorations", ConfigMapValues.booleanValue(c, "decorations", modules.decorations()));
+        m.put("userTheme", ConfigMapValues.booleanValue(c, "userTheme", modules.userTheme()));
+        m.put("messages", ConfigMapValues.booleanValue(c, "messages", modules.messages()));
         return m;
     }
 
     private Map<String, Object> buildRegistration() {
         Map<String, Object> c = sysConfigService.getConfig("user_policy");
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("allowRegistration", bool(c, "allowRegistration", true));
-        m.put("requireEmailVerification", bool(c, "requireEmailVerification", false));
-        m.put("allowGuestBrowse", bool(c, "allowGuestBrowse", true));
-        m.put("allowChangeUsername", bool(c, "allowChangeUsername", true));
-        m.put("enableProfileRace", bool(c, "enableProfileRace", true));
+        m.put("allowRegistration", ConfigMapValues.booleanValue(c, "allowRegistration", true));
+        m.put("requireEmailVerification", ConfigMapValues.booleanValue(c, "requireEmailVerification", false));
+        m.put("allowGuestBrowse", ConfigMapValues.booleanValue(c, "allowGuestBrowse", true));
+        m.put("allowChangeUsername", ConfigMapValues.booleanValue(c, "allowChangeUsername", true));
+        m.put("enableProfileRace", ConfigMapValues.booleanValue(c, "enableProfileRace", true));
         int usernameMin = runtimeSettings.usernameMinLength();
         int passwordMin = runtimeSettings.passwordMinLength();
         m.put("usernameMinLength", usernameMin > 0 ? usernameMin : 3);
@@ -114,8 +114,8 @@ public class SystemSettingsService {
         Map<String, Object> c = sysConfigService.getConfig("content_policy");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("allowComments", Boolean.TRUE.equals(c.get("allowComments")));
-        m.put("commentRequireReview", bool(c, "commentRequireReview", false));
-        m.put("allowDanmaku", bool(c, "allowDanmaku", true));
+        m.put("commentRequireReview", ConfigMapValues.booleanValue(c, "commentRequireReview", false));
+        m.put("allowDanmaku", ConfigMapValues.booleanValue(c, "allowDanmaku", true));
         m.put("requireReviewBeforePublish", runtimeSettings.requireReviewBeforePublish());
         m.put("downloadLinkHosts", runtimeSettings.downloadPolicy().linkHosts());
         return m;
@@ -145,25 +145,11 @@ public class SystemSettingsService {
     private Map<String, Object> buildAnnouncement() {
         Map<String, Object> c = sysConfigService.getConfig("announcement");
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("maintenanceMode", bool(c, "maintenanceMode", false));
-        m.put("maintenanceNotice", str(c, "maintenanceNotice", ""));
-        m.put("announcementEnabled", bool(c, "announcementEnabled", false));
-        m.put("announcementText", str(c, "announcementText", ""));
-        m.put("announcementLevel", str(c, "announcementLevel", "info"));
+        m.put("maintenanceMode", ConfigMapValues.booleanValue(c, "maintenanceMode", false));
+        m.put("maintenanceNotice", ConfigMapValues.stringValue(c, "maintenanceNotice", ""));
+        m.put("announcementEnabled", ConfigMapValues.booleanValue(c, "announcementEnabled", false));
+        m.put("announcementText", ConfigMapValues.stringValue(c, "announcementText", ""));
+        m.put("announcementLevel", ConfigMapValues.stringValue(c, "announcementLevel", "info"));
         return m;
-    }
-
-    private static String str(Map<String, Object> c, String key, String def) {
-        if (c == null) return def;
-        Object v = c.get(key);
-        return v == null ? def : String.valueOf(v);
-    }
-
-    private static boolean bool(Map<String, Object> c, String key, boolean def) {
-        if (c == null) return def;
-        Object v = c.get(key);
-        if (v == null) return def;
-        if (v instanceof Boolean b) return b;
-        return Boolean.parseBoolean(String.valueOf(v));
     }
 }

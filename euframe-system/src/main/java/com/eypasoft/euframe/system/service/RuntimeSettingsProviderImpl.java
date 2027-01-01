@@ -155,9 +155,9 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                 return new CommunityPolicy(true, defaultForumReviewBeforePublish, true, 0, 0);
             }
             return new CommunityPolicy(
-                    bool(c, "allowNewThreads", true),
-                    bool(c, "threadRequireReview", defaultForumReviewBeforePublish),
-                    bool(c, "allowGuestView", true),
+                    ConfigMapValues.booleanValue(c, "allowNewThreads", true),
+                    ConfigMapValues.booleanValue(c, "threadRequireReview", defaultForumReviewBeforePublish),
+                    ConfigMapValues.booleanValue(c, "allowGuestView", true),
                     boundedInt(c, "dailyPostLimit", 0, 10_000, 0),
                     boundedInt(c, "minLevelToPost", 0, 100, 0)
             );
@@ -170,27 +170,27 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     public FeatureModules featureModules() {
         try {
             Map<String, Object> c = configs.getConfig("feature_modules");
-            boolean marketModule = c == null || bool(c, "market", true);
+            boolean marketModule = c == null || ConfigMapValues.booleanValue(c, "market", true);
             boolean mallPolicyEnabled = bool("mall_policy", "mallEnabled", true);
             if (c == null || c.isEmpty()) {
                 return new FeatureModules(true, true, true, true, true, true, mallPolicyEnabled, true,
                         true, true, true, true, true, true);
             }
             return new FeatureModules(
-                    bool(c, "video", true),
-                    bool(c, "music", true),
-                    bool(c, "gallery", true),
-                    bool(c, "literature", true),
-                    bool(c, "games", true),
-                    bool(c, "community", true),
+                    ConfigMapValues.booleanValue(c, "video", true),
+                    ConfigMapValues.booleanValue(c, "music", true),
+                    ConfigMapValues.booleanValue(c, "gallery", true),
+                    ConfigMapValues.booleanValue(c, "literature", true),
+                    ConfigMapValues.booleanValue(c, "games", true),
+                    ConfigMapValues.booleanValue(c, "community", true),
                     marketModule && mallPolicyEnabled,
-                    bool(c, "search", true),
-                    bool(c, "mascot", true),
-                    bool(c, "checkin", true),
-                    bool(c, "contentPass", true),
-                    bool(c, "decorations", true),
-                    bool(c, "userTheme", true),
-                    bool(c, "messages", true)
+                    ConfigMapValues.booleanValue(c, "search", true),
+                    ConfigMapValues.booleanValue(c, "mascot", true),
+                    ConfigMapValues.booleanValue(c, "checkin", true),
+                    ConfigMapValues.booleanValue(c, "contentPass", true),
+                    ConfigMapValues.booleanValue(c, "decorations", true),
+                    ConfigMapValues.booleanValue(c, "userTheme", true),
+                    ConfigMapValues.booleanValue(c, "messages", true)
             );
         } catch (RuntimeException e) {
             throw policyUnavailable("feature_modules", e);
@@ -205,8 +205,8 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                 return MaintenanceSettings.DISABLED;
             }
             return new MaintenanceSettings(
-                    bool(c, "maintenanceMode", false),
-                    str(c, "maintenanceNotice", "")
+                    ConfigMapValues.booleanValue(c, "maintenanceMode", false),
+                    ConfigMapValues.stringValue(c, "maintenanceNotice", "")
             );
         } catch (RuntimeException e) {
             throw policyUnavailable("announcement", e);
@@ -244,13 +244,13 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     @Override
     public QqOAuthSettings qqOAuth() {
         Map<String, Object> c = configs.getConfig("oauth_config");
-        String redirectUri = str(c, "qqRedirectUri", "").strip();
+        String redirectUri = ConfigMapValues.stringValue(c, "qqRedirectUri", "").strip();
         if (redirectUri.isEmpty()) {
             redirectUri = siteOrigin().map(origin -> origin + "/oauth/qq/callback").orElse("");
         }
         return new QqOAuthSettings(
-                bool(c, "qqEnabled", false),
-                str(c, "qqAppId", ""),
+                ConfigMapValues.booleanValue(c, "qqEnabled", false),
+                ConfigMapValues.stringValue(c, "qqAppId", ""),
                 secrets.read("oauth_config", "qqAppKey"),
                 redirectUri
         );
@@ -266,24 +266,24 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
         Map<String, Object> c = configs.getConfig("mall_payment");
         Map<String, String> epaySecrets = secrets.readGroup("mall_payment");
         return new EpaySettings(
-                bool(c, "epayEnabled", false),
-                str(c, "epayGateway", ""),
-                str(c, "epayPid", ""),
+                ConfigMapValues.booleanValue(c, "epayEnabled", false),
+                ConfigMapValues.stringValue(c, "epayGateway", ""),
+                ConfigMapValues.stringValue(c, "epayPid", ""),
                 epaySecrets.getOrDefault("epayMerchantPrivateKey", ""),
                 epaySecrets.getOrDefault("epayPlatformPublicKey", ""),
-                bool(c, "epayAlipayEnabled", false),
-                bool(c, "epayWechatEnabled", false)
+                ConfigMapValues.booleanValue(c, "epayAlipayEnabled", false),
+                ConfigMapValues.booleanValue(c, "epayWechatEnabled", false)
         );
     }
 
     @Override
     public java.util.List<String> epayFormOrigins() {
         Map<String, Object> c = configs.getConfig("mall_payment");
-        if (!bool(c, "epayEnabled", false)) {
+        if (!ConfigMapValues.booleanValue(c, "epayEnabled", false)) {
             return java.util.List.of();
         }
-        String gateway = str(c, "epayGateway", "");
-        String pid = str(c, "epayPid", "");
+        String gateway = ConfigMapValues.stringValue(c, "epayGateway", "");
+        String pid = ConfigMapValues.stringValue(c, "epayPid", "");
         if (!EpaySettings.isSecureGateway(gateway) || pid.isBlank()) {
             return java.util.List.of();
         }
@@ -312,7 +312,7 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
                     boundedInt(c, "previewPassPerMinute", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewPass().perMinute()),
                     boundedInt(c, "previewPassPerHour", 0, 1_000_000, DEFAULT_DOWNLOAD_POLICY.previewPass().perHour()));
             return new DownloadPolicy(
-                    bool(c, "requireLogin", DEFAULT_DOWNLOAD_POLICY.requireLogin()),
+                    ConfigMapValues.booleanValue(c, "requireLogin", DEFAULT_DOWNLOAD_POLICY.requireLogin()),
                     standard,
                     pass,
                     positiveInt(c, "ipPerHour", DEFAULT_DOWNLOAD_POLICY.ipPerHour()),
@@ -370,23 +370,11 @@ public class RuntimeSettingsProviderImpl implements RuntimeSettingsProvider {
     }
 
     private boolean bool(String group, String key, boolean def) {
-        return bool(configs.getConfig(group), key, def);
-    }
-
-    private static boolean bool(Map<String, Object> c, String key, boolean def) {
-        if (c == null) return def;
-        Object v = c.get(key);
-        return v == null ? def : (v instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(v)));
+        return ConfigMapValues.booleanValue(configs.getConfig(group), key, def);
     }
 
     private String str(String group, String key, String def) {
-        return str(configs.getConfig(group), key, def);
-    }
-
-    private static String str(Map<String, Object> c, String key, String def) {
-        if (c == null) return def;
-        Object v = c.get(key);
-        return v == null ? def : String.valueOf(v);
+        return ConfigMapValues.stringValue(configs.getConfig(group), key, def);
     }
 
     private record CachedMatcher(String rawSource, SensitiveWordMatcher matcher) {
