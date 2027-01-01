@@ -139,16 +139,6 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
     }
 
     @Override
-    public boolean updateStatus(long articleId, long authorId, long expectedVersion, ArticleStatus status) {
-        return jdbc.update("""
-                UPDATE content.article
-                SET status = :status, updated_at = CURRENT_TIMESTAMP, version = version + 1
-                WHERE id = :articleId AND author_id = :authorId AND version = :expectedVersion AND deleted_at IS NULL
-                """, Map.of("articleId", articleId, "authorId", authorId,
-                "expectedVersion", expectedVersion, "status", status.name())) == 1;
-    }
-
-    @Override
     public Set<Long> batchUpdateStatus(long authorId, ArticleStatus status, Collection<VersionedArticle> targets) {
         return executeVersionedBatchUpdate(
                 authorId,
