@@ -44,6 +44,8 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
     static final int PURGE_BATCH = 5_000;
     /** 共现统计时每部种子最多展开最近这么多位看客：热门作品的成本才有上限。 */
     static final int CO_VIEWERS_PER_SEED = 500;
+    /** 共现统计时每位样本看客最多展开最近看过的这么多部作品：活跃读者的历史展开才有上限。 */
+    static final int CO_VIEWS_PER_VIEWER = 200;
 
     private final ViewHistoryPort history;
     private final ManagePrivacySettingUseCase privacy;
@@ -131,7 +133,8 @@ public class ViewHistoryService implements ManageViewHistoryUseCase, RecentViews
     public List<CoView> coViews(Collection<Long> seedArticleIds, long viewerId, int perSeedLimit) {
         List<Long> seeds = seedArticleIds.stream().distinct().limit(CoViewQuery.MAX_SEEDS).toList();
         if (seeds.isEmpty() || perSeedLimit <= 0) return List.of();
-        return history.findCoViews(seeds, viewerId, CO_VIEWERS_PER_SEED, Math.min(perSeedLimit, CoViewQuery.MAX_PER_SEED));
+        return history.findCoViews(seeds, viewerId, CO_VIEWERS_PER_SEED, CO_VIEWS_PER_VIEWER,
+                Math.min(perSeedLimit, CoViewQuery.MAX_PER_SEED));
     }
 
     /** 每天凌晨清一次保留期外的历史。多实例靠租约只跑一份；中途失败的，下一次接着删。 */

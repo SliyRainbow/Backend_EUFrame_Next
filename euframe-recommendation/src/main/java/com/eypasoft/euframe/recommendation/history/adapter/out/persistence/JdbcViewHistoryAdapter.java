@@ -112,55 +112,84 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
                 """, new MapSqlParameterSource("cutoff", utc(cutoff)).addValue("batchSize", batchSize));
     }
 
-    /**
-     * 种子的看客按作品取（idx_view_history_article_recent，读够就停），各自只留最近 viewersPerSeed 人；再沿主键展开这些人看过的作品。
-     * 种子一侧的人数用样本数：共同人数也是在样本里数的，两边同一口径，余弦才不偏。
-     */
-    @Override
-    public List<CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId, int viewersPerSeed, int perSeedLimit) {
-        return jdbc.query("""
-                WITH seed_viewers AS MATERIALIZED (
-                    SELECT seed.article_id AS seed_id, recent.user_id
-                    FROM unnest(CAST(ARRAY[:seedIds] AS bigint[])) AS seed(article_id)
-                    CROSS JOIN LATERAL (
-                        SELECT v.user_id
+    static final String CO_VIEWS_SQL = """
+            WITH seed_viewers AS MATERIALIZED (
+                SELECT seed.article_id AS seed_id, recent.user_id
+                FROM unnest(CAST(ARRAY[:seedIds] AS bigint[])) AS seed(article_id)
+                CROSS JOIN LATERAL (
+                    SELECT v.user_id
+                    FROM recommendation.view_history v
+                    WHERE v.article_id = seed.article_id AND v.user_id <> :viewerId
+                    ORDER BY v.last_viewed_at DESC, v.user_id DESC
+                    LIMIT :viewersPerSeed
+                ) recent
+            ),
+            seed_size AS (
+                SELECT seed_id, count(*) AS viewers FROM seed_viewers GROUP BY seed_id
+            ),
+            distinct_viewers AS (
+                SELECT DISTINCT user_id FROM seed_viewers
+            ),
+            viewer_recent AS MATERIALIZED (
+                SELECT dv.user_id, recent.article_id
+                FROM distinct_viewers dv
+                CROSS JOIN LATERAL (
+                    SELECT v.article_id
+                    FROM recommendation.view_history v
+                    WHERE v.user_id = dv.user_id
+                    ORDER BY v.last_viewed_at DESC, v.article_id DESC
+                    LIMIT :viewsPerViewer
+                ) recent
+            ),
+            co AS (
+                SELECT sv.seed_id, vr.article_id, count(*) AS shared
+                FROM seed_viewers sv
+                JOIN viewer_recent vr ON vr.user_id = sv.user_id AND vr.article_id <> sv.seed_id
+                GROUP BY sv.seed_id, vr.article_id
+            ),
+            kept AS MATERIALIZED (
+                SELECT seed_id, article_id, shared,
+                       row_number() OVER (PARTITION BY seed_id ORDER BY shared DESC, article_id DESC) AS rn
+                FROM co
+            ),
+            popularity AS (
+                SELECT candidate.article_id, pop.viewers
+                FROM (SELECT DISTINCT article_id FROM kept WHERE rn <= :perSeedLimit) candidate
+                CROSS JOIN LATERAL (
+                    SELECT count(*) AS viewers
+                    FROM (
+                        SELECT 1
                         FROM recommendation.view_history v
-                        WHERE v.article_id = seed.article_id AND v.user_id <> :viewerId
+                        WHERE v.article_id = candidate.article_id AND v.user_id <> :viewerId
                         ORDER BY v.last_viewed_at DESC, v.user_id DESC
                         LIMIT :viewersPerSeed
                     ) recent
-                ),
-                seed_size AS (
-                    SELECT seed_id, count(*) AS viewers FROM seed_viewers GROUP BY seed_id
-                ),
-                co AS (
-                    SELECT sv.seed_id, v.article_id, count(*) AS shared
-                    FROM seed_viewers sv
-                    JOIN recommendation.view_history v ON v.user_id = sv.user_id AND v.article_id <> sv.seed_id
-                    GROUP BY sv.seed_id, v.article_id
-                ),
-                kept AS MATERIALIZED (
-                    SELECT seed_id, article_id, shared,
-                           row_number() OVER (PARTITION BY seed_id ORDER BY shared DESC, article_id DESC) AS rn
-                    FROM co
-                ),
-                popularity AS (
-                    SELECT v.article_id, count(*) AS viewers
-                    FROM recommendation.view_history v
-                    JOIN (SELECT DISTINCT article_id FROM kept WHERE rn <= :perSeedLimit) candidate
-                      ON candidate.article_id = v.article_id
-                    WHERE v.user_id <> :viewerId
-                    GROUP BY v.article_id
-                )
-                SELECT k.seed_id, k.article_id, k.shared, s.viewers AS seed_viewers, p.viewers AS article_viewers
-                FROM kept k
-                JOIN seed_size s ON s.seed_id = k.seed_id
-                JOIN popularity p ON p.article_id = k.article_id
-                WHERE k.rn <= :perSeedLimit
-                ORDER BY k.seed_id, k.rn
-                """, new MapSqlParameterSource("seedIds", List.copyOf(seedArticleIds))
+                ) pop
+            )
+            SELECT k.seed_id, k.article_id, k.shared, s.viewers AS seed_viewers, p.viewers AS article_viewers
+            FROM kept k
+            JOIN seed_size s ON s.seed_id = k.seed_id
+            JOIN popularity p ON p.article_id = k.article_id
+            WHERE k.rn <= :perSeedLimit
+            ORDER BY k.seed_id, k.rn
+            """;
+
+    /**
+     * 种子的看客按作品取（idx_view_history_article_recent，读够就停），各自只留最近 viewersPerSeed 人；
+     * 跨种子去重后，再沿 idx_view_history_user_recent 每人最多展开最近 viewsPerViewer 部作品；
+     * 候选作品的热度同样沿 idx_view_history_article_recent 最多统计最近 viewersPerSeed 位非本人看客，
+     * 与种子一侧样本口径一致且扫描成本有上限。
+     */
+    @Override
+    public List<CoView> findCoViews(Collection<Long> seedArticleIds, long viewerId,
+                                    int viewersPerSeed, int viewsPerViewer, int perSeedLimit) {
+        if (seedArticleIds.isEmpty() || viewersPerSeed <= 0 || viewsPerViewer <= 0 || perSeedLimit <= 0) {
+            return List.of();
+        }
+        return jdbc.query(CO_VIEWS_SQL, new MapSqlParameterSource("seedIds", List.copyOf(seedArticleIds))
                         .addValue("viewerId", viewerId)
                         .addValue("viewersPerSeed", viewersPerSeed)
+                        .addValue("viewsPerViewer", viewsPerViewer)
                         .addValue("perSeedLimit", perSeedLimit),
                 (rs, rowNumber) -> new CoView(rs.getLong("seed_id"), rs.getLong("article_id"), rs.getInt("shared"),
                         rs.getInt("seed_viewers"), rs.getInt("article_viewers")));

@@ -99,7 +99,7 @@ class RecommendationOfflineEvaluationTest {
                 new com.eypasoft.euframe.user.growth.application.BusinessTimeProvider("Asia/Shanghai"), Mockito.mock(ContentAccessPolicy.class)));
         var engagement = new ArticleEngagementQueryService(new JdbcEngagementSignalAdapter(jdbc));
         var history = new JdbcViewHistoryAdapter(jdbc);
-        CoViewQuery coViews = (seeds, viewerId, perSeed) -> history.findCoViews(seeds, viewerId, 500, perSeed);
+        CoViewQuery coViews = (seeds, viewerId, perSeed) -> history.findCoViews(seeds, viewerId, 500, 200, perSeed);
         var pipeline = new RecommendationPipeline(content, new CandidateRecall(content, engagement, coViews));
         Instant now = Instant.now();
 

@@ -175,14 +175,14 @@ class JdbcViewHistoryAdapterIntegrationTest {
         viewed(OTHER, A3, 6);
         viewed(USER, A3, 7);
 
-        assertThat(history.findCoViews(List.of(A1, A2), USER, 500, 10)).containsExactly(
+        assertThat(history.findCoViews(List.of(A1, A2), USER, 500, 200, 10)).containsExactly(
                 new CoView(A1, A2, 2, 3, 2),
                 new CoView(A1, A3, 1, 3, 1),
                 new CoView(A2, A1, 2, 2, 3),
                 new CoView(A2, A3, 1, 2, 1));
-        assertThat(history.findCoViews(List.of(A1), USER, 500, 1)).containsExactly(new CoView(A1, A2, 2, 3, 2));
+        assertThat(history.findCoViews(List.of(A1), USER, 500, 200, 1)).containsExactly(new CoView(A1, A2, 2, 3, 2));
         // 给 0 不排除任何人：查看者本人也算进 A1 与 A3 的看客
-        assertThat(history.findCoViews(List.of(A1), 0, 500, 10)).containsExactly(
+        assertThat(history.findCoViews(List.of(A1), 0, 500, 200, 10)).containsExactly(
                 new CoView(A1, A3, 2, 4, 2),
                 new CoView(A1, A2, 2, 4, 2));
     }
@@ -190,7 +190,7 @@ class JdbcViewHistoryAdapterIntegrationTest {
     @Test
     void onlyTheMostRecentViewersOfASeedAreSampled() {
         // V1 是 A1 最早的看客：只取最近两位时他不在样本里，他看过的 A2 就少一个共同看客；
-        // 种子一侧的人数按样本数，候选一侧按全部看客
+        // 种子与候选两侧人数均按最近 viewersPerSeed 位看客封顶
         viewed(V1, A1, 0);
         viewed(OTHER, A1, 1);
         viewed(V2, A1, 2);
@@ -198,9 +198,51 @@ class JdbcViewHistoryAdapterIntegrationTest {
         viewed(OTHER, A2, 4);
         viewed(OTHER, A3, 5);
 
-        assertThat(history.findCoViews(List.of(A1), USER, 2, 10)).containsExactly(
+        assertThat(history.findCoViews(List.of(A1), USER, 2, 200, 10)).containsExactly(
                 new CoView(A1, A3, 1, 2, 1),
                 new CoView(A1, A2, 1, 2, 2));
+    }
+
+    @Test
+    void coViewsCapPerViewerExpansionToMostRecentViewsAndDeduplicateSharedViewers() {
+        article(A4);
+        article(A5);
+
+        // OTHER 同时看过两个种子 A1、A2，随后看过较早的 A3，最后在同一时刻看过 A4 和 A5
+        viewed(OTHER, A1, 1);
+        viewed(OTHER, A2, 2);
+        viewed(OTHER, A3, 3);
+        viewed(OTHER, A4, 10);
+        viewed(OTHER, A5, 10);
+
+        // 每人只展开最近 2 条：A3 超出窗口不再出现；A1 与 A2 共享去重后的看客 OTHER
+        assertThat(history.findCoViews(List.of(A1, A2), USER, 500, 2, 10)).containsExactly(
+                new CoView(A1, A5, 1, 1, 1),
+                new CoView(A1, A4, 1, 1, 1),
+                new CoView(A2, A5, 1, 1, 1),
+                new CoView(A2, A4, 1, 1, 1));
+
+        // 每人只展开最近 1 条：同时间按 article_id DESC 破平，保留 A5 而排除 A4
+        assertThat(history.findCoViews(List.of(A1), USER, 500, 1, 10)).containsExactly(
+                new CoView(A1, A5, 1, 1, 1));
+    }
+
+    @Test
+    void coViewsBoundCandidatePopularityByViewersPerSeedExcludingViewer() {
+        // A2 有 3 位非本人看客（V1、OTHER、V2）及查看者本人 USER
+        viewed(USER, A2, 0);
+        viewed(V1, A2, 1);
+        viewed(OTHER, A2, 2);
+        viewed(V2, A2, 3);
+        viewed(OTHER, A1, 4);
+
+        // viewersPerSeed = 2：候选 A2 的看客数封顶为 2，不再全表扫描历史看客
+        assertThat(history.findCoViews(List.of(A1), USER, 2, 200, 10)).containsExactly(
+                new CoView(A1, A2, 1, 1, 2));
+
+        // viewersPerSeed = 5：仍排除查看者本人 USER，只计 3 位非本人看客
+        assertThat(history.findCoViews(List.of(A1), USER, 5, 200, 10)).containsExactly(
+                new CoView(A1, A2, 1, 1, 3));
     }
 
     private void viewed(long user, long article, int minutesLater) {
