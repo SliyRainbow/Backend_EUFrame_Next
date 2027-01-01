@@ -490,16 +490,18 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     @Override
     public List<TopicRecord> pageForAdmin(String status, Long boardId, String keyword, int offset, int limit) {
-        StringBuilder sql = new StringBuilder(SUMMARY_SELECT);
+        StringBuilder sql = new StringBuilder("WITH selected AS MATERIALIZED (SELECT t.id, t.created_at FROM forum.topic t");
         MapSqlParameterSource params = adminFilters(sql, status, boardId, keyword);
-        sql.append(" ORDER BY t.created_at DESC, t.id DESC LIMIT :limit OFFSET :offset");
+        sql.append(" ORDER BY t.created_at DESC, t.id DESC LIMIT :limit OFFSET :offset)\n")
+                .append(SUMMARY_SELECT)
+                .append(" JOIN selected s ON s.id = t.id ORDER BY s.created_at DESC, s.id DESC");
         params.addValue("limit", limit).addValue("offset", offset);
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 
     @Override
     public long countForAdmin(String status, Long boardId, String keyword) {
-        StringBuilder sql = new StringBuilder("SELECT count(*) FROM forum.topic t JOIN forum.board b ON b.id = t.board_id");
+        StringBuilder sql = new StringBuilder("SELECT count(*) FROM forum.topic t");
         MapSqlParameterSource params = adminFilters(sql, status, boardId, keyword);
         Long count = jdbc.queryForObject(sql.toString(), params, Long.class);
         return count == null ? 0 : count;
@@ -533,12 +535,19 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .addValue("offset", offset);
         String matchWhere = buildForumKeywordWhere(keyword, params);
         String relevance = buildForumRelevanceOrder(keyword, params);
-        return jdbc.query(SUMMARY_SELECT.replace("LEFT(t.content_html, 500)",
-                "CASE WHEN " + SEARCH_BODY_ACCESS + " THEN LEFT(t.search_text, 500) ELSE '' END")
-                + "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere
-                + "\nORDER BY " + relevance + ", t.last_reply_at DESC, t.id DESC\nLIMIT :limit OFFSET :offset\n",
-                params,
-                ROW_MAPPER);
+        String sql = "WITH selected AS MATERIALIZED (\n"
+                + "    SELECT t.id, " + relevance + " AS relevance_rank, t.last_reply_at\n"
+                + "    FROM forum.topic t\n"
+                + "    JOIN forum.board b ON b.id = t.board_id\n"
+                + "    WHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere + "\n"
+                + "    ORDER BY relevance_rank DESC, t.last_reply_at DESC, t.id DESC\n"
+                + "    LIMIT :limit OFFSET :offset\n"
+                + ")\n"
+                + SUMMARY_SELECT.replace("LEFT(t.content_html, 500)",
+                        "CASE WHEN " + SEARCH_BODY_ACCESS + " THEN LEFT(t.search_text, 500) ELSE '' END")
+                + " JOIN selected s ON s.id = t.id\n"
+                + "ORDER BY s.relevance_rank DESC, s.last_reply_at DESC, s.id DESC\n";
+        return jdbc.query(sql, params, ROW_MAPPER);
     }
 
     @Override
@@ -636,7 +645,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                     WHEN t.title ILIKE :phraseTopicPattern ESCAPE '\\' OR (%s) THEN 200
                     WHEN (%s) THEN 100
                     ELSE 0
-                END DESC
+                END
                 """.formatted(allTitleExpr, anyTagExpr);
     }
 
