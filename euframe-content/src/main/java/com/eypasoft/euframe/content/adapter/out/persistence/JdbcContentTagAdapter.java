@@ -25,28 +25,22 @@ import java.util.Set;
 /**
  * 标签、同义词映射与候选排除记录的 JDBC 持久化适配器。
  *
- * <p>查询优化：关键词筛选时先定位候选标签子集再局部统计作品用量与同义词数，避免全表聚合；
+ * <p>查询优化：直接读取由数据库触发器同步维护的 {@code content.tag.usage_count} 与
+ * {@code content.tag.alias_count} 列，并依托复合索引 {@code idx_content_tag_usage_id (usage_count DESC, id ASC)}
+ * 完成按用量排序分页，避免对 {@code content.article_tag} 与 {@code content.tag_alias} 做全表聚合；
  * 共现候选挖掘在 SQL 层前置过滤单语泛标签对与人工已排除对，避免高频泛标签挤占双语同义词召回窗口。</p>
  */
 @Repository
 public class JdbcContentTagAdapter implements ContentTagPort {
 
     private static final String FIND_ALL = """
-            WITH usage AS (
-                SELECT tag_id, count(*) AS usage_count FROM content.article_tag GROUP BY tag_id
-            ),
-            alias_count AS (
-                SELECT canonical_tag_id AS tag_id, count(*) AS aliases FROM content.tag_alias GROUP BY canonical_tag_id
-            )
-            SELECT t.id, t.name, COALESCE(u.usage_count, 0) AS usage_count,
+            SELECT t.id, t.name, t.usage_count,
                    alias.canonical_tag_id, canonical.name AS canonical_name,
-                   COALESCE(ac.aliases, 0) AS alias_count
+                   t.alias_count
             FROM content.tag t
-            LEFT JOIN usage u ON u.tag_id = t.id
             LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
             LEFT JOIN content.tag canonical ON canonical.id = alias.canonical_tag_id
-            LEFT JOIN alias_count ac ON ac.tag_id = t.id
-            ORDER BY usage_count DESC, t.id
+            ORDER BY t.usage_count DESC, t.id ASC
             LIMIT :limit OFFSET :offset
             """;
 
@@ -87,7 +81,7 @@ public class JdbcContentTagAdapter implements ContentTagPort {
                     """);
         }
         if (filter == TagFilter.WITH_ALIASES) {
-            predicates.add("EXISTS (SELECT 1 FROM content.tag_alias ha WHERE ha.canonical_tag_id = t.id)");
+            predicates.add("t.alias_count > 0");
         } else if (filter == TagFilter.ALIASED) {
             predicates.add("EXISTS (SELECT 1 FROM content.tag_alias ia WHERE ia.tag_id = t.id)");
         }
@@ -98,32 +92,14 @@ public class JdbcContentTagAdapter implements ContentTagPort {
 
         String whereClause = predicates.isEmpty() ? "" : " WHERE " + String.join(" AND ", predicates);
         String listSql = predicates.isEmpty() ? FIND_ALL : """
-                WITH matched_tags AS MATERIALIZED (
-                    SELECT t.id, t.name
-                    FROM content.tag t
-                """ + whereClause + """
-                ),
-                usage AS (
-                    SELECT at.tag_id, count(*) AS usage_count
-                    FROM content.article_tag at
-                    JOIN matched_tags mt ON mt.id = at.tag_id
-                    GROUP BY at.tag_id
-                ),
-                alias_count AS (
-                    SELECT ta.canonical_tag_id AS tag_id, count(*) AS aliases
-                    FROM content.tag_alias ta
-                    JOIN matched_tags mt ON mt.id = ta.canonical_tag_id
-                    GROUP BY ta.canonical_tag_id
-                )
-                SELECT t.id, t.name, COALESCE(u.usage_count, 0) AS usage_count,
+                SELECT t.id, t.name, t.usage_count,
                        alias.canonical_tag_id, canonical.name AS canonical_name,
-                       COALESCE(ac.aliases, 0) AS alias_count
-                FROM matched_tags t
-                LEFT JOIN usage u ON u.tag_id = t.id
+                       t.alias_count
+                FROM content.tag t
                 LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
                 LEFT JOIN content.tag canonical ON canonical.id = alias.canonical_tag_id
-                LEFT JOIN alias_count ac ON ac.tag_id = t.id
-                ORDER BY usage_count DESC, t.id
+                """ + whereClause + "\n" + """
+                ORDER BY t.usage_count DESC, t.id ASC
                 LIMIT :limit OFFSET :offset
                 """;
         String countSql = "SELECT count(*) FROM content.tag t" + whereClause;
@@ -258,20 +234,11 @@ public class JdbcContentTagAdapter implements ContentTagPort {
     @Override
     public List<ContentTagView.TagSummary> loadCandidatePool(int limit) {
         return jdbc.query("""
-                WITH usage AS (
-                    SELECT tag_id, count(*) AS usage_count FROM content.article_tag GROUP BY tag_id
-                ),
-                alias_count AS (
-                    SELECT canonical_tag_id AS tag_id, count(*) AS aliases FROM content.tag_alias GROUP BY canonical_tag_id
-                )
-                SELECT t.id, t.name, COALESCE(u.usage_count, 0) AS usage_count,
-                       COALESCE(ac.aliases, 0) AS alias_count
+                SELECT t.id, t.name, t.usage_count, t.alias_count
                 FROM content.tag t
                 LEFT JOIN content.tag_alias alias ON alias.tag_id = t.id
-                LEFT JOIN usage u ON u.tag_id = t.id
-                LEFT JOIN alias_count ac ON ac.tag_id = t.id
                 WHERE alias.tag_id IS NULL
-                ORDER BY usage_count DESC, t.id ASC
+                ORDER BY t.usage_count DESC, t.id ASC
                 LIMIT :limit
                 """, new MapSqlParameterSource("limit", limit), (rs, rowNum) -> new ContentTagView.TagSummary(
                 rs.getLong("id"),
