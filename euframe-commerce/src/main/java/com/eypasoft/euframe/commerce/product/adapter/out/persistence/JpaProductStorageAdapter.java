@@ -178,7 +178,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         return PageResult.of(toCardBatch(rows), window, total);
     }
 
-    /** 按价格、销量或评分指标分页查询轻量商品卡片，跳过详情/图册/参数列并批量装配在售规格。 */
+    /** 按价格、销量或评分指标分页查询轻量商品卡片，通过早停分页与按需计数跳过详情/图册/参数列并批量装配在售规格。 */
     private PageResult<ProductCard> findListedCardsByMetric(Long merchantId, List<Long> categoryIds, String pattern,
                                                             StorefrontSort sort, StorefrontFilter filter,
                                                             PageWindow window) {
@@ -187,22 +187,19 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         long offset = (long) window.number() * window.size();
         params.put("limit", window.size());
         params.put("offset", offset);
-        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at,"
-                + " COUNT(*) OVER() AS total_count"
+        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
                 + " FROM commerce.product p "
                 + metricJoinAndOrder(sort, filter, whereClause)
                 + " LIMIT :limit OFFSET :offset";
-        List<MetricProductCardRow> rows = purchaseJdbc.query(sql, params, (rs, rowNum) ->
-                new MetricProductCardRow(mapProductCardRow(rs), rs.getLong("total_count")));
+        List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params,
+                (rs, rowNum) -> mapProductCardRow(rs));
+        long total = offset == 0 && rows.size() < window.size()
+                ? rows.size()
+                : countListed(whereClause, params);
         if (rows.isEmpty()) {
-            long total = offset == 0 ? 0L : countListed(whereClause, params);
             return PageResult.of(List.of(), window, total);
         }
-        long total = rows.getFirst().totalCount();
-        List<ProductRepository.ProductCardRow> cardRows = rows.stream()
-                .map(MetricProductCardRow::card)
-                .toList();
-        return PageResult.of(toCardBatch(cardRows), window, total);
+        return PageResult.of(toCardBatch(rows), window, total);
     }
 
     private static ProductRepository.ProductCardRow mapProductCardRow(ResultSet rs) throws SQLException {
@@ -245,9 +242,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                     + " p.listed_at DESC, p.id DESC";
             default -> throw new IllegalArgumentException("Unsupported metric sort: " + sort);
         };
-    }
-
-    private record MetricProductCardRow(ProductRepository.ProductCardRow card, long totalCount) {
     }
 
     private static String buildStorefrontWhere(Long merchantId, List<Long> categoryIds, String pattern,

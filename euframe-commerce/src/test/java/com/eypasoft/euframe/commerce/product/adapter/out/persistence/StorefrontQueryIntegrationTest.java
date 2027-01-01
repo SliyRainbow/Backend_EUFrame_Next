@@ -766,46 +766,89 @@ class StorefrontQueryIntegrationTest {
     }
 
     @Test
-    void metricSortsExecuteSingleFilteredProductQueryWithoutLateralOrDuplicateCount() {
-        long p1 = listedAt("指标商品1", "副标题一", rootCategoryId, new BigDecimal("20.00"), null, FIXED_NOW.minusSeconds(300));
-        long p2 = listedAt("指标商品2", "副标题二", rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(200));
-        long p3 = listedAt("指标商品3", "副标题三", rootCategoryId, new BigDecimal("40.00"), null, FIXED_NOW.minusSeconds(100));
+    void metricSortsUseEarlyStopPaginationWithoutWindowCountOrLateral() {
+        long p1 = listedAt("指标商品1", "副标题一", rootCategoryId, new BigDecimal("20.00"), null, FIXED_NOW.minusSeconds(400));
+        long p2 = listedAt("指标商品2", "副标题二", rootCategoryId, new BigDecimal("30.00"), null, FIXED_NOW.minusSeconds(300));
+        long p3 = listedAt("指标商品3", "副标题三", rootCategoryId, new BigDecimal("40.00"), null, FIXED_NOW.minusSeconds(200));
+        long p4PointsOnly = listedAt("指标商品4-纯积分", "副标题四", rootCategoryId, null, 500L, FIXED_NOW.minusSeconds(100));
         insertOrderLine("IT-Q-1", "PAID", p1, 5);
         insertFavorite(OWNER_ID, p2);
         insertEvaluation(p3, OWNER_ID, 5, false);
+        insertEvaluation(p2, OWNER_ID, 4, false);
+        insertEvaluation(p1, OWNER_ID, 3, false);
+
+        Map<StorefrontSort, List<Long>> expectedOrder = Map.of(
+                StorefrontSort.PRICE_ASC, List.of(p1, p2, p3, p4PointsOnly),
+                StorefrontSort.PRICE_DESC, List.of(p3, p2, p1, p4PointsOnly),
+                StorefrontSort.SALES_DESC, List.of(p1, p2, p4PointsOnly, p3),
+                StorefrontSort.RATING_DESC, List.of(p3, p2, p1, p4PointsOnly));
 
         for (StorefrontSort sort : List.of(
                 StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC,
                 StorefrontSort.SALES_DESC, StorefrontSort.RATING_DESC)) {
-            executedSql.clear();
-            var page = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(0, 2));
-            List<String> sqls = List.copyOf(executedSql);
+            List<Long> expectedIds = expectedOrder.get(sort);
 
-            assertThat(page.totalElements()).isEqualTo(3);
-            assertThat(page.content()).hasSize(2);
-            List<String> productQueries = sqls.stream()
-                    .filter(sql -> sql.toLowerCase(Locale.ROOT).contains("from commerce.product "))
-                    .toList();
-            assertThat(productQueries).hasSize(1);
-            String productSql = productQueries.getFirst().toLowerCase(Locale.ROOT);
+            // 1. 首页未满页（offset == 0 && rows.size() < size）：跳过 countListed，仅执行 1 次主查询 + 1 次规格批量查询
+            executedSql.clear();
+            var partialFirstPage = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(0, 10));
+            List<String> partialSqls = List.copyOf(executedSql);
+
+            assertThat(partialFirstPage.totalElements()).isEqualTo(4);
+            assertThat(partialFirstPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactlyElementsOf(expectedIds);
+            assertThat(partialSqls).hasSize(2);
+            assertThat(partialSqls).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+            String productSql = partialSqls.getFirst().toLowerCase(Locale.ROOT);
             assertThat(productSql)
                     .contains("product_storefront_metrics")
-                    .contains("count(*) over()")
+                    .doesNotContain("count(*) over()")
                     .doesNotContain("lateral")
                     .doesNotContain("select min(")
                     .doesNotContain("order_line")
                     .doesNotContain("shop_order")
                     .doesNotContain("product_favorite")
                     .doesNotContain("product_evaluation");
-            assertThat(sqls).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
-            assertThat(sqls).hasSize(2);
+
+            // 2. 首页刚好满页（rows.size() == size）：回查 countListed 获取精确总数
+            executedSql.clear();
+            var fullFirstPage = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(0, 2));
+            List<String> fullSqls = List.copyOf(executedSql);
+
+            assertThat(fullFirstPage.totalElements()).isEqualTo(4);
+            assertThat(fullFirstPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactlyElementsOf(expectedIds.subList(0, 2));
+            assertThat(fullSqls).hasSize(3);
+            assertThat(fullSqls.getFirst().toLowerCase(Locale.ROOT)).doesNotContain("count(*) over()");
+            assertThat(fullSqls).anyMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+
+            // 3. 非零偏移尾页（offset > 0 && rows.size() < size）：通过 countListed 返回准确总数，且尾页顺序正确（含 NULLS LAST）
+            executedSql.clear();
+            var partialSecondPage = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(1, 3));
+            List<String> secondSqls = List.copyOf(executedSql);
+
+            assertThat(partialSecondPage.totalElements()).isEqualTo(4);
+            assertThat(partialSecondPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(expectedIds.get(3));
+            assertThat(secondSqls).hasSize(3);
+            assertThat(secondSqls).anyMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
+
+            // 4. 非零偏移越界页（offset > 0 返回 0 行）：回退 countListed 报告准确总数，无规格查询
+            executedSql.clear();
+            var beyondEnd = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(5, 2));
+            assertThat(beyondEnd.totalElements()).isEqualTo(4);
+            assertThat(beyondEnd.content()).isEmpty();
+            assertThat(executedSql).hasSize(2);
+            assertThat(executedSql.getLast().toLowerCase(Locale.ROOT)).startsWith("select count(*)");
         }
 
-        // 积分口径价格排序同样走 product_storefront_metrics.min_points_price，无相关子查询
+        // 积分口径价格排序同样走 product_storefront_metrics.min_points_price，无窗口函数与相关子查询
         StorefrontFilter pointsFilter = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
         for (StorefrontSort sort : List.of(StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC)) {
             executedSql.clear();
-            storage.findListedCards(merchantId, null, null, sort, pointsFilter, new PageWindow(0, 2));
+            var pointsPage = storage.findListedCards(merchantId, null, null, sort, pointsFilter, new PageWindow(0, 2));
+            assertThat(pointsPage.totalElements()).isEqualTo(1);
+            assertThat(pointsPage.content().stream().map(ProductPersistencePort.ProductCard::id).toList())
+                    .containsExactly(p4PointsOnly);
             List<String> productQueries = executedSql.stream()
                     .filter(sql -> sql.toLowerCase(Locale.ROOT).contains("from commerce.product "))
                     .toList();
@@ -813,7 +856,9 @@ class StorefrontQueryIntegrationTest {
             assertThat(productQueries.getFirst().toLowerCase(Locale.ROOT))
                     .contains("product_storefront_metrics")
                     .contains("min_points_price")
+                    .doesNotContain("count(*) over()")
                     .doesNotContain("select min(");
+            assertThat(executedSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
         }
 
         // 第 0 页无匹配结果：仅执行 1 次查询，不回退 countListed
@@ -823,15 +868,7 @@ class StorefrontQueryIntegrationTest {
         assertThat(emptyPage0.totalElements()).isEqualTo(0);
         assertThat(emptyPage0.content()).isEmpty();
         assertThat(executedSql).hasSize(1);
-
-        // 非零偏移越界页：主查询返回 0 行后仅此场景回退 countListed 报告准确总数
-        executedSql.clear();
-        var beyondEnd = storage.findListedCards(merchantId, null, null,
-                StorefrontSort.SALES_DESC, StorefrontFilter.NONE, new PageWindow(5, 2));
-        assertThat(beyondEnd.totalElements()).isEqualTo(3);
-        assertThat(beyondEnd.content()).isEmpty();
-        assertThat(executedSql).hasSize(2);
-        assertThat(executedSql.getLast().toLowerCase(Locale.ROOT)).startsWith("select count(*)");
+        assertThat(executedSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
     }
 
     @Test
