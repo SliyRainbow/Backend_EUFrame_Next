@@ -80,10 +80,13 @@ jobs:
           git -C backend rev-parse HEAD
           git -C frontend rev-parse HEAD
 
+      # tools/audit-api-callers.mjs only loads node_modules/typescript for static AST
+      # parsing, so skip lifecycle scripts (e.g. nuxt prepare, which requires production
+      # service URL env vars such as NUXT_API_PROXY_TARGET).
       - name: Install frontend dependencies
         if: steps.gate.outputs.skip != 'true'
         working-directory: frontend
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Audit frontend API callers against backend contracts
         if: steps.gate.outputs.skip != 'true'
