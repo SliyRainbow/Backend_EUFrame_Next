@@ -84,6 +84,13 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
             parameters.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
         }
         List<ContentAdministrationView.Item> items = jdbc.query("""
+                WITH page AS (
+                    SELECT a.id
+                    FROM content.article a
+                """ + predicate + """
+                    ORDER BY a.created_at DESC, a.id DESC
+                    LIMIT :limit OFFSET :offset
+                )
                 SELECT a.id, a.author_id, u.username, u.nickname, a.title, a.summary,
                        a.cover_asset_id, a.article_type, a.status,
                        COALESCE(s.view_count, 0) AS view_count,
@@ -93,12 +100,14 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                             THEN (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
                        END AS chapter_count,
                        la.word_count AS word_count
-                FROM content.article a
+                FROM page
+                JOIN content.article a ON a.id = page.id
                 JOIN identity.user_account u ON u.id = a.author_id
                 LEFT JOIN content.article_stat s ON s.article_id = a.id
                 LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                 LEFT JOIN content.literature_article la ON la.article_id = a.id
-                """ + predicate + " ORDER BY a.created_at DESC, a.id DESC LIMIT :limit OFFSET :offset ",
+                ORDER BY a.created_at DESC, a.id DESC
+                """,
                 parameters, this::mapItem);
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a" + predicate,
                 parameters, Long.class);
@@ -130,29 +139,14 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         }
 
         String submissionSql = """
-                SELECT a.id, 'SUBMISSION' AS subject, a.article_type, a.title, a.author_id, a.cover_asset_id,
-                       a.updated_at AS submitted_at, a.version,
-                       CASE WHEN a.article_type = 'LITERATURE'
-                            THEN (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
-                       END AS chapter_count,
-                       la.word_count AS word_count
+                SELECT a.id, 'SUBMISSION' AS subject, a.updated_at AS submitted_at
                 FROM content.article a
-                LEFT JOIN content.literature_article la ON la.article_id = a.id
                 WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause;
 
         String revisionSql = """
-                SELECT a.id, 'REVISION' AS subject, a.article_type, COALESCE(revision.content->>'title', a.title) AS title,
-                       a.author_id, a.cover_asset_id, revision.submitted_at, a.version,
-                       CASE WHEN a.article_type = 'LITERATURE' THEN
-                           CASE WHEN jsonb_typeof(revision.content#>'{content,chapters}') = 'array'
-                                THEN jsonb_array_length(revision.content#>'{content,chapters}')
-                                ELSE (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
-                           END
-                       END AS chapter_count,
-                       la.word_count AS word_count
+                SELECT a.id, 'REVISION' AS subject, revision.submitted_at
                 FROM content.article_revision revision
                 JOIN content.article a ON a.id = revision.article_id
-                LEFT JOIN content.literature_article la ON la.article_id = a.id
                 WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause;
 
         String unionBody = switch (subject == null ? "" : subject.name()) {
@@ -162,15 +156,36 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         };
 
         List<ContentAdministrationView.QueueItem> items = jdbc.query("""
-                SELECT queue.id, queue.subject, queue.article_type, queue.title, queue.author_id, u.username, u.nickname,
-                       queue.cover_asset_id, queue.submitted_at, queue.version,
-                       queue.chapter_count, queue.word_count
-                FROM (
+                WITH page AS (
+                    SELECT queue.id, queue.subject, queue.submitted_at
+                    FROM (
                 """ + unionBody + """
-                ) queue
-                JOIN identity.user_account u ON u.id = queue.author_id
-                ORDER BY queue.submitted_at, queue.id
-                LIMIT :limit OFFSET :offset
+                    ) queue
+                    ORDER BY queue.submitted_at, queue.id
+                    LIMIT :limit OFFSET :offset
+                )
+                SELECT page.id, page.subject, a.article_type,
+                       CASE WHEN page.subject = 'REVISION'
+                            THEN COALESCE(revision.content->>'title', a.title)
+                            ELSE a.title
+                       END AS title,
+                       a.author_id, u.username, u.nickname,
+                       a.cover_asset_id, page.submitted_at, a.version,
+                       CASE WHEN a.article_type = 'LITERATURE' THEN
+                           CASE WHEN page.subject = 'REVISION'
+                                     AND jsonb_typeof(revision.content#>'{content,chapters}') = 'array'
+                                THEN jsonb_array_length(revision.content#>'{content,chapters}')
+                                ELSE (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                           END
+                       END AS chapter_count,
+                       la.word_count AS word_count
+                FROM page
+                JOIN content.article a ON a.id = page.id
+                JOIN identity.user_account u ON u.id = a.author_id
+                LEFT JOIN content.article_revision revision
+                       ON page.subject = 'REVISION' AND revision.article_id = page.id
+                LEFT JOIN content.literature_article la ON la.article_id = a.id
+                ORDER BY page.submitted_at, page.id
                 """, params, (rs, rowNumber) ->
                 new ContentAdministrationView.QueueItem(
                         rs.getLong("id"), ContentAdministrationView.ReviewSubject.valueOf(rs.getString("subject")),
