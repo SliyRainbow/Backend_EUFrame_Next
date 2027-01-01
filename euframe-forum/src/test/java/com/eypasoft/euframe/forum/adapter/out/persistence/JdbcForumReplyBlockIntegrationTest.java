@@ -7,10 +7,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
+import javax.sql.DataSource;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,13 +33,14 @@ class JdbcForumReplyBlockIntegrationTest {
     private static final long BLOCKED = 9_831_102L;
     private static final long OTHER = 9_831_103L;
 
+    private DataSource dataSource;
     private JdbcTemplate jdbc;
     private JdbcForumReplyAdapter replies;
     private long topicId;
 
     @BeforeEach
     void setUp() {
-        var dataSource = PostgresIntegrationDatabase.dataSource();
+        dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         replies = new JdbcForumReplyAdapter(new NamedParameterJdbcTemplate(dataSource));
         cleanup();
@@ -108,6 +115,127 @@ class JdbcForumReplyBlockIntegrationTest {
 
         List<ReplyRecord> p2Rows = replies.listChildrenPage(floor, p1.getLast().id(), 3, Set.of(BLOCKED));
         assertThat(p2Rows).extracting(ReplyRecord::id).containsExactly(c5);
+    }
+
+    @Test
+    void listsTopThreeChildrenPerFloorAndDeduplicatesParentReplyIds() {
+        long f1 = replies.insertFloor(topicId, OTHER, "<p>F1</p>").orElseThrow().id();
+        long f2 = replies.insertFloor(topicId, OTHER, "<p>F2</p>").orElseThrow().id();
+        long f3 = replies.insertFloor(topicId, OTHER, "<p>F3</p>").orElseThrow().id();
+
+        long f1c1 = replies.insertChild(topicId, f1, OTHER, OTHER, "<p>F1-C1</p>").orElseThrow().id();
+        long f1c2 = replies.insertChild(topicId, f1, VIEWER, OTHER, "<p>F1-C2</p>").orElseThrow().id();
+        long f1c3 = replies.insertChild(topicId, f1, OTHER, OTHER, "<p>F1-C3</p>").orElseThrow().id();
+        long f1c4 = replies.insertChild(topicId, f1, OTHER, OTHER, "<p>F1-C4</p>").orElseThrow().id();
+        long f1cDeleted = replies.insertChild(topicId, f1, OTHER, OTHER, "<p>F1-C-del</p>").orElseThrow().id();
+        jdbc.update("UPDATE forum.reply SET status = 'DELETED' WHERE id = ?", f1cDeleted);
+
+        long f2c1 = replies.insertChild(topicId, f2, OTHER, OTHER, "<p>F2-C1</p>").orElseThrow().id();
+        long f2c2 = replies.insertChild(topicId, f2, VIEWER, OTHER, "<p>F2-C2</p>").orElseThrow().id();
+
+        List<ReplyRecord> previews = replies.listChildren(List.of(f2, f1, f2, f3, f1), 3, Set.of());
+        assertThat(previews)
+                .extracting(ReplyRecord::id)
+                .containsExactly(f1c1, f1c2, f1c3, f2c1, f2c2);
+
+        List<ReplyRecord> unlimited = replies.listChildren(List.of(f1, f2, f3), 0, Set.of());
+        assertThat(unlimited)
+                .extracting(ReplyRecord::id)
+                .containsExactly(f1c1, f1c2, f1c3, f1c4, f2c1, f2c2);
+    }
+
+    @Test
+    void usesCoveringAndHotIndexesInExplainAnalyzePlans() {
+        // Seed 120 floors with 60 interleaved children each (7,200 child rows) so parent_reply_id
+        // selectivity (<1%) reflects a multi-floor table rather than a tiny 20-parent table where
+        // PostgreSQL's LIMIT-3 cost model can prefer scanning reply_pkey when correlation dips.
+        List<Long> floorIds = jdbc.queryForList("""
+                INSERT INTO forum.reply (topic_id, author_id, floor_no, reaction_count, content_html, status)
+                SELECT ?, ?, g, (g * 7) % 13, '<p>Floor ' || g || '</p>', 'PUBLISHED'
+                  FROM generate_series(1, 120) AS g
+                RETURNING id
+                """, Long.class, topicId, OTHER);
+        jdbc.update("""
+                INSERT INTO forum.reply (topic_id, author_id, parent_reply_id, reply_to_user_id, content_html, status)
+                SELECT ?, ?, p.id, ?, '<p>child-' || g.n || '</p>', 'PUBLISHED'
+                  FROM generate_series(1, 60) AS g(n)
+                 CROSS JOIN forum.reply p
+                 WHERE p.topic_id = ? AND p.parent_reply_id IS NULL
+                 ORDER BY g.n, p.id
+                """, topicId, OTHER, OTHER, topicId);
+        jdbc.execute("VACUUM ANALYZE forum.reply");
+
+        List<Long> pageFloorIds = floorIds.subList(0, 20);
+        CapturingNamedJdbc capturingJdbc = new CapturingNamedJdbc(dataSource);
+        JdbcForumReplyAdapter probed = new JdbcForumReplyAdapter(capturingJdbc);
+
+        List<ReplyRecord> previews = probed.listChildren(pageFloorIds, 3);
+        assertThat(previews).hasSize(60);
+        String listChildrenPlan = capturingJdbc.explainLast();
+        assertThat(listChildrenPlan)
+                .as("listChildren EXPLAIN plan:\n%s", listChildrenPlan)
+                .contains("Nested Loop")
+                .contains("Index Scan using idx_forum_reply_parent_published")
+                .contains("Index Cond: (parent_reply_id = p.parent_id)")
+                .doesNotContain("reply_pkey")
+                .doesNotContain("WindowAgg");
+
+        List<ReplyRecord> childPage = probed.listChildrenPage(pageFloorIds.getFirst(), null, 11);
+        assertThat(childPage).hasSize(11);
+        String listChildrenPagePlan = capturingJdbc.explainLast();
+        assertThat(listChildrenPagePlan)
+                .as("listChildrenPage EXPLAIN plan:\n%s", listChildrenPagePlan)
+                .contains("Index Scan using idx_forum_reply_parent_published")
+                .doesNotContain("reply_pkey")
+                .doesNotContain("Sort");
+
+        Map<Long, Long> counts = probed.countChildren(pageFloorIds);
+        assertThat(counts).hasSize(20);
+        assertThat(counts.values()).containsOnly(60L);
+        String countChildrenPlan = capturingJdbc.explainLast();
+        assertThat(countChildrenPlan)
+                .as("countChildren EXPLAIN plan:\n%s", countChildrenPlan)
+                .contains("Index Only Scan")
+                .contains("idx_forum_reply_parent_published");
+
+        List<ReplyRecord> hotFloors = probed.listFloors(topicId, null, 21, ReplySort.HOT, null);
+        assertThat(hotFloors).hasSize(21);
+        assertThat(hotFloors).isSortedAccordingTo(
+                Comparator.comparingLong(ReplyRecord::reactionCount).reversed()
+                        .thenComparing(Comparator.comparingLong(ReplyRecord::id).reversed()));
+        String hotFloorsPlan = capturingJdbc.explainLast();
+        assertThat(hotFloorsPlan)
+                .as("listFloors(HOT) EXPLAIN plan:\n%s", hotFloorsPlan)
+                .contains("idx_forum_reply_topic_hot")
+                .doesNotContain("Sort");
+    }
+
+    private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
+        private String lastSql;
+        private SqlParameterSource lastParams;
+
+        private CapturingNamedJdbc(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        @Override
+        public void query(String sql, SqlParameterSource paramSource, RowCallbackHandler rch) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            super.query(sql, paramSource, rch);
+        }
+
+        private String explainLast() {
+            List<String> lines = super.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + lastSql, lastParams, String.class);
+            return String.join("\n", lines);
+        }
     }
 
     private List<Long> paginateFloors(ReplySort sort, int pageSize, Set<Long> excluded) {

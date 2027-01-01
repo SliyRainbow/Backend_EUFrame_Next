@@ -10351,6 +10351,13 @@ CREATE INDEX idx_forum_reply_parent ON forum.reply USING btree (parent_reply_id)
 
 
 --
+-- Name: idx_forum_reply_parent_published; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_parent_published ON forum.reply USING btree (parent_reply_id, id) INCLUDE (author_id) WHERE ((parent_reply_id IS NOT NULL) AND ((status)::text = 'PUBLISHED'::text));
+
+
+--
 -- Name: idx_forum_reply_reaction_user; Type: INDEX; Schema: forum; Owner: -
 --
 
@@ -10369,6 +10376,13 @@ CREATE INDEX idx_forum_reply_to_user ON forum.reply USING btree (reply_to_user_i
 --
 
 CREATE INDEX idx_forum_reply_topic ON forum.reply USING btree (topic_id, id);
+
+
+--
+-- Name: idx_forum_reply_topic_hot; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_topic_hot ON forum.reply USING btree (topic_id, reaction_count DESC, id DESC) WHERE ((parent_reply_id IS NULL) AND ((status)::text = 'PUBLISHED'::text));
 
 
 --

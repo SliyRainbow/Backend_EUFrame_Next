@@ -71,6 +71,68 @@ class ForumReplyServiceTest {
         assertTrue(highlighted.liked());
         assertEquals(4, highlighted.childCount());
         verify(authors).findByIds(Set.of(REPLIER, TOPIC_AUTHOR));
+        verify(replies).countChildren(List.of(50L));
+    }
+
+    @Test
+    void skipsChildCountQueryWhenAllFloorsHaveFewerThanThreeChildren() {
+        stubTopic("PUBLISHED");
+        ReplyRecord f1 = floor(10, REPLIER, 1);
+        ReplyRecord f2 = floor(11, REPLIER, 2);
+        ReplyRecord f3 = floor(12, TOPIC_AUTHOR, 3);
+        when(replies.listFloors(eq(TOPIC_ID), isNull(), eq(21), any(), isNull()))
+                .thenReturn(List.of(f1, f2, f3));
+        when(replies.listChildren(List.of(10L, 11L, 12L), 3))
+                .thenReturn(List.of(
+                        childReply(101L, TOPIC_AUTHOR, 11L, null),
+                        childReply(102L, REPLIER, 12L, null),
+                        childReply(103L, TOPIC_AUTHOR, 12L, null)
+                ));
+        when(replies.listHighlighted(TOPIC_ID, 3)).thenReturn(List.of(f3));
+
+        var page = service.listReplies(TOPIC_ID, null, 20, null, false, REPLIER);
+
+        assertEquals(0L, page.items().get(0).childCount());
+        assertEquals(1L, page.items().get(1).childCount());
+        assertEquals(2L, page.items().get(2).childCount());
+        assertEquals(2L, page.highlighted().getFirst().childCount());
+        verify(replies, never()).countChildren(any());
+        verify(replies, never()).countChildren(any(), any());
+    }
+
+    @Test
+    void countsOnlyFloorsAtPreviewBoundaryAndOutOfPageHighlights() {
+        stubTopic("PUBLISHED");
+        ReplyRecord f0 = floor(10, REPLIER, 1);
+        ReplyRecord f2 = floor(11, REPLIER, 2);
+        ReplyRecord f3More = floor(12, REPLIER, 3);
+        ReplyRecord f3Exact = floor(13, REPLIER, 4);
+        ReplyRecord outOfPageHighlight = floor(50, TOPIC_AUTHOR, 50);
+        when(replies.listFloors(eq(TOPIC_ID), isNull(), eq(21), any(), isNull()))
+                .thenReturn(List.of(f0, f2, f3More, f3Exact));
+        when(replies.listChildren(List.of(10L, 11L, 12L, 13L), 3))
+                .thenReturn(List.of(
+                        childReply(201L, TOPIC_AUTHOR, 11L, null),
+                        childReply(202L, TOPIC_AUTHOR, 11L, null),
+                        childReply(301L, TOPIC_AUTHOR, 12L, null),
+                        childReply(302L, TOPIC_AUTHOR, 12L, null),
+                        childReply(303L, TOPIC_AUTHOR, 12L, null),
+                        childReply(401L, TOPIC_AUTHOR, 13L, null),
+                        childReply(402L, TOPIC_AUTHOR, 13L, null),
+                        childReply(403L, TOPIC_AUTHOR, 13L, null)
+                ));
+        when(replies.listHighlighted(TOPIC_ID, 3)).thenReturn(List.of(f2, outOfPageHighlight));
+        when(replies.countChildren(List.of(12L, 13L, 50L))).thenReturn(Map.of(12L, 7L, 13L, 3L, 50L, 4L));
+
+        var page = service.listReplies(TOPIC_ID, null, 20, null, false, REPLIER);
+
+        assertEquals(0L, page.items().get(0).childCount());
+        assertEquals(2L, page.items().get(1).childCount());
+        assertEquals(7L, page.items().get(2).childCount());
+        assertEquals(3L, page.items().get(3).childCount());
+        assertEquals(2L, page.highlighted().get(0).childCount());
+        assertEquals(4L, page.highlighted().get(1).childCount());
+        verify(replies).countChildren(List.of(12L, 13L, 50L));
     }
 
     @BeforeEach
