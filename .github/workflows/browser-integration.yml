@@ -30,14 +30,26 @@ jobs:
         with:
           path: backend
           persist-credentials: false
+      # Both Backend_EUFrame_Next and Frontend_EUFrame_Next are public repositories.
+      # Use an anonymous shallow git fetch instead of actions/checkout (which requires
+      # a token and sends repo-scoped GITHUB_TOKEN across repos if no PAT is provided),
+      # while still honoring CROSS_REPO_CHECKOUT_TOKEN if configured.
       - name: Check out the selected frontend revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: SliyRainbow/Frontend_EUFrame_Next
-          ref: ${{ inputs.frontend_ref }}
-          token: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
-          persist-credentials: false
-          path: frontend
+        shell: bash
+        env:
+          FRONTEND_REF: ${{ inputs.frontend_ref || 'main' }}
+          CROSS_REPO_CHECKOUT_TOKEN: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
+        run: |
+          rm -rf frontend
+          git init -q -b main frontend
+          git -C frontend remote add origin https://github.com/SliyRainbow/Frontend_EUFrame_Next.git
+          if [ -n "$CROSS_REPO_CHECKOUT_TOKEN" ]; then
+            AUTH_HEADER="$(printf 'x-access-token:%s' "$CROSS_REPO_CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+            GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_HEADER" -C frontend fetch --depth 1 origin -- "$FRONTEND_REF"
+          else
+            GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C frontend fetch --depth 1 origin -- "$FRONTEND_REF"
+          fi
+          git -C frontend checkout --detach FETCH_HEAD
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
