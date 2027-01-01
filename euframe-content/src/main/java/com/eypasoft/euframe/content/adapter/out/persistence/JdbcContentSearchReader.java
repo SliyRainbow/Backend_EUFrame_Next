@@ -176,6 +176,70 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         return Map.copyOf(resolved);
     }
 
+    /**
+     * 已解析的标签筛选条件：保留规范标签 ID 的确定性迭代顺序，供关系型兜底与 Meilisearch 主检索共享。
+     */
+    public record ResolvedTagFilter(Set<Long> includeTagIds, Set<Long> excludeTagIds) {
+        public ResolvedTagFilter {
+            includeTagIds = includeTagIds == null || includeTagIds.isEmpty()
+                    ? Set.of()
+                    : Collections.unmodifiableSet(new LinkedHashSet<>(includeTagIds));
+            excludeTagIds = excludeTagIds == null || excludeTagIds.isEmpty()
+                    ? Set.of()
+                    : Collections.unmodifiableSet(new LinkedHashSet<>(excludeTagIds));
+        }
+    }
+
+    /**
+     * 将包含标签与排除标签批量解析为规范标签 ID 集合，并执行缺失包含标签短路与同义词冲突检测。
+     *
+     * <p>当两组输入均为空时直接返回空的 {@link ResolvedTagFilter} 且不访问数据库；
+     * 若任一包含标签无法解析或包含/排除归并后存在交集，则返回 {@link Optional#empty()}；
+     * 未知的排除标签会被忽略。</p>
+     */
+    public Optional<ResolvedTagFilter> resolveTagFilter(Collection<String> includeTags, Collection<String> excludeTags) {
+        Set<String> normalizedIncludes = normalizeFilterTags(includeTags);
+        Set<String> normalizedExcludes = normalizeFilterTags(excludeTags);
+        if (normalizedIncludes.isEmpty() && normalizedExcludes.isEmpty()) {
+            return Optional.of(new ResolvedTagFilter(Set.of(), Set.of()));
+        }
+        Set<String> allTags = new LinkedHashSet<>(normalizedIncludes);
+        allTags.addAll(normalizedExcludes);
+        Map<String, Long> resolvedTags = resolveCanonicalTagIds(allTags);
+        Set<Long> includeTagIds = new LinkedHashSet<>();
+        for (String includeTag : normalizedIncludes) {
+            Long canonicalId = resolvedTags.get(includeTag);
+            if (canonicalId == null) {
+                return Optional.empty();
+            }
+            includeTagIds.add(canonicalId);
+        }
+        Set<Long> excludeTagIds = new LinkedHashSet<>();
+        for (String excludeTag : normalizedExcludes) {
+            Long canonicalId = resolvedTags.get(excludeTag);
+            if (canonicalId != null) {
+                excludeTagIds.add(canonicalId);
+            }
+        }
+        if (!Collections.disjoint(includeTagIds, excludeTagIds)) {
+            return Optional.empty();
+        }
+        return Optional.of(new ResolvedTagFilter(includeTagIds, excludeTagIds));
+    }
+
+    private static Set<String> normalizeFilterTags(Collection<String> rawTags) {
+        if (rawTags == null || rawTags.isEmpty()) return Set.of();
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String tag : rawTags) {
+            if (tag == null) continue;
+            String trimmed = tag.trim().toLowerCase(Locale.ROOT);
+            if (!trimmed.isEmpty()) {
+                normalized.add(trimmed);
+            }
+        }
+        return normalized;
+    }
+
     @Override
     public Map<ArticleType, PageResult<SearchRow>> overview(String keyword, int size, ContentRating viewerRating) {
         SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, synonymCache, keyword);
@@ -353,29 +417,12 @@ public class JdbcContentSearchReader implements ContentSearchReader {
             ContentRating viewerRating,
             boolean legacyPopularIdTieBreaker
     ) {
-        Set<Long> includeTagIds = new LinkedHashSet<>();
-        Set<Long> excludeTagIds = new LinkedHashSet<>();
-        if (!criteria.tags().isEmpty() || !criteria.excludeTags().isEmpty()) {
-            Set<String> allTags = new LinkedHashSet<>(criteria.tags());
-            allTags.addAll(criteria.excludeTags());
-            Map<String, Long> resolvedTags = resolveCanonicalTagIds(allTags);
-            for (String includeTag : criteria.tags()) {
-                Long canonicalId = resolvedTags.get(includeTag);
-                if (canonicalId == null) {
-                    return PageResult.empty(pageable.number(), pageable.size());
-                }
-                includeTagIds.add(canonicalId);
-            }
-            for (String excludeTag : criteria.excludeTags()) {
-                Long canonicalId = resolvedTags.get(excludeTag);
-                if (canonicalId != null) {
-                    excludeTagIds.add(canonicalId);
-                }
-            }
-            if (!Collections.disjoint(includeTagIds, excludeTagIds)) {
-                return PageResult.empty(pageable.number(), pageable.size());
-            }
+        Optional<ResolvedTagFilter> resolvedTagFilter = resolveTagFilter(criteria.tags(), criteria.excludeTags());
+        if (resolvedTagFilter.isEmpty()) {
+            return PageResult.empty(pageable.number(), pageable.size());
         }
+        Set<Long> includeTagIds = resolvedTagFilter.get().includeTagIds();
+        Set<Long> excludeTagIds = resolvedTagFilter.get().excludeTagIds();
 
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("viewerRatings", ratingNames(viewerRating))
