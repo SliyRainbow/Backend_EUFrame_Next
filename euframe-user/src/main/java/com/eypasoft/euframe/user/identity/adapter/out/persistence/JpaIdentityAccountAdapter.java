@@ -53,10 +53,10 @@ public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort
         String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         PageRequest pageable = PageRequest.of(page.number(), page.size());
         if (safeKeyword.isEmpty()) {
-            return result(repository.findByStatusOrderByIdDesc(AccountStatus.ACTIVE.code(), pageable));
+            return result(repository.findByStatusOrderByIdDesc(AccountStatus.ACTIVE.code(), pageable), page);
         }
         String escaped = SqlLikePatterns.escape(safeKeyword);
-        return result(repository.searchPublicUsers(safeKeyword, escaped, pageable));
+        return result(repository.searchPublicUsers(safeKeyword, escaped, pageable), page);
     }
 
     @Override
@@ -65,15 +65,17 @@ public class JpaIdentityAccountAdapter implements IdentityAccountPersistencePort
         String safeKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         PageRequest pageable = PageRequest.of(page.number(), page.size(), Sort.by("id").descending());
         if (safeKeyword.isEmpty()) {
-            return result(repository.findAll(pageable));
+            return result(repository.findAll(pageable), page);
         }
         String escaped = SqlLikePatterns.escape(safeKeyword);
-        return result(repository.searchAdminUsers(escaped, pageable));
+        return result(repository.searchAdminUsers(escaped, pageable), page);
     }
-    private static PageResult<IdentityAccount> result(Page<User> page) {
-        return new PageResult<>(page.getContent().stream().map(JpaIdentityAccountAdapter::toAccount).toList(),
-                page.getTotalElements(), page.getTotalPages(), page.getNumber(), page.getSize(),
-                page.isFirst(), page.isLast(), page.isEmpty(), page.getNumberOfElements());
+
+    private static PageResult<IdentityAccount> result(Page<User> resultPage, PageWindow window) {
+        return PageResult.of(
+                resultPage.getContent().stream().map(JpaIdentityAccountAdapter::toAccount).toList(),
+                window,
+                resultPage.getTotalElements());
     }
 
     private static IdentityAccount toAccount(User source) {

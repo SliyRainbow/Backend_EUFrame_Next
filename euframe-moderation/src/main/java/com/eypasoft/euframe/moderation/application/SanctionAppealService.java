@@ -3,6 +3,7 @@ package com.eypasoft.euframe.moderation.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.moderation.application.port.in.ManageSanctionAppealsUseCase;
 import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
 import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort.AppealHandledNotice;
@@ -86,9 +87,7 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
         long total = appeals.count(normalizedStatus);
         List<AppealRow> rows = appeals.page(normalizedStatus, (long) pageIndex * pageSize, pageSize);
         List<AdminAppealItem> items = toAdminItems(rows);
-        int totalPages = (int) Math.ceil(total / (double) pageSize);
-        return new PageResult<>(items, total, totalPages, pageIndex, pageSize,
-                pageIndex == 0, pageIndex >= totalPages - 1, items.isEmpty(), items.size());
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     @Override

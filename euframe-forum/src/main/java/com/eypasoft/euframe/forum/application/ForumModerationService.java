@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.forum.api.ManageForumUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.model.AuthorSummary;
@@ -189,7 +190,7 @@ public class ForumModerationService implements ManageForumUseCase {
         List<ForumAdministrationView.TopicItem> items = rows.stream()
                 .map(topic -> toTopicItem(topic, authorMap.get(topic.authorId())))
                 .toList();
-        return pageResult(items, total, pageIndex, pageSize);
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     @Override
@@ -207,7 +208,7 @@ public class ForumModerationService implements ManageForumUseCase {
         int pageSize = clampSize(size);
         long offset = (long) pageIndex * pageSize;
         long total = history.countTopicEvents(topicId);
-        if (offset >= total) return pageResult(List.of(), total, pageIndex, pageSize);
+        if (offset >= total) return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
 
         var events = history.listTopicEvents(topicId, offset, pageSize);
         var operators = authors.findByIds(events.stream()
@@ -215,7 +216,7 @@ public class ForumModerationService implements ManageForumUseCase {
         var items = events.stream().map(event -> new ForumAdministrationView.TopicEvent(
                 event.id(), event.action(), event.detail(), resolveDisplayName(operators, event.operatorId()),
                 event.createdAt())).toList();
-        return pageResult(items, total, pageIndex, pageSize);
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     @Override
@@ -384,7 +385,7 @@ public class ForumModerationService implements ManageForumUseCase {
         List<ForumAdministrationView.ReplyItem> items = rows.stream()
                 .map(row -> toReplyItem(row, authorMap))
                 .toList();
-        return pageResult(items, total, pageIndex, pageSize);
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     private Map<Long, AuthorSummary> replyAuthors(List<AdminReplyRecord> rows) {
@@ -592,11 +593,5 @@ public class ForumModerationService implements ManageForumUseCase {
 
     private static int clampSize(int size) {
         return PageSizePolicy.BACKOFFICE.resolve(size);
-    }
-
-    private static <T> PageResult<T> pageResult(List<T> items, long total, int pageIndex, int pageSize) {
-        int totalPages = (int) Math.ceil(total / (double) pageSize);
-        return new PageResult<>(items, total, totalPages, pageIndex, pageSize,
-                pageIndex == 0, pageIndex >= totalPages - 1, items.isEmpty(), items.size());
     }
 }

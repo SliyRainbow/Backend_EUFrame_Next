@@ -3,6 +3,7 @@ package com.eypasoft.euframe.forum.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumModerationAuditPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
@@ -50,11 +51,7 @@ public class ForumTagAdministrationService implements ManageForumTagsUseCase {
                 .stream()
                 .map(ForumTagAdministrationService::toView)
                 .toList();
-        int totalPages = total == 0 ? 0 : (int) Math.ceil(total / (double) pageSize);
-        return new PageResult<>(
-                items, total, totalPages, pageIndex, pageSize,
-                pageIndex == 0, totalPages == 0 || pageIndex >= totalPages - 1, items.isEmpty(), items.size()
-        );
+        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
     }
 
     @Override
