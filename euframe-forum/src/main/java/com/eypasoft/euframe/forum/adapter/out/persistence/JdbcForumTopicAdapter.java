@@ -583,21 +583,30 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         return List.copyOf(ordered);
     }
 
-    private static final String SEARCH_PRIVILEGED = """
-            (:moderator OR t.author_id = :viewerId OR EXISTS (
-                SELECT 1 FROM forum.board_moderator bm WHERE bm.board_id = t.board_id AND bm.user_id = :viewerId))
-            """;
-    private static final String SEARCH_BODY_ACCESS = "(" + SEARCH_PRIVILEGED + " OR " + """
-            (t.view_access = 'PUBLIC'
-             OR (t.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
-             OR (t.view_access = 'VIP' AND :vip)
-             OR (t.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r
-                 WHERE r.topic_id = t.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
-            """;
+    private static final String SEARCH_PRIVILEGED = searchPrivileged("t");
+    private static final String SEARCH_BODY_ACCESS = searchBodyAccess("t");
+    private static final String SEARCH_BODY_ACCESS_MATCHED = searchBodyAccess("matched");
     private static final String SEARCH_BOARD_ACCESS = "(" + SEARCH_PRIVILEGED + " OR (b.status = 'ACTIVE' AND " + """
             (b.view_access = 'PUBLIC' OR (b.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
              OR (b.view_access = 'VIP' AND :vip))))
             """;
+
+    private static String searchPrivileged(String topicAlias) {
+        return """
+                (:moderator OR %1$s.author_id = :viewerId OR EXISTS (
+                    SELECT 1 FROM forum.board_moderator bm WHERE bm.board_id = %1$s.board_id AND bm.user_id = :viewerId))
+                """.formatted(topicAlias);
+    }
+
+    private static String searchBodyAccess(String topicAlias) {
+        return "(" + searchPrivileged(topicAlias) + " OR " + """
+                (%1$s.view_access = 'PUBLIC'
+                 OR (%1$s.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
+                 OR (%1$s.view_access = 'VIP' AND :vip)
+                 OR (%1$s.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r
+                     WHERE r.topic_id = %1$s.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
+                """.formatted(topicAlias);
+    }
 
     private static MapSqlParameterSource baseSearchViewerParameters(ForumSearchViewer viewer) {
         ForumSearchViewer current = viewer == null ? ForumSearchViewer.anonymous() : viewer;
@@ -614,10 +623,17 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         for (int index = 0; index < tokens.size(); index++) {
             String param = "fkw_" + index;
             params.addValue(param, "%" + SqlLikePatterns.escape(tokens.get(index)) + "%");
-            clauses.add("(t.title ILIKE :" + param + " ESCAPE '\\'"
-                    + " OR EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
-                    + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\')"
-                    + " OR (" + SEARCH_BODY_ACCESS + " AND t.search_text ILIKE :" + param + " ESCAPE '\\'))");
+            clauses.add("t.id IN ("
+                    + "SELECT matched.id FROM forum.topic matched"
+                    + " WHERE matched.status = 'PUBLISHED' AND matched.title ILIKE :" + param + " ESCAPE '\\'"
+                    + " UNION "
+                    + "SELECT matched.id FROM forum.topic matched"
+                    + " WHERE matched.status = 'PUBLISHED' AND matched.search_text ILIKE :" + param + " ESCAPE '\\'"
+                    + " AND " + SEARCH_BODY_ACCESS_MATCHED
+                    + " UNION "
+                    + "SELECT tt.topic_id FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
+                    + " WHERE tg.name ILIKE :" + param + " ESCAPE '\\'"
+                    + ")");
         }
         return "(" + String.join(" AND ", clauses) + ")";
     }
