@@ -3,8 +3,6 @@ package com.eypasoft.euframe.commerce.payment.domain;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Objects;
 
 /**
@@ -40,7 +38,7 @@ public final class WalletRecharge {
         this.amount = Objects.requireNonNull(amount, "amount");
         this.status = Objects.requireNonNull(status, "status");
         this.channelTradeNo = channelTradeNo;
-        this.rawNotify = rawNotify == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(rawNotify));
+        this.rawNotify = NotifyPayloads.copyOf(rawNotify);
         this.notifyCount = notifyCount;
         this.paidAt = paidAt;
     }
@@ -82,14 +80,14 @@ public final class WalletRecharge {
         if (status != WalletRechargeStatus.CREATED) throw new IllegalStateException("recharge is already closed");
         this.status = WalletRechargeStatus.PAID;
         this.channelTradeNo = tradeNo;
-        this.rawNotify = raw == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(raw));
+        this.rawNotify = NotifyPayloads.copyOf(raw);
         this.notifyCount++;
         this.paidAt = Objects.requireNonNull(now, "now");
     }
 
     /** 记录一次未结算的通知：留原始报文与计数，供对账复盘。 */
     public void recordNotify(Map<String, Object> raw) {
-        this.rawNotify = raw == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(raw));
+        this.rawNotify = NotifyPayloads.copyOf(raw);
         this.notifyCount++;
     }
 
