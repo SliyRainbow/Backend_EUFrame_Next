@@ -210,15 +210,26 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     @Override
     public List<TopicRecord> listRelated(long boardId, long excludeId, int limit) {
         if (limit <= 0) return List.of();
+        long perTagLimit = Math.max(limit * 40L, 200L);
         return jdbc.query("""
-                WITH tagged AS MATERIALIZED (
+                WITH candidate_hits AS (
+                    SELECT hit.topic_id
+                      FROM forum.topic_tag src
+                      CROSS JOIN LATERAL (
+                          SELECT dst.topic_id
+                            FROM forum.topic_tag dst
+                           WHERE dst.tag_id = src.tag_id
+                             AND dst.topic_id <> :excludeId
+                           ORDER BY dst.topic_id DESC
+                           LIMIT :perTagLimit
+                      ) hit
+                     WHERE src.topic_id = :excludeId
+                ), tagged AS MATERIALIZED (
                     SELECT t.id, matched.shared_tags, t.last_reply_at
                       FROM (
-                          SELECT dst.topic_id, count(*) AS shared_tags
-                            FROM forum.topic_tag src
-                            JOIN forum.topic_tag dst ON dst.tag_id = src.tag_id
-                           WHERE src.topic_id = :excludeId AND dst.topic_id <> :excludeId
-                           GROUP BY dst.topic_id
+                          SELECT topic_id, count(*) AS shared_tags
+                            FROM candidate_hits
+                           GROUP BY topic_id
                       ) matched
                       JOIN forum.topic t ON t.id = matched.topic_id
                      WHERE %1$s AND t.board_id = :boardId
@@ -242,7 +253,8 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 """.formatted(LISTED)
                 + SUMMARY_SELECT
                 + " JOIN picked ON picked.id = t.id ORDER BY picked.shared_tags DESC, picked.last_reply_at DESC, t.id DESC",
-                Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit), ROW_MAPPER);
+                Map.of("boardId", boardId, "excludeId", excludeId, "limit", limit, "perTagLimit", perTagLimit),
+                ROW_MAPPER);
     }
 
     @Override

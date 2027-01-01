@@ -330,6 +330,52 @@ class JdbcForumTopicTimelineIntegrationTest {
         }
     }
 
+    @Test
+    void relatedTopicsBoundPerTagCandidateFanOutAndPreserveFallback() {
+        long current = seedTopic(PUBLIC_BOARD, ALICE, "PUBLISHED", T);
+        long olderTagged = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(120));
+        long newerUnrelated = seedTopic(PUBLIC_BOARD, STRANGER, "PUBLISHED", T.plusSeconds(60));
+        setLastReplyAt(olderTagged, T.minusSeconds(120));
+        setLastReplyAt(newerUnrelated, T.plusSeconds(60));
+
+        long tagId = seedTag("related-cap-" + current, ALICE);
+        try {
+            attachTag(current, tagId);
+            attachTag(olderTagged, tagId);
+            jdbc.update("""
+                    WITH bulk AS (
+                        INSERT INTO forum.topic (board_id, author_id, title, content_html, status, published_at)
+                        SELECT ?, ?, '批量标签帖', '<p>正文</p>', 'PUBLISHED', ?
+                          FROM generate_series(1, 200)
+                        RETURNING id
+                    )
+                    INSERT INTO forum.topic_tag (topic_id, tag_id)
+                    SELECT id, ? FROM bulk
+                    """, SIGNIN_BOARD, BOB, Timestamp.from(T), tagId);
+
+            // limit=2 -> perTagLimit=200: 200 newer cross-board topics push olderTagged outside the per-tag window,
+            // so fallback fills the board in last_reply_at DESC order.
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 2)))
+                    .containsExactly(newerUnrelated, olderTagged);
+
+            // A newer tagged topic on PUBLIC_BOARD (higher id than the 200 cross-board topics) stays within the
+            // per-tag window and ranks ahead of newerUnrelated even with an older last_reply_at.
+            long newerTagged = seedTopic(PUBLIC_BOARD, BOB, "PUBLISHED", T.minusSeconds(60));
+            setLastReplyAt(newerTagged, T.minusSeconds(60));
+            attachTag(newerTagged, tagId);
+
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 2)))
+                    .containsExactly(newerTagged, newerUnrelated);
+
+            // limit=6 -> perTagLimit=240: window expands to cover olderTagged as well, ranking both tagged topics
+            // ahead of newerUnrelated.
+            assertThat(ids(adapter.listRelated(PUBLIC_BOARD, current, 6)))
+                    .containsExactly(newerTagged, olderTagged, newerUnrelated);
+        } finally {
+            deleteTag(tagId);
+        }
+    }
+
     private void setLastReplyAt(long topicId, Instant lastReplyAt) {
         jdbc.update("UPDATE forum.topic SET last_reply_at = ? WHERE id = ?", Timestamp.from(lastReplyAt), topicId);
     }
