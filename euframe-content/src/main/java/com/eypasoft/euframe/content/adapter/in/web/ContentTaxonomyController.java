@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import com.eypasoft.euframe.content.api.GetContentTaxonomyUseCase;
 import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.api.model.ArticleType;
@@ -24,15 +24,9 @@ public class ContentTaxonomyController {
             @RequestParam(required = false) String type,
             @RequestParam(defaultValue = "true") boolean activeOnly
     ) {
-        return new ApiData<>(taxonomy.getCatalog(parseType(type), activeOnly));
-    }
-
-    static ArticleType parseType(String value) {
-        if (value == null || value.isBlank()) return null;
-        try {
-            return ArticleType.valueOf(value.trim().toUpperCase(java.util.Locale.ROOT));
-        } catch (IllegalArgumentException exception) {
-            throw new BusinessException("不支持的内容类型");
-        }
+        return new ApiData<>(taxonomy.getCatalog(
+                EnumQueryParams.parseOptional(type, ArticleType.class, "不支持的内容类型"),
+                activeOnly
+        ));
     }
 }

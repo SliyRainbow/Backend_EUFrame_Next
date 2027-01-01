@@ -52,7 +52,26 @@ class AdminContentTaxonomyControllerTest {
         verify(management).deleteTerm(11L);
 
         assertThatThrownBy(() -> controller.catalog("unknown"))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getStatus()).isEqualTo(400));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(400);
+                    assertThat(ex.getMessageKey()).isNull();
+                    assertThat(ex.getMessage()).isEqualTo("不支持的内容主分区");
+                });
+
+        var sampleRequest = new AdminContentTaxonomyController.TermRequest(
+                "pmv", "PMV 剪辑", "PMV", "", 10L, true, 20
+        );
+        assertThatThrownBy(() -> controller.createTerm("   ", sampleRequest))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(400);
+                    assertThat(ex.getMessageKey()).isNull();
+                    assertThat(ex.getMessage()).isEqualTo("必须指定内容主分区");
+                });
+        assertThatThrownBy(() -> controller.createTerm("unknown", sampleRequest))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(400);
+                    assertThat(ex.getMessageKey()).isNull();
+                    assertThat(ex.getMessage()).isEqualTo("不支持的内容主分区");
+                });
     }
 }

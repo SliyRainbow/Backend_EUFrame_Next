@@ -16,12 +16,44 @@ public final class EnumQueryParams {
     /**
      * Parses an optional enum query parameter; returns {@code null} when {@code raw} is {@code null} or blank.
      */
+    public static <E extends Enum<E>> E parseOptional(String raw, Class<E> enumType, String invalidMessage) {
+        Objects.requireNonNull(enumType, "enumType");
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return parseRequiredWithMessages(raw, enumType, invalidMessage, invalidMessage);
+    }
+
+    /**
+     * Parses an optional enum query parameter; returns {@code null} when {@code raw} is {@code null} or blank.
+     */
     public static <E extends Enum<E>> E parseOptional(String raw, Class<E> enumType, String errorCode, String errorMessage) {
         Objects.requireNonNull(enumType, "enumType");
         if (raw == null || raw.isBlank()) {
             return null;
         }
         return parseRequired(raw, enumType, errorCode, errorMessage);
+    }
+
+    /**
+     * Parses a required enum query parameter without an error code; throws HTTP 400 {@link BusinessException}
+     * with {@code blankMessage} when {@code raw} is missing or blank, or {@code invalidMessage} when invalid.
+     */
+    public static <E extends Enum<E>> E parseRequiredWithMessages(
+            String raw,
+            Class<E> enumType,
+            String blankMessage,
+            String invalidMessage
+    ) {
+        Objects.requireNonNull(enumType, "enumType");
+        if (raw == null || raw.isBlank()) {
+            throw new BusinessException(400, blankMessage);
+        }
+        try {
+            return valueOfNormalized(raw, enumType);
+        } catch (IllegalArgumentException ignored) {
+            throw new BusinessException(400, invalidMessage);
+        }
     }
 
     /**
@@ -33,9 +65,13 @@ public final class EnumQueryParams {
             throw new BusinessException(400, errorCode, errorMessage);
         }
         try {
-            return Enum.valueOf(enumType, raw.trim().toUpperCase(Locale.ROOT));
+            return valueOfNormalized(raw, enumType);
         } catch (IllegalArgumentException ignored) {
             throw new BusinessException(400, errorCode, errorMessage);
         }
+    }
+
+    private static <E extends Enum<E>> E valueOfNormalized(String raw, Class<E> enumType) {
+        return Enum.valueOf(enumType, raw.trim().toUpperCase(Locale.ROOT));
     }
 }
