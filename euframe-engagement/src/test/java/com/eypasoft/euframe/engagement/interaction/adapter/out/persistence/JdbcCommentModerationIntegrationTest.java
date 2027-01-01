@@ -191,6 +191,56 @@ class JdbcCommentModerationIntegrationTest {
         assertEquals("违规", row.deleteReason());
     }
 
+    @Test
+    void paginatedModerationListPreservesOrderReplyCountsParentTargetsAndKeywordSearch() {
+        var rootWithoutReplies = comments.createComment(ARTICLE_ID, AUTHOR_ID, null, null, "Alpha root solo", "", List.of());
+        var rootWithReplies = comments.createComment(ARTICLE_ID, AUTHOR_ID, null, null, "Alpha root parent", "", List.of());
+        var visibleReply = comments.createComment(ARTICLE_ID, REPLIER_ID, rootWithReplies.id(), AUTHOR_ID, "alpha child visible", "", List.of());
+        var hiddenReply = comments.createComment(ARTICLE_ID, REPLIER_ID, rootWithReplies.id(), AUTHOR_ID, "alpha child hidden", "", List.of());
+        var deletedReply = comments.createComment(ARTICLE_ID, REPLIER_ID, rootWithReplies.id(), AUTHOR_ID, "alpha child deleted", "", List.of());
+        var otherArticleComment = comments.createComment(OTHER_ARTICLE_ID, REPLIER_ID, null, null, "Alpha on deleted article", "", List.of());
+
+        jdbc.update("UPDATE interaction.comment SET status = 'HIDDEN' WHERE id = ?", hiddenReply.id());
+        moderation.deleteThread(deletedReply.id(), MODERATOR_ID, "spam");
+        // Fix identical timestamps on rootWithReplies and visibleReply to verify deterministic id DESC tie-breaking.
+        jdbc.update("UPDATE interaction.comment SET created_at = TIMESTAMP WITH TIME ZONE '2026-01-01T00:00:01Z' WHERE id = ?", rootWithoutReplies.id());
+        jdbc.update("UPDATE interaction.comment SET created_at = TIMESTAMP WITH TIME ZONE '2026-01-01T00:00:02Z' WHERE id IN (?, ?)",
+                rootWithReplies.id(), visibleReply.id());
+        jdbc.update("UPDATE interaction.comment SET created_at = TIMESTAMP WITH TIME ZONE '2026-01-01T00:00:03Z' WHERE id = ?", otherArticleComment.id());
+        jdbc.update("UPDATE content.article SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", OTHER_ARTICLE_ID);
+
+        var query = new ModerateCommentsUseCase.Query(null, null, null, Status.VISIBLE);
+        assertEquals(3L, moderation.count(query));
+
+        var page1 = moderation.find(query, 0, 2);
+        assertEquals(List.of(visibleReply.id(), rootWithReplies.id()), page1.stream().map(row -> row.id()).toList());
+
+        var replyRow = page1.get(0);
+        assertEquals(0, replyRow.replyCount());
+        assertEquals(rootWithReplies.id(), replyRow.parentId());
+        assertEquals(AUTHOR_ID, replyRow.replyTarget().parentUserId());
+        assertEquals(AUTHOR_ID, replyRow.replyTarget().replyToUserId());
+        assertEquals("Alpha root parent", replyRow.replyTarget().parentExcerpt());
+        assertEquals(Status.VISIBLE, replyRow.replyTarget().parentStatus());
+
+        var parentRow = page1.get(1);
+        assertNull(parentRow.parentId());
+        assertNull(parentRow.replyTarget());
+        assertEquals(1, parentRow.replyCount());
+
+        var page2 = moderation.find(query, 2, 2);
+        assertEquals(List.of(rootWithoutReplies.id()), page2.stream().map(row -> row.id()).toList());
+        assertNull(page2.getFirst().replyTarget());
+        assertEquals(0, page2.getFirst().replyCount());
+
+        var keywordQuery = new ModerateCommentsUseCase.Query("ALPHA", null, null, Status.VISIBLE);
+        assertEquals(3L, moderation.count(keywordQuery));
+        assertEquals(List.of(visibleReply.id(), rootWithReplies.id()),
+                moderation.find(keywordQuery, 0, 2).stream().map(row -> row.id()).toList());
+        assertEquals(List.of(rootWithoutReplies.id()),
+                moderation.find(keywordQuery, 2, 2).stream().map(row -> row.id()).toList());
+    }
+
     private List<Long> ids(ModerateCommentsUseCase.Query query) {
         return moderation.find(query, 0, 20).stream().map(row -> row.id()).toList();
     }

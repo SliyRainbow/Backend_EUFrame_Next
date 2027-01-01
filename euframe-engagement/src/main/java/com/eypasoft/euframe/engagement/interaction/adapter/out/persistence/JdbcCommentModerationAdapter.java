@@ -41,10 +41,35 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
     @Override
     public List<CommentRow> find(ModerateCommentsUseCase.Query query, long offset, int limit) {
         Filter filter = filter(query);
-        return jdbc.query(SELECT + filter.where() + """
-                 ORDER BY c.created_at DESC, c.id DESC
-                LIMIT :limit OFFSET :offset
-                """, filter.parameters().addValue("limit", limit).addValue("offset", offset), this::row);
+        String sql = """
+                WITH page AS MATERIALIZED (
+                    SELECT c.id, c.created_at
+                    FROM interaction.comment c
+                    JOIN content.article a ON a.id = c.article_id AND a.deleted_at IS NULL
+                """ + filter.where() + """
+                     ORDER BY c.created_at DESC, c.id DESC
+                    LIMIT :limit OFFSET :offset
+                )
+                SELECT c.id, c.article_id, a.title AS article_title, a.article_type, c.user_id,
+                       c.guest_author_name, c.parent_id, c.reply_to_user_id, c.guest_reply_to_name,
+                       p.user_id AS parent_user_id, p.guest_author_name AS parent_guest_author_name,
+                       left(p.content_text, 160) AS parent_excerpt, p.status AS parent_status,
+                       COALESCE(rc.reply_count, 0) AS reply_count,
+                       c.content_text, c.status, c.like_count, c.created_at, c.deleted_by, c.deleted_at, c.delete_reason
+                FROM page
+                JOIN interaction.comment c ON c.id = page.id
+                JOIN content.article a ON a.id = c.article_id AND a.deleted_at IS NULL
+                LEFT JOIN interaction.comment p ON p.id = c.parent_id
+                LEFT JOIN (
+                    SELECT r.parent_id, count(*) AS reply_count
+                    FROM interaction.comment r
+                    WHERE r.parent_id IN (SELECT id FROM page)
+                      AND r.status = 'VISIBLE'
+                    GROUP BY r.parent_id
+                ) rc ON rc.parent_id = c.id
+                ORDER BY page.created_at DESC, page.id DESC
+                """;
+        return jdbc.query(sql, filter.parameters().addValue("limit", limit).addValue("offset", offset), this::row);
     }
 
     @Override
