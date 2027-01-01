@@ -23,25 +23,6 @@ import java.util.Set;
  */
 @Repository
 public class JdbcChannelHeroPickAdapter implements ChannelHeroPickPort {
-    private static final String EFFECTIVE_COVER_SQL = """
-            COALESCE(a.cover_asset_id,
-                CASE a.article_type
-                    WHEN 'VIDEO' THEN (
-                        SELECT e.poster_asset_id FROM content.video_episode e
-                        WHERE e.article_id = a.id ORDER BY e.position, e.id LIMIT 1
-                    )
-                    WHEN 'MUSIC' THEN (
-                        SELECT t.cover_asset_id FROM content.music_track t
-                        WHERE t.article_id = a.id ORDER BY t.position, t.id LIMIT 1
-                    )
-                    WHEN 'GALLERY' THEN (
-                        SELECT COALESCE(i.thumbnail_asset_id, i.image_asset_id) FROM content.gallery_image i
-                        WHERE i.article_id = a.id ORDER BY i.position, i.id LIMIT 1
-                    )
-                    ELSE NULL
-                END
-            )""";
-
     private final NamedParameterJdbcTemplate jdbc;
 
     public JdbcChannelHeroPickAdapter(NamedParameterJdbcTemplate jdbc) {
@@ -66,7 +47,7 @@ public class JdbcChannelHeroPickAdapter implements ChannelHeroPickPort {
                        a.id AS article_id,
                        a.title,
                        COALESCE(a.summary, '') AS summary,
-                       """ + EFFECTIVE_COVER_SQL + """
+                       """ + EffectiveCoverSql.EFFECTIVE_COVER_SQL + """
                         AS effective_cover_asset_id,
                        a.author_id,
                        u.username AS author_username,
