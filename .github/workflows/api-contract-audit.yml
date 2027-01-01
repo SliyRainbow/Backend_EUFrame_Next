@@ -37,14 +37,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          HAS_CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN != '' }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ] && { [ "$ACTOR" = "dependabot[bot]" ] || [ "$PR_AUTHOR" = "dependabot[bot]" ]; }; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=dependabot" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_CROSS_REPO_TOKEN" != "true" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=missing-token" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -56,15 +51,20 @@ jobs:
           path: backend
           persist-credentials: false
 
+      # Both Backend_EUFrame_Next and Frontend_EUFrame_Next are public repositories.
+      # Use an anonymous shallow git fetch instead of actions/checkout (which requires
+      # a token and sends repo-scoped GITHUB_TOKEN across repos if no PAT is provided).
       - name: Check out frontend revision
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: SliyRainbow/Frontend_EUFrame_Next
-          ref: ${{ inputs.frontend_ref || 'main' }}
-          token: ${{ secrets.CROSS_REPO_CHECKOUT_TOKEN }}
-          persist-credentials: false
-          path: frontend
+        shell: bash
+        env:
+          FRONTEND_REF: ${{ inputs.frontend_ref || 'main' }}
+        run: |
+          rm -rf frontend
+          git init -q -b main frontend
+          git -C frontend remote add origin https://github.com/SliyRainbow/Frontend_EUFrame_Next.git
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C frontend fetch --depth 1 origin -- "$FRONTEND_REF"
+          git -C frontend checkout --detach FETCH_HEAD
 
       - name: Set up Node.js 24
         if: steps.gate.outputs.skip != 'true'
@@ -80,10 +80,13 @@ jobs:
           git -C backend rev-parse HEAD
           git -C frontend rev-parse HEAD
 
+      # tools/audit-api-callers.mjs only loads node_modules/typescript for static AST
+      # parsing, so skip lifecycle scripts (e.g. nuxt prepare, which requires production
+      # service URL env vars such as NUXT_API_PROXY_TARGET).
       - name: Install frontend dependencies
         if: steps.gate.outputs.skip != 'true'
         working-directory: frontend
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Audit frontend API callers against backend contracts
         if: steps.gate.outputs.skip != 'true'
@@ -99,17 +102,12 @@ jobs:
         shell: bash
         env:
           AUDIT_SKIP: ${{ steps.gate.outputs.skip }}
-          AUDIT_SKIP_REASON: ${{ steps.gate.outputs.skip_reason }}
         run: |
           if [ "$AUDIT_SKIP" = "true" ]; then
             {
               echo "### API Contract Caller Audit"
               echo ""
-              if [ "$AUDIT_SKIP_REASON" = "dependabot" ]; then
-                echo "- Status: Skipped for Dependabot pull request (\`dependabot[bot]\` does not have access to \`CROSS_REPO_CHECKOUT_TOKEN\`). Full cross-repo verification runs on \`push\` to \`main\` after merge."
-              else
-                echo "- Status: Skipped for pull request because \`CROSS_REPO_CHECKOUT_TOKEN\` is not available in this pull request context. Full cross-repo verification runs on \`push\` to \`main\` after merge."
-              fi
+              echo "- Status: Skipped for Dependabot pull request. Full cross-repo verification runs on \`push\` to \`main\` after merge."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
