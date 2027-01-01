@@ -18,8 +18,10 @@ import java.util.List;
  * 共现只数真人（{@link AccountStandingSql#isPerson}）：系统占位账号「历史访客」名下是上百位老站游客的评论，
  * 当成一个人，几十部毫不相干的作品就成了「被同一个人喜欢」。
  *
- * <p>共现查询把有界种子互动者（{@code distinct_seed_users}）和涉及作品集合（{@code involved}）
- * 直接下推到 {@code article_reaction} 与 {@code comment} 各自 {@code UNION} 分支内，避免跨表
+ * <p>共现查询通过 {@code CROSS JOIN LATERAL ... ORDER BY created_at DESC, user_id DESC LIMIT :maxSeedEngagers}
+ * 将每个种子作品的点赞与评论采样分别收敛到 {@code idx_article_reaction_article_like_recent} 与
+ * {@code idx_comment_article_latest} 的有界索引扫描，并把有界种子互动者（{@code distinct_seed_users}）和涉及作品集合
+ * （{@code involved}）直接下推到 {@code article_reaction} 与 {@code comment} 各自 {@code UNION} 分支内，避免跨表
  * {@code UNION} 阻止 PostgreSQL 谓词下推，使两阶段分别命中 {@code idx_article_reaction_user_created}、
  * {@code idx_comment_user_latest}、{@code uk_article_reaction_user_type} 与
  * {@code idx_comment_article_latest} 索引，查询代价随种子窗口而非历史总量增长。</p>
@@ -31,15 +33,36 @@ public class JdbcEngagementSignalAdapter implements EngagementSignalPort {
     static final int MAX_SEED_ENGAGERS = 500;
 
     static final String CO_ENGAGEMENTS_SQL = """
-            WITH raw_seed_engagers AS (
-                SELECT r.article_id AS seed_id, r.user_id, r.created_at AS engaged_at
-                FROM interaction.article_reaction r
-                WHERE r.article_id IN (:seedIds) AND r.reaction_type = 'LIKE' AND r.user_id <> :viewerId AND %s
+            WITH seeds AS (
+                SELECT DISTINCT seed_id
+                FROM unnest(ARRAY[:seedIds]::bigint[]) AS s(seed_id)
+            ),
+            raw_seed_engagers AS (
+                SELECT s.seed_id, r.user_id, r.created_at AS engaged_at
+                FROM seeds s
+                CROSS JOIN LATERAL (
+                    SELECT r.user_id, r.created_at
+                    FROM interaction.article_reaction r
+                    WHERE r.article_id = s.seed_id
+                      AND r.reaction_type = 'LIKE'
+                      AND r.user_id <> :viewerId
+                      AND %s
+                    ORDER BY r.created_at DESC, r.user_id DESC
+                    LIMIT :maxSeedEngagers
+                ) r
                 UNION ALL
-                SELECT c.article_id AS seed_id, c.user_id, max(c.created_at) AS engaged_at
-                FROM interaction.comment c
-                WHERE c.article_id IN (:seedIds) AND c.status = 'VISIBLE' AND c.user_id <> :viewerId AND %s
-                GROUP BY c.article_id, c.user_id
+                SELECT s.seed_id, c.user_id, c.created_at AS engaged_at
+                FROM seeds s
+                CROSS JOIN LATERAL (
+                    SELECT c.user_id, c.created_at
+                    FROM interaction.comment c
+                    WHERE c.article_id = s.seed_id
+                      AND c.status = 'VISIBLE'
+                      AND c.user_id <> :viewerId
+                      AND %s
+                    ORDER BY c.created_at DESC, c.user_id DESC
+                    LIMIT :maxSeedEngagers
+                ) c
             ),
             dedup_seed_engagers AS (
                 SELECT seed_id, user_id, max(engaged_at) AS engaged_at
