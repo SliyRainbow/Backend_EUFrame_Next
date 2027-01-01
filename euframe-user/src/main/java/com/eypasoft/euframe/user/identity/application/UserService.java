@@ -40,9 +40,6 @@ import org.springframework.transaction.support.TransactionOperations;
 @Service
 public class UserService implements UserProfileUseCase {
 
-    private static final java.util.regex.Pattern USERNAME_CHARS =
-            java.util.regex.Pattern.compile("^[A-Za-z0-9_\\-]+$");
-
     private final IdentityAccountPersistencePort accounts;
     private final FollowQueryPort follows;
     private final UserWalletService walletService;
@@ -359,11 +356,7 @@ public class UserService implements UserProfileUseCase {
                     if (!runtimeSettings.allowChangeUsername()) {
                         throw new BusinessException(403, "user.username_change_disabled", "当前不允许修改用户名");
                     }
-                    int minLength = Math.clamp(runtimeSettings.usernameMinLength(), 3, 20);
-                    if (nextUsername.length() < minLength || nextUsername.length() > 30
-                            || !USERNAME_CHARS.matcher(nextUsername).matches()) {
-                        throw new BusinessException("用户名仅支持字母、数字、下划线、短横线，长度 " + minLength + "–30");
-                    }
+                    UsernamePolicy.requireAcceptable(nextUsername, runtimeSettings.usernameMinLength());
                     matcher.requireClean(nextUsername, "用户名");
                     if (!nextUsername.equalsIgnoreCase(user.getUsername()) && accounts.existsByUsername(nextUsername)) {
                         throw new BusinessException(409, "用户名已被占用");

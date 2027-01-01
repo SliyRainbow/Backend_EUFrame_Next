@@ -3,11 +3,11 @@ package com.eypasoft.euframe.user.identity.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 
 /**
- * 新密码复杂度与长度校验策略，供注册、找回密码与修改密码统一复用。
+ * 新密码复杂度与长度校验策略，供注册、找回密码、修改密码与首次建站初始化统一复用。
  *
  * <p>要求长度处于 {@code [effectiveMin, 64]} 之间，同时包含字母与数字，且不得与用户名相同。</p>
  */
-final class PasswordPolicy {
+public final class PasswordPolicy {
 
     static final int DEFAULT_MIN_LENGTH = 8;
     static final int FLOOR_MIN_LENGTH = 6;
@@ -16,11 +16,11 @@ final class PasswordPolicy {
 
     private PasswordPolicy() { }
 
-    static void requireAcceptable(String password, String username) {
+    public static void requireAcceptable(String password, String username) {
         requireAcceptable(password, username, DEFAULT_MIN_LENGTH);
     }
 
-    static void requireAcceptable(String password, String username, int configuredMinLength) {
+    public static void requireAcceptable(String password, String username, int configuredMinLength) {
         int minLength = configuredMinLength <= 0
                 ? DEFAULT_MIN_LENGTH
                 : Math.clamp(configuredMinLength, FLOOR_MIN_LENGTH, CEILING_MIN_LENGTH);
