@@ -595,22 +595,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         ));
     }
 
-    @Override
-    public long countAll() {
-        Long count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM content.article WHERE deleted_at IS NULL", Map.of(), Long.class);
-        return count == null ? 0L : count;
-    }
-
-    @Override
-    public long countByStatus(ArticleStatus status) {
-        Long count = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM content.article
-                WHERE status = :status AND deleted_at IS NULL
-                """, Map.of("status", status.name()), Long.class);
-        return count == null ? 0L : count;
-    }
-
     private ContentAdministrationView.Item mapItem(ResultSet rs, int rowNumber) throws SQLException {
         return new ContentAdministrationView.Item(
                 rs.getLong("id"), rs.getLong("author_id"), rs.getString("username"), rs.getString("nickname"),
