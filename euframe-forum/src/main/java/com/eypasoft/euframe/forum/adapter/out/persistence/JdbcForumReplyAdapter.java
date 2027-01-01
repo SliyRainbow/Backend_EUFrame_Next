@@ -141,7 +141,9 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
             MapSqlParameterSource params = new MapSqlParameterSource("parentIds", parentReplyIds);
             if (filterBlocked) params.addValue("excludedAuthorIds", excludedAuthorIds);
             return jdbc.query(SELECT_COLUMNS + """
-                    WHERE r.parent_reply_id IN (:parentIds) AND r.status = 'PUBLISHED'%s
+                    WHERE r.parent_reply_id IN (:parentIds)
+                      AND r.parent_reply_id IS NOT NULL
+                      AND r.status = 'PUBLISHED'%s
                     ORDER BY r.id
                     """.formatted(blockedClause), params, ROW_MAPPER);
         }
@@ -166,8 +168,10 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                               r.floor_no, r.content_html, r.reaction_count, r.highlighted,
                               r.created_at, r.edited_at
                          FROM forum.reply r
-                        WHERE r.parent_reply_id = p.parent_id AND r.status = 'PUBLISHED'%s
-                        ORDER BY r.id
+                        WHERE r.parent_reply_id = p.parent_id
+                          AND r.parent_reply_id IS NOT NULL
+                          AND r.status = 'PUBLISHED'%s
+                        ORDER BY r.parent_reply_id, r.id
                         LIMIT :limit
                   ) c
                  ORDER BY c.parent_reply_id, c.id
@@ -191,7 +195,9 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
         jdbc.query("""
                 SELECT parent_reply_id, count(*) AS total
                   FROM forum.reply
-                 WHERE parent_reply_id IN (:parentIds) AND status = 'PUBLISHED'%s
+                 WHERE parent_reply_id IN (:parentIds)
+                   AND parent_reply_id IS NOT NULL
+                   AND status = 'PUBLISHED'%s
                  GROUP BY parent_reply_id
                 """.formatted(blockedClause), params,
                 rs -> { counts.put(rs.getLong("parent_reply_id"), rs.getLong("total")); });
@@ -208,7 +214,9 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                                               Set<Long> excludedAuthorIds) {
         boolean filterBlocked = excludedAuthorIds != null && !excludedAuthorIds.isEmpty();
         StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
-                .append(" WHERE r.parent_reply_id = :parentId AND r.status = 'PUBLISHED'");
+                .append(" WHERE r.parent_reply_id = :parentId")
+                .append(" AND r.parent_reply_id IS NOT NULL")
+                .append(" AND r.status = 'PUBLISHED'");
         MapSqlParameterSource params = new MapSqlParameterSource("parentId", parentReplyId)
                 .addValue("limit", limit);
         if (filterBlocked) {
@@ -219,7 +227,7 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
             sql.append(" AND r.id > :cursorId");
             params.addValue("cursorId", cursorId);
         }
-        sql.append(" ORDER BY r.id LIMIT :limit");
+        sql.append(" ORDER BY r.parent_reply_id, r.id LIMIT :limit");
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 

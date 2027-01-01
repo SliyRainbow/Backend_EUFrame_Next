@@ -175,8 +175,19 @@ class JdbcForumReplyBlockIntegrationTest {
         assertThat(listChildrenPlan)
                 .as("listChildren EXPLAIN plan:\n%s", listChildrenPlan)
                 .contains("Nested Loop")
-                .contains("idx_forum_reply_parent_published")
+                .contains("Index Scan using idx_forum_reply_parent_published")
+                .contains("Index Cond: (parent_reply_id = p.parent_id)")
+                .doesNotContain("reply_pkey")
                 .doesNotContain("WindowAgg");
+
+        List<ReplyRecord> childPage = probed.listChildrenPage(pageFloorIds.getFirst(), null, 11);
+        assertThat(childPage).hasSize(11);
+        String listChildrenPagePlan = capturingJdbc.explainLast();
+        assertThat(listChildrenPagePlan)
+                .as("listChildrenPage EXPLAIN plan:\n%s", listChildrenPagePlan)
+                .contains("Index Scan using idx_forum_reply_parent_published")
+                .doesNotContain("reply_pkey")
+                .doesNotContain("Sort");
 
         Map<Long, Long> counts = probed.countChildren(pageFloorIds);
         assertThat(counts).hasSize(20);
