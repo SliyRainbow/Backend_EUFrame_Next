@@ -10,7 +10,7 @@ import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.StoredPart;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,7 +51,7 @@ class JdbcMediaUploadQuotaIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         var named = new NamedParameterJdbcTemplate(dataSource);
         var manager = new DataSourceTransactionManager(dataSource);
-        uploads = proxy(new JdbcMediaUploadSessionAdapter(named, new ObjectMapper()), manager, MediaUploadSessionPort.class);
+        uploads = proxy(new JdbcMediaUploadSessionAdapter(named, JsonMapper.builder().build()), manager, MediaUploadSessionPort.class);
         work = proxy(new JdbcMediaUploadWorkAdapter(named, uploads), manager, MediaUploadWorkPort.class);
         transactions = new TransactionTemplate(manager);
         cleanup();
@@ -228,7 +228,9 @@ class JdbcMediaUploadQuotaIntegrationTest {
             public java.time.LocalDate today() { return date; }
             public Instant startOfDay(java.time.LocalDate day) { return day.atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant(); }
         };
-        var adapter = new JdbcMediaUploadSessionAdapter(new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()), new ObjectMapper(), clock);
+        var adapter = new JdbcMediaUploadSessionAdapter(
+                new NamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource()),
+                JsonMapper.builder().build(), clock);
         var first = adapter.create(newSession(UUID.randomUUID(), null, 10), new MediaUploadSessionPort.UploadLimits(10, 10));
         jdbc.update("UPDATE content.media_upload_session SET created_at=? WHERE session_id=?",
                 java.sql.Timestamp.from(midnight.minusSeconds(1)), first.sessionId());

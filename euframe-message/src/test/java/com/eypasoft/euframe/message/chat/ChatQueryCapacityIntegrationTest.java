@@ -3,8 +3,8 @@ package com.eypasoft.euframe.message.chat;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessage;
 import com.eypasoft.euframe.message.chat.adapter.out.persistence.ChatMessageRepository;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.repository.Query;
@@ -87,7 +87,7 @@ class ChatQueryCapacityIntegrationTest {
             String plan = new NamedParameterJdbcTemplate(source).queryForObject(
                     "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
                     Map.of("userId", owner, "offset", 0, "limit", 20), String.class);
-            JsonNode planTree = new ObjectMapper().readTree(plan);
+            JsonNode planTree = JsonMapper.builder().build().readTree(plan);
             List<JsonNode> nodes = new ArrayList<>();
             collectPlanNodes(planTree.get(0).path("Plan"), nodes);
             assertThat(nodes)
@@ -101,7 +101,7 @@ class ChatQueryCapacityIntegrationTest {
             report.put("twoHistoryPagesIncludingCountsMs", historyMs);
             report.put("conversationPlan", planTree);
             Files.createDirectories(Path.of("target"));
-            new ObjectMapper().writerWithDefaultPrettyPrinter()
+            JsonMapper.builder().build().writerWithDefaultPrettyPrinter()
                     .writeValue(Path.of("target", "chat-capacity-sql.json").toFile(), report);
         } finally {
             jdbc.update("DELETE FROM message.chat_message WHERE sender_id=? OR receiver_id=?", owner, owner);

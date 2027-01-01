@@ -2,8 +2,8 @@ package com.eypasoft.euframe.user.identity.adapter.in.web.dto;
 
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.domain.SessionChannel;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 import java.time.Instant;
 

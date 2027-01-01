@@ -13,7 +13,7 @@ import com.eypasoft.euframe.content.api.query.TagStatistics;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,7 +71,7 @@ class ContentRecommendationSourceIntegrationTest {
         feed = new ContentFeedQueryService(
                 new JdbcContentFeedReader(named, FeedTestClock.INSTANCE,
                 ContentPolicyTestFixture.allowingReads()),
-                new JdbcMediaAssetReader(named, new ObjectMapper()),
+                new JdbcMediaAssetReader(named, JsonMapper.builder().build()),
                 com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery.of(asset -> new MediaDeliveryPort.AccessGrant(
                         "https://cdn.example/" + asset.storageKey(), T0)),
                 new JdbcTaxonomyCatalogAdapter(named),

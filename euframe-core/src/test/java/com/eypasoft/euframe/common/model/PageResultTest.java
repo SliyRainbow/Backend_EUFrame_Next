@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.common.model;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -36,7 +36,7 @@ class PageResultTest {
         PageResult<String> page = new PageResult<>(List.of("value"), 3, 2, 0, 2,
                 true, false, false, 1);
 
-        JsonNode json = new ObjectMapper().readTree(new ObjectMapper().writeValueAsString(page));
+        JsonNode json = JsonMapper.builder().build().readTree(JsonMapper.builder().build().writeValueAsString(page));
 
         assertThat(json.get("content").get(0).asText()).isEqualTo("value");
         assertThat(json.get("totalElements").asLong()).isEqualTo(3);

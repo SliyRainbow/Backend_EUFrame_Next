@@ -2,11 +2,12 @@ package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.ApplicationHttpTestSupport;
 import com.eypasoft.euframe.common.response.ApiData;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -97,7 +98,7 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
         String contents = "path\tmethod\taudience\turl_policy\tmethod_guard\thandler\tsuccess_status\tsuccess_body\n"
                 + String.join("\n", rows) + "\n";
 
-        var mapper = new ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+        var mapper = JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build();
         if (Boolean.getBoolean("euframe.api.update-contract")) {
             Files.createDirectories(baseline.getParent());
             Files.writeString(baseline, contents, StandardCharsets.UTF_8);
@@ -226,7 +227,7 @@ class ApiContractInventoryTest extends ApplicationHttpTestSupport {
     }
 
     private static JsonNode sanitizePublicOperation(ObjectMapper mapper, JsonNode rawOperation) {
-        ObjectNode copy = rawOperation.deepCopy();
+        ObjectNode copy = (ObjectNode) rawOperation.deepCopy();
         JsonNode security = copy.get("security");
         if (security != null && security.isArray()) {
             ArrayNode filtered = mapper.createArrayNode();

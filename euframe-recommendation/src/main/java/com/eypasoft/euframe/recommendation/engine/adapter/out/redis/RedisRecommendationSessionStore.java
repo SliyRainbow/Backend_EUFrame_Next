@@ -9,8 +9,8 @@ import com.eypasoft.euframe.recommendation.engine.domain.RecommendationReason;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendationSession;
 import com.eypasoft.euframe.recommendation.engine.domain.RecommendedArticle;
 import com.eypasoft.euframe.recommendation.shared.application.port.out.RecommendationCachePort;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
@@ -100,7 +100,7 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
         String value;
         try {
             value = json.writeValueAsString(StoredSession.of(session, clock.now().plus(SESSION_TTL).toEpochMilli()));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Recommendation session is not serializable", exception);
         }
         try {
@@ -180,7 +180,7 @@ public class RedisRecommendationSessionStore implements RecommendationSessionSto
             // 哈希续期不能延长其他分区会话的有效期。
             if (stored == null || stored.expiresAt() <= clock.now().toEpochMilli()) return Optional.empty();
             return stored.toSession();
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             return Optional.empty();
         }
     }

@@ -8,7 +8,8 @@ import com.eypasoft.euframe.content.application.query.OwnedMediaAssetQueryServic
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
 import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -148,8 +149,7 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
 
     @Test
     void summarySerializationContainsOnlyThePublicCatalogContract() throws Exception {
-        ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
-        objectMapper.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        ObjectMapper objectMapper = JsonMapper.builder().build();
         String json = objectMapper.writeValueAsString(
                 service.lookup(OWNER_ID, List.of(Long.toString(FIRST_ID))).getFirst());
 

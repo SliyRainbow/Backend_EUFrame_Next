@@ -6,11 +6,11 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Instant;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
 public class UserProfileResponse {
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private Long id;
     /**
      * 账号状态（AccountStatus 的名字）：ACTIVE 以外是封禁（BANNED）或系统占位（SYSTEM）账号，
@@ -42,9 +42,9 @@ public class UserProfileResponse {
     private String email;
     private String phone;
     private String qqId;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private BigDecimal balance;
-    @JsonSerialize(using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
+    @JsonSerialize(using = tools.jackson.databind.ser.std.ToStringSerializer.class)
     private Long points;
 
     // 资料卡字段

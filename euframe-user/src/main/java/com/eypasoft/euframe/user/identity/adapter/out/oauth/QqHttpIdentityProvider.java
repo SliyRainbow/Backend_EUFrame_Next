@@ -3,7 +3,8 @@ package com.eypasoft.euframe.user.identity.adapter.out.oauth;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.QqOAuthSettings;
 import com.eypasoft.euframe.user.identity.application.port.out.QqIdentityProvider;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.ObjectMapper;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -31,7 +32,7 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
     }
 
     QqHttpIdentityProvider(ObjectMapper json, HttpUrl endpoint, OkHttpClient http) {
-        this.json = json.copy().enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+        this.json = json.rebuild().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
         this.endpoint = endpoint;
         this.http = http.newBuilder().followRedirects(false).followSslRedirects(false).build();
     }

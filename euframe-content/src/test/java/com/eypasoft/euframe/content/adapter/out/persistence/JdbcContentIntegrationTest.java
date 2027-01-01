@@ -25,7 +25,7 @@ import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,7 +67,7 @@ class JdbcContentIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
         articleReader = new JdbcContentArticleReader(namedJdbc);
-        assetReader = new JdbcMediaAssetReader(namedJdbc, new ObjectMapper());
+        assetReader = new JdbcMediaAssetReader(namedJdbc, JsonMapper.builder().build());
         cleanup();
         seed();
     }
@@ -161,7 +161,7 @@ class JdbcContentIntegrationTest {
     @Test
     void registersInspectedUploadAsReadyMediaAsset() {
         JdbcMediaUploadSessionAdapter uploads = new JdbcMediaUploadSessionAdapter(
-                new NamedParameterJdbcTemplate(jdbc.getDataSource()), new ObjectMapper()
+                new NamedParameterJdbcTemplate(jdbc.getDataSource()), JsonMapper.builder().build()
         );
         uploadSessionId = UUID.randomUUID();
         uploads.create(new MediaUploadSessionPort.NewSession(
@@ -188,7 +188,7 @@ class JdbcContentIntegrationTest {
     @Test
     void publicSiteImagesAreRegisteredAsPublicMaterial() {
         JdbcMediaUploadSessionAdapter uploads = new JdbcMediaUploadSessionAdapter(
-                new NamedParameterJdbcTemplate(jdbc.getDataSource()), new ObjectMapper()
+                new NamedParameterJdbcTemplate(jdbc.getDataSource()), JsonMapper.builder().build()
         );
         uploadSessionId = UUID.randomUUID();
         var created = uploads.create(new MediaUploadSessionPort.NewSession(

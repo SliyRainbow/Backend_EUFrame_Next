@@ -38,7 +38,7 @@ public class SysConfig {
     /**
      * 配置值 (JSON对象)
      * 数据库存储: {"siteName":"EUFrame","allowReg":true}
-     * Java实体: Map<String, Object>
+     * Java实体: {@code Map<String, Object>}
      */
     @Convert(converter = JsonMapConverter.class)
     @Column(name = "config_value", columnDefinition = "TEXT")

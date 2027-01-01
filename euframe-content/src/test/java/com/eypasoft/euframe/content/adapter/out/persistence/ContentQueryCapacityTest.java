@@ -7,7 +7,7 @@ import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -96,7 +96,7 @@ class ContentQueryCapacityTest {
                 }
             }
             Files.createDirectories(Path.of("target"));
-            new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(Path.of("target", "capacity-sql.json").toFile(), report);
+            JsonMapper.builder().build().writerWithDefaultPrettyPrinter().writeValue(Path.of("target", "capacity-sql.json").toFile(), report);
         } finally {
             jdbc.update("DELETE FROM content.article WHERE author_id=?", owner);
             jdbc.update("DELETE FROM identity.user_account WHERE id=?", owner);
@@ -125,7 +125,7 @@ class ContentQueryCapacityTest {
                 super.query(query, bound, (row, index) -> row.getLong(1));
                 samples.add((System.nanoTime() - started) / 1_000_000.0);
             }
-            report.put(label, Map.of("plan", new ObjectMapper().readTree(explain), "elapsedMs", samples));
+            report.put(label, Map.of("plan", JsonMapper.builder().build().readTree(explain), "elapsedMs", samples));
         }
     }
 }

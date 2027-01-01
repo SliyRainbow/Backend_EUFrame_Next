@@ -1,7 +1,7 @@
 package com.eypasoft.euframe;
 
 import com.eypasoft.euframe.system.service.SysConfigService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.sun.net.httpserver.HttpExchange;
@@ -67,7 +67,7 @@ final class MailBrowserFixture implements AutoCloseable {
                 exchange.sendResponseHeaders(500, -1);
                 return;
             }
-            byte[] body = new ObjectMapper().writeValueAsBytes(messages);
+            byte[] body = JsonMapper.builder().build().writeValueAsBytes(messages);
             exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.sendResponseHeaders(200, body.length);
