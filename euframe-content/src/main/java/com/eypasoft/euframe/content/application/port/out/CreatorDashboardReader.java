@@ -13,17 +13,9 @@ import java.util.List;
 import java.util.Map;
 
 public interface CreatorDashboardReader {
-    Map<ArticleStatus, Long> statusCounts(long ownerId);
+    DashboardSummary summary(long ownerId);
 
-    Map<ArticleType, Long> publishedByType(long ownerId);
-
-    CreatorDashboardView.Totals totals(long ownerId);
-
-    List<CreatorDashboardView.Item> pendingItems(long ownerId, int limit);
-
-    List<CreatorDashboardView.Item> recentItems(long ownerId, int limit);
-
-    List<CreatorDashboardView.Item> topItems(long ownerId, int limit);
+    DashboardItems dashboardItems(long ownerId, int pendingLimit, int recentLimit, int topLimit);
 
     PageResult<CreatorDashboardView.Item> works(
             long ownerId,
@@ -33,4 +25,16 @@ public interface CreatorDashboardReader {
             WorkSort sort,
             PageWindow pageable
     );
+
+    record DashboardSummary(
+            Map<ArticleStatus, Long> statusCounts,
+            Map<ArticleType, Long> publishedByType,
+            CreatorDashboardView.Totals totals
+    ) { }
+
+    record DashboardItems(
+            List<CreatorDashboardView.Item> pendingItems,
+            List<CreatorDashboardView.Item> recentItems,
+            List<CreatorDashboardView.Item> topItems
+    ) { }
 }
