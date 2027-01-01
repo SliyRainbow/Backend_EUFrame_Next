@@ -696,7 +696,9 @@ class StorefrontQueryIntegrationTest {
         insertFavorite(OWNER_ID, p2);
         insertEvaluation(p3, OWNER_ID, 5, false);
 
-        for (StorefrontSort sort : List.of(StorefrontSort.SALES_DESC, StorefrontSort.RATING_DESC)) {
+        for (StorefrontSort sort : List.of(
+                StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC,
+                StorefrontSort.SALES_DESC, StorefrontSort.RATING_DESC)) {
             executedSql.clear();
             var page = storage.findListedCards(merchantId, null, null, sort, StorefrontFilter.NONE, new PageWindow(0, 2));
             List<String> sqls = List.copyOf(executedSql);
@@ -712,12 +714,28 @@ class StorefrontQueryIntegrationTest {
                     .contains("product_storefront_metrics")
                     .contains("count(*) over()")
                     .doesNotContain("lateral")
+                    .doesNotContain("select min(")
                     .doesNotContain("order_line")
                     .doesNotContain("shop_order")
                     .doesNotContain("product_favorite")
                     .doesNotContain("product_evaluation");
             assertThat(sqls).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select count(*)"));
             assertThat(sqls).hasSize(2);
+        }
+
+        // 积分口径价格排序同样走 product_storefront_metrics.min_points_price，无相关子查询
+        StorefrontFilter pointsFilter = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
+        for (StorefrontSort sort : List.of(StorefrontSort.PRICE_ASC, StorefrontSort.PRICE_DESC)) {
+            executedSql.clear();
+            storage.findListedCards(merchantId, null, null, sort, pointsFilter, new PageWindow(0, 2));
+            List<String> productQueries = executedSql.stream()
+                    .filter(sql -> sql.toLowerCase(Locale.ROOT).contains("from commerce.product "))
+                    .toList();
+            assertThat(productQueries).hasSize(1);
+            assertThat(productQueries.getFirst().toLowerCase(Locale.ROOT))
+                    .contains("product_storefront_metrics")
+                    .contains("min_points_price")
+                    .doesNotContain("select min(");
         }
 
         // 第 0 页无匹配结果：仅执行 1 次查询，不回退 countListed
@@ -736,6 +754,120 @@ class StorefrontQueryIntegrationTest {
         assertThat(beyondEnd.content()).isEmpty();
         assertThat(executedSql).hasSize(2);
         assertThat(executedSql.getLast().toLowerCase(Locale.ROOT)).startsWith("select count(*)");
+    }
+
+    @Test
+    void priceSortNullsLastAndProductIdTieBreakingForCashPointsAndZeroSkuProducts() {
+        long cashTiedFirst = listed("现金同价A", null, rootCategoryId, new BigDecimal("20.00"), null);
+        long cashTiedSecond = listed("现金同价B", null, rootCategoryId, new BigDecimal("20.00"), null);
+        long cashExpensive = listed("现金高价", null, rootCategoryId, new BigDecimal("50.00"), null);
+        long pointsOnlyFirst = listed("纯积分A", null, rootCategoryId, null, 200L);
+        long pointsOnlySecond = listed("纯积分B", null, rootCategoryId, null, 200L);
+        long zeroSku = insertListedWithoutSku("零规格商品");
+
+        assertThat(cashTiedFirst).isLessThan(cashTiedSecond);
+        assertThat(pointsOnlyFirst).isLessThan(pointsOnlySecond);
+        assertThat(pointsOnlySecond).isLessThan(zeroSku);
+
+        // 现金升序与降序：同价按 p.id ASC，纯积分与零规格（min_cash_price IS NULL）均 NULLS LAST 且按 p.id ASC
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("现金同价A", "现金同价B", "现金高价", "纯积分A", "纯积分B", "零规格商品");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("现金高价", "现金同价A", "现金同价B", "纯积分A", "纯积分B", "零规格商品");
+
+        // 积分升序与降序（带 POINTS 筛选只返回含在售积分规格的商品；同积分价按 p.id ASC）
+        long pointsHigh = listed("纯积分高价", null, rootCategoryId, null, 800L);
+        assertThat(pointsOnlySecond).isLessThan(pointsHigh);
+        StorefrontFilter pointsOnly = new StorefrontFilter(StorefrontCurrency.POINTS, null, null, false);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("纯积分A", "纯积分B", "纯积分高价");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_DESC, pointsOnly, new PageWindow(0, 20))))
+                .containsExactly("纯积分高价", "纯积分A", "纯积分B");
+
+        // 验证预计算指标列值：现金/积分互斥列及零规格商品均为 NULL
+        assertThat(queryMinCashPrice(cashTiedFirst)).isEqualByComparingTo("20.00");
+        assertThat(queryMinPointsPrice(cashTiedFirst)).isNull();
+        assertThat(queryMinCashPrice(pointsOnlyFirst)).isNull();
+        assertThat(queryMinPointsPrice(pointsOnlyFirst)).isEqualTo(200L);
+        assertThat(queryMinCashPrice(zeroSku)).isNull();
+        assertThat(queryMinPointsPrice(zeroSku)).isNull();
+    }
+
+    @Test
+    void skuInsertRepriceDeactivateMoveAndDeleteSyncMinPriceMetricsWithoutTouchingProductVersion() {
+        long productA = listed("触发器商品A", null, rootCategoryId, new BigDecimal("50.00"), 500L);
+        long productB = listed("触发器商品B", null, rootCategoryId, new BigDecimal("30.00"), 300L);
+        long initialVersionA = queryProductVersion(productA);
+        long initialVersionB = queryProductVersion(productB);
+
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("50.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(500L);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("触发器商品B", "触发器商品A");
+
+        // 1. 插入更低价的停用规格不影响最低价
+        executeSql("INSERT INTO commerce.product_sku (product_id, display_name, price_amount, price_points, stock_quantity, is_active)"
+                + " VALUES (" + productA + ", '停用低价款', 5.00, 50, 10, false)");
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("50.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(500L);
+
+        // 2. 插入更低价的在售规格 -> 立即拉低最低现金价与最低积分价，商品A排到商品B前面
+        executeSql("INSERT INTO commerce.product_sku (product_id, display_name, price_amount, price_points, stock_quantity, is_active)"
+                + " VALUES (" + productA + ", '特惠款', 15.00, 150, 10, true)");
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("15.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(150L);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("触发器商品A", "触发器商品B");
+
+        // 3. 调高特惠款价格 -> 最低价相应上调，且仍排在商品B之后
+        executeSql("UPDATE commerce.product_sku SET price_amount = 40.00, price_points = 400"
+                + " WHERE product_id = " + productA + " AND display_name = '特惠款'");
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("40.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(400L);
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("触发器商品B", "触发器商品A");
+
+        // 4. 停用特惠款 -> 回退到原标准款 50.00 / 500
+        executeSql("UPDATE commerce.product_sku SET is_active = false"
+                + " WHERE product_id = " + productA + " AND display_name = '特惠款'");
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("50.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(500L);
+
+        // 5. 将商品A的最后一个在售规格停用 -> 最低价归为 NULL，商品A在价格排序下沉底
+        executeSql("UPDATE commerce.product_sku SET is_active = false"
+                + " WHERE product_id = " + productA + " AND display_name = '标准款'");
+        assertThat(queryMinCashPrice(productA)).isNull();
+        assertThat(queryMinPointsPrice(productA)).isNull();
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_ASC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("触发器商品B", "触发器商品A");
+        assertThat(cardTitles(storage.findListedCards(merchantId, null, null,
+                StorefrontSort.PRICE_DESC, StorefrontFilter.NONE, new PageWindow(0, 20))))
+                .containsExactly("触发器商品B", "触发器商品A");
+
+        // 6. 重新启用并迁移规格的 product_id（B -> A）：两个商品的指标都同步重算
+        executeSql("UPDATE commerce.product_sku SET product_id = " + productA
+                + " WHERE product_id = " + productB + " AND display_name = '标准款'");
+        assertThat(queryMinCashPrice(productA)).isEqualByComparingTo("30.00");
+        assertThat(queryMinPointsPrice(productA)).isEqualTo(300L);
+        assertThat(queryMinCashPrice(productB)).isNull();
+        assertThat(queryMinPointsPrice(productB)).isNull();
+
+        // 7. 删除商品A仅剩的在售规格 -> 最低价再次归为 NULL
+        executeSql("DELETE FROM commerce.product_sku WHERE product_id = " + productA + " AND is_active = true");
+        assertThat(queryMinCashPrice(productA)).isNull();
+        assertThat(queryMinPointsPrice(productA)).isNull();
+
+        // 8. 整个过程不触碰 commerce.product 行，@Version 乐观锁版本保持不变
+        assertThat(queryProductVersion(productA)).isEqualTo(initialVersionA);
+        assertThat(queryProductVersion(productB)).isEqualTo(initialVersionB);
     }
 
     private long listedAt(String title, String subtitle, Long categoryId, BigDecimal cash, Long points, Instant listedAt) {
@@ -916,6 +1048,57 @@ class StorefrontQueryIntegrationTest {
                      "SELECT avg_score FROM commerce.product_storefront_metrics WHERE product_id = " + productId)) {
             if (!rs.next()) return null;
             return rs.getBigDecimal(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private long insertListedWithoutSku(String title) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO commerce.product (merchant_id, category_id, title, status, listed_at)"
+                    + " VALUES (" + merchantId + ", " + rootCategoryId + ", '" + title + "', 'LISTED', now()) RETURNING id");
+            try (ResultSet rs = statement.getResultSet()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private BigDecimal queryMinCashPrice(long productId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT min_cash_price FROM commerce.product_storefront_metrics WHERE product_id = " + productId)) {
+            if (!rs.next()) return null;
+            return rs.getBigDecimal(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private Long queryMinPointsPrice(long productId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT min_points_price FROM commerce.product_storefront_metrics WHERE product_id = " + productId)) {
+            if (!rs.next()) return null;
+            long value = rs.getLong(1);
+            return rs.wasNull() ? null : value;
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private long queryProductVersion(long productId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT version FROM commerce.product WHERE id = " + productId)) {
+            rs.next();
+            return rs.getLong(1);
         } catch (SQLException exception) {
             throw new IllegalStateException(exception.getMessage(), exception);
         }
