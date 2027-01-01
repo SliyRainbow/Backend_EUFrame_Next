@@ -225,7 +225,129 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
 
         assertEquals(List.of(attachedCoverId, THIRD_ID, FIRST_ID), returnedIds);
         assertTrue(rows.getFirst().usedInArticle());
+        assertTrue(rows.getFirst().inUse());
         assertFalse(rows.get(1).usedInArticle());
+        assertFalse(rows.get(1).inUse());
+    }
+
+    @Test
+    void authorWorkIsolationExcludesNonWorkUploadSessionAssetsAndIlikeHandlesNullFilenames() {
+        long targetArticleId = 9_740_010L;
+        long privateSessionAssetId = 9_730_030L;
+        long nullFilenameAssetId = 9_730_031L;
+
+        insertAsset(privateSessionAssetId, OWNER_ID, "private-session.png", "IMAGE", "image/png",
+                300, 400, 400, null, "READY", Instant.parse("2026-08-07T15:00:00Z"));
+        insertAsset(nullFilenameAssetId, OWNER_ID, null, "IMAGE", "image/png",
+                300, 400, 400, null, "READY", Instant.parse("2026-08-07T16:00:00Z"));
+        jdbc.update("""
+                INSERT INTO content.media_upload_session (
+                    session_id, owner_id, storage_location_code, bucket_name, storage_key,
+                    original_filename, media_kind, expected_mime_type, expected_size,
+                    status, expires_at, asset_id, completed_at, purpose
+                ) VALUES (
+                    '00000000-0000-0000-0000-000009730030'::uuid, ?, 'local', '', ?,
+                    'private-session.png', 'IMAGE', 'image/png', 300,
+                    'COMPLETED', CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, CURRENT_TIMESTAMP, 'PRIVATE_IMAGE'
+                )
+                """, OWNER_ID, "catalog/" + OWNER_ID + "/" + privateSessionAssetId, privateSessionAssetId);
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, body_html, cover_asset_id, content_rating, published_at
+                ) VALUES (?, ?, 'GALLERY', 'PUBLISHED', 'PUBLIC', '隔离测试作品', '', NULL, 'GENERAL', CURRENT_TIMESTAMP)
+                """, targetArticleId, OWNER_ID);
+
+        List<OwnedMediaAssetReader.SummaryRow> isolated = reader.findOwned(new OwnedMediaAssetReader.Query(
+                OWNER_ID, List.of(MediaKind.IMAGE), MediaAssetStatus.READY, null,
+                targetArticleId, true, null, 30));
+        List<Long> isolatedIds = isolated.stream().map(OwnedMediaAssetReader.SummaryRow::id).toList();
+        assertFalse(isolatedIds.contains(privateSessionAssetId));
+        assertTrue(isolatedIds.contains(nullFilenameAssetId));
+
+        List<OwnedMediaAssetReader.SummaryRow> keywordMatched = reader.findOwned(new OwnedMediaAssetReader.Query(
+                OWNER_ID, List.of(MediaKind.IMAGE), MediaAssetStatus.READY, "THIRD",
+                null, false, null, 30));
+        assertEquals(List.of(THIRD_ID), keywordMatched.stream().map(OwnedMediaAssetReader.SummaryRow::id).toList());
+    }
+
+    @Test
+    void explainAnalyzeVerifiesDeferredUsageProbesAndIndexUsage() {
+        long targetArticleId = 9_740_020L;
+        for (int i = 0; i < 10; i++) {
+            long id = 9_730_100L + i;
+            insertAsset(id, OWNER_ID, "explain-sample-" + i + ".png", "IMAGE", "image/png",
+                    128, 100, 100, null, "READY", Instant.parse("2026-08-08T10:00:00Z").plusSeconds(i));
+        }
+        jdbc.update("""
+                INSERT INTO content.article (
+                    id, author_id, article_type, status, visibility, title, body_html, cover_asset_id, content_rating, published_at
+                ) VALUES (?, ?, 'GALLERY', 'PUBLISHED', 'PUBLIC', '计划验证作品', '', NULL, 'GENERAL', CURRENT_TIMESTAMP)
+                """, targetArticleId, OWNER_ID);
+
+        int limit = 2;
+        String deferredPlan = String.join("\n", jdbc.queryForList("""
+                EXPLAIN (ANALYZE, BUFFERS)
+                WITH page AS MATERIALIZED (
+                    SELECT asset.id, asset.original_filename, asset.media_kind, asset.mime_type, asset.byte_size,
+                           asset.width, asset.height, asset.duration_ms, asset.status, asset.created_at
+                    FROM content.media_asset asset
+                    WHERE asset.owner_id = ? AND asset.status = 'READY'
+                    ORDER BY asset.created_at DESC, asset.id DESC
+                    LIMIT ?
+                )
+                SELECT asset.id,
+                       """ + MediaAssetUsageSql.IN_USE + """
+                       AS in_use
+                FROM page asset
+                ORDER BY asset.created_at DESC, asset.id DESC
+                """, String.class, OWNER_ID, limit));
+
+        assertTrue(deferredPlan.contains("CTE Scan on page"), deferredPlan);
+        assertTrue(deferredPlan.contains("SubPlan"), deferredPlan);
+        var matcher = java.util.regex.Pattern.compile("loops=(\\d+)").matcher(deferredPlan);
+        int maxLoops = 0;
+        while (matcher.find()) {
+            maxLoops = Math.max(maxLoops, Integer.parseInt(matcher.group(1)));
+        }
+        assertTrue(maxLoops <= limit, "Expected all IN_USE subplans to run at most LIMIT=" + limit
+                + " times, got maxLoops=" + maxLoops + "\n" + deferredPlan);
+
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(PostgresIntegrationDatabase.dataSource()));
+        String sessionIndexPlan = tx.execute(status -> {
+            jdbc.execute("SET LOCAL enable_seqscan = off");
+            return String.join("\n", jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    SELECT asset.id
+                    FROM content.media_asset asset
+                    WHERE asset.owner_id = ?
+                      AND asset.status = 'READY'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM content.media_upload_session mus
+                          WHERE mus.owner_id = asset.owner_id
+                            AND mus.asset_id = asset.id
+                            AND mus.purpose <> 'WORK'
+                      )
+                    ORDER BY asset.created_at DESC, asset.id DESC
+                    LIMIT 5
+                    """, String.class, OWNER_ID));
+        });
+        String filenameIndexPlan = tx.execute(status -> {
+            jdbc.execute("SET LOCAL enable_seqscan = off");
+            return String.join("\n", jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    SELECT asset.id
+                    FROM content.media_asset asset
+                    WHERE asset.original_filename ILIKE '%explain-sample%' ESCAPE '\\'
+                    ORDER BY asset.created_at DESC, asset.id DESC
+                    LIMIT 5
+                    """, String.class));
+        });
+
+        assertNotNull(sessionIndexPlan);
+        assertNotNull(filenameIndexPlan);
+        assertTrue(sessionIndexPlan.contains("idx_media_upload_session_owner_asset_non_work"), sessionIndexPlan);
+        assertTrue(filenameIndexPlan.contains("idx_media_asset_original_filename_trgm"), filenameIndexPlan);
     }
 
     private List<String> ids(MediaAssetCatalogView.Page page) {
@@ -288,6 +410,7 @@ class JdbcOwnedMediaAssetCatalogIntegrationTest {
         jdbc.update("DELETE FROM content.site_media_reference WHERE source_kind = 'theme.user_theme' AND source_id = ?",
                 Long.toString(OWNER_ID));
         jdbc.update("DELETE FROM content.article WHERE author_id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
+        jdbc.update("DELETE FROM content.media_upload_session WHERE owner_id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE owner_id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", OWNER_ID, OTHER_OWNER_ID);
     }
