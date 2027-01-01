@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.evaluation.application.port.out.ProductEvaluationPersistencePort;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
@@ -51,9 +52,7 @@ public class StorefrontEvaluationService {
     }
 
     private void requireVisibleProduct(long productId) {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         if (!products.isListed(productId)) {
             throw new BusinessException(404, "commerce.product.not_found", "商品不存在");
         }

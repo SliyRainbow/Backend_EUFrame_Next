@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.product.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
@@ -67,7 +68,7 @@ public class StorefrontService {
     @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
                                                       StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         if (merchantId != null) merchants.requireActive(merchantId);
         StorefrontFilter effectiveFilter = filter == null ? StorefrontFilter.NONE : filter;
         PageResult<ProductPersistencePort.ProductCard> page =
@@ -98,7 +99,7 @@ public class StorefrontService {
     /** 商品详情。非在售商品对买家等同于不存在。 */
     @Transactional(readOnly = true)
     public StorefrontProductView get(long productId) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         Product product = products.findById(productId)
                 .filter(candidate -> candidate.status().isPurchasable())
                 .orElseThrow(() -> new BusinessException(404, "commerce.product.not_found", "商品不存在"));
@@ -110,7 +111,7 @@ public class StorefrontService {
     /** 上新三件、活动三件、最多四个类目各两件；所有价格沿用商品详情的折扣规则。 */
     @Transactional(readOnly = true)
     public StorefrontDiscoveryView discovery() {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         var arrivalIds = products.findAvailableLatestIds(3);
         var previews = products.findCategoryPreviews(4, 2);
         var promoted = discounts.promotedSales(3);
@@ -141,7 +142,7 @@ public class StorefrontService {
     /** 店面筛选用的分类。 */
     @Transactional(readOnly = true)
     public List<ProductCategory> categories() {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         return categories.findActive();
     }
 
@@ -153,20 +154,8 @@ public class StorefrontService {
      */
     @Transactional(readOnly = true)
     public List<String> suggest(String keyword) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         return products.suggestListedTitles(keyword, SUGGESTION_LIMIT);
-    }
-
-    /**
-     * 商城总开关。
-     *
-     * <p>{@code mall_policy.mallEnabled} 关闭时整个店面下线——前端的模块开关只是不显示入口，
-     * 直接请求接口仍然要被挡住，否则"关掉商城"就只是把链接藏起来而已。</p>
-     */
-    private void requireMallEnabled() {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
     }
 
     private static StorefrontProductView toView(Product product, Map<Long, MerchantSummary> sellers,

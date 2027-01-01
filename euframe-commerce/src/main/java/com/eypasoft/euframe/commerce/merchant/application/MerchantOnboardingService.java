@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.merchant.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.MerchantApplicationView;
 import com.eypasoft.euframe.commerce.application.port.in.ReviewMerchantApplicationUseCase;
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
 import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
@@ -77,9 +78,7 @@ public class MerchantOnboardingService implements ReviewMerchantApplicationUseCa
      */
     @Transactional
     public MerchantApplicationView submit(long applicantUserId, ShopProfile profile, Map<String, Object> extraFields) {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         if (merchants.existsByOwner(applicantUserId)) {
             throw new BusinessException(409, "commerce.merchant.already_onboarded", "你已经开通过店铺了");
         }

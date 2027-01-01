@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantSalePolicy;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantShippingService;
@@ -118,7 +119,7 @@ public class CheckoutService {
     @Transactional
     public List<ShopOrder> checkout(long buyerId, List<Item> items, List<Long> cartItemIds,
                                     Long addressId, String idempotencyKey, List<ConfirmedTotal> confirmedTotals) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         validateSource(items, cartItemIds);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             idempotencyKey = idempotencyKey.strip();
@@ -180,7 +181,7 @@ public class CheckoutService {
      */
     @Transactional(readOnly = true)
     public List<OrderQuote> quote(long buyerId, List<Item> items, List<Long> cartItemIds) {
-        requireMallEnabled();
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         validateSource(items, cartItemIds);
         List<ResolvedItem> resolved = resolve(buyerId, items, cartItemIds);
         requireCanBuy(buyerId, resolved);
@@ -308,12 +309,6 @@ public class CheckoutService {
                 .filter(address -> address.userId() == buyerId)
                 .map(ShippingAddress::consignee)
                 .orElseThrow(() -> new BusinessException(404, "commerce.address.not_found", "收货地址不存在"));
-    }
-
-    private void requireMallEnabled() {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
     }
 
     /** 单号：时间戳 + 随机段。撞 uk_shop_order_no 时重试，三次仍撞说明是程序缺陷。 */

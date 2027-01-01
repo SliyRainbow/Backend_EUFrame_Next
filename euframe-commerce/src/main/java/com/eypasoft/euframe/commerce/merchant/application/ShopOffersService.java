@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.merchant.application;
 
+import com.eypasoft.euframe.commerce.common.MallAvailabilityGuard;
 import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.ShippingPolicy;
 import com.eypasoft.euframe.commerce.merchant.domain.SpendDiscount;
@@ -33,9 +34,7 @@ public class ShopOffersService {
 
     @Transactional(readOnly = true)
     public ShopOffers offersOf(long merchantId) {
-        if (!runtimeSettings.mallEnabled()) {
-            throw new BusinessException(403, "commerce.mall_disabled", "商城暂未开放");
-        }
+        MallAvailabilityGuard.requireEnabled(runtimeSettings);
         if (merchants.findAllByIds(List.of(merchantId)).stream().noneMatch(merchant -> merchant.isActive())) {
             throw new BusinessException(404, "commerce.merchant.not_found", "店铺不存在");
         }
