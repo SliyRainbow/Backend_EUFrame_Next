@@ -4,12 +4,12 @@ import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUs
 import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUseCase.WithdrawalPayout;
 import com.eypasoft.euframe.commerce.application.port.in.ManageMerchantPayoutsUseCase;
 import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import java.util.Locale;
 
 /**
  * 店铺提现的打款台：看排队与打款中的提现、认领并取收款账户去人工打款、登记打款流水号，或驳回。
@@ -53,7 +52,9 @@ public class AdminWithdrawalController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        return new ApiData<>(payouts.withdrawals(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(payouts.withdrawals(
+                EnumQueryParams.parseRequired(status, WithdrawalStatus.class, "commerce.withdrawal.invalid_status", "提现状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     /** 开始打款：认领这笔提现（店主不能再撤回），并给出去打款要用的户名与完整账号。同一位管理员可以再取。 */
@@ -80,14 +81,6 @@ public class AdminWithdrawalController {
         return new ApiData<>(payouts.reject(withdrawalId, AuthenticatedPrincipals.requireUserId(admin, "commerce.withdrawal.login_required", "请先登录"),
                 request.reason()));
     }
-    private static WithdrawalStatus parseStatus(String status) {
-        try {
-            return WithdrawalStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.withdrawal.invalid_status", "提现状态无效");
-        }
-    }
-
     record PaidRequest(@NotBlank @Size(max = 100) String paymentReference) { }
 
     record RejectRequest(@NotBlank @Size(max = 300) String reason) { }

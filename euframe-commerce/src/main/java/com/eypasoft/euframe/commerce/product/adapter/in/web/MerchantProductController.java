@@ -8,12 +8,12 @@ import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -38,7 +38,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 商户商品管理入站控制器。
@@ -65,7 +64,9 @@ public class MerchantProductController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         PageResult<ProductView> result = productService.listMine(
-                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), parseStatus(status), new PageWindow(page - 1, size));
+                AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"),
+                EnumQueryParams.parseOptional(status, ProductStatus.class, "commerce.product.invalid_status", "商品状态无效"),
+                new PageWindow(page - 1, size));
         return new ApiData<>(result.map(ProductResponse::ofMerchant));
     }
 
@@ -175,14 +176,6 @@ public class MerchantProductController {
                 productService.removeSku(productId, AuthenticatedPrincipals.requireUserId(user, "commerce.product.login_required", "请先登录"), skuId)));
     }
 
-    private static ProductStatus parseStatus(String status) {
-        if (status == null || status.isBlank()) return null;
-        try {
-            return ProductStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
-        }
-    }
     record ProductListingRequest(
             @NotBlank @Size(max = ProductListing.TITLE_MAX_LENGTH) String title,
             @Size(max = ProductListing.SUBTITLE_MAX_LENGTH) String subtitle,

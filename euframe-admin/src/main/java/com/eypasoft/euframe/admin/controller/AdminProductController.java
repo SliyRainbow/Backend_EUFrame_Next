@@ -3,12 +3,12 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.commerce.application.port.in.AdministerProductUseCase;
 import com.eypasoft.euframe.commerce.application.port.in.ProductView;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import java.util.Locale;
 
 /**
  * 商品的平台处置台：审核、驳回、强制下架、修改、删除。
@@ -59,7 +58,9 @@ public class AdminProductController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
         // 页码对外 1 起、对内 0 起，与站内其它后台列表保持一致。
-        return new ApiData<>(products.list(parseStatus(status), new PageWindow(page - 1, size)));
+        return new ApiData<>(products.list(
+                EnumQueryParams.parseRequired(status, ProductStatus.class, "commerce.product.invalid_status", "商品状态无效"),
+                new PageWindow(page - 1, size)));
     }
 
     @GetMapping(value = "/{productId}", produces = "application/json")
@@ -117,13 +118,6 @@ public class AdminProductController {
         products.delete(productId);
     }
 
-    private static ProductStatus parseStatus(String status) {
-        try {
-            return ProductStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.product.invalid_status", "商品状态无效");
-        }
-    }
     record NoteRequest(@Size(max = 500) String note) { }
 
     record ReasonRequest(@NotBlank @Size(max = 500) String reason) { }
