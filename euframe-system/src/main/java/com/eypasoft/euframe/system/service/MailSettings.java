@@ -42,11 +42,11 @@ record MailSettings(
     static MailSettings read(Map<String, Object> config, String password) {
         Map<String, Object> c = config == null ? Map.of() : config;
         return new MailSettings(
-                bool(c.get("mailEnabled"), false),
+                ConfigMapValues.booleanValue(c.get("mailEnabled"), false),
                 text(c.get("smtpHost")),
                 port(c.get("smtpPort")),
                 security(c.get("smtpSecurity")),
-                bool(c.get("smtpAuth"), true),
+                ConfigMapValues.booleanValue(c.get("smtpAuth"), true),
                 text(c.get("smtpUsername")),
                 password == null ? "" : password,
                 text(c.get("fromAddress")),
@@ -119,11 +119,6 @@ record MailSettings(
         } catch (NumberFormatException invalid) {
             return -1;
         }
-    }
-
-    private static boolean bool(Object value, boolean fallback) {
-        if (value == null) return fallback;
-        return value instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(value));
     }
 
     private static String text(Object value) {
