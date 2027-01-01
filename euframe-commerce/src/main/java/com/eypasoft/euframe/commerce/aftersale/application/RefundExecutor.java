@@ -4,6 +4,7 @@ import com.eypasoft.euframe.commerce.aftersale.application.port.out.AfterSalePer
 import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersistencePort;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
+import com.eypasoft.euframe.commerce.common.CommerceDocumentNumbers;
 import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.RefundProgress;
@@ -36,12 +37,9 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * 执行售后整单退款及未用于结清订单的现金退回。
@@ -63,8 +61,6 @@ class RefundExecutor {
     /** 处理中超过这么久仍没有结论，就是调通道的途中进程没了。通道请求最长十几秒，十分钟绰绰有余。 */
     static final Duration STALE_AFTER = Duration.ofMinutes(10);
 
-    private static final DateTimeFormatter REFUND_NO_TIME =
-            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
     private static final int ORDER_NOTE_MAX_LENGTH = 300;
     private static final int AFTER_SALE_NOTE_MAX_LENGTH = 500;
 
@@ -117,7 +113,7 @@ class RefundExecutor {
      */
     ChannelRefund start(AfterSale sale, ShopOrder order) {
         Instant now = clock.instant();
-        String refundNo = nextRefundNo(now);
+        String refundNo = CommerceDocumentNumbers.next("RF", now);
         return switch (order.paymentMethod()) {
             case POINTS -> {
                 Refund refund = refunds.save(Refund.ofPoints(refundNo, order.id(), sale.id(), order.totalPoints(), now));
@@ -203,7 +199,7 @@ class RefundExecutor {
             Optional<Refund> live = refunds.findLiveByPaymentAttempt(receipt.id());
             if (live.isPresent()) throw stillLive(live.get());
             Instant now = clock.instant();
-            Refund refund = refunds.save(Refund.ofCash(nextRefundNo(now), order.id(), null, receipt.id(),
+            Refund refund = refunds.save(Refund.ofCash(CommerceDocumentNumbers.next("RF", now), order.id(), null, receipt.id(),
                     receipt.amount(), now));
             orders.appendEvent(order.id(), order.status(), order.status(), actor, actorId,
                     "发起退回没能入账的现金 " + receipt.amount().toPlainString() + " 元（退款单号 " + refund.refundNo() + "）");
@@ -395,11 +391,6 @@ class RefundExecutor {
 
     private static String walletNote(ShopOrder order) {
         return "商城订单 " + order.orderNo() + " 售后退款";
-    }
-
-    /** 退款单号 = RF + 秒级时间（UTC）+ 8 位随机段。真撞上 uk_refund_no，事务回滚、再点一次即可。 */
-    private static String nextRefundNo(Instant now) {
-        return "RF" + REFUND_NO_TIME.format(now) + UUID.randomUUID().toString().substring(0, 8);
     }
 
     private static String clip(String text, int maxLength) {

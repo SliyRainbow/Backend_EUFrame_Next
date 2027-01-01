@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
+import com.eypasoft.euframe.commerce.common.CommerceDocumentNumbers;
 import com.eypasoft.euframe.commerce.domain.PayoutMethod;
 import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
@@ -23,11 +24,8 @@ import org.springframework.transaction.support.TransactionOperations;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * 商户收款账户与结算提现应用服务。
@@ -40,9 +38,6 @@ import java.util.UUID;
  */
 @Service
 public class MerchantPayoutService {
-
-    private static final DateTimeFormatter NUMBER_TIME =
-            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
 
     private final PayoutPersistencePort payouts;
     private final SettlementPersistencePort settlements;
@@ -122,7 +117,7 @@ public class MerchantPayoutService {
                     "可提现金额不足（当前可提现 " + funds.availableAmount().toPlainString() + " 元）");
         }
         Instant now = clock.instant();
-        MerchantWithdrawal withdrawal = MerchantWithdrawal.request(nextWithdrawalNo(now), merchantId, amount, account,
+        MerchantWithdrawal withdrawal = MerchantWithdrawal.request(CommerceDocumentNumbers.next("WD", now), merchantId, amount, account,
                 userId, now);
         return WithdrawalView.of(payouts.save(withdrawal));
     }
@@ -157,11 +152,6 @@ public class MerchantPayoutService {
         PayoutPersistencePort.WithdrawalTotals withdrawals = payouts.withdrawalTotalsOf(merchantId);
         return new MerchantFunds(settlements.settledTotalsOf(merchantId).netAmount(), withdrawals.withdrawing(),
                 withdrawals.paid());
-    }
-
-    /** 生成提现业务单号（{@code WD + UTC 秒级时间戳 + 8 位随机后缀}）。 */
-    private static String nextWithdrawalNo(Instant now) {
-        return "WD" + NUMBER_TIME.format(now) + UUID.randomUUID().toString().substring(0, 8);
     }
 
     /** 站点提现门槛策略（单笔最低金额，单位：元）。 */
