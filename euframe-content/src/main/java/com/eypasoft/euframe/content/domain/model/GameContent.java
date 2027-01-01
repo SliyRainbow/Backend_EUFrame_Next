@@ -27,8 +27,8 @@ public record GameContent(String developer, String engine, LocalDate releaseDate
     public GameContent {
         releases = List.copyOf(Objects.requireNonNull(releases, "releases"));
         media = media == null ? List.of() : List.copyOf(media);
-        requireDistinctPositions(releases.stream().map(GameRelease::position).toList(), "game release");
-        requireDistinctPositions(media.stream().map(GameMedia::position).toList(), "game media");
+        ContentModelAssertions.requireUniquePositions(releases, GameRelease::position, "game release positions must be unique");
+        ContentModelAssertions.requireUniquePositions(media, GameMedia::position, "game media positions must be unique");
     }
 
     /** 宣传素材沿用作品的 PROMOTION 关联；与下载资源独立，不复制媒体文件。 */
@@ -54,8 +54,8 @@ public record GameContent(String developer, String engine, LocalDate releaseDate
             if (position < 0) throw new IllegalArgumentException("game release position must not be negative");
             packages = List.copyOf(Objects.requireNonNull(packages, "packages"));
             links = List.copyOf(Objects.requireNonNull(links, "links"));
-            requireDistinctPositions(packages.stream().map(GamePackage::position).toList(), "game package");
-            requireDistinctPositions(links.stream().map(GameDownloadLink::position).toList(), "game download link");
+            ContentModelAssertions.requireUniquePositions(packages, GamePackage::position, "game package positions must be unique");
+            ContentModelAssertions.requireUniquePositions(links, GameDownloadLink::position, "game download link positions must be unique");
         }
     }
 
@@ -85,12 +85,6 @@ public record GameContent(String developer, String engine, LocalDate releaseDate
             if (url == null || !url.startsWith("https://")) throw new IllegalArgumentException("game download link must use https");
             Objects.requireNonNull(platform, "platform");
             if (position < 0) throw new IllegalArgumentException("game download link position must not be negative");
-        }
-    }
-
-    private static void requireDistinctPositions(List<Integer> positions, String subject) {
-        if (positions.stream().distinct().count() != positions.size()) {
-            throw new IllegalArgumentException(subject + " positions must be unique");
         }
     }
 }

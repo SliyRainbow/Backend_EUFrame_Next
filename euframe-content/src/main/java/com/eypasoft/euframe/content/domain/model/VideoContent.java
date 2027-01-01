@@ -11,7 +11,7 @@ public record VideoContent(List<VideoEpisode> episodes) implements ArticleConten
 
     public VideoContent {
         episodes = List.copyOf(Objects.requireNonNull(episodes, "episodes"));
-        ensureUniquePositions(episodes.stream().map(VideoEpisode::position).toList(), "video episode");
+        ContentModelAssertions.requireUniquePositions(episodes, VideoEpisode::position, "video episode positions must be unique");
     }
 
     @Override
@@ -30,12 +30,12 @@ public record VideoContent(List<VideoEpisode> episodes) implements ArticleConten
     ) {
         public VideoEpisode {
             if (id <= 0 || videoAssetId <= 0) throw new IllegalArgumentException("episode and video asset IDs must be positive");
-            title = requireText(title, "episode title");
+            title = ContentModelAssertions.requireText(title, "episode title");
             if (position < 0) throw new IllegalArgumentException("episode position must not be negative");
             if (posterAssetId != null && posterAssetId <= 0) throw new IllegalArgumentException("poster asset ID must be positive");
             if (durationMs != null && durationMs < 0) throw new IllegalArgumentException("episode duration must not be negative");
             subtitles = List.copyOf(Objects.requireNonNull(subtitles, "subtitles"));
-            ensureUniquePositions(subtitles.stream().map(VideoSubtitle::position).toList(), "video subtitle");
+            ContentModelAssertions.requireUniquePositions(subtitles, VideoSubtitle::position, "video subtitle positions must be unique");
         }
     }
 
@@ -50,20 +50,9 @@ public record VideoContent(List<VideoEpisode> episodes) implements ArticleConten
     ) {
         public VideoSubtitle {
             if (id <= 0 || assetId <= 0) throw new IllegalArgumentException("subtitle and asset IDs must be positive");
-            languageTag = requireText(languageTag, "subtitle language tag");
+            languageTag = ContentModelAssertions.requireText(languageTag, "subtitle language tag");
             format = Objects.requireNonNull(format, "format");
             if (position < 0) throw new IllegalArgumentException("subtitle position must not be negative");
-        }
-    }
-
-    private static String requireText(String value, String field) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " must not be blank");
-        return value.trim();
-    }
-
-    private static void ensureUniquePositions(List<Integer> positions, String field) {
-        if (positions.stream().distinct().count() != positions.size()) {
-            throw new IllegalArgumentException(field + " positions must be unique");
         }
     }
 }
