@@ -172,6 +172,12 @@ class MeilisearchRealContainerIntegrationTest {
         Map<ArticleType, PageResult<SearchRow>> adultOverview = adapter.overview("天琴", 8, ContentRating.ADULT);
         assertThat(adultOverview.get(ArticleType.GAME).content()).extracting(SearchRow::id).containsExactly(ADULT_GAME);
 
+        // 4b. 搜索联想轻量回填仅返回可见标题并保留 Meilisearch 排序与分级门禁
+        List<String> generalSuggestions = adapter.suggestions("天琴", 5, ContentRating.GENERAL);
+        assertThat(generalSuggestions).containsExactly("【熟肉】天琴的人类学与暮光闪闪", "坎特洛特皇家图书馆纪事");
+        List<String> adultSuggestions = adapter.suggestions("天琴", 5, ContentRating.ADULT);
+        assertThat(adultSuggestions).contains("【熟肉】天琴的人类学与暮光闪闪", "天琴的秘密夜巡");
+
         // 5. 模拟真实软删除（按领域规则不修改 updated_at）：验证触发器脏队列驱动增量对账彻底清除外部索引文档且 totalElements 归零
         jdbc.update("UPDATE content.article SET deleted_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ?", VIDEO_EXACT);
         adapter.synchronize(false);
