@@ -3,6 +3,7 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.content.application.support.MediaContentInspector;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.UploadCategory;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
@@ -108,7 +109,7 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     @Override
     public UploadSession createSession(long actorId, UUID idempotencyKey, CreateUploadSession command) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (idempotencyKey == null) throw new BusinessException("缺少 Idempotency-Key");
         if (command == null) throw new BusinessException("缺少媒体类型");
         String filename = safeFilename(command.originalFilename());
@@ -153,13 +154,13 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     @Override
     public UploadSession getSession(UUID sessionId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         return view(sessions.get(sessionId, actorId), false);
     }
 
     @Override
     public List<UploadedPart> listParts(UUID sessionId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         var operation = work.beginPart(sessionId, actorId, "list");
         try (var lease = leases.watch(operation)) {
         MediaUploadSessionPort.SessionView session = requireUploadable(sessionId, actorId);
@@ -175,7 +176,7 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     @Override
     public PartAuthorization authorizePart(UUID sessionId, long actorId, int partNumber) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         MediaUploadSessionPort.SessionView session = requireUploadable(sessionId, actorId);
         ObjectStorageProvider provider = storageProviders.require(session.storageLocationCode());
         if (session.uploadStrategy() != UploadStrategy.DIRECT_MULTIPART
@@ -197,7 +198,7 @@ public class MediaUploadService implements MediaUploadUseCase {
             long contentLength,
             InputStream content
     ) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (content == null) throw new BusinessException("分片内容为空");
         MediaUploadSessionPort.SessionView session = requireUploadable(sessionId, actorId);
         if (session.uploadStrategy() == UploadStrategy.DIRECT_MULTIPART) {
@@ -221,7 +222,7 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     @Override
     public CompletionResult complete(UUID sessionId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         MediaUploadSessionPort.SessionView session = sessions.get(sessionId, actorId);
         if (session.status() == MediaUploadStatus.COMPLETED) {
             return new CompletionResult(sessionId, session.status(), Long.toString(session.assetId()),
@@ -238,7 +239,7 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     @Override
     public UploadSession abort(UUID sessionId, long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         MediaUploadSessionPort.SessionView session = sessions.get(sessionId, actorId);
         if (session.status() == MediaUploadStatus.COMPLETED) {
             throw new BusinessException(409, "已完成上传不能通过取消会话删除资产");
@@ -276,10 +277,6 @@ public class MediaUploadService implements MediaUploadUseCase {
 
     private static UploadedPart partView(StoredPart part) {
         return new UploadedPart(part.partNumber(), part.byteSize(), part.etag(), part.uploadedAt());
-    }
-
-    private static void requireActor(long actorId) {
-        if (actorId <= 0) throw new BusinessException(401, "请先登录");
     }
 
     /** 代理分片请求的 Content-Type */

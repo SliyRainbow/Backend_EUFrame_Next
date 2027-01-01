@@ -9,6 +9,7 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.HtmlEscapeUtil;
 import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
@@ -104,7 +105,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional(readOnly = true)
     public List<ConversationView> listConversations(Long currentUserId, int page, int size) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         List<ChatMessageView> latest = messages.recentConversations(currentUserId,
                 new PageWindow(Math.max(0, page), Math.clamp(size, 1, 100)));
         if (latest.isEmpty()) return List.of();
@@ -137,7 +138,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional(readOnly = true)
     public long countUnreadTotal(Long currentUserId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         return messages.unreadTotal(currentUserId);
     }
 
@@ -145,7 +146,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional(readOnly = true)
     public PageResult<ChatMessageView> historyWithUser(Long currentUserId, Long otherUserId, int page, int size, Long beforeId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         requireTarget(otherUserId);
         return messages.history(currentUserId, otherUserId, beforeId,
                 new PageWindow(Math.max(0, page), size <= 0 ? DEFAULT_HISTORY_PAGE_SIZE : Math.min(size, MAX_HISTORY_PAGE_SIZE)));
@@ -155,7 +156,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public Optional<ChatMessageView> sendPrivateMessage(Long senderId, SendPrivateMessage command) {
         requireMessagesEnabled();
-        requireActor(senderId);
+        AuthenticatedPrincipals.requireActorId(senderId, "api.authentication_required", "请先登录");
         SpeechGuard.requireCanSpeak(sanctions, senderId);
         if (command == null) throw new BusinessException(400, "api.invalid_request", "缺少私信内容");
         requireTarget(command.receiverId());
@@ -206,7 +207,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public void markMessageAsRead(Long currentUserId, Long messageId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         if (messageId == null || messageId <= 0) return;
         int updated = messages.markRead(messageId, currentUserId);
         if (updated == 0) return;
@@ -217,7 +218,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public int markConversationAsRead(Long currentUserId, Long otherUserId, long throughId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         requireTarget(otherUserId);
         messages.lockConversation(currentUserId, otherUserId);
         var result = messages.markConversationRead(otherUserId, currentUserId, throughId);
@@ -229,7 +230,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public ChatMessageView recallMessage(Long currentUserId, Long messageId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         if (messageId == null || messageId <= 0) {
             throw new BusinessException(400, "api.invalid_request", "消息 ID 无效");
         }
@@ -257,7 +258,7 @@ public class MessageService implements ChatMessageUseCase {
     @Transactional
     public void hideConversation(Long currentUserId, Long otherUserId) {
         requireMessagesEnabled();
-        requireActor(currentUserId);
+        AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
         requireTarget(otherUserId);
         if (currentUserId.equals(otherUserId)) {
             throw new BusinessException(400, "api.invalid_request", "不能隐藏与自己的会话");
@@ -318,10 +319,6 @@ public class MessageService implements ChatMessageUseCase {
         if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages()) {
             throw new BusinessException(FailureReason.MODULE_DISABLED, "message.module_disabled", "站内私信功能暂未开放");
         }
-    }
-
-    private static void requireActor(Long id) {
-        if (id == null || id <= 0) throw new BusinessException(401, "api.authentication_required", "请先登录");
     }
 
     private static void requireTarget(Long id) {

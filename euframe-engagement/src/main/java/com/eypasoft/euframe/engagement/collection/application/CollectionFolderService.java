@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.engagement.collection.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.engagement.collection.application.port.in.CollectionFolderUseCase;
 import com.eypasoft.euframe.engagement.collection.application.port.out.ArticleCollectionAccessPort;
 import com.eypasoft.euframe.engagement.collection.application.port.out.CollectionChangePort;
@@ -37,7 +38,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
 
     @Override
     public List<CollectionFolder> listMine(long actorId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         List<CollectionFolder> folders = persistence.listFolders(actorId, false);
         if (folders.stream().anyMatch(CollectionFolder::isDefault)) {
             return folders;
@@ -57,7 +58,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Override
     @Transactional
     public CollectionFolder create(long actorId, String name, String description, CollectionVisibility visibility) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         String normalizedName = normalizeName(name);
         String normalizedDescription = normalizeDescription(description);
         CollectionVisibility targetVisibility = visibility == null ? CollectionVisibility.PRIVATE : visibility;
@@ -71,7 +72,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Override
     @Transactional
     public CollectionFolder update(long actorId, long collectionId, String name, String description, CollectionVisibility visibility) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (collectionId <= 0) throw new BusinessException(404, "收藏夹不存在");
         if (name == null && description == null && visibility == null) {
             throw new BusinessException(400, "请至少提供一个需要更新的字段");
@@ -89,7 +90,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Override
     @Transactional
     public boolean delete(long actorId, long collectionId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (collectionId <= 0) throw new BusinessException(404, "收藏夹不存在");
         CollectionFolder existing = persistence.findOwnedFolder(actorId, collectionId)
                 .orElseThrow(() -> new BusinessException(404, "收藏夹不存在"));
@@ -107,7 +108,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Transactional
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean addArticle(long actorId, long collectionId, long articleId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (articleId <= 0 || !access.canCollect(articleId, actorId)) {
             throw new BusinessException(404, "文章不存在或不可收藏");
         }
@@ -124,7 +125,7 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Transactional
     @CacheEvict(cacheNames = "content-article", key = "#articleId")
     public boolean removeArticle(long actorId, long collectionId, long articleId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (articleId <= 0) {
             throw new BusinessException(404, "文章不存在或不可收藏");
         }
@@ -140,16 +141,12 @@ public class CollectionFolderService implements CollectionFolderUseCase {
     @Override
     @Transactional(readOnly = true)
     public ArticleMembership getArticleMembership(long actorId, long articleId) {
-        requireActor(actorId);
+        AuthenticatedPrincipals.requireActorId(actorId);
         if (articleId <= 0 || !access.canCollect(articleId, actorId)) {
             throw new BusinessException(404, "文章不存在或不可收藏");
         }
         List<Long> collectionIds = persistence.findArticleCollectionIds(actorId, articleId);
         return new ArticleMembership(!collectionIds.isEmpty(), collectionIds);
-    }
-
-    private static void requireActor(long actorId) {
-        if (actorId <= 0) throw new BusinessException(401, "请先登录");
     }
 
     private static String normalizeName(String name) {
