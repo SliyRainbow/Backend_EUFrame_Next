@@ -7,10 +7,10 @@ import com.eypasoft.euframe.commerce.product.application.StorefrontCurrency;
 import com.eypasoft.euframe.commerce.product.application.StorefrontFilter;
 import com.eypasoft.euframe.commerce.product.application.StorefrontService;
 import com.eypasoft.euframe.commerce.product.application.StorefrontSort;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -23,7 +23,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 店面商品的公开只读入口。
@@ -71,9 +70,11 @@ public class StorefrontController {
                 minPrice,
                 maxPrice,
                 Boolean.TRUE.equals(inStockOnly));
+        StorefrontSort parsedSort = EnumQueryParams.parseRequired(
+                sort, StorefrontSort.class, "commerce.storefront.invalid_sort", "排序方式无效");
         // 页码对外 1 起、对内 0 起，与站内其它列表保持一致。
         PageResult<StorefrontProductResponse> result = storefront
-                .list(merchantId, categoryId, blankToNull(keyword), parseSort(sort), filter, new PageWindow(page - 1, size))
+                .list(merchantId, categoryId, blankToNull(keyword), parsedSort, filter, new PageWindow(page - 1, size))
                 .map(StorefrontProductResponse::of);
         return new ApiData<>(result);
     }
@@ -106,14 +107,6 @@ public class StorefrontController {
     public ApiData<List<String>> suggest(@RequestParam(required = false) @Size(max = 60) String keyword) {
         String trimmed = blankToNull(keyword);
         return new ApiData<>(trimmed == null ? List.of() : storefront.suggest(trimmed));
-    }
-
-    private static StorefrontSort parseSort(String sort) {
-        try {
-            return StorefrontSort.valueOf(sort.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.storefront.invalid_sort", "排序方式无效");
-        }
     }
 
     private static String blankToNull(String keyword) {

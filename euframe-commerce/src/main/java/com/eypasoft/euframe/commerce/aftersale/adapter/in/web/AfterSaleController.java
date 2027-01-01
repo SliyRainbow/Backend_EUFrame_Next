@@ -6,12 +6,12 @@ import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleDetail;
 import com.eypasoft.euframe.commerce.application.port.in.AfterSaleView;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -33,7 +33,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 买家的售后：申请、撤回、申请平台介入、寄回退货，以及查看。
@@ -81,7 +80,7 @@ public class AfterSaleController {
         var claim = afterSales.request(
                 AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"),
                 request.orderId(),
-                parseType(request.type()),
+                EnumQueryParams.parseRequired(request.type(), AfterSaleType.class, "commerce.after_sale.invalid_type", "售后类型无效"),
                 request.reason(),
                 request.evidenceAssetIds());
         return ResponseEntity.created(URI.create("/api/v1/commerce/claims/" + claim.id()))
@@ -116,13 +115,6 @@ public class AfterSaleController {
                 request.trackingNo()));
     }
 
-    private static AfterSaleType parseType(String type) {
-        try {
-            return AfterSaleType.valueOf(type.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.after_sale.invalid_type", "售后类型无效");
-        }
-    }
     /** 格式层的校验（非空、长度、最多 6 张凭证）；能不能申请、能申请哪一种是 {@link AfterSale} 的规则。 */
     record ApplyRequest(@NotNull Long orderId,
                         @NotBlank @Size(max = 24) String type,

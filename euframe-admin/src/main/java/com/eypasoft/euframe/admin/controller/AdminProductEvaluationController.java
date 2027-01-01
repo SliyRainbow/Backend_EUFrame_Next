@@ -3,12 +3,12 @@ package com.eypasoft.euframe.admin.controller;
 import com.eypasoft.euframe.commerce.application.port.in.EvaluationModerationView;
 import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -25,8 +25,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Locale;
 
 /**
  * 商品评价的平台处置台：列出评价、组合筛选、屏蔽违规评价与解除屏蔽。
@@ -67,8 +65,10 @@ public class AdminProductEvaluationController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
     ) {
-        EvaluationVisibility parsedVisibility = parseVisibility(visibility);
-        ModerateEvaluationUseCase.ModerationFocus parsedFocus = parseFocus(focus);
+        EvaluationVisibility parsedVisibility = EnumQueryParams.parseRequired(
+                visibility, EvaluationVisibility.class, "commerce.evaluation.invalid_filter", "筛选条件无效");
+        ModerateEvaluationUseCase.ModerationFocus parsedFocus = EnumQueryParams.parseRequired(
+                focus, ModerateEvaluationUseCase.ModerationFocus.class, "commerce.evaluation.invalid_filter", "筛选条件无效");
         PageWindow window = new PageWindow(page - 1, size);
         String trimmedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
         if (parsedFocus == ModerateEvaluationUseCase.ModerationFocus.ALL
@@ -98,20 +98,5 @@ public class AdminProductEvaluationController {
         return new ApiData<>(evaluations.unhide(evaluationId));
     }
 
-    private static EvaluationVisibility parseVisibility(String raw) {
-        try {
-            return EvaluationVisibility.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
-        }
-    }
-
-    private static ModerateEvaluationUseCase.ModerationFocus parseFocus(String raw) {
-        try {
-            return ModerateEvaluationUseCase.ModerationFocus.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.evaluation.invalid_filter", "筛选条件无效");
-        }
-    }
     record HideRequest(@NotBlank @Size(max = HIDE_REASON_MAX_LENGTH) String reason) { }
 }

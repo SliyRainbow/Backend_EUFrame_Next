@@ -6,12 +6,12 @@ import com.eypasoft.euframe.commerce.settlement.application.MerchantPayoutServic
 import com.eypasoft.euframe.commerce.settlement.application.MerchantPayoutService.WithdrawalPolicy;
 import com.eypasoft.euframe.commerce.settlement.application.MerchantPayoutService.WithdrawalView;
 import com.eypasoft.euframe.commerce.settlement.domain.PayoutAccount;
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -32,7 +32,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
-import java.util.Locale;
 
 /**
  * 商户收款账户配置与结算资金提现 REST 控制器。
@@ -95,13 +94,6 @@ public class MerchantPayoutController {
         return new ApiData<>(payouts.cancelWithdrawal(AuthenticatedPrincipals.requireUserId(user, "commerce.order.login_required", "请先登录"), withdrawalId));
     }
 
-    private static PayoutMethod parseMethod(String method) {
-        try {
-            return PayoutMethod.valueOf(method.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            throw new BusinessException(400, "commerce.payout.invalid_method", "收款方式无效");
-        }
-    }
     /** 收款账户变更请求载荷，业务规则由 {@link PayoutAccount} 进一步约束，并强制携带当前登录密码做二次核身。 */
     record PayoutAccountRequest(
             @NotBlank @Size(max = 16) String method,
@@ -111,7 +103,9 @@ public class MerchantPayoutController {
             @NotBlank(message = "请输入当前登录密码") @Size(max = 64, message = "密码长度不超过 64 位") String currentPassword
     ) {
         PayoutAccount toAccount() {
-            return new PayoutAccount(parseMethod(method), holderName, accountNo, bankName);
+            return new PayoutAccount(
+                    EnumQueryParams.parseRequired(method, PayoutMethod.class, "commerce.payout.invalid_method", "收款方式无效"),
+                    holderName, accountNo, bankName);
         }
     }
 
