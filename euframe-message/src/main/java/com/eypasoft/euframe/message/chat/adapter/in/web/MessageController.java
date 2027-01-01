@@ -13,7 +13,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,26 +42,28 @@ public class MessageController {
 
     @GetMapping(value = "/conversations", produces = "application/json")
     public ApiData<List<ConversationDTO>> getConversations(
+            @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         return new ApiData<>(messageService.listConversations(viewerId, page, size).stream().map(ConversationDTO::from).toList());
     }
 
     @GetMapping(value = "/unread", produces = "application/json")
-    public ApiData<Map<String, Long>> getUnreadTotal() {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+    public ApiData<Map<String, Long>> getUnreadTotal(@AuthenticationPrincipal AuthenticatedUser user) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         return new ApiData<>(Map.of("total", messageService.countUnreadTotal(viewerId)));
     }
 
     @GetMapping(value = "/history", produces = "application/json")
     public ApiData<MessageHistoryPageDTO> getHistory(
+            @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam @Positive Long withUserId,
             @RequestParam(required = false) @Positive Long beforeId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size
     ) {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         PageResult<ChatMessageView> result = messageService.historyWithUser(viewerId, withUserId, page, size, beforeId);
         List<ChatMessageDTO> ordered = new ArrayList<>(result.content().stream().map(message -> ChatMessageDTO.from(message, viewerId)).toList());
         Collections.reverse(ordered);
@@ -75,32 +77,29 @@ public class MessageController {
     }
 
     @PostMapping(value = "/conversations/{otherUserId}/read", produces = "application/json")
-    public ApiData<Map<String, Integer>> markConversationAsRead(@PathVariable @Positive Long otherUserId,
-                                                               @RequestParam @Positive long throughId) {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+    public ApiData<Map<String, Integer>> markConversationAsRead(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable @Positive Long otherUserId,
+            @RequestParam @Positive long throughId) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         int affected = messageService.markConversationAsRead(viewerId, otherUserId, throughId);
         return new ApiData<>(Map.of("updated", affected));
     }
 
     @PostMapping(value = "/{messageId}/recall", produces = "application/json")
-    public ApiData<ChatMessageDTO> recallMessage(@PathVariable @Positive Long messageId) {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+    public ApiData<ChatMessageDTO> recallMessage(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable @Positive Long messageId) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         return new ApiData<>(ChatMessageDTO.from(messageService.recallMessage(viewerId, messageId), viewerId));
     }
 
     @DeleteMapping(value = "/conversations/{otherUserId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void hideConversation(@PathVariable @Positive Long otherUserId) {
-        long viewerId = AuthenticatedPrincipals.requireUserId(currentPrincipal(), "未登录或 Token 无效");
+    public void hideConversation(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable @Positive Long otherUserId) {
+        long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
         messageService.hideConversation(viewerId, otherUserId);
-    }
-
-    private static AuthenticatedUser currentPrincipal() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.isAuthenticated()
-                && authentication.getPrincipal() instanceof AuthenticatedUser user) {
-            return user;
-        }
-        return null;
     }
 }
