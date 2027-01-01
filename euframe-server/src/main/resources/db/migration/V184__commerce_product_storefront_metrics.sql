@@ -1,4 +1,4 @@
--- V183: 商城公开货架商品指标汇总投影表与副标题三元组索引。
+-- V184: 商城公开货架商品指标汇总投影表与副标题三元组索引。
 --
 -- 解决 storefront 按销量（sales_desc）与评分（rating_desc）分页排序时对
 -- commerce.order_line / commerce.shop_order / commerce.product_favorite /
@@ -11,7 +11,7 @@
 
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
-CREATE TABLE commerce.product_storefront_metrics (
+CREATE TABLE IF NOT EXISTS commerce.product_storefront_metrics (
     product_id           bigint NOT NULL,
     sold_qty             bigint NOT NULL DEFAULT 0,
     favorite_count       bigint NOT NULL DEFAULT 0,
@@ -32,13 +32,13 @@ CREATE TABLE commerce.product_storefront_metrics (
     )
 );
 
-CREATE INDEX idx_product_storefront_metrics_sales
+CREATE INDEX IF NOT EXISTS idx_product_storefront_metrics_sales
     ON commerce.product_storefront_metrics (sold_qty DESC, favorite_count DESC, product_id DESC);
 
-CREATE INDEX idx_product_storefront_metrics_rating
+CREATE INDEX IF NOT EXISTS idx_product_storefront_metrics_rating
     ON commerce.product_storefront_metrics (avg_score DESC NULLS LAST, visible_review_count DESC, product_id DESC);
 
-CREATE INDEX idx_product_subtitle_lower_trgm
+CREATE INDEX IF NOT EXISTS idx_product_subtitle_lower_trgm
     ON commerce.product USING gin (lower(subtitle::text) public.gin_trgm_ops);
 
 COMMENT ON TABLE commerce.product_storefront_metrics IS
@@ -241,11 +241,13 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_shop_order_sync_product_metrics ON commerce.shop_order;
 CREATE TRIGGER trg_shop_order_sync_product_metrics
     AFTER INSERT OR UPDATE ON commerce.shop_order
     FOR EACH ROW
     EXECUTE FUNCTION commerce.trg_sync_metrics_on_shop_order();
 
+DROP TRIGGER IF EXISTS trg_shop_order_delete_sync_product_metrics ON commerce.shop_order;
 CREATE TRIGGER trg_shop_order_delete_sync_product_metrics
     BEFORE DELETE ON commerce.shop_order
     FOR EACH ROW
@@ -364,6 +366,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_order_line_sync_product_metrics ON commerce.order_line;
 CREATE TRIGGER trg_order_line_sync_product_metrics
     AFTER INSERT OR UPDATE OR DELETE ON commerce.order_line
     FOR EACH ROW
@@ -398,6 +401,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_product_favorite_sync_product_metrics ON commerce.product_favorite;
 CREATE TRIGGER trg_product_favorite_sync_product_metrics
     AFTER INSERT OR UPDATE OR DELETE ON commerce.product_favorite
     FOR EACH ROW
@@ -476,6 +480,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_product_evaluation_sync_product_metrics ON commerce.product_evaluation;
 CREATE TRIGGER trg_product_evaluation_sync_product_metrics
     AFTER INSERT OR UPDATE OR DELETE ON commerce.product_evaluation
     FOR EACH ROW

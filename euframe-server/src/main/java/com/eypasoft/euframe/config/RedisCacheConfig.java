@@ -65,9 +65,9 @@ public class RedisCacheConfig {
         custom.put("system-config", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
 
-        RedisCacheWriter writer = RedisCacheWriter.nonLockingRedisCacheWriter(
-                connectionFactory, BatchStrategies.scan(1000)
-        );
+        RedisCacheWriter writer = RedisCacheWriter.create(connectionFactory, configurer -> configurer
+                .batchStrategy(BatchStrategies.scan(1000))
+                .immediateWrites());
         return RedisCacheManager.RedisCacheManagerBuilder.fromCacheWriter(writer)
                 .cacheDefaults(defaultConfig)
                 .withInitialCacheConfigurations(custom)
