@@ -4,6 +4,8 @@ import com.eypasoft.euframe.message.notification.application.NotificationService
 import com.eypasoft.euframe.moderation.application.port.out.ModerationNotificationPort;
 import org.springframework.stereotype.Component;
 
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -18,6 +20,8 @@ import java.util.Map;
 public class ModerationNotificationAdapter implements ModerationNotificationPort {
 
     static final String ACCOUNT_MODERATION_LINK = "/account/moderation";
+    private static final DateTimeFormatter SUMMARY_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
 
     private final NotificationService notifications;
     private final AfterCommitSideEffects sideEffects;
@@ -81,7 +85,7 @@ public class ModerationNotificationAdapter implements ModerationNotificationPort
         if (notice.reason() != null && !notice.reason().isBlank()) {
             summary.append("（原因：").append(notice.reason()).append("）");
         }
-        summary.append(permanent ? "，有效期：永久" : "，截止时间：" + notice.expiresAt());
+        summary.append(permanent ? "，有效期：永久" : "，截止时间：" + SUMMARY_TIME_FORMAT.format(notice.expiresAt()));
 
         Map<String, String> payload = new HashMap<>();
         payload.put("link", ACCOUNT_MODERATION_LINK);

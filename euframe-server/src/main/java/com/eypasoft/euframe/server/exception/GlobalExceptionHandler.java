@@ -56,7 +56,7 @@ public class GlobalExceptionHandler {
                 .map(this::formatFieldError)
                 .collect(Collectors.joining("; "));
         log.warn("参数校验失败: {}", msg);
-        return problem(400, msg.isEmpty() ? "参数校验失败" : msg);
+        return msg.isEmpty() ? problem(400, "api.validation_failed", "参数校验失败") : problem(400, msg);
     }
 
     /**
@@ -68,7 +68,7 @@ public class GlobalExceptionHandler {
                 .map(this::formatViolation)
                 .collect(Collectors.joining("; "));
         log.warn("参数约束失败: {}", msg);
-        return problem(400, msg.isEmpty() ? "参数校验失败" : msg);
+        return msg.isEmpty() ? problem(400, "api.validation_failed", "参数校验失败") : problem(400, msg);
     }
 
     /**
@@ -83,28 +83,28 @@ public class GlobalExceptionHandler {
             if (cause instanceof BusinessException business) return handleBusinessException(business);
         }
         log.warn("请求体解析失败 exceptionType={}", e.getMostSpecificCause().getClass().getSimpleName());
-        return problem(400, "请求体格式错误");
+        return problem(400, "api.request_body_invalid", "请求体格式错误");
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ApiProblem> handleMissingParam(MissingServletRequestParameterException e) {
-        return problem(400, "缺少必要参数：" + e.getParameterName());
+        return problem(400, "api.missing_parameter", "缺少必要参数：" + e.getParameterName(), e.getParameterName());
     }
 
     /** 必填请求头缺失（如购买必须带的 Idempotency-Key）：是调用方的错，不是 500。 */
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ApiProblem> handleMissingHeader(MissingRequestHeaderException e) {
-        return problem(400, "缺少必要请求头：" + e.getHeaderName());
+        return problem(400, "api.missing_header", "缺少必要请求头：" + e.getHeaderName(), e.getHeaderName());
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiProblem> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
-        return problem(400, "参数类型错误：" + e.getName());
+        return problem(400, "api.parameter_type_mismatch", "参数类型错误：" + e.getName(), e.getName());
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiProblem> handleNoResourceFound(NoResourceFoundException e) {
-        return problem(404, "接口不存在");
+        return problem(404, "api.endpoint_not_found", "接口不存在");
     }
 
     /**
@@ -114,7 +114,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiProblem> handleIllegalArgument(IllegalArgumentException e) {
         log.warn("请求参数无效 exceptionType={}", e.getClass().getSimpleName());
-        return problem(400, "请求参数无效");
+        return problem(400, "api.invalid_argument", "请求参数无效");
     }
 
     /**
@@ -134,31 +134,31 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiProblem> handleJwtException(Exception e) {
         // 不需要打印堆栈，只打印消息即可，因为过期是正常现象
         log.warn("JWT 认证失败/过期 exceptionType={}", e.getClass().getSimpleName());
-        return problem(401, "登录已过期，请重新登录");
+        return problem(401, "api.session_expired", "登录已过期，请重新登录");
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiProblem> handleDataIntegrityViolation(DataIntegrityViolationException e) {
         log.warn("数据库约束冲突: {}", e.getMostSpecificCause().getClass().getSimpleName());
-        return problem(409, "数据已存在或当前操作与现有数据冲突");
+        return problem(409, "api.data_conflict", "数据已存在或当前操作与现有数据冲突");
     }
 
     @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
     public ResponseEntity<ApiProblem> handleOptimisticLock(ObjectOptimisticLockingFailureException e) {
         log.warn("并发更新冲突: {}", e.getPersistentClassName());
-        return problem(409, "数据已被其他请求修改，请刷新后重试");
+        return problem(409, "api.optimistic_lock_conflict", "数据已被其他请求修改，请刷新后重试");
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiProblem> handleMaxUploadSize(MaxUploadSizeExceededException e) {
         log.warn("上传文件超过服务端限制");
-        return problem(413, "上传文件过大");
+        return problem(413, "api.upload_too_large", "上传文件过大");
     }
 
     @ExceptionHandler(HandlerMethodValidationException.class)
     public ResponseEntity<ApiProblem> handleMethodValidation(HandlerMethodValidationException e) {
         log.warn("方法参数校验失败: {}", e.getMessage());
-        return problem(400, "请求参数校验失败");
+        return problem(400, "api.method_validation_failed", "请求参数校验失败");
     }
 
     /**
@@ -169,8 +169,11 @@ public class GlobalExceptionHandler {
         HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
         String reason = e.getReason();
         log.warn("ResponseStatusException status={} reason={}", e.getStatusCode().value(), reason);
-        return problem(FailureReason.forStatus(status == null ? 500 : status.value()), null, e.getReason() == null ? "请求失败" : e.getReason(),
-                new Object[0], e.getHeaders());
+        int statusCode = status == null ? 500 : status.value();
+        if (reason == null) {
+            return problem(FailureReason.forStatus(statusCode), "api.request_failed", "请求失败", new Object[0], e.getHeaders());
+        }
+        return problem(FailureReason.forStatus(statusCode), null, reason, new Object[0], e.getHeaders());
     }
 
     @ExceptionHandler({HttpRequestMethodNotSupportedException.class, HttpMediaTypeNotSupportedException.class,
@@ -184,11 +187,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiProblem> handleException(Exception e) {
         log.error("系统内部异常", e);
-        return problem(500, "服务器开小差了，请稍后再试");
+        return problem(500, "api.internal_error", "服务器开小差了，请稍后再试");
     }
 
     private ResponseEntity<ApiProblem> problem(int status, String detail) {
         return problem(FailureReason.forStatus(status), null, detail, new Object[0], new HttpHeaders());
+    }
+
+    private ResponseEntity<ApiProblem> problem(int status, String messageKey, String fallback, Object... arguments) {
+        return problem(FailureReason.forStatus(status), messageKey, fallback, arguments, new HttpHeaders());
     }
 
     private ResponseEntity<ApiProblem> problem(FailureReason reason, String key, String detail, Object[] arguments, HttpHeaders headers) {
@@ -199,7 +206,10 @@ public class GlobalExceptionHandler {
 
     private String formatFieldError(FieldError err) {
         String defaultMessage = err.getDefaultMessage();
-        return err.getField() + (defaultMessage != null ? ": " + defaultMessage : ": 校验失败");
+        String message = defaultMessage != null
+                ? defaultMessage
+                : ApiMessages.resolve("api.field_validation_failed", new Object[0], "校验失败");
+        return err.getField() + ": " + message;
     }
 
     private String formatViolation(ConstraintViolation<?> v) {
