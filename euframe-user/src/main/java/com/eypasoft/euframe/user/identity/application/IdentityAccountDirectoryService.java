@@ -74,7 +74,7 @@ public class IdentityAccountDirectoryService implements IdentityAccountDirectory
     @Override
     public PageResult<IdentityAccountView> searchPublic(String keyword, int page, int size) {
         int safePage = Math.max(0, page);
-        int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
+        int safeSize = Math.clamp(size, 1, MAX_PAGE_SIZE);
         String normalized = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         PageResult<IdentityAccount> result = users.searchPublicUsers(
                 normalized,

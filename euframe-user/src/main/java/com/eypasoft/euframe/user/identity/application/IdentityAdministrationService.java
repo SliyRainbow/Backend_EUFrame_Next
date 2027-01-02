@@ -77,7 +77,7 @@ public class IdentityAdministrationService implements IdentityAdministration {
     @Transactional(readOnly = true)
     public PageResult<AdminAccountView> searchAccounts(String keyword, int page, int size) {
         int safePage = Math.max(1, page);
-        int safeSize = Math.min(Math.max(1, size), 100);
+        int safeSize = Math.clamp(size, 1, 100);
         String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         PageResult<IdentityAccount> result = users.searchAdminUsers(normalizedKeyword,
                 new PageWindow(safePage - 1, safeSize));

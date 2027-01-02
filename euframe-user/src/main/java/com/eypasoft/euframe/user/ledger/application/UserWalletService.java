@@ -68,7 +68,7 @@ public class UserWalletService implements WalletPayment {
 
     @Transactional(readOnly = true)
     public PageResult<WalletHistoryEntry> getHistory(Long userId, String type, int page, int size) {
-        int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
+        int safeSize = Math.clamp(size, 1, MAX_PAGE_SIZE);
         return storage.history(userId, WalletAsset.parse(type),
                 new PageWindow(Math.max(1, page) - 1, safeSize));
     }

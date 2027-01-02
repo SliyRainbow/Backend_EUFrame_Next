@@ -58,7 +58,7 @@ public record StorageConstraints(
             long rounded = multiples > Long.MAX_VALUE / mib ? ceilDiv : multiples * mib;
             partSize = rounded <= maxPartSize ? rounded : ceilDiv;
         }
-        partSize = Math.min(Math.max(partSize, minPartSize), maxPartSize);
+        partSize = Math.clamp(partSize, minPartSize, maxPartSize);
         long plannedParts = Math.ceilDiv(byteSize, partSize);
         if (plannedParts > maxParts) {
             throw new IllegalStateException("provider constraints cannot represent object size " + byteSize);
