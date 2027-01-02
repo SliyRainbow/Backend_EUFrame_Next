@@ -43,8 +43,14 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
     }
 
     @Override
+    @Transactional
     public void setDefaultVisibility(long ownerId, CollectionVisibility visibility) {
-        jdbc.update("""
+        lockDefaultCollection(ownerId);
+        int updated = updateDefaultVisibility(ownerId, visibility);
+        if (updated > 0) {
+            return;
+        }
+        int inserted = jdbc.update("""
                 INSERT INTO collection.user_collection (owner_id, name, description, visibility, is_default)
                 VALUES (:ownerId,
                     CASE WHEN EXISTS (
@@ -52,15 +58,25 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                         WHERE owner_id = :ownerId AND lower(name) = lower('默认收藏夹')
                     ) THEN '默认收藏夹 #' || :ownerId ELSE '默认收藏夹' END,
                     '系统默认收藏夹', :visibility, TRUE)
-                ON CONFLICT (owner_id) WHERE is_default
-                DO UPDATE SET visibility = EXCLUDED.visibility, updated_at = CURRENT_TIMESTAMP,
-                              version = collection.user_collection.version + 1
+                ON CONFLICT DO NOTHING
                 """, Map.of("ownerId", ownerId, "visibility", visibility.name()));
+        if (inserted > 0) {
+            return;
+        }
+        if (updateDefaultVisibility(ownerId, visibility) == 0) {
+            ensureDefaultCollection(ownerId);
+            updateDefaultVisibility(ownerId, visibility);
+        }
     }
 
     @Override
     @Transactional
     public long ensureDefaultCollection(long ownerId) {
+        lockDefaultCollection(ownerId);
+        Optional<Long> existing = findDefaultCollectionId(ownerId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
         List<Long> inserted = jdbc.queryForList("""
                 INSERT INTO collection.user_collection (
                     owner_id, name, description, visibility, is_default
@@ -72,18 +88,14 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                     ) THEN '默认收藏夹 #' || :ownerId ELSE '默认收藏夹' END,
                     '系统默认收藏夹', 'PRIVATE', TRUE
                 )
-                ON CONFLICT (owner_id) WHERE is_default
-                DO NOTHING
+                ON CONFLICT DO NOTHING
                 RETURNING id
                 """, Map.of("ownerId", ownerId), Long.class);
         if (!inserted.isEmpty()) {
             return inserted.getFirst();
         }
-        Long existing = jdbc.queryForObject("""
-                SELECT id FROM collection.user_collection
-                WHERE owner_id = :ownerId AND is_default
-                """, Map.of("ownerId", ownerId), Long.class);
-        return existing == null ? 0L : existing;
+        return findDefaultCollectionId(ownerId)
+                .orElseGet(() -> insertFallbackDefaultCollection(ownerId));
     }
 
     @Override
@@ -315,6 +327,42 @@ public class JdbcCollectionPersistenceAdapter implements CollectionPersistencePo
                 """, Map.of("ownerId", ownerId, "limit", limit),
                 (rs, rowNumber) -> new CollectedArticle(
                         rs.getLong("article_id"), rs.getObject("collected_at", OffsetDateTime.class).toInstant()));
+    }
+
+    private void lockDefaultCollection(long ownerId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:lockKey AS text), 0))",
+                Map.of("lockKey", "collection:default:" + ownerId), resultSet -> null);
+    }
+
+    private Optional<Long> findDefaultCollectionId(long ownerId) {
+        return jdbc.queryForList("""
+                SELECT id FROM collection.user_collection
+                WHERE owner_id = :ownerId AND is_default
+                """, Map.of("ownerId", ownerId), Long.class).stream().findFirst();
+    }
+
+    private long insertFallbackDefaultCollection(long ownerId) {
+        List<Long> inserted = jdbc.queryForList("""
+                INSERT INTO collection.user_collection (
+                    owner_id, name, description, visibility, is_default
+                ) VALUES (
+                    :ownerId, '默认收藏夹 #' || :ownerId, '系统默认收藏夹', 'PRIVATE', TRUE
+                )
+                ON CONFLICT DO NOTHING
+                RETURNING id
+                """, Map.of("ownerId", ownerId), Long.class);
+        if (!inserted.isEmpty()) {
+            return inserted.getFirst();
+        }
+        return findDefaultCollectionId(ownerId).orElse(0L);
+    }
+
+    private int updateDefaultVisibility(long ownerId, CollectionVisibility visibility) {
+        return jdbc.update("""
+                UPDATE collection.user_collection
+                SET visibility = :visibility, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE owner_id = :ownerId AND is_default
+                """, Map.of("ownerId", ownerId, "visibility", visibility.name()));
     }
 
     private void lockOwnerCollections(long ownerId) {
