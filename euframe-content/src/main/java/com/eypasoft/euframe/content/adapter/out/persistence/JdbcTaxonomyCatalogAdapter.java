@@ -5,6 +5,8 @@ import com.eypasoft.euframe.content.api.ManageContentTaxonomyUseCase.TermCommand
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
 import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.api.model.ArticleType;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -25,6 +27,10 @@ public class JdbcTaxonomyCatalogAdapter implements TaxonomyCatalogPort {
     }
 
     @Override
+    @Cacheable(
+            cacheNames = "content-taxonomy",
+            key = "(#articleType == null ? 'ALL' : #articleType.name()) + ':' + #activeOnly",
+            sync = true)
     public ContentTaxonomyView.Catalog findCatalog(ArticleType articleType, boolean activeOnly) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("articleType", articleType == null ? null : articleType.name())
@@ -52,6 +58,7 @@ public class JdbcTaxonomyCatalogAdapter implements TaxonomyCatalogPort {
     }
 
     @Override
+    @CacheEvict(cacheNames = "content-taxonomy", allEntries = true)
     public ContentTaxonomyView.Term insertTerm(ArticleType articleType, TermCommand command) {
         try {
             Long id = jdbc.queryForObject("""
@@ -67,6 +74,7 @@ public class JdbcTaxonomyCatalogAdapter implements TaxonomyCatalogPort {
     }
 
     @Override
+    @CacheEvict(cacheNames = "content-taxonomy", allEntries = true)
     public ContentTaxonomyView.Term updateTerm(long termId, TermCommand command) {
         try {
             Long id = jdbc.query("""
@@ -86,6 +94,7 @@ public class JdbcTaxonomyCatalogAdapter implements TaxonomyCatalogPort {
     }
 
     @Override
+    @CacheEvict(cacheNames = "content-taxonomy", allEntries = true)
     public void deleteTerm(long termId) {
         try {
             int affected = jdbc.update("DELETE FROM content.taxonomy_term WHERE id = :id", Map.of("id", termId));
