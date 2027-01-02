@@ -14,7 +14,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -99,9 +98,10 @@ public class ArticleInteractionController {
     public ApiData<ArticleInteractionUseCase.CommentView> createComment(
             @PathVariable @Positive long articleId,
             @AuthenticationPrincipal AuthenticatedUser user,
+            Authentication authentication,
             @Valid @RequestBody CreateCommentRequest request
     ) {
-        boolean bypassReview = hasModerationAuthority(SecurityContextHolder.getContext().getAuthentication());
+        boolean bypassReview = hasModerationAuthority(authentication);
         return new ApiData<>(interactions.createComment(
                 articleId, AuthenticatedPrincipals.requirePositiveUserId(user, "请先登录"),
                 new ArticleInteractionUseCase.CreateComment(
