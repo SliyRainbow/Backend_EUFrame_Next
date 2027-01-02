@@ -64,6 +64,8 @@ public class RedisCacheConfig {
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("system-config", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
+        custom.put("growth-rules", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
 
         RedisCacheWriter writer = RedisCacheWriter.create(connectionFactory, configurer -> configurer
                 .batchStrategy(BatchStrategies.scan(1000))
