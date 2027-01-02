@@ -22,7 +22,7 @@ public class JdbcPublicVideoEpisodeAccessQuery implements GetPublicVideoEpisodeA
     @Override
     public boolean isPubliclyAccessible(long episodeId, ContentRating viewerRating, Long viewerId) {
         if (episodeId <= 0) return false;
-        ContentRating effectiveRating = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating effectiveRating = ContentRating.orDefault(viewerRating);
         var articles = jdbc.queryForList("""
                     SELECT a.id
                     FROM content.video_episode episode

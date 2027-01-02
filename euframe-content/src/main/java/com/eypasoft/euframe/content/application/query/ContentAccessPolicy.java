@@ -83,7 +83,7 @@ public class ContentAccessPolicy {
                                                    ContentRating guestRating) {
         if (articleIds.isEmpty()) return new ReadableArticleIds(java.util.Set.of(), java.util.Set.of());
         Reader viewer = reader(viewerId);
-        Reader guest = new Reader(null, guestRating == null ? ContentRating.GENERAL : guestRating, false);
+        Reader guest = new Reader(null, ContentRating.orDefault(guestRating), false);
         var enabled = RuntimeSettingsProvider.FeatureModules.of(settings);
         java.util.Set<Long> viewerResult = new java.util.HashSet<>();
         java.util.Set<Long> guestResult = new java.util.HashSet<>();

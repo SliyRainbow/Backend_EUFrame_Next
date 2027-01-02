@@ -30,7 +30,7 @@ public class JdbcMediaAssetVisibilityReader implements MediaAssetVisibilityPort 
     @Override
     public java.util.List<Reference> readableReferences(long assetId, ContentRating viewerRating, Long viewerId) {
         if (assetId <= 0) return java.util.List.of();
-        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating effective = ContentRating.orDefault(viewerRating);
         long authenticatedViewerId = viewerId == null || viewerId <= 0 ? 0L : viewerId;
         return jdbc.query("""
                 WITH public_match AS MATERIALIZED (

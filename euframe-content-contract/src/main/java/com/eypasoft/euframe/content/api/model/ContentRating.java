@@ -26,6 +26,11 @@ public enum ContentRating {
         return atMost().stream().map(Enum::name).toList();
     }
 
+    /** 分级缺失时按最严格的 {@link #GENERAL} 兜底，确保默认失败方向为收紧可见范围。 */
+    public static ContentRating orDefault(ContentRating rating) {
+        return rating == null ? GENERAL : rating;
+    }
+
     /** 宽松解析：大小写不敏感；空白或非法值返回空，由调用方决定兜底档位。 */
     public static Optional<ContentRating> parse(String value) {
         if (value == null || value.isBlank()) return Optional.empty();

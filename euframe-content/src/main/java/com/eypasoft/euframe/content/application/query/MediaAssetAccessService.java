@@ -59,8 +59,8 @@ public class MediaAssetAccessService implements MediaAssetAccessReader {
     public AccessDecision evaluateReadAccess(long assetId, ContentRating viewerRating, Long viewerId,
                                              ContentRating guestRating) {
         if (assetId <= 0) return new AccessDecision(false, false);
-        ContentRating effectiveViewerRating = viewerRating == null ? ContentRating.GENERAL : viewerRating;
-        ContentRating effectiveGuestRating = guestRating == null ? ContentRating.GENERAL : guestRating;
+        ContentRating effectiveViewerRating = ContentRating.orDefault(viewerRating);
+        ContentRating effectiveGuestRating = ContentRating.orDefault(guestRating);
         ContentRating queryRating = effectiveViewerRating.allows(effectiveGuestRating)
                 ? effectiveViewerRating : effectiveGuestRating;
         var references = visibility.readableReferences(assetId, queryRating, viewerId);
@@ -131,7 +131,7 @@ public class MediaAssetAccessService implements MediaAssetAccessReader {
 
     private boolean allowed(long assetId, ContentRating rating, Long viewerId) {
         if (assetId <= 0) return false;
-        var references = visibility.readableReferences(assetId, rating == null ? ContentRating.GENERAL : rating, viewerId);
+        var references = visibility.readableReferences(assetId, ContentRating.orDefault(rating), viewerId);
         var readable = policy.readableIds(references.stream().map(MediaAssetVisibilityPort.Reference::articleId)
                 .filter(id -> id > 0).distinct().toList(), viewerId);
         for (var reference : references) {

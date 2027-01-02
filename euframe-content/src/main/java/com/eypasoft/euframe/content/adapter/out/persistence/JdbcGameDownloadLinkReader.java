@@ -22,7 +22,7 @@ public class JdbcGameDownloadLinkReader implements GameDownloadLinkReader {
     @Override
     public Optional<LinkSecret> findRevealable(long linkId, long viewerId, ContentRating viewerRating) {
         // 上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
-        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating effective = ContentRating.orDefault(viewerRating);
         return jdbc.query("""
                 SELECT link.id, link.article_id, a.author_id, link.url, link.extraction_code, link.download_policy
                 FROM content.game_download_link link

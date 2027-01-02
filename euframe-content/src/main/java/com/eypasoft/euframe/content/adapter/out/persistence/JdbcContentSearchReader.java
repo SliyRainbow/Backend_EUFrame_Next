@@ -785,6 +785,6 @@ public class JdbcContentSearchReader implements ContentSearchReader {
 
     /** 内容分级缺失时按最严格的 GENERAL 兜底，确保默认失败方向为收紧可见范围。 */
     private static List<String> ratingNames(ContentRating viewerRating) {
-        return (viewerRating == null ? ContentRating.GENERAL : viewerRating).atMostNames();
+        return ContentRating.orDefault(viewerRating).atMostNames();
     }
 }

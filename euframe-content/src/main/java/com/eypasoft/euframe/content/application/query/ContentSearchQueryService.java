@@ -106,7 +106,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     public List<ContentSearchView.TrendingTag> trendingTags(int limit, ContentRating viewerRating) {
         if (limit <= 0) return List.of();
         int bounded = Math.min(limit, CANONICAL_TRENDING_TAG_LIMIT);
-        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating effective = ContentRating.orDefault(viewerRating);
         String enabledContentMask = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).contentMask();
         List<ContentSearchView.TrendingTag> canonical = loadCanonicalTrendingTags(new TrendingTagCacheKey(effective, enabledContentMask));
         return canonical.subList(0, Math.min(bounded, canonical.size()));

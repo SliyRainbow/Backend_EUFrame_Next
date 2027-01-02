@@ -135,7 +135,7 @@ public class CreateContentArticleService implements CreateContentArticleUseCase,
         String bodyHtml = sanitizedBody.html();
         RichTextSanitizerPort.EmbeddedImages bodyImages = sanitizedBody.images();
         ArticleVisibility visibility = command.visibility() == null ? ArticleVisibility.PUBLIC : command.visibility();
-        ContentRating rating = command.rating() == null ? ContentRating.GENERAL : command.rating();
+        ContentRating rating = ContentRating.orDefault(command.rating());
 
         // 章节正文要先净化才知道里面有哪些插图，插图与作品的其它资产一起批量读出
         LiteratureContentPreparer.SanitizedChapters chapters = command.content()
