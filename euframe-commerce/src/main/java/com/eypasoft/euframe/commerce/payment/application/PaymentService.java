@@ -145,7 +145,10 @@ public class PaymentService {
         }
         EpayPaymentForms.requireChannel(settings, channel);
         PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
-        syncWithChannel(attempts.findOpenByOrder(orderId), paymentGroups.findOpenByOrder(orderId));
+        SyncOutcome sync = syncWithChannel(attempts.findOpenByOrder(orderId), paymentGroups.findOpenByOrder(orderId));
+        if (sync.firstFailure() != null && !isOrderConfirmedPaid(sync, orderId)) {
+            throw sync.firstFailure();
+        }
 
         OpenedAttempt opened = Objects.requireNonNull(transactions.execute(status -> openAttempt(buyerId, orderId)));
         return new CashPaymentInitiation(toView(opened.order()),
@@ -186,7 +189,11 @@ public class PaymentService {
         for (PaymentGroup openGroup : paymentGroups.findOpenByOrderIds(validatedIds)) {
             openGroupsToCheck.putIfAbsent(openGroup.id(), openGroup);
         }
-        syncWithChannel(List.copyOf(openAttemptsToCheck.values()), List.copyOf(openGroupsToCheck.values()));
+        SyncOutcome sync = syncWithChannel(
+                List.copyOf(openAttemptsToCheck.values()), List.copyOf(openGroupsToCheck.values()));
+        if (sync.firstFailure() != null && !areAllOrdersConfirmedPaid(sync, validatedIds)) {
+            throw sync.firstFailure();
+        }
 
         OpenedGroup opened = Objects.requireNonNull(
                 transactions.execute(status -> openPaymentGroup(buyerId, validatedIds)));
@@ -296,42 +303,46 @@ public class PaymentService {
      */
     public OrderView syncCashPayment(long buyerId, long orderId) {
         ShopOrder order = findOwned(buyerId, orderId);
-        boolean received = syncWithChannel(
+        SyncOutcome sync = syncWithChannel(
                 attempts.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT),
                 paymentGroups.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT));
-        return toView(received ? orders.findById(orderId).orElseThrow() : order);
+        if (!sync.received() && sync.firstFailure() != null) {
+            throw sync.firstFailure();
+        }
+        return toView(sync.received() ? orders.findById(orderId).orElseThrow() : order);
     }
 
     /**
      * 核对一组待确认的支付尝试与合并支付单：仅 1 笔时直接在当前线程执行；2 笔及以上时并发扇出只读查单
-     * （并发上限 {@link #MAX_CONCURRENT_CHANNEL_QUERIES}），全部通过后再按确定顺序串行落账，保证数据库锁序。
+     * （并发上限 {@link #MAX_CONCURRENT_CHANNEL_QUERIES}），单笔查询失败彼此隔离、记录日志并继续完成同批其余查单，
+     * 全部完成后按确定顺序串行落账所有已确认收款的尝试与合并支付单，同时保留首笔失败异常供调用方决策。
      */
-    private boolean syncWithChannel(List<PaymentAttempt> openAttempts, List<PaymentGroup> openGroups) {
+    private SyncOutcome syncWithChannel(List<PaymentAttempt> openAttempts, List<PaymentGroup> openGroups) {
         int total = openAttempts.size() + openGroups.size();
         if (total == 0) {
-            return false;
+            return new SyncOutcome(false, null);
         }
         if (total == 1) {
-            if (!openAttempts.isEmpty()) {
-                return settlement.syncWithChannel(openAttempts.getFirst());
-            }
-            return settlement.syncGroupWithChannel(openGroups.getFirst());
+            boolean received = !openAttempts.isEmpty()
+                    ? settlement.syncWithChannel(openAttempts.getFirst())
+                    : settlement.syncGroupWithChannel(openGroups.getFirst());
+            return new SyncOutcome(received, null);
         }
 
-        List<CompletableFuture<EpayClient.EpayOrderQueryResult>> attemptFutures = new ArrayList<>(openAttempts.size());
-        List<CompletableFuture<EpayClient.EpayOrderQueryResult>> groupFutures = new ArrayList<>(openGroups.size());
+        List<CompletableFuture<QueryOutcome>> attemptFutures = new ArrayList<>(openAttempts.size());
+        List<CompletableFuture<QueryOutcome>> groupFutures = new ArrayList<>(openGroups.size());
         Semaphore permits = new Semaphore(MAX_CONCURRENT_CHANNEL_QUERIES);
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             try {
                 for (PaymentAttempt attempt : openAttempts) {
                     attemptFutures.add(ParallelReads.supply(
-                            () -> runBoundedQuery(permits, () -> settlement.queryAttemptWithChannel(attempt)),
+                            () -> runBoundedQuery(permits, () -> queryAttemptSafely(attempt)),
                             executor));
                 }
                 for (PaymentGroup group : openGroups) {
                     groupFutures.add(ParallelReads.supply(
-                            () -> runBoundedQuery(permits, () -> settlement.queryGroupWithChannel(group)),
+                            () -> runBoundedQuery(permits, () -> queryGroupSafely(group)),
                             executor));
                 }
                 CompletableFuture<?>[] all = new CompletableFuture<?>[total];
@@ -351,21 +362,69 @@ public class PaymentService {
         }
 
         boolean received = false;
+        RuntimeException firstFailure = null;
         for (int i = 0; i < openAttempts.size(); i++) {
-            EpayClient.EpayOrderQueryResult result = attemptFutures.get(i).join();
+            QueryOutcome outcome = attemptFutures.get(i).join();
+            if (outcome.failure() != null) {
+                if (firstFailure == null) {
+                    firstFailure = outcome.failure();
+                }
+                continue;
+            }
+            EpayClient.EpayOrderQueryResult result = outcome.result();
             if (result.paid()) {
                 settlement.recordReceived(openAttempts.get(i), result.tradeNo(), result.raw());
                 received = true;
             }
         }
         for (int i = 0; i < openGroups.size(); i++) {
-            EpayClient.EpayOrderQueryResult result = groupFutures.get(i).join();
+            QueryOutcome outcome = groupFutures.get(i).join();
+            if (outcome.failure() != null) {
+                if (firstFailure == null) {
+                    firstFailure = outcome.failure();
+                }
+                continue;
+            }
+            EpayClient.EpayOrderQueryResult result = outcome.result();
             if (result.paid()) {
                 settlement.recordGroupReceived(openGroups.get(i), result.tradeNo(), result.raw());
                 received = true;
             }
         }
-        return received;
+        return new SyncOutcome(received, firstFailure);
+    }
+
+    private QueryOutcome queryAttemptSafely(PaymentAttempt attempt) {
+        try {
+            return QueryOutcome.succeeded(settlement.queryAttemptWithChannel(attempt));
+        } catch (RuntimeException ex) {
+            log.warn("epay parallel sync query failed payNo={} message={}", attempt.payNo(), ex.getMessage(), ex);
+            return QueryOutcome.failed(ex);
+        }
+    }
+
+    private QueryOutcome queryGroupSafely(PaymentGroup group) {
+        try {
+            return QueryOutcome.succeeded(settlement.queryGroupWithChannel(group));
+        } catch (RuntimeException ex) {
+            log.warn("epay parallel sync group query failed outTradeNo={} message={}",
+                    group.outTradeNo(), ex.getMessage(), ex);
+            return QueryOutcome.failed(ex);
+        }
+    }
+
+    private boolean isOrderConfirmedPaid(SyncOutcome sync, long orderId) {
+        return sync.received() && orders.findById(orderId).filter(order -> order.paidAt() != null).isPresent();
+    }
+
+    private boolean areAllOrdersConfirmedPaid(SyncOutcome sync, List<Long> orderIds) {
+        if (!sync.received()) {
+            return false;
+        }
+        long paidCount = orders.findAllByIds(orderIds).stream()
+                .filter(order -> order.paidAt() != null)
+                .count();
+        return paidCount == orderIds.size();
     }
 
     private static <T> T runBoundedQuery(Semaphore permits, Supplier<T> query) {
@@ -382,8 +441,8 @@ public class PaymentService {
         }
     }
 
-    private static void cancelAll(List<CompletableFuture<EpayClient.EpayOrderQueryResult>> attemptFutures,
-                                  List<CompletableFuture<EpayClient.EpayOrderQueryResult>> groupFutures) {
+    private static void cancelAll(List<CompletableFuture<QueryOutcome>> attemptFutures,
+                                  List<CompletableFuture<QueryOutcome>> groupFutures) {
         for (CompletableFuture<?> future : attemptFutures) {
             if (!future.isDone()) {
                 future.cancel(true);
@@ -592,6 +651,18 @@ public class PaymentService {
                 .map(order -> OrderViews.of(order, summaries.get(order.merchantId())))
                 .toList();
     }
+
+    private record QueryOutcome(EpayClient.EpayOrderQueryResult result, RuntimeException failure) {
+        static QueryOutcome succeeded(EpayClient.EpayOrderQueryResult result) {
+            return new QueryOutcome(result, null);
+        }
+
+        static QueryOutcome failed(RuntimeException failure) {
+            return new QueryOutcome(null, failure);
+        }
+    }
+
+    private record SyncOutcome(boolean received, RuntimeException firstFailure) { }
 
     private record OpenedAttempt(ShopOrder order, PaymentAttempt attempt) { }
 
