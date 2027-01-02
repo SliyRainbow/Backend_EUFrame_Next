@@ -37,7 +37,6 @@ public class StorefrontEvaluationService {
         this.views = views;
     }
 
-    @Transactional(readOnly = true)
     public PageResult<EvaluationView> list(long productId, EvaluationFilter filter, PageWindow window) {
         requireVisibleProduct(productId);
         PageResult<ProductEvaluation> page = evaluations.findVisibleByProduct(productId, filter, window);
