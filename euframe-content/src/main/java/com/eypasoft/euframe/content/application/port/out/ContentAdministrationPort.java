@@ -59,9 +59,6 @@ public interface ContentAdministrationPort {
     /** 删除作品（软删除，任何状态） */
     int softDelete(long articleId, long expectedVersion);
 
-    /** 封面与正文插图共用：属于作者或当前审核员、已就绪的图片。 */
-    boolean isUsableReviewImage(long articleId, long assetId, long reviewerId);
-
     /** 批量校验封面、正文与章节插图：返回其中属于作者或当前审核员、已就绪的图片 ID 集合。 */
     Set<Long> findUsableReviewImageIds(long articleId, Collection<Long> assetIds, long reviewerId);
 
