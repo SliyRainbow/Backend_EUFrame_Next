@@ -171,4 +171,29 @@ class SanctionAppealServiceTest {
         verify(appeals, never()).markHandled(anyLong(), anyString(), anyString(), anyLong());
         verify(notifications, never()).publishAppealHandled(any());
     }
+
+    @Test
+    void handleAppealRejectsUnauthorizedOperatorAndProtectedTargets() {
+        when(appeals.findById(APPEAL_ID)).thenReturn(
+                Optional.of(appealRow(APPEAL_ID, SANCTION_ID, USER, "PENDING", null, "")));
+
+        when(sanctions.lockSubjects(USER, OPERATOR)).thenReturn(Map.of(
+                USER, new UserSanctionPersistencePort.Subject("USER", true),
+                OPERATOR, new UserSanctionPersistencePort.Subject("USER", true)));
+        BusinessException unauthorized = assertThrows(BusinessException.class,
+                () -> service.handleAppeal(APPEAL_ID, Decision.APPROVED, "通过", true, OPERATOR));
+        assertEquals(403, unauthorized.getStatus());
+        assertEquals("无权审核处罚申诉", unauthorized.getMessage());
+
+        when(sanctions.lockSubjects(USER, OPERATOR)).thenReturn(Map.of(
+                USER, new UserSanctionPersistencePort.Subject("EDITOR", true),
+                OPERATOR, new UserSanctionPersistencePort.Subject("EDITOR", true)));
+        BusinessException protectedTarget = assertThrows(BusinessException.class,
+                () -> service.handleAppeal(APPEAL_ID, Decision.APPROVED, "通过", true, OPERATOR));
+        assertEquals(403, protectedTarget.getStatus());
+        assertEquals("不能处置受保护的管理账号", protectedTarget.getMessage());
+
+        verify(appeals, never()).markHandled(anyLong(), anyString(), anyString(), anyLong());
+        verify(notifications, never()).publishAppealHandled(any());
+    }
 }

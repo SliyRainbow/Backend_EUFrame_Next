@@ -89,6 +89,24 @@ class UserSanctionServiceTest {
     }
 
     @Test
+    void rejectsUnauthorizedOperatorAndMissingTargetWithExpectedErrorMessages() {
+        when(sanctions.lockSubjects(TARGET, OPERATOR)).thenReturn(Map.of(
+                TARGET, new UserSanctionPersistencePort.Subject("USER", true),
+                OPERATOR, new UserSanctionPersistencePort.Subject("USER", true)));
+        BusinessException unauthorized = assertThrows(BusinessException.class,
+                () -> service.mute(TARGET, OPERATOR, 1, "刷屏"));
+        assertEquals(403, unauthorized.getStatus());
+        assertEquals("无权处置用户禁言", unauthorized.getMessage());
+
+        when(sanctions.lockSubjects(TARGET, OPERATOR)).thenReturn(Map.of(
+                OPERATOR, new UserSanctionPersistencePort.Subject("ADMIN", true)));
+        BusinessException missingTarget = assertThrows(BusinessException.class,
+                () -> service.unmute(TARGET, OPERATOR));
+        assertEquals(404, missingTarget.getStatus());
+        assertEquals("用户不存在", missingTarget.getMessage());
+    }
+
+    @Test
     void muteWithoutDaysIsPermanent() {
         service.mute(TARGET, OPERATOR, null, "");
         ArgumentCaptor<Instant> expires = ArgumentCaptor.forClass(Instant.class);
