@@ -236,7 +236,7 @@ class RecommendationParallelReadsTest {
 
         CandidateRecall parallel = new CandidateRecall(new StubCandidateQuery(new CountDownLatch(0), ConcurrentHashMap.newKeySet()),
                 engagements, coViews, executor);
-        Map<Long, AnchoredScore> parallelResult = parallel.similarTo(Map.of(10L, 1.5), USER);
+        Map<Long, AnchoredScore> parallelResult = parallel.similarToAsync(Map.of(10L, 1.5), USER).join();
 
         CandidateRecall sequential = new CandidateRecall(new StubCandidateQuery(new CountDownLatch(0), ConcurrentHashMap.newKeySet()),
                 new ArticleEngagementQuery() {
@@ -253,7 +253,7 @@ class RecommendationParallelReadsTest {
                 (seeds, viewerId, perSeedLimit) -> List.of(
                         new CoViewQuery.CoView(10L, 20L, 2, 4, 4),
                         new CoViewQuery.CoView(10L, 22L, 3, 5, 5)));
-        Map<Long, AnchoredScore> sequentialResult = sequential.similarTo(Map.of(10L, 1.5), USER);
+        Map<Long, AnchoredScore> sequentialResult = sequential.similarToAsync(Map.of(10L, 1.5), USER).join();
 
         assertThat(parallelResult).isEqualTo(sequentialResult);
         assertThat(threads).allSatisfy(name -> assertThat(name).startsWith("recommendation-read-"));
