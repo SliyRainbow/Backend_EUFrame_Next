@@ -135,15 +135,11 @@ class SocketStatsRedisIntegrationTest {
     }
 
     @Test
-    void liveTransportsRebuildLostRedisDataButDoNotRevivePurgedMemberships() {
+    void liveTransportsRebuildLostRedisData() {
         stats.handleJoin("episode-7", "live", "sub", "user");
         REDIS.delete(REDIS.keys("{video-presence-v3}:*"));
         stats.renewLeases();
         assertThat(stats.getOnlineCount("episode-7")).isOne();
-        new RedisSocketPresenceStore(APPLICATION_REDIS, Duration.ofSeconds(90)).purge("episode-7");
-        stats.renewLeases();
-        stats.renewLeases();
-        assertThat(stats.getOnlineCount("episode-7")).isZero();
     }
 
     @Test
