@@ -7,6 +7,7 @@ import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
+import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchReader;
 import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
@@ -48,6 +49,7 @@ class LiteraturePersistenceIntegrationTest {
     private static final long REVIEWER_ID = 9_880_002L;
     private static final long IMAGE_A = 9_880_101L;
     private static final long IMAGE_B = 9_880_102L;
+    private static final long IMAGE_C = 9_880_103L;
     private static final String REQUEST_HASH = "e".repeat(64);
 
     private JdbcTemplate jdbc;
@@ -339,6 +341,117 @@ class LiteraturePersistenceIntegrationTest {
         assertEquals(3, queued.chapterCount());
     }
 
+    @Test
+    void batchInsertAndMixedReplacePersistChaptersImagesRenamesAndReordersCorrectly() {
+        long work = create(ArticleStatus.DRAFT,
+                added("第一章", "不动正文", IMAGE_A),
+                added("第二章", "只改标题", IMAGE_B),
+                added("第三章", "只换位置"),
+                added("第四章", "改正文换图", IMAGE_A, IMAGE_B),
+                added("第五章", "改正文清图", IMAGE_C),
+                added("第六章", "待删章节", IMAGE_C));
+        List<Long> initialIds = chapterIds(work);
+        assertEquals(6, initialIds.size());
+        assertEquals(List.of(IMAGE_A), chapterImages(initialIds.get(0)));
+        assertEquals(List.of(IMAGE_B), chapterImages(initialIds.get(1)));
+        assertEquals(List.of(), chapterImages(initialIds.get(2)));
+        assertEquals(List.of(IMAGE_A, IMAGE_B), chapterImages(initialIds.get(3)));
+        assertEquals(List.of(IMAGE_C), chapterImages(initialIds.get(4)));
+        assertEquals(List.of(IMAGE_C), chapterImages(initialIds.get(5)));
+
+        String untouchedVersionBefore = rowVersions(List.of(initialIds.get(0))).getFirst();
+        Instant reorderOnlyUpdatedBefore = updatedAt(initialIds.get(2));
+
+        // 一次保存混合：未动章、仅改标题、仅换位置、改正文换图、改正文清图、删除一章、新增两章（含不同插图）
+        update(work, ArticleStatus.DRAFT,
+                kept(initialIds.get(0), "第一章"),
+                kept(initialIds.get(1), "第二章·新名"),
+                added("新增A", "新插一", IMAGE_C, IMAGE_A),
+                edited(initialIds.get(3), "第四章·修订", "全新正文一", IMAGE_B),
+                kept(initialIds.get(2), "第三章"),
+                edited(initialIds.get(4), "第五章·无图", "清图后的正文"),
+                added("新增B", "新插二", IMAGE_B));
+
+        LiteratureContent after = literature(work);
+        assertEquals(List.of("第一章", "第二章·新名", "新增A", "第四章·修订", "第三章", "第五章·无图", "新增B"),
+                after.chapters().stream().map(LiteratureContent.Chapter::title).toList());
+        assertEquals(List.of(0, 1, 2, 3, 4, 5, 6),
+                after.chapters().stream().map(LiteratureContent.Chapter::position).toList());
+
+        List<Long> finalIds = chapterIds(work);
+        assertEquals(initialIds.get(0), finalIds.get(0));
+        assertEquals(initialIds.get(1), finalIds.get(1));
+        assertEquals(initialIds.get(3), finalIds.get(3));
+        assertEquals(initialIds.get(2), finalIds.get(4));
+        assertEquals(initialIds.get(4), finalIds.get(5));
+
+        // 未动章 xmin 不变；仅换位置章 updated_at 不变；仅改标题章保留正文并仅替换 search_text 标题前缀
+        assertEquals(untouchedVersionBefore, rowVersions(List.of(initialIds.get(0))).getFirst());
+        assertEquals(reorderOnlyUpdatedBefore, updatedAt(initialIds.get(2)));
+        assertEquals("<p>只改标题</p>", body(initialIds.get(1)));
+        assertEquals("第二章·新名\n只改标题", searchText(initialIds.get(1)));
+
+        // 各章节插图精确对应（含新增章生成的 ID 与编辑章重建后的插图）
+        assertEquals(List.of(IMAGE_A), chapterImages(finalIds.get(0)));
+        assertEquals(List.of(IMAGE_B), chapterImages(finalIds.get(1)));
+        assertEquals(List.of(IMAGE_C, IMAGE_A), chapterImages(finalIds.get(2)));
+        assertEquals(List.of(IMAGE_B), chapterImages(finalIds.get(3)));
+        assertEquals(List.of(), chapterImages(finalIds.get(4)));
+        assertEquals(List.of(), chapterImages(finalIds.get(5)));
+        assertEquals(List.of(IMAGE_B), chapterImages(finalIds.get(6)));
+        assertEquals(List.of(IMAGE_A, IMAGE_A, IMAGE_B, IMAGE_B, IMAGE_B, IMAGE_C), registeredImages(work));
+
+        int expectedWords = LiteratureWordCount.of("不动正文")
+                + LiteratureWordCount.of("只改标题")
+                + LiteratureWordCount.of("新插一")
+                + LiteratureWordCount.of("全新正文一")
+                + LiteratureWordCount.of("只换位置")
+                + LiteratureWordCount.of("清图后的正文")
+                + LiteratureWordCount.of("新插二");
+        assertEquals(expectedWords, after.wordCount());
+        assertEquals((int) Math.ceil(expectedWords / 500.0), after.readingMinutes());
+    }
+
+    @Test
+    void moderatorBatchUpdatesMultipleReviewChaptersWithImagesHideMarkupAndWordCount() {
+        long work = create(ArticleStatus.IN_REVIEW,
+                added("第一章", "旧甲", IMAGE_A),
+                added("第二章", "旧乙", IMAGE_B),
+                added("第三章", "保留丙", IMAGE_C));
+        long otherWork = create(ArticleStatus.IN_REVIEW, added("他作", "他文"));
+        List<Long> ids = chapterIds(work);
+        long otherChapterId = chapterIds(otherWork).getFirst();
+
+        // 混入不属于当前作品的章节 ID 时拒绝
+        assertThrows(BusinessException.class, () -> administration.updateReviewLiteratureChapters(work, List.of(
+                new ContentAdministrationPort.RevisedChapter(ids.get(0), "一", "<p>一</p>", "一", 1, List.of()),
+                new ContentAdministrationPort.RevisedChapter(otherChapterId, "二", "<p>二</p>", "二", 1, List.of())
+        )));
+
+        String hiddenHtml = "<p>公开段</p><div data-hide=\"reply\"><p>隐藏段</p></div>";
+        String longBody = "字".repeat(520);
+        administration.updateReviewLiteratureChapters(work, List.of(
+                new ContentAdministrationPort.RevisedChapter(
+                        ids.get(0), "第一章·审校", hiddenHtml, "公开段隐藏段", 6, List.of(IMAGE_B, IMAGE_C)),
+                new ContentAdministrationPort.RevisedChapter(
+                        ids.get(1), "第二章·审校", "<p>" + longBody + "</p>", longBody, 520, List.of())
+        ));
+
+        LiteratureContent after = literature(work);
+        assertEquals(List.of("第一章·审校", "第二章·审校", "第三章"),
+                after.chapters().stream().map(LiteratureContent.Chapter::title).toList());
+        assertEquals(hiddenHtml, body(ids.get(0)));
+        assertEquals("第一章·审校\n公开段", searchText(ids.get(0)));
+        assertEquals("<p>" + longBody + "</p>", body(ids.get(1)));
+        assertEquals("第二章·审校\n" + longBody, searchText(ids.get(1)));
+        assertEquals(List.of(IMAGE_B, IMAGE_C), chapterImages(ids.get(0)));
+        assertEquals(List.of(), chapterImages(ids.get(1)));
+        assertEquals(List.of(IMAGE_C), chapterImages(ids.get(2)));
+        assertEquals(List.of(IMAGE_B, IMAGE_C, IMAGE_C), registeredImages(work));
+        assertEquals(6 + 520 + 3, after.wordCount());
+        assertEquals(2, after.readingMinutes());
+    }
+
     private long create(ArticleStatus status, ChapterSpec... specs) {
         UUID requestId = UUID.randomUUID();
         requestIds.add(requestId);
@@ -416,6 +529,21 @@ class LiteraturePersistenceIntegrationTest {
         return jdbc.queryForObject("SELECT body_html FROM content.literature_chapter WHERE id = ?", String.class, chapter);
     }
 
+    private String searchText(long chapter) {
+        return jdbc.queryForObject("SELECT search_text FROM content.literature_chapter WHERE id = ?", String.class, chapter);
+    }
+
+    private Instant updatedAt(long chapter) {
+        return jdbc.queryForObject("SELECT updated_at FROM content.literature_chapter WHERE id = ?", Instant.class, chapter);
+    }
+
+    private List<Long> chapterImages(long chapter) {
+        return jdbc.queryForList("""
+                SELECT asset_id FROM content.literature_chapter_image
+                WHERE chapter_id = ? ORDER BY position
+                """, Long.class, chapter);
+    }
+
     private List<Long> registeredImages(long work) {
         return jdbc.queryForList("""
                 SELECT asset_id FROM content.article_media
@@ -436,7 +564,7 @@ class LiteraturePersistenceIntegrationTest {
                     VALUES (?, ?, 'integration-test', 'USER', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
                     """, user, "literature-user-" + user);
         }
-        for (long asset : new long[]{IMAGE_A, IMAGE_B}) {
+        for (long asset : new long[]{IMAGE_A, IMAGE_B, IMAGE_C}) {
             jdbc.update("""
                     INSERT INTO content.media_asset
                         (id, owner_id, storage_location_code, bucket_name, storage_key, original_filename,
@@ -453,7 +581,7 @@ class LiteraturePersistenceIntegrationTest {
         articleIds.clear();
         jdbc.update("DELETE FROM content.article_command WHERE actor_id = ?", AUTHOR_ID);
         jdbc.update("DELETE FROM content.article WHERE author_id = ?", AUTHOR_ID);
-        jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?)", IMAGE_A, IMAGE_B);
+        jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?, ?)", IMAGE_A, IMAGE_B, IMAGE_C);
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_ID, REVIEWER_ID);
     }
 }
