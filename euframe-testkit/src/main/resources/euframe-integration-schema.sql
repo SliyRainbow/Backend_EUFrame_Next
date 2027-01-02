@@ -9406,6 +9406,13 @@ CREATE INDEX idx_product_description_image_asset ON commerce.product_description
 
 
 --
+-- Name: idx_product_discount_active_window; Type: INDEX; Schema: commerce; Owner: -
+--
+
+CREATE INDEX idx_product_discount_active_window ON commerce.product_discount USING btree (starts_at DESC, product_id DESC) INCLUDE (ends_at);
+
+
+--
 -- Name: idx_product_evaluation_admin_latest; Type: INDEX; Schema: commerce; Owner: -
 --
 

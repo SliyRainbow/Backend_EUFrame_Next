@@ -16,6 +16,10 @@ interface ProductDiscountRepository extends JpaRepository<ProductDiscountEntity,
     @Query("select f from ProductDiscountEntity f where f.productId in :ids and f.startsAt <= :now and (f.endsAt is null or f.endsAt > :now)")
     List<ProductDiscountEntity> findActive(@Param("ids") Collection<Long> productIds, @Param("now") Instant now);
 
+    /**
+     * 按生效时间与商品主键倒序取可售促销商品；由覆盖索引 {@code idx_product_discount_active_window}
+     * ({@code starts_at DESC, product_id DESC} {@code INCLUDE (ends_at)}) 支撑有序 Top-N 早停扫描。
+     */
     @Query("""
             select d from ProductDiscountEntity d join ProductEntity p on p.id = d.productId
             where p.status = 'LISTED' and d.startsAt <= :now and (d.endsAt is null or d.endsAt > :now)
