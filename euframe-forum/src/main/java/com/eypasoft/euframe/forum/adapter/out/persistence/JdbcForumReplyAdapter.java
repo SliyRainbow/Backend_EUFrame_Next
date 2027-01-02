@@ -45,7 +45,7 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
     private static final RowMapper<AdminReplyRecord> ADMIN_ROW_MAPPER = JdbcForumReplyAdapter::mapAdminRow;
 
     private static final String ADMIN_PAGE_CTE_PREFIX = """
-            WITH page AS (
+            WITH page AS MATERIALIZED (
                 SELECT r.id, r.created_at
                 FROM forum.reply r
                 JOIN forum.topic t ON t.id = r.topic_id AND t.status <> 'DRAFT'
@@ -57,13 +57,7 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
                    p.floor_no AS parent_floor_no, p.author_id AS parent_author_id,
                    p.content_html AS parent_content_html, p.status AS parent_status,
                    r.reply_to_user_id, r.content_html, r.status, r.reaction_count,
-                   CASE
-                       WHEN r.parent_reply_id IS NULL THEN (
-                           SELECT count(*) FROM forum.reply cr
-                           WHERE cr.parent_reply_id = r.id AND cr.status = 'PUBLISHED'
-                       )
-                       ELSE 0
-                   END AS child_count,
+                   COALESCE(cc.child_count, 0) AS child_count,
                    r.highlighted,
                    (t.accepted_reply_id IS NOT NULL AND t.accepted_reply_id = r.id) AS accepted,
                    r.created_at,
@@ -75,6 +69,13 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
             JOIN forum.topic t ON t.id = r.topic_id
             JOIN forum.board b ON b.id = t.board_id
             LEFT JOIN forum.reply p ON p.id = r.parent_reply_id AND p.topic_id = r.topic_id
+            LEFT JOIN (
+                SELECT cr.parent_reply_id, count(*) AS child_count
+                FROM forum.reply cr
+                WHERE cr.parent_reply_id IN (SELECT id FROM page)
+                  AND cr.status = 'PUBLISHED'
+                GROUP BY cr.parent_reply_id
+            ) cc ON cc.parent_reply_id = r.id AND r.parent_reply_id IS NULL
             LEFT JOIN LATERAL (
                 SELECT candidate.operator_id, candidate.detail, candidate.created_at
                 FROM (
@@ -558,7 +559,11 @@ public class JdbcForumReplyAdapter implements ForumReplyPersistencePort {
             params.addValue("authorId", authorId);
         }
         if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND (r.content_html ILIKE :keyword ESCAPE '\\' OR t.title ILIKE :keyword ESCAPE '\\')");
+            sql.append(" AND (r.content_html ILIKE :keyword ESCAPE '\\'"
+                    + " OR r.topic_id = ANY(ARRAY("
+                    + "SELECT mt.id FROM forum.topic mt"
+                    + " WHERE mt.status <> 'DRAFT' AND mt.title ILIKE :keyword ESCAPE '\\'"
+                    + ")))");
             params.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
         }
         return params;
