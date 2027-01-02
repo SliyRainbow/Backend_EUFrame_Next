@@ -12,9 +12,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 
@@ -90,7 +88,7 @@ public class JdbcCreateContentArticleAdapter implements CreateContentArticlePort
                 .addValue("searchText", ArticleSearchText.from(model.title(), model.summary(), model.sanitizedBodyHtml()))
                 .addValue("coverAssetId", model.coverAssetId())
                 .addValue("rating", model.rating().name())
-                .addValue("publishedAt", model.publishedAt() == null ? null : OffsetDateTime.ofInstant(model.publishedAt(), ZoneOffset.UTC));
+                .addValue("publishedAt", JdbcValues.utcOffset(model.publishedAt()));
         Long id = jdbc.queryForObject("""
                 INSERT INTO content.article (
                     author_id, article_type, status, visibility, title, summary, body_html, search_text,

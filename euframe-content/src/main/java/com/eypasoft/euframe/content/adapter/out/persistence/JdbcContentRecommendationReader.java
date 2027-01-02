@@ -4,6 +4,7 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 
 import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SplitMix64;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
 import com.eypasoft.euframe.content.api.query.ContentFeatures;
@@ -21,7 +22,6 @@ import java.sql.Array;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -321,7 +321,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     @Override
     public List<ScoredContent> publishedSince(Instant since, ContentRating viewerRating, int limit, ContentScope scope) {
         MapSqlParameterSource parameters = viewer(viewerRating)
-                .addValue("since", utc(since))
+                .addValue("since", JdbcValues.utcOffset(since))
                 .addValue("limit", limit);
         return jdbc.query(PUBLISHED_SINCE.formatted(visibility(scope, parameters)), parameters, SCORED);
     }
@@ -331,7 +331,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
                                                        ContentRating viewerRating, int limit, ContentScope scope) {
         MapSqlParameterSource parameters = viewer(viewerRating)
                 .addValue("authorIds", authorIds)
-                .addValue("since", utc(since))
+                .addValue("since", JdbcValues.utcOffset(since))
                 .addValue("limit", limit);
         return jdbc.query(PUBLISHED_BY_AUTHORS_SINCE.formatted(visibility(scope, parameters)), parameters, SCORED);
     }
@@ -382,10 +382,6 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
     private static MapSqlParameterSource viewer(ContentRating viewerRating) {
         ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
         return new MapSqlParameterSource("viewerRatings", effective.atMostNames());
-    }
-
-    private static OffsetDateTime utc(Instant instant) {
-        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     private static List<Long> longs(Array array) throws SQLException {

@@ -8,7 +8,6 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -105,7 +104,7 @@ public class JdbcUserSanctionAdapter implements UserSanctionPersistencePort {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userId", userId)
                 .addValue("issuedBy", issuedBy)
-                .addValue("expiresAt", expiresAt == null ? null : OffsetDateTime.ofInstant(expiresAt, java.time.ZoneOffset.UTC))
+                .addValue("expiresAt", JdbcValues.utcOffset(expiresAt))
                 .addValue("reason", reason == null ? "" : reason);
         return jdbc.query("""
                 INSERT INTO moderation.user_sanction (user_id, type, reason, issued_by, expires_at)

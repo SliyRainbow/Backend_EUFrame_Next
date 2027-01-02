@@ -13,7 +13,6 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -157,7 +156,7 @@ public class JdbcOwnedMediaAssetReader implements OwnedMediaAssetReader {
         }
         if (cursor != null) {
             whereClause.append(" AND (asset.created_at, asset.id) < (:cursorCreatedAt, :cursorId) ");
-            parameters.addValue("cursorCreatedAt", OffsetDateTime.ofInstant(cursor.createdAt(), ZoneOffset.UTC));
+            parameters.addValue("cursorCreatedAt", JdbcValues.utcOffset(cursor.createdAt()));
             parameters.addValue("cursorId", cursor.id());
         }
         String sql = """

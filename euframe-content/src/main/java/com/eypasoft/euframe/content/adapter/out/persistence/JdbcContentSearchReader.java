@@ -23,8 +23,6 @@ import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -486,7 +484,7 @@ public class JdbcContentSearchReader implements ContentSearchReader {
         }
         Instant publishedAfter = criteria.publishedAfter(Instant.now());
         if (publishedAfter != null) {
-            parameters.addValue("publishedAfter", OffsetDateTime.ofInstant(publishedAfter, ZoneOffset.UTC));
+            parameters.addValue("publishedAfter", JdbcValues.utcOffset(publishedAfter));
             predicateBuilder.append(" AND a.published_at >= :publishedAfter ");
         }
 

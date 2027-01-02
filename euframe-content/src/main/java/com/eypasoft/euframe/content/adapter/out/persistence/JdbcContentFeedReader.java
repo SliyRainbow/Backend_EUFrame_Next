@@ -184,9 +184,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
                          OR (a.published_at = :cursorPublishedAt AND a.id < :cursorId)
                      )
                     """);
-            parameters.addValue("cursorPublishedAt", OffsetDateTime.ofInstant(
-                    request.cursor().publishedAt(), java.time.ZoneOffset.UTC
-            ));
+            parameters.addValue("cursorPublishedAt", JdbcValues.utcOffset(request.cursor().publishedAt()));
             parameters.addValue("cursorId", request.cursor().id());
         }
         String candidateSql;

@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 
 /**
  * JDBC {@link ResultSet} 常用可空标量与时间字段读取工具。
@@ -43,5 +44,12 @@ public final class JdbcValues {
     public static Instant timestampInstant(ResultSet rs, String column) throws SQLException {
         Timestamp value = rs.getTimestamp(column);
         return value == null ? null : value.toInstant();
+    }
+
+    /**
+     * 将可空 {@link Instant} 转换为 UTC {@link OffsetDateTime}；输入为 {@code null} 时返回 {@code null}。
+     */
+    public static OffsetDateTime utcOffset(Instant value) {
+        return value == null ? null : OffsetDateTime.ofInstant(value, ZoneOffset.UTC);
     }
 }
