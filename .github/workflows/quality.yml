@@ -18,9 +18,76 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  compile-and-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # maven-checkstyle-plugin 绑定在 validate 阶段，test-compile 会自动对全量 26 个模块执行
+      # Checkstyle 检查与源码/测试编译，同时预热 Maven 仓库缓存供后续并行分片复用。
+      - name: Compile and check style
+        run: mvn -B --no-transfer-progress -T 1C test-compile
+
+      - name: Set up Node.js for dependency exposure tests
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Verify dependency assessments
+        run: node --test tools/dependency-exposure.test.mjs
+
+  test:
+    name: test (${{ matrix.shard }})
+    needs: [compile-and-audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core-infra-light
+            modules: >-
+              euframe-core,euframe-testkit,euframe-storage-contract,euframe-user-contract,euframe-content-contract,euframe-forum-contract,euframe-engagement-contract,euframe-recommendation-contract,euframe-moderation-contract,euframe-commerce-contract,euframe-system-contract,euframe-security,euframe-system,euframe-admin,euframe-moderation,euframe-discovery,euframe-search-meili,euframe-storage-adapter
+            test_filter: ''
+            needs_minio: true
+            run_osv_audit: false
+          - shard: content
+            modules: euframe-content
+            test_filter: ''
+            needs_minio: false
+            run_osv_audit: false
+          - shard: commerce-user
+            modules: euframe-commerce,euframe-user
+            test_filter: ''
+            needs_minio: false
+            run_osv_audit: false
+          - shard: social-modules
+            modules: euframe-forum,euframe-message,euframe-recommendation,euframe-engagement
+            test_filter: ''
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-migrations
+            modules: euframe-server
+            test_filter: '*MigrationTest'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-app
+            modules: euframe-server
+            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest'
+            needs_minio: false
+            run_osv_audit: true
 
     steps:
       - name: Checkout
@@ -37,13 +104,14 @@ jobs:
 
       - name: Cache MinIO integration image
         id: minio-image-cache
+        if: matrix.needs_minio
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/euframe-minio-image
           key: minio-integration-image-${{ runner.os }}-${{ hashFiles('euframe-storage-adapter/src/test/resources/minio/Dockerfile', 'euframe-testkit/src/main/resources/META-INF/euframe/middleware-images.properties') }}
 
       - name: Load cached MinIO integration image
-        if: steps.minio-image-cache.outputs.cache-hit == 'true'
+        if: matrix.needs_minio && steps.minio-image-cache.outputs.cache-hit == 'true'
         shell: bash
         run: |
           ARCHIVE="$HOME/.cache/euframe-minio-image/minio-integration.tar"
@@ -59,11 +127,22 @@ jobs:
       # Testcontainers 管理 PostgreSQL / Redis / RabbitMQ / MinIO 测试容器；
       # ubuntu-latest 自带 Docker，无需额外 service 容器。
       # 配置与 HTTP/STOMP 集成测试显式注入环境，不依赖开发机的 .env。
-      - name: Build and test
-        run: mvn -B --no-transfer-progress verify
+      - name: Build and test (${{ matrix.shard }})
+        shell: bash
+        env:
+          SHARD_MODULES: ${{ matrix.modules }}
+          SHARD_TEST_FILTER: ${{ matrix.test_filter }}
+        run: |
+          set -euo pipefail
+          mvn -B --no-transfer-progress -T 1C -DskipTests -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
+          args=( -B --no-transfer-progress -Dcheckstyle.skip=true verify -pl "$SHARD_MODULES" )
+          if [ -n "$SHARD_TEST_FILTER" ]; then
+            args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=false )
+          fi
+          mvn "${args[@]}"
 
       - name: Save MinIO integration image to cache
-        if: steps.minio-image-cache.outputs.cache-hit != 'true'
+        if: matrix.needs_minio && steps.minio-image-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=euframe_next/minio-integration:*' | awk '!seen && $0 !~ /:<none>$/ { print; seen=1 }')"
@@ -82,22 +161,24 @@ jobs:
             rm -f "$TMP_ARCHIVE" "$ARCHIVE"
           fi
 
+      # OSV 依赖审计需要读取 euframe-server 非迁移测试生成的 Surefire XML 证据报告
+      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-app 分片中紧随测试执行。
       - name: Set up Node.js for dependency audit
+        if: matrix.run_osv_audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
       - name: Generate production dependency SBOM
+        if: matrix.run_osv_audit
         run: mvn -B --no-transfer-progress org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DincludeTestScope=false
 
-      - name: Verify dependency assessments
-        run: node --test tools/dependency-exposure.test.mjs
-
       - name: Audit Maven dependencies against OSV
+        if: matrix.run_osv_audit
         run: node tools/audit-maven-sbom.mjs
 
       - name: Write dependency audit summary
-        if: always()
+        if: always() && matrix.run_osv_audit
         shell: bash
         run: |
           if [ ! -s target/osv-audit.json ]; then
@@ -153,7 +234,7 @@ jobs:
           '
 
       - name: Preserve dependency audit evidence
-        if: failure()
+        if: failure() && matrix.run_osv_audit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-audit
@@ -168,8 +249,29 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: surefire-reports
+          name: surefire-reports-${{ matrix.shard }}
           path: '**/target/surefire-reports/**'
           retention-days: 3
           compression-level: 9
           if-no-files-found: ignore
+
+  # 保留与 GitHub 分支保护规则集（ruleset 31037257）要求一致的聚合状态检查上下文 `build`
+  build:
+    needs: [compile-and-audit, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify all quality gates succeeded
+        shell: bash
+        env:
+          COMPILE_RESULT: ${{ needs.compile-and-audit.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "compile-and-audit: ${COMPILE_RESULT}"
+          echo "test: ${TEST_RESULT}"
+          if [ "${COMPILE_RESULT}" != "success" ] || [ "${TEST_RESULT}" != "success" ]; then
+            echo "::error::Required quality jobs did not all succeed."
+            exit 1
+          fi
