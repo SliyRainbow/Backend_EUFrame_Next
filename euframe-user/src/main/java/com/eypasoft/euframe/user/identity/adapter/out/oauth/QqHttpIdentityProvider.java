@@ -63,9 +63,9 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
                 "fmt", "json"));
         try {
             var identity = json.readTree(body);
-            String openId = identity.path("openid").asText();
-            if (!settings.appId().equals(identity.path("client_id").asText())
-                    || !identity.path("openid").isTextual() || !openId.matches("[A-Za-z0-9_-]{1,256}")
+            String openId = identity.path("openid").asString();
+            if (!settings.appId().equals(identity.path("client_id").asString())
+                    || !identity.path("openid").isString() || !openId.matches("[A-Za-z0-9_-]{1,256}")
                     || identity.has("error")) throw authError();
             return openId;
         } catch (Exception failure) {
