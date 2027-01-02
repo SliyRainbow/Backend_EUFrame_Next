@@ -106,11 +106,13 @@ class ForumModerationServiceTest {
                 301L, TOPIC_ID, "讨论", "art", "创作交流", AUTHOR_ID, 201L, null, 3, 77L,
                 "<p>已删除</p>", "DELETED", null, "<p>回复</p>", "PUBLISHED", 0L, 0L,
                 false, false, Instant.EPOCH, null, null, null);
-        when(replies.countForAdmin("PUBLISHED", TOPIC_ID, null, null)).thenReturn(1L);
         when(replies.pageForAdmin("PUBLISHED", TOPIC_ID, null, null, 0, 20)).thenReturn(List.of(row));
-        var result = service.listReplies("PUBLISHED", TOPIC_ID, null, null, 1, 20).content().getFirst();
+        var page = service.listReplies("PUBLISHED", TOPIC_ID, null, null, 1, 20);
+        assertEquals(1L, page.totalElements());
+        var result = page.content().getFirst();
         assertEquals("回复", result.content());
         assertNull(result.parentExcerpt());
+        verify(replies, never()).countForAdmin(any(), any(), any(), any());
     }
 
     // ---------- 审核 ----------
@@ -306,6 +308,74 @@ class ForumModerationServiceTest {
     }
 
     @Test
+    void adminTopicListShortCircuitsCountAndAuthorLookupWhenApplicable() {
+        // Empty first page: skips both countForAdmin and authors.findByIds
+        when(topics.pageForAdmin("PUBLISHED", 3L, "kw", 0, 20)).thenReturn(List.of());
+        var emptyFirst = service.listTopics("published", 3L, " kw ", 1, 20);
+        assertEquals(0L, emptyFirst.totalElements());
+        assertEquals(List.of(), emptyFirst.content());
+        verify(topics, never()).countForAdmin(any(), any(), any());
+        verify(authors, never()).findByIds(any());
+
+        // Partial first page: skips countForAdmin but resolves authors
+        when(topics.pageForAdmin("PUBLISHED", 3L, "partial", 0, 20)).thenReturn(List.of(topic("PUBLISHED", null)));
+        var partialFirst = service.listTopics("PUBLISHED", 3L, "partial", 1, 20);
+        assertEquals(1L, partialFirst.totalElements());
+        assertEquals(1, partialFirst.content().size());
+        verify(topics, never()).countForAdmin("PUBLISHED", 3L, "partial");
+        verify(authors).findByIds(Set.of(AUTHOR_ID));
+
+        // Full first page: calls countForAdmin
+        when(topics.pageForAdmin("PUBLISHED", 3L, "full", 0, 1)).thenReturn(List.of(topic("PUBLISHED", null)));
+        when(topics.countForAdmin("PUBLISHED", 3L, "full")).thenReturn(5L);
+        var fullFirst = service.listTopics("PUBLISHED", 3L, "full", 1, 1);
+        assertEquals(5L, fullFirst.totalElements());
+        verify(topics).countForAdmin("PUBLISHED", 3L, "full");
+
+        // Out-of-range page > 1: calls countForAdmin but skips authors.findByIds when rows are empty
+        when(topics.pageForAdmin("PUBLISHED", 3L, "tail", 20, 20)).thenReturn(List.of());
+        when(topics.countForAdmin("PUBLISHED", 3L, "tail")).thenReturn(3L);
+        var emptySecond = service.listTopics("PUBLISHED", 3L, "tail", 2, 20);
+        assertEquals(3L, emptySecond.totalElements());
+        assertEquals(List.of(), emptySecond.content());
+        verify(topics).countForAdmin("PUBLISHED", 3L, "tail");
+        verify(authors, times(2)).findByIds(any());
+    }
+
+    @Test
+    void adminReplyListShortCircuitsCountAndAuthorLookupWhenApplicable() {
+        var row = new ForumReplyPersistencePort.AdminReplyRecord(
+                302L, TOPIC_ID, "讨论", "art", "创作交流", AUTHOR_ID, null, 1, null, null,
+                null, null, null, "<p>回复</p>", "PUBLISHED", 0L, 0L,
+                false, false, Instant.EPOCH, null, null, null);
+
+        // Empty first page: skips both countForAdmin and authors.findByIds
+        when(replies.pageForAdmin("PUBLISHED", TOPIC_ID, null, "empty", 0, 20)).thenReturn(List.of());
+        var emptyFirst = service.listReplies("PUBLISHED", TOPIC_ID, null, "empty", 1, 20);
+        assertEquals(0L, emptyFirst.totalElements());
+        assertEquals(List.of(), emptyFirst.content());
+        verify(replies, never()).countForAdmin(any(), any(), any(), any());
+        verify(authors, never()).findByIds(any());
+
+        // Full first page: calls countForAdmin
+        when(replies.pageForAdmin("PUBLISHED", TOPIC_ID, null, "full", 0, 1)).thenReturn(List.of(row));
+        when(replies.countForAdmin("PUBLISHED", TOPIC_ID, null, "full")).thenReturn(4L);
+        var fullFirst = service.listReplies("PUBLISHED", TOPIC_ID, null, "full", 1, 1);
+        assertEquals(4L, fullFirst.totalElements());
+        verify(replies).countForAdmin("PUBLISHED", TOPIC_ID, null, "full");
+        verify(authors).findByIds(Set.of(AUTHOR_ID));
+
+        // Out-of-range page > 1: calls countForAdmin but skips authors.findByIds when rows are empty
+        when(replies.pageForAdmin("PUBLISHED", TOPIC_ID, null, "tail", 20, 20)).thenReturn(List.of());
+        when(replies.countForAdmin("PUBLISHED", TOPIC_ID, null, "tail")).thenReturn(2L);
+        var emptySecond = service.listReplies("PUBLISHED", TOPIC_ID, null, "tail", 2, 20);
+        assertEquals(2L, emptySecond.totalElements());
+        assertEquals(List.of(), emptySecond.content());
+        verify(replies).countForAdmin("PUBLISHED", TOPIC_ID, null, "tail");
+        verify(authors, times(1)).findByIds(any());
+    }
+
+    @Test
     void adminReplyListResolvesAuthorsParentContextImagesAndDeletionAuditInOneBatch() {
         var row = new ForumReplyPersistencePort.AdminReplyRecord(
                 301L, TOPIC_ID, "冬季创作合志讨论", "art", "创作交流",
@@ -313,7 +383,6 @@ class ForumModerationServiceTest {
                 88L, "<p>补充设定图 <img src=\"/api/v1/media/55/content\" /></p>", "DELETED",
                 5L, 0L, false, false, Instant.EPOCH, OPERATOR_ID, Instant.EPOCH, "广告引流"
         );
-        when(replies.countForAdmin("DELETED", TOPIC_ID, null, "设定")).thenReturn(1L);
         when(replies.pageForAdmin("DELETED", TOPIC_ID, null, "设定", 0, 20)).thenReturn(List.of(row));
         when(authors.findByIds(Set.of(AUTHOR_ID, 77L, 88L, OPERATOR_ID))).thenReturn(Map.of(
                 AUTHOR_ID, new com.eypasoft.euframe.common.model.AuthorSummary(AUTHOR_ID, "云宝", "/av/1.png"),
@@ -323,7 +392,9 @@ class ForumModerationServiceTest {
         ));
 
         var page = service.listReplies("deleted", TOPIC_ID, null, " 设定 ", 1, 20);
+        assertEquals(1L, page.totalElements());
         assertEquals(1, page.content().size());
+        verify(replies, never()).countForAdmin(any(), any(), any(), any());
         var item = page.content().getFirst();
         assertEquals("云宝", item.authorName());
         assertEquals("紫悦", item.parentAuthorName());
