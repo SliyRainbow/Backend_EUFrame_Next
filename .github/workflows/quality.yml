@@ -83,11 +83,21 @@ jobs:
             test_filter: '*MigrationTest'
             needs_minio: false
             run_osv_audit: false
-          - shard: server-app
+          - shard: server-http
             modules: euframe-server
-            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest'
+            test_filter: '*HttpIntegrationTest,MvcDependencyExposureTest'
             needs_minio: false
             run_osv_audit: true
+          - shard: server-integration
+            modules: euframe-server
+            test_filter: '*IntegrationTest,!*HttpIntegrationTest'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-unit
+            modules: euframe-server
+            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest,!*IntegrationTest,!MvcDependencyExposureTest'
+            needs_minio: false
+            run_osv_audit: false
 
     steps:
       - name: Checkout
@@ -134,10 +144,10 @@ jobs:
           SHARD_TEST_FILTER: ${{ matrix.test_filter }}
         run: |
           set -euo pipefail
-          mvn -B --no-transfer-progress -T 1C -DskipTests -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
+          mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
           args=( -B --no-transfer-progress -Dcheckstyle.skip=true verify -pl "$SHARD_MODULES" )
           if [ -n "$SHARD_TEST_FILTER" ]; then
-            args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=false )
+            args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=true )
           fi
           mvn "${args[@]}"
 
@@ -162,7 +172,7 @@ jobs:
           fi
 
       # OSV 依赖审计需要读取 euframe-server 非迁移测试生成的 Surefire XML 证据报告
-      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-app 分片中紧随测试执行。
+      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-http 分片中紧随测试执行。
       - name: Set up Node.js for dependency audit
         if: matrix.run_osv_audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
