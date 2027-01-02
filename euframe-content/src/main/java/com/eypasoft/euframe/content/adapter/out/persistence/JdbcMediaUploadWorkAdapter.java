@@ -7,6 +7,8 @@ import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -185,13 +187,21 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
 
     @Override @Transactional
     public List<Work> claim(int limit) {
-        var ids = jdbc.queryForList("""
-                SELECT w.session_id FROM content.media_upload_work w
-                WHERE available_at<=CURRENT_TIMESTAMP AND (token IS NULL OR lease_until<CURRENT_TIMESTAMP)
-                  AND NOT EXISTS(SELECT 1 FROM content.media_upload_part_lease p WHERE p.session_id=w.session_id AND p.lease_until>CURRENT_TIMESTAMP)
-                ORDER BY available_at,w.session_id LIMIT :limit FOR UPDATE OF w SKIP LOCKED
-                """, Map.of("limit", Math.clamp(limit, 1, 10)), UUID.class);
-        return ids.stream().flatMap(id -> claimOne(id).stream()).toList();
+        return jdbc.query("""
+                WITH picked AS (
+                    SELECT w.session_id FROM content.media_upload_work w
+                    WHERE available_at<=CURRENT_TIMESTAMP AND (token IS NULL OR lease_until<CURRENT_TIMESTAMP)
+                      AND NOT EXISTS(SELECT 1 FROM content.media_upload_part_lease p WHERE p.session_id=w.session_id AND p.lease_until>CURRENT_TIMESTAMP)
+                    ORDER BY available_at,w.session_id LIMIT :limit FOR UPDATE OF w SKIP LOCKED
+                )
+                UPDATE content.media_upload_work w SET token=gen_random_uuid(),
+                    lease_until=CURRENT_TIMESTAMP + make_interval(secs => :lease),
+                    attempts=LEAST(attempts+1,10000),updated_at=CURRENT_TIMESTAMP
+                FROM picked, content.media_upload_session s
+                WHERE w.session_id=picked.session_id AND s.session_id=w.session_id
+                    AND (w.token IS NULL OR w.lease_until<CURRENT_TIMESTAMP)
+                RETURNING w.session_id,s.owner_id,w.action,w.token,w.provider_object_id
+                """, Map.of("limit", Math.clamp(limit, 1, 10), "lease", LEASE_SECONDS), JdbcMediaUploadWorkAdapter::toWork);
     }
 
     @Override @Transactional
@@ -200,11 +210,11 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
                 SELECT session_id FROM content.media_upload_session WHERE status IN ('CREATED','UPLOADING','UPLOADED')
                     AND expires_at<CURRENT_TIMESTAMP ORDER BY expires_at,session_id LIMIT :limit FOR UPDATE SKIP LOCKED
                 """, Map.of("limit", Math.clamp(limit, 1, 100)), UUID.class);
-        for (UUID id:ids) {
-            jdbc.update("UPDATE content.media_upload_session SET status='EXPIRED',version=version+1 WHERE session_id=:id", Map.of("id", id));
-        }
+        if (ids.isEmpty()) return 0;
+        jdbc.update("UPDATE content.media_upload_session SET status='EXPIRED',version=version+1 WHERE session_id IN (:ids)",
+                Map.of("ids", ids));
         jdbc.update("DELETE FROM content.media_upload_part_lease WHERE lease_until<CURRENT_TIMESTAMP AND session_id IN (:ids)",
-                Map.of("ids", ids.isEmpty() ? List.of(new UUID(0, 0)) : ids));
+                Map.of("ids", ids));
         return ids.size();
     }
 
@@ -216,8 +226,12 @@ public class JdbcMediaUploadWorkAdapter implements MediaUploadWorkPort {
                 FROM content.media_upload_session s WHERE w.session_id=:id AND s.session_id=w.session_id
                     AND (w.token IS NULL OR w.lease_until<CURRENT_TIMESTAMP)
                 RETURNING w.session_id,s.owner_id,w.action,w.token,w.provider_object_id
-                """, Map.of("id", id, "token", token, "lease", LEASE_SECONDS), (row, index) -> new Work(row.getObject(1, UUID.class), row.getLong(2),
-                Action.valueOf(row.getString(3)), row.getObject(4, UUID.class), row.getString(5))).stream().findFirst();
+                """, Map.of("id", id, "token", token, "lease", LEASE_SECONDS), JdbcMediaUploadWorkAdapter::toWork).stream().findFirst();
+    }
+
+    private static Work toWork(ResultSet row, int index) throws SQLException {
+        return new Work(row.getObject(1, UUID.class), row.getLong(2),
+                Action.valueOf(row.getString(3)), row.getObject(4, UUID.class), row.getString(5));
     }
     private void lockSession(UUID id, long owner) {
         if (jdbc.queryForList("SELECT session_id FROM content.media_upload_session WHERE session_id=:id AND owner_id=:owner FOR UPDATE",
