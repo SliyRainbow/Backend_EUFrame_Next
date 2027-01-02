@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application.port.out;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -11,6 +12,18 @@ import java.util.Map;
 public interface OrderNotificationPort {
 
     void publish(OrderNotice notice);
+
+    /** 批量投递同一次操作触发的多条通知，避免 N 次独立事务与查询。 */
+    default void publishAll(List<OrderNotice> notices) {
+        if (notices == null || notices.isEmpty()) {
+            return;
+        }
+        for (OrderNotice notice : notices) {
+            if (notice != null) {
+                publish(notice);
+            }
+        }
+    }
 
     /**
      * @param details   通知里要显示的事实（发货的承运商与运单号、未入账的金额与渠道流水号），随事件不同而不同

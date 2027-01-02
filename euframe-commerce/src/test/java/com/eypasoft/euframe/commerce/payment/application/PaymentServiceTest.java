@@ -8,9 +8,13 @@ import com.eypasoft.euframe.commerce.application.port.in.OrderView;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
+import com.eypasoft.euframe.commerce.order.application.OrderNotifier;
 import com.eypasoft.euframe.commerce.order.application.RecordingOrderNotifications;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort.Event;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort.OrderNotice;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -36,6 +40,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -43,9 +48,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -791,6 +800,121 @@ class PaymentServiceTest {
         assertThat(elapsedMs).isLessThan(1000L);
         assertThat(attempts.ofOrder(order.id())).hasSize(3);
         assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void multiOrderGroupSettlementQueriesMerchantsOnceAndBatchesPaidNotifications() {
+        long secondMerchant = 12L;
+        long secondShopOwner = 32L;
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        MerchantStorageStub merchantStub = new MerchantStorageStub(MERCHANT, SHOP_OWNER)
+                .withShop(secondMerchant, secondShopOwner);
+        MerchantPersistencePort merchantsPort = mock(MerchantPersistencePort.class);
+        when(merchantsPort.findAllByIds(any())).thenAnswer(invocation -> merchantStub.findAllByIds(invocation.getArgument(0)));
+        List<List<OrderNotice>> publishedBatches = new ArrayList<>();
+        OrderNotificationPort batchingNotifications = new OrderNotificationPort() {
+            @Override
+            public void publish(OrderNotice notice) {
+                throw new AssertionError("expected batched publishAll instead of per-order publish");
+            }
+
+            @Override
+            public void publishAll(List<OrderNotice> notices) {
+                publishedBatches.add(List.copyOf(notices));
+            }
+        };
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        CashPaymentSettlement groupSettlement = new CashPaymentSettlement(
+                orders, attempts, groups, channel, settings,
+                new OrderNotifier(batchingNotifications, merchantsPort),
+                TransactionOperations.withoutTransaction(), clock);
+        PaymentService groupService = new PaymentService(
+                orders, attempts, groups, groupSettlement, settings, merchantStub.directory(),
+                rechargeService, TransactionOperations.withoutTransaction(), clock);
+
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609200201", BUYER, MERCHANT,
+                List.of(OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-g1", NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609200202", BUYER, secondMerchant,
+                List.of(OrderLine.of(101L, 1L, "徽章套装", "标准款", new BigDecimal("40.00"), null, 1)),
+                "key-g2", NOW));
+        ShopOrder third = orders.save(OrderTestFixtures.pendingOrder("202609200203", BUYER, MERCHANT,
+                List.of(OrderLine.of(102L, 1L, "明信片", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-g3", NOW));
+        PaymentGroup group = groups.save(PaymentGroup.create("PG260920080001batch1", BUYER, List.of(
+                new PaymentGroupOrder(first.id(), new BigDecimal("30.00")),
+                new PaymentGroupOrder(second.id(), new BigDecimal("40.00")),
+                new PaymentGroupOrder(third.id(), new BigDecimal("30.00"))), NOW));
+
+        String answer = groupService.handleNotify(signedNotify(group.outTradeNo(), "100.00"));
+
+        assertThat(answer).isEqualTo("success");
+        assertThat(orderOf(first).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(orderOf(second).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(orderOf(third).status()).isEqualTo(OrderStatus.PAID);
+        verify(merchantsPort, times(1)).findAllByIds(argThat(ids ->
+                ids.size() == 2 && Set.copyOf(ids).equals(Set.of(MERCHANT, secondMerchant))));
+        assertThat(publishedBatches).hasSize(1);
+        assertThat(publishedBatches.getFirst())
+                .extracting(OrderNotice::recipientId, OrderNotice::orderId, OrderNotice::event)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(SHOP_OWNER, first.id(), Event.MERCHANT_ORDER_PAID),
+                        org.assertj.core.groups.Tuple.tuple(secondShopOwner, second.id(), Event.MERCHANT_ORDER_PAID),
+                        org.assertj.core.groups.Tuple.tuple(SHOP_OWNER, third.id(), Event.MERCHANT_ORDER_PAID));
+    }
+
+    @Test
+    void unappliedMultiOrderGroupSettlementBatchesUnappliedNotifications() {
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        MerchantStorageStub merchantStub = new MerchantStorageStub(MERCHANT, SHOP_OWNER);
+        MerchantPersistencePort merchantsPort = mock(MerchantPersistencePort.class);
+        List<List<OrderNotice>> publishedBatches = new ArrayList<>();
+        OrderNotificationPort batchingNotifications = new OrderNotificationPort() {
+            @Override
+            public void publish(OrderNotice notice) {
+                throw new AssertionError("expected batched publishAll instead of per-order publish");
+            }
+
+            @Override
+            public void publishAll(List<OrderNotice> notices) {
+                publishedBatches.add(List.copyOf(notices));
+            }
+        };
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        CashPaymentSettlement groupSettlement = new CashPaymentSettlement(
+                orders, attempts, groups, channel, settings,
+                new OrderNotifier(batchingNotifications, merchantsPort),
+                TransactionOperations.withoutTransaction(), clock);
+        PaymentService groupService = new PaymentService(
+                orders, attempts, groups, groupSettlement, settings, merchantStub.directory(),
+                rechargeService, TransactionOperations.withoutTransaction(), clock);
+
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609200301", BUYER, MERCHANT,
+                List.of(OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-u1", NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609200302", BUYER, MERCHANT,
+                List.of(OrderLine.of(101L, 1L, "徽章套装", "标准款", new BigDecimal("40.00"), null, 1)),
+                "key-u2", NOW));
+        PaymentGroup group = groups.save(PaymentGroup.create("PG260920080002batch2", BUYER, List.of(
+                new PaymentGroupOrder(first.id(), new BigDecimal("30.00")),
+                new PaymentGroupOrder(second.id(), new BigDecimal("40.00"))), NOW));
+        second.cancel("买家主动取消", NOW);
+        orders.save(second);
+
+        String answer = groupService.handleNotify(signedNotify(group.outTradeNo(), "70.00"));
+
+        assertThat(answer).isEqualTo("success");
+        verify(merchantsPort, never()).findAllByIds(any());
+        assertThat(publishedBatches).hasSize(1);
+        assertThat(publishedBatches.getFirst())
+                .extracting(OrderNotice::recipientId, OrderNotice::orderId, OrderNotice::event)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(BUYER, first.id(), Event.ORDER_PAYMENT_UNAPPLIED),
+                        org.assertj.core.groups.Tuple.tuple(BUYER, second.id(), Event.ORDER_PAYMENT_UNAPPLIED));
+        assertThat(publishedBatches.getFirst())
+                .allSatisfy(notice -> assertThat(notice.details())
+                        .containsEntry("amount", "70.00")
+                        .containsEntry("tradeNo", TRADE_NO));
     }
 
     private PaymentService newParallelService(EpayClient epayClient, InMemoryPaymentGroups groups) {
