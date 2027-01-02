@@ -78,20 +78,8 @@ public class UserWalletService implements WalletPayment {
     public void creditPoints(Long userId, long amount, String businessType, String businessKey,
                              Long operatorUserId, String description) {
         if (amount == 0) return;
-        requireBusinessKey(businessKey);
-        WalletBalance current = requireForUpdate(userId);
-        var previous = storage.findChanges(userId, businessKey);
-        if (!previous.isEmpty()) {
-            var recorded = previous.getFirst();
-            if (previous.size() != 1 || recorded.asset() != WalletAsset.POINTS
-                    || recorded.amount().compareTo(BigDecimal.valueOf(amount)) != 0
-                    || !sameOperation(recorded, businessType, operatorUserId, description)) throw keyConflict();
-            return;
-        }
-
-        WalletMovement movement = current.credit(WalletAsset.POINTS, BigDecimal.valueOf(amount));
-        storage.appendEntry(userId, movement, businessType, businessKey, operatorUserId, description);
-        storage.save(userId, movement.result());
+        applySingleAssetDelta(userId, WalletAsset.POINTS, BigDecimal.valueOf(amount),
+                businessType, businessKey, operatorUserId, description);
     }
 
     /**
@@ -106,22 +94,8 @@ public class UserWalletService implements WalletPayment {
         if (amount <= 0) {
             throw new BusinessException(400, "wallet.debit_amount_invalid", "扣减金额必须为正");
         }
-        requireBusinessKey(businessKey);
-        WalletBalance current = requireForUpdate(userId);
-        var previous = storage.findChanges(userId, businessKey);
-        if (!previous.isEmpty()) {
-            var recorded = previous.getFirst();
-            // 重放只认「同一笔扣款」：资产、金额（扣减记负数差额）、业务类型与描述都必须一致，
-            // 否则是同一个幂等键被另一笔请求占用。
-            if (previous.size() != 1 || recorded.asset() != WalletAsset.POINTS
-                    || recorded.amount().compareTo(BigDecimal.valueOf(-amount)) != 0
-                    || !sameOperation(recorded, businessType, null, description)) throw keyConflict();
-            return;
-        }
-
-        WalletMovement movement = current.credit(WalletAsset.POINTS, BigDecimal.valueOf(-amount));
-        storage.appendEntry(userId, movement, businessType, businessKey, null, description);
-        storage.save(userId, movement.result());
+        applySingleAssetDelta(userId, WalletAsset.POINTS, BigDecimal.valueOf(-amount),
+                businessType, businessKey, null, description);
     }
 
     /** 退回买家为订单付出的积分（商城售后退款）：就是一笔以退款单号为幂等键、没有操作人的积分入账。 */
@@ -172,20 +146,25 @@ public class UserWalletService implements WalletPayment {
         if (amount == null || amount.signum() <= 0) {
             throw new BusinessException(400, "wallet.debit_amount_invalid", "金额必须为正");
         }
+        applySingleAssetDelta(userId, WalletAsset.BALANCE, credit ? amount : amount.negate(),
+                businessType, businessKey, null, description);
+    }
+
+    private void applySingleAssetDelta(Long userId, WalletAsset asset, BigDecimal delta, String businessType,
+                                       String businessKey, Long operatorUserId, String description) {
         requireBusinessKey(businessKey);
         WalletBalance current = requireForUpdate(userId);
         var previous = storage.findChanges(userId, businessKey);
         if (!previous.isEmpty()) {
             var recorded = previous.getFirst();
-            BigDecimal expectedDelta = credit ? amount : amount.negate();
-            if (previous.size() != 1 || recorded.asset() != WalletAsset.BALANCE
-                    || recorded.amount().compareTo(expectedDelta) != 0
-                    || !sameOperation(recorded, businessType, null, description)) throw keyConflict();
+            if (previous.size() != 1 || recorded.asset() != asset
+                    || recorded.amount().compareTo(delta) != 0
+                    || !sameOperation(recorded, businessType, operatorUserId, description)) throw keyConflict();
             return;
         }
 
-        WalletMovement movement = current.credit(WalletAsset.BALANCE, credit ? amount : amount.negate());
-        storage.appendEntry(userId, movement, businessType, businessKey, null, description);
+        WalletMovement movement = current.credit(asset, delta);
+        storage.appendEntry(userId, movement, businessType, businessKey, operatorUserId, description);
         storage.save(userId, movement.result());
     }
 
