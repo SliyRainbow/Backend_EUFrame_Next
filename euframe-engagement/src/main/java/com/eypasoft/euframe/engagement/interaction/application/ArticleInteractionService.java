@@ -40,7 +40,6 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
     );
     /** 与论坛 ForumMentionParser.MAX_MENTIONS 对齐；同时是 ck_comment_mentions 的上限。 */
     private static final int MAX_MENTIONS = 10;
-    private static final int NOTIFY_EXCERPT_LENGTH = 60;
     private static final String COMMENT_TYPE = "ARTICLE_COMMENT";
     private static final String COMMENT_REPLY_TYPE = "ARTICLE_COMMENT_REPLY";
     private static final String COMMENT_MENTION_TYPE = "ARTICLE_COMMENT_MENTION";
@@ -406,10 +405,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         String actorName = directory.get(actorId) == null
                 ? "用户" + actorId : directory.get(actorId).displayName();
         Map<String, String> payload = Map.of(
-                "articleTitle", article == null ? "" : nullToEmpty(article.title()),
-                "articleType", article == null ? "" : nullToEmpty(article.articleType()),
+                "articleTitle", article == null ? "" : CommentNotificationText.nullToEmpty(article.title()),
+                "articleType", article == null ? "" : CommentNotificationText.nullToEmpty(article.articleType()),
                 "commentId", Long.toString(created.id()),
-                "excerpt", excerpt(created.content()),
+                "excerpt", CommentNotificationText.excerpt(created.content()),
                 "actorName", actorName
         );
         Set<Long> notified = new LinkedHashSet<>();
@@ -443,15 +442,6 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         }
     }
 
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
-    }
-
-    private static String excerpt(String content) {
-        return content.length() <= NOTIFY_EXCERPT_LENGTH
-                ? content : content.substring(0, NOTIFY_EXCERPT_LENGTH) + "…";
-    }
-
     @Override
     public boolean addCommentLike(long articleId, long commentId, long actorId) {
         AuthenticatedPrincipals.requireActorId(actorId);
@@ -473,8 +463,8 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
             return;
         }
         Map<String, String> payload = Map.of(
-                "articleTitle", nullToEmpty(article.title()),
-                "articleType", nullToEmpty(article.articleType()),
+                "articleTitle", CommentNotificationText.nullToEmpty(article.title()),
+                "articleType", CommentNotificationText.nullToEmpty(article.articleType()),
                 "actorName", resolveActorName(actorId)
         );
         notifications.publish(new CommentNotificationPort.CommentNotification(
@@ -495,10 +485,10 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         }
         InteractionPersistencePort.ArticleSummary article = persistence.findArticleSummary(articleId).orElse(null);
         Map<String, String> payload = Map.of(
-                "articleTitle", article == null ? "" : nullToEmpty(article.title()),
-                "articleType", article == null ? "" : nullToEmpty(article.articleType()),
+                "articleTitle", article == null ? "" : CommentNotificationText.nullToEmpty(article.title()),
+                "articleType", article == null ? "" : CommentNotificationText.nullToEmpty(article.articleType()),
                 "commentId", Long.toString(target.id()),
-                "excerpt", excerpt(nullToEmpty(target.content())),
+                "excerpt", CommentNotificationText.excerpt(target.content()),
                 "actorName", resolveActorName(actorId)
         );
         notifications.publish(new CommentNotificationPort.CommentNotification(

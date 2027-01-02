@@ -39,7 +39,6 @@ public class CommentModerationService implements ModerateCommentsUseCase {
     private static final String COMMENT_MENTION_TYPE = "ARTICLE_COMMENT_MENTION";
     static final int MAX_REASON_LENGTH = 500;
     private static final int MAX_KEYWORD_LENGTH = 100;
-    private static final int NOTIFY_EXCERPT_LENGTH = 60;
 
     private final CommentModerationPort comments;
     private final CommentAuthorDirectoryPort authors;
@@ -104,10 +103,10 @@ public class CommentModerationService implements ModerateCommentsUseCase {
             Map<Long, AuthorSummary> directory = authors.findByIds(lookupIds);
             String actorName = displayNameOf(approved.userId(), directory.get(approved.userId()));
             Map<String, String> payload = Map.of(
-                    "articleTitle", nullToEmpty(approved.articleTitle()),
-                    "articleType", nullToEmpty(approved.articleType()),
+                    "articleTitle", CommentNotificationText.nullToEmpty(approved.articleTitle()),
+                    "articleType", CommentNotificationText.nullToEmpty(approved.articleType()),
                     "commentId", Long.toString(approved.id()),
-                    "excerpt", excerpt(approved.content()),
+                    "excerpt", CommentNotificationText.excerpt(approved.content()),
                     "actorName", actorName
             );
             Set<Long> notified = new LinkedHashSet<>();
@@ -162,10 +161,10 @@ public class CommentModerationService implements ModerateCommentsUseCase {
 
     private void notifyAuthor(CommentRow comment, String reason) {
         Map<String, String> payload = new HashMap<>();
-        payload.put("title", nullToEmpty(comment.articleTitle()));
-        payload.put("articleType", nullToEmpty(comment.articleType()));
+        payload.put("title", CommentNotificationText.nullToEmpty(comment.articleTitle()));
+        payload.put("articleType", CommentNotificationText.nullToEmpty(comment.articleType()));
         payload.put("commentId", Long.toString(comment.id()));
-        payload.put("excerpt", excerpt(comment.content()));
+        payload.put("excerpt", CommentNotificationText.excerpt(comment.content()));
         payload.put("reason", reason);
         notifications.publish(new CommentNotificationPort.CommentNotification(
                 comment.userId(), COMMENT_DELETED_TYPE, null, comment.articleId(), payload,
@@ -180,7 +179,7 @@ public class CommentModerationService implements ModerateCommentsUseCase {
                 ? row.guestAuthorName() : displayNameOf(row.userId(), author);
         return new Item(
                 row.id(), row.articleId(), row.articleTitle(), row.articleType(), row.userId(), authorName,
-                author == null ? "" : nullToEmpty(author.avatarUrl()), row.guestAuthorName() != null,
+                author == null ? "" : CommentNotificationText.nullToEmpty(author.avatarUrl()), row.guestAuthorName() != null,
                 row.parentId(), replyContextOf(row, people), row.replyCount(), row.content(),
                 row.status(), row.likeCount(), row.createdAt(), row.deletedBy(),
                 row.deletedBy() == null ? null : displayNameOf(row.deletedBy(), deleter),
@@ -199,7 +198,7 @@ public class CommentModerationService implements ModerateCommentsUseCase {
                 : target.parentUserId() == null ? "" : displayNameOf(target.parentUserId(), people.get(target.parentUserId()));
         String replyToAuthorName = resolveReplyTargetName(target, parentAuthorName, people);
         boolean parentDeleted = target.parentStatus() == null || target.parentStatus() == Status.DELETED;
-        String parentExcerpt = collapseWhitespace(nullToEmpty(target.parentExcerpt()));
+        String parentExcerpt = collapseWhitespace(CommentNotificationText.nullToEmpty(target.parentExcerpt()));
         return new ReplyContext(row.parentId(), parentAuthorName, parentExcerpt, parentDeleted, replyToAuthorName);
     }
 
@@ -248,15 +247,6 @@ public class CommentModerationService implements ModerateCommentsUseCase {
 
     private static Long positiveOrNull(Long value) {
         return value == null || value <= 0 ? null : value;
-    }
-
-    private static String excerpt(String content) {
-        String text = nullToEmpty(content);
-        return text.length() <= NOTIFY_EXCERPT_LENGTH ? text : text.substring(0, NOTIFY_EXCERPT_LENGTH) + "…";
-    }
-
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
     }
 
     private static BusinessException alreadyDeleted() {
