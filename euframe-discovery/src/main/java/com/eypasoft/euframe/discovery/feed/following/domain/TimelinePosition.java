@@ -2,12 +2,11 @@ package com.eypasoft.euframe.discovery.feed.following.domain;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.TimelineBound;
+import com.eypasoft.euframe.common.utils.PipeCursors;
 
-import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.Objects;
 
 /**
@@ -47,15 +46,13 @@ public record TimelinePosition(Instant publishedAt, TimelineSource source, long 
      * 用微秒而不是毫秒：数据库存到微秒，截成毫秒后同一毫秒里的记录会在翻页时被跳过或重复。
      */
     public String toCursor() {
-        String payload = String.join("|", CURSOR_VERSION,
+        return PipeCursors.encode(CURSOR_VERSION,
                 Long.toString(ChronoUnit.MICROS.between(Instant.EPOCH, publishedAt)), source.name(), Long.toString(id));
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
     }
 
     public static TimelinePosition fromCursor(String cursor) {
         try {
-            String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", -1);
-            if (parts.length != 4 || !CURSOR_VERSION.equals(parts[0])) throw invalidCursor();
+            String[] parts = PipeCursors.decodeVersioned(cursor, CURSOR_VERSION, 4);
             Instant publishedAt = Instant.EPOCH.plus(Long.parseLong(parts[1]), ChronoUnit.MICROS);
             long id = Long.parseLong(parts[3]);
             if (id <= 0) throw invalidCursor();

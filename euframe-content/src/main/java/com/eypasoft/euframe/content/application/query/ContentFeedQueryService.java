@@ -9,6 +9,7 @@ import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.model.AuthorSummary;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 import com.eypasoft.euframe.common.model.TimelineBound;
+import com.eypasoft.euframe.common.utils.PipeCursors;
 import com.eypasoft.euframe.content.api.GetContentFeedUseCase;
 import com.eypasoft.euframe.content.api.ListContentByAuthorsUseCase;
 import com.eypasoft.euframe.content.api.ListContentByIdsUseCase;
@@ -27,11 +28,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.Cacheable;
 
-import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -292,17 +291,15 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
 
     /** 发布时间游标保留完整时间精度，避免同一毫秒内发布的作品在分页时遗漏。 */
     private static String encodeCursor(ArticleType type, String category, ContentFeedReader.FeedRow row) {
-        String payload = String.join("|", CURSOR_VERSION, type == null ? "ALL" : type.name(),
+        return PipeCursors.encode(CURSOR_VERSION, type == null ? "ALL" : type.name(),
                 category == null ? "none" : category,
                 row.publishedAt().toString(), Long.toString(row.id()));
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
     }
 
     private static ContentFeedReader.FeedCursor decodeCursor(String cursor, ArticleType type, String category) {
         if (cursor == null || cursor.isBlank()) return null;
         try {
-            String payload = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
-            String[] parts = payload.split("\\|", -1);
+            String[] parts = PipeCursors.decode(cursor);
             String expectedType = type == null ? "ALL" : type.name();
             String expectedCategory = category == null ? "none" : category;
             if (parts.length != 5 || !CURSOR_VERSION.equals(parts[0])
@@ -328,19 +325,17 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
      * 使后续分页请求无需重复传递首页随机种子即可沿同一确定性序列继续翻页。
      */
     private static String encodeTrendingCursor(ArticleType type, String category, Long seed, LocalDate day, ContentFeedReader.FeedRow row) {
-        String payload = String.join("|", TRENDING_CURSOR_VERSION, type == null ? "ALL" : type.name(),
+        return PipeCursors.encode(TRENDING_CURSOR_VERSION, type == null ? "ALL" : type.name(),
                 category == null ? "none" : category, Double.toString(row.rankKey()),
                 seed == null ? "none" : Long.toString(seed), Long.toString(row.id()), day.toString(),
                 row.bandStartScore() == null ? "none" : Double.toString(row.bandStartScore()),
                 row.bandStartId() == null ? "none" : Long.toString(row.bandStartId()));
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
     }
 
     private Anchor decodeTrendingCursor(String cursor, ArticleType type, String category, Long requestedSeed) {
         if (cursor == null || cursor.isBlank()) return new Anchor(null, requestedSeed, clock.today());
         try {
-            String payload = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
-            String[] parts = payload.split("\\|", -1);
+            String[] parts = PipeCursors.decode(cursor);
             if (parts.length != 9 || !TRENDING_CURSOR_VERSION.equals(parts[0])
                     || !(type == null ? "ALL" : type.name()).equals(parts[1])
                     || !(category == null ? "none" : category).equals(parts[2])) {
