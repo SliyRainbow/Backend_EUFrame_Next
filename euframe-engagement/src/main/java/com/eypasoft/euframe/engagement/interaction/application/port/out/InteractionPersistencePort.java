@@ -57,31 +57,21 @@ public interface InteractionPersistencePort {
     /**
      * 作者本人软删除自己的作品评论（若为根评论则级联软删除其下子回复），并返回实际减少的公开可见评论数。
      */
-    default int deleteOwnComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("deleteOwnComment is not implemented");
-    }
+    int deleteOwnComment(long articleId, long commentId, long actorId);
 
     /** 读取单条评论的状态与归属信息（不过滤 status），供编辑与置顶前置校验。 */
-    default Optional<CommentState> findCommentState(long articleId, long commentId) {
-        throw new UnsupportedOperationException("findCommentState is not implemented");
-    }
+    Optional<CommentState> findCommentState(long articleId, long commentId);
 
     /** 作者本人编辑评论正文并记录 edited_at，保留原有点赞与子回复。 */
-    default Optional<CommentRecord> updateOwnComment(
+    Optional<CommentRecord> updateOwnComment(
             long articleId, long commentId, long actorId, String contentText, String contentHtml
-    ) {
-        throw new UnsupportedOperationException("updateOwnComment is not implemented");
-    }
+    );
 
     /** 作品作者同事务原子替换置顶根评论：先取消同作品原有置顶，再置顶目标根评论。 */
-    default Optional<CommentRecord> pinComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("pinComment is not implemented");
-    }
+    Optional<CommentRecord> pinComment(long articleId, long commentId, long actorId);
 
     /** 作品作者取消指定评论的置顶状态（幂等）。 */
-    default Optional<CommentRecord> unpinComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("unpinComment is not implemented");
-    }
+    Optional<CommentRecord> unpinComment(long articleId, long commentId, long actorId);
 
     record CommentState(
             long userId,

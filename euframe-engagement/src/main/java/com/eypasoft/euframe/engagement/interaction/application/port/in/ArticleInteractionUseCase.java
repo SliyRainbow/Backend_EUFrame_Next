@@ -11,18 +11,10 @@ public interface ArticleInteractionUseCase {
     CommentPage getChildren(long articleId, long rootId, Long actorId, Long cursor, int size);
     CommentView getThreadContaining(long articleId, long commentId, Long actorId);
     CommentView createComment(long articleId, long actorId, CreateComment command);
-    default int deleteOwnComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("deleteOwnComment is not implemented");
-    }
-    default CommentView editOwnComment(long articleId, long commentId, long actorId, String content) {
-        throw new UnsupportedOperationException("editOwnComment is not implemented");
-    }
-    default CommentView pinComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("pinComment is not implemented");
-    }
-    default CommentView unpinComment(long articleId, long commentId, long actorId) {
-        throw new UnsupportedOperationException("unpinComment is not implemented");
-    }
+    int deleteOwnComment(long articleId, long commentId, long actorId);
+    CommentView editOwnComment(long articleId, long commentId, long actorId, String content);
+    CommentView pinComment(long articleId, long commentId, long actorId);
+    CommentView unpinComment(long articleId, long commentId, long actorId);
     boolean addCommentLike(long articleId, long commentId, long actorId);
     boolean removeCommentLike(long articleId, long commentId, long actorId);
     UserCommentPage getUserComments(long userId, Long viewerId, int page, int size);
