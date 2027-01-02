@@ -100,6 +100,14 @@ class PaymentLaunchServiceTest {
     }
 
     @Test
+    void escapeHtmlHandlesNullEmptyAndSpecialCharacters() {
+        assertThat(PaymentLaunchService.escapeHtml(null)).isEmpty();
+        assertThat(PaymentLaunchService.escapeHtml("")).isEmpty();
+        assertThat(PaymentLaunchService.escapeHtml("plain-text_123")).isEqualTo("plain-text_123");
+        assertThat(PaymentLaunchService.escapeHtml("&<>\"'")).isEqualTo("&amp;&lt;&gt;&quot;&#39;");
+    }
+
+    @Test
     void returnTargetsAllowOnlyAllowlistedMobileSchemesAndPreserveWebDefaults() {
         assertThat(PaymentReturnTargets.resolveOrderReturnUrl("https://eqmemory.cn/", 42L, null))
                 .isEqualTo("https://eqmemory.cn/market/pay/result?orderId=42");
