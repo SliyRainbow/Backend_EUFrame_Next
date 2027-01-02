@@ -6,9 +6,12 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,10 +40,14 @@ final class JdbcLiteratureContentWriter {
     /** @param published 作品写入后已发布：章节的首次发布时间从这时算起 */
     void insert(long articleId, ContentArticleWriteModel.LiteratureWriteModel literature, boolean published) {
         jdbc.update("INSERT INTO content.literature_article (article_id) VALUES (:articleId)", Map.of("articleId", articleId));
+        List<ContentArticleWriteModel.LiteratureChapterWriteModel> toInsert = new ArrayList<>(literature.chapters().size());
         for (ContentArticleWriteModel.LiteratureChapterWriteModel chapter : literature.chapters()) {
             if (chapter.chapterId() != null) throw new BusinessException("创建小说时不能指定章节 ID");
-            insertChapter(articleId, chapter);
+            toInsert.add(chapter);
         }
+        List<ImageRow> imageRows = new ArrayList<>();
+        insertChapters(articleId, toInsert, imageRows);
+        insertImageRows(imageRows);
         finish(articleId, published);
     }
 
@@ -56,7 +63,7 @@ final class JdbcLiteratureContentWriter {
         JdbcChildRows.deleteRemoved(jdbc, JdbcChildRows.Table.LITERATURE_CHAPTER, articleId, existing.keySet(), retained,
                 "提交了不属于当前作品的章节 ID");
 
-        // 只挪要换位置的行：先整体挪到临时序号让出位置，再逐行写回，避免中途撞上 (article_id, position) 唯一约束
+        // 只挪要换位置的行：先整体挪到临时序号让出位置，再批量写回，避免中途撞上 (article_id, position) 唯一约束
         Set<Long> moving = literature.chapters().stream()
                 .filter(chapter -> chapter.chapterId() != null
                         && existing.get(chapter.chapterId()).position() != chapter.position())
@@ -71,21 +78,30 @@ final class JdbcLiteratureContentWriter {
                     .addValue("articleId", articleId).addValue("ids", moving));
         }
 
+        List<ContentArticleWriteModel.LiteratureChapterWriteModel> toInsert = new ArrayList<>();
+        List<ContentArticleWriteModel.LiteratureChapterWriteModel> toUpdate = new ArrayList<>();
+        List<ContentArticleWriteModel.LiteratureChapterWriteModel> toRename = new ArrayList<>();
         for (ContentArticleWriteModel.LiteratureChapterWriteModel chapter : literature.chapters()) {
             Long chapterId = chapter.chapterId();
             if (chapterId == null) {
-                insertChapter(articleId, chapter);
+                toInsert.add(chapter);
             } else if (chapter.text() != null) {
-                updateChapter(chapterId, chapter);
+                toUpdate.add(chapter);
             } else if (moving.contains(chapterId) || !existing.get(chapterId).title().equals(chapter.title())) {
-                renameChapter(chapterId, chapter);
+                toRename.add(chapter);
             }
         }
+
+        List<ImageRow> imageRows = new ArrayList<>();
+        insertChapters(articleId, toInsert, imageRows);
+        updateChapters(toUpdate, imageRows);
+        renameChapters(toRename);
+        insertImageRows(imageRows);
         finish(articleId, published);
     }
 
     /**
-     * 审核员按章原位修订小说章节标题与正文：校验章节归属后逐章更新正文与插图，并重算全书字数及阅读时长。
+     * 审核员按章原位修订小说章节标题与正文：校验章节归属后批量更新正文与插图，并重算全书字数及阅读时长。
      */
     void updateReviewChapters(long articleId, List<ContentAdministrationPort.RevisedChapter> chapters) {
         if (chapters == null || chapters.isEmpty()) return;
@@ -100,27 +116,31 @@ final class JdbcLiteratureContentWriter {
         if (new HashSet<>(ownedIds).size() != requestedIds.size()) {
             throw new BusinessException("提交了不属于当前作品的章节 ID");
         }
-        for (ContentAdministrationPort.RevisedChapter chapter : chapters) {
-            String publicBodyText = chapter.sanitizedBodyHtml().contains("data-hide")
-                    ? ContentBodyMarkup.publicText(chapter.sanitizedBodyHtml())
-                    : chapter.plainText();
-            MapSqlParameterSource parameters = new MapSqlParameterSource()
+        MapSqlParameterSource[] batch = new MapSqlParameterSource[chapters.size()];
+        Map<Long, List<Long>> imagesByChapterId = new LinkedHashMap<>(chapters.size());
+        for (int i = 0; i < chapters.size(); i++) {
+            ContentAdministrationPort.RevisedChapter chapter = chapters.get(i);
+            batch[i] = new MapSqlParameterSource()
                     .addValue("chapterId", chapter.chapterId())
                     .addValue("articleId", articleId)
                     .addValue("title", chapter.title())
                     .addValue("bodyHtml", chapter.sanitizedBodyHtml())
-                    .addValue("searchText", chapter.title() + "\n" + publicBodyText)
+                    .addValue("searchText", buildSearchText(chapter.title(), chapter.sanitizedBodyHtml(), chapter.plainText()))
                     .addValue("wordCount", chapter.wordCount());
-            requireUpdated(jdbc.update("""
-                    UPDATE content.literature_chapter
-                    SET title = :title, body_html = :bodyHtml, search_text = :searchText,
-                        word_count = :wordCount, updated_at = CURRENT_TIMESTAMP
-                    WHERE id = :chapterId AND article_id = :articleId
-                    """, parameters));
-            jdbc.update("DELETE FROM content.literature_chapter_image WHERE chapter_id = :chapterId",
-                    Map.of("chapterId", chapter.chapterId()));
-            insertImages(chapter.chapterId(), chapter.imageAssetIds());
+            imagesByChapterId.put(chapter.chapterId(), chapter.imageAssetIds());
         }
+        requireAllUpdated(jdbc.batchUpdate("""
+                UPDATE content.literature_chapter
+                SET title = :title, body_html = :bodyHtml, search_text = :searchText,
+                    word_count = :wordCount, updated_at = CURRENT_TIMESTAMP
+                WHERE id = :chapterId AND article_id = :articleId
+                """, batch), chapters.size());
+        deleteChapterImages(requestedIds);
+        List<ImageRow> imageRows = new ArrayList<>();
+        for (Map.Entry<Long, List<Long>> entry : imagesByChapterId.entrySet()) {
+            appendImageRows(imageRows, entry.getKey(), entry.getValue());
+        }
+        insertImageRows(imageRows);
         finish(articleId, false);
     }
 
@@ -181,38 +201,92 @@ final class JdbcLiteratureContentWriter {
         finish(articleId, false);
     }
 
-    private void insertChapter(long articleId, ContentArticleWriteModel.LiteratureChapterWriteModel chapter) {
-        Long chapterId = jdbc.queryForObject("""
+    private void insertChapters(
+            long articleId,
+            List<ContentArticleWriteModel.LiteratureChapterWriteModel> chapters,
+            List<ImageRow> imageRows
+    ) {
+        if (chapters.isEmpty()) return;
+        int count = chapters.size();
+        Integer[] positions = new Integer[count];
+        String[] titles = new String[count];
+        String[] bodyHtmls = new String[count];
+        String[] searchTexts = new String[count];
+        Integer[] wordCounts = new Integer[count];
+        for (int i = 0; i < count; i++) {
+            ContentArticleWriteModel.LiteratureChapterWriteModel chapter = chapters.get(i);
+            ContentArticleWriteModel.ChapterText text = chapter.text();
+            positions[i] = chapter.position();
+            titles[i] = chapter.title();
+            bodyHtmls[i] = text.sanitizedBodyHtml();
+            searchTexts[i] = buildSearchText(chapter.title(), text.sanitizedBodyHtml(), text.plainText());
+            wordCounts[i] = text.wordCount();
+        }
+        List<Long> generatedIds = jdbc.query("""
                 INSERT INTO content.literature_chapter (article_id, position, title, body_html, search_text, word_count)
-                VALUES (:articleId, :position, :title, :bodyHtml, :searchText, :wordCount)
+                SELECT :articleId, u.position, u.title, u.body_html, u.search_text, u.word_count
+                FROM unnest(:positions, :titles, :bodyHtmls, :searchTexts, :wordCounts)
+                    WITH ORDINALITY AS u(position, title, body_html, search_text, word_count, ord)
+                ORDER BY u.ord
                 RETURNING id
-                """, textParameters(chapter).addValue("articleId", articleId), Long.class);
-        if (chapterId == null) throw new IllegalStateException("PostgreSQL did not return the created chapter ID");
-        insertImages(chapterId, chapter.text().imageAssetIds());
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("positions", new SqlArrayValue("int4", positions))
+                .addValue("titles", new SqlArrayValue("text", titles))
+                .addValue("bodyHtmls", new SqlArrayValue("text", bodyHtmls))
+                .addValue("searchTexts", new SqlArrayValue("text", searchTexts))
+                .addValue("wordCounts", new SqlArrayValue("int4", wordCounts)),
+                (rs, row) -> rs.getLong("id"));
+        if (generatedIds.size() != count) {
+            throw new IllegalStateException("PostgreSQL did not return all created chapter IDs");
+        }
+        for (int i = 0; i < count; i++) {
+            appendImageRows(imageRows, generatedIds.get(i), chapters.get(i).text().imageAssetIds());
+        }
     }
 
-    private void updateChapter(long chapterId, ContentArticleWriteModel.LiteratureChapterWriteModel chapter) {
-        requireUpdated(jdbc.update("""
+    private void updateChapters(
+            List<ContentArticleWriteModel.LiteratureChapterWriteModel> chapters,
+            List<ImageRow> imageRows
+    ) {
+        if (chapters.isEmpty()) return;
+        MapSqlParameterSource[] batch = new MapSqlParameterSource[chapters.size()];
+        List<Long> updatedChapterIds = new ArrayList<>(chapters.size());
+        for (int i = 0; i < chapters.size(); i++) {
+            ContentArticleWriteModel.LiteratureChapterWriteModel chapter = chapters.get(i);
+            long chapterId = chapter.chapterId();
+            batch[i] = textParameters(chapter).addValue("chapterId", chapterId);
+            updatedChapterIds.add(chapterId);
+            appendImageRows(imageRows, chapterId, chapter.text().imageAssetIds());
+        }
+        requireAllUpdated(jdbc.batchUpdate("""
                 UPDATE content.literature_chapter
                 SET position = :position, title = :title, body_html = :bodyHtml, search_text = :searchText,
                     word_count = :wordCount, updated_at = CURRENT_TIMESTAMP
                 WHERE id = :chapterId
-                """, textParameters(chapter).addValue("chapterId", chapterId)));
-        jdbc.update("DELETE FROM content.literature_chapter_image WHERE chapter_id = :chapterId", Map.of("chapterId", chapterId));
-        insertImages(chapterId, chapter.text().imageAssetIds());
+                """, batch), chapters.size());
+        deleteChapterImages(updatedChapterIds);
     }
 
     /** 沿用正文：只换顺序与标题。检索文本开头不是旧标题（绕过应用写入的数据）就原样保留，它可以重建 */
-    private void renameChapter(long chapterId, ContentArticleWriteModel.LiteratureChapterWriteModel chapter) {
-        requireUpdated(jdbc.update("""
+    private void renameChapters(List<ContentArticleWriteModel.LiteratureChapterWriteModel> chapters) {
+        if (chapters.isEmpty()) return;
+        MapSqlParameterSource[] batch = new MapSqlParameterSource[chapters.size()];
+        for (int i = 0; i < chapters.size(); i++) {
+            ContentArticleWriteModel.LiteratureChapterWriteModel chapter = chapters.get(i);
+            batch[i] = new MapSqlParameterSource()
+                    .addValue("chapterId", chapter.chapterId())
+                    .addValue("position", chapter.position())
+                    .addValue("title", chapter.title());
+        }
+        requireAllUpdated(jdbc.batchUpdate("""
                 UPDATE content.literature_chapter
                 SET position = :position, title = :title,
                     search_text = CASE WHEN starts_with(search_text, title)
                         THEN CAST(:title AS text) || substr(search_text, length(title) + 1) ELSE search_text END,
                     updated_at = CASE WHEN title = :title THEN updated_at ELSE CURRENT_TIMESTAMP END
                 WHERE id = :chapterId
-                """, new MapSqlParameterSource().addValue("chapterId", chapterId)
-                .addValue("position", chapter.position()).addValue("title", chapter.title())));
+                """, batch), chapters.size());
     }
 
     /**
@@ -239,18 +313,34 @@ final class JdbcLiteratureContentWriter {
                 """, Map.of("articleId", articleId));
     }
 
-    /** @param assetIds 正文里的本站插图，按首次出现的顺序、已去重 */
-    private void insertImages(long chapterId, List<Long> assetIds) {
-        if (assetIds.isEmpty()) return;
-        MapSqlParameterSource[] rows = new MapSqlParameterSource[assetIds.size()];
-        for (int position = 0; position < assetIds.size(); position++) {
-            rows[position] = new MapSqlParameterSource()
-                    .addValue("chapterId", chapterId).addValue("assetId", assetIds.get(position)).addValue("position", position);
+    private void deleteChapterImages(Collection<Long> chapterIds) {
+        if (chapterIds.isEmpty()) return;
+        jdbc.update("DELETE FROM content.literature_chapter_image WHERE chapter_id IN (:chapterIds)",
+                new MapSqlParameterSource().addValue("chapterIds", chapterIds));
+    }
+
+    private void insertImageRows(List<ImageRow> imageRows) {
+        if (imageRows.isEmpty()) return;
+        MapSqlParameterSource[] rows = new MapSqlParameterSource[imageRows.size()];
+        for (int i = 0; i < imageRows.size(); i++) {
+            ImageRow row = imageRows.get(i);
+            rows[i] = new MapSqlParameterSource()
+                    .addValue("chapterId", row.chapterId())
+                    .addValue("assetId", row.assetId())
+                    .addValue("position", row.position());
         }
         jdbc.batchUpdate("""
                 INSERT INTO content.literature_chapter_image (chapter_id, asset_id, position)
                 VALUES (:chapterId, :assetId, :position)
                 """, rows);
+    }
+
+    /** @param assetIds 正文里的本站插图，按首次出现的顺序、已去重 */
+    private static void appendImageRows(List<ImageRow> target, long chapterId, List<Long> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) return;
+        for (int position = 0; position < assetIds.size(); position++) {
+            target.add(new ImageRow(chapterId, assetIds.get(position), position));
+        }
     }
 
     private static MapSqlParameterSource textParameters(ContentArticleWriteModel.LiteratureChapterWriteModel chapter) {
@@ -259,15 +349,25 @@ final class JdbcLiteratureContentWriter {
                 .addValue("position", chapter.position())
                 .addValue("title", chapter.title())
                 .addValue("bodyHtml", text.sanitizedBodyHtml())
-                .addValue("searchText", chapter.title() + "\n" + (text.sanitizedBodyHtml().contains("data-hide")
-                        ? ContentBodyMarkup.publicText(text.sanitizedBodyHtml())
-                        : text.plainText()))
+                .addValue("searchText", buildSearchText(chapter.title(), text.sanitizedBodyHtml(), text.plainText()))
                 .addValue("wordCount", text.wordCount());
     }
 
-    private static void requireUpdated(int updated) {
-        if (updated != 1) throw new BusinessException(409, "小说章节在编辑期间已发生变化");
+    private static String buildSearchText(String title, String sanitizedBodyHtml, String plainText) {
+        String publicBodyText = sanitizedBodyHtml.contains("data-hide")
+                ? ContentBodyMarkup.publicText(sanitizedBodyHtml)
+                : plainText;
+        return title + "\n" + publicBodyText;
+    }
+
+    private static void requireAllUpdated(int[] counts, int expected) {
+        if (counts.length != expected) throw new BusinessException(409, "小说章节在编辑期间已发生变化");
+        for (int updated : counts) {
+            if (updated != 1) throw new BusinessException(409, "小说章节在编辑期间已发生变化");
+        }
     }
 
     private record ExistingChapter(long id, int position, String title) { }
+
+    private record ImageRow(long chapterId, long assetId, int position) { }
 }
