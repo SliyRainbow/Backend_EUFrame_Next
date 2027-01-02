@@ -503,38 +503,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         if ("DELETED".equals(target.status())) {
             return 0;
         }
-        CommentThreadLocks.lockRootOf(jdbc, commentId);
-        Integer visibleRemoved = jdbc.queryForObject("""
-                WITH doomed AS (
-                    SELECT c.id, c.article_id, c.status
-                    FROM interaction.comment c
-                    WHERE c.article_id = :articleId
-                      AND (c.id = :commentId OR c.parent_id = :commentId)
-                      AND c.status <> 'DELETED'
-                    FOR UPDATE
-                ), removed AS (
-                    UPDATE interaction.comment c
-                    SET status = 'DELETED', pinned = false, pinned_at = NULL,
-                        deleted_by = :actorId, deleted_at = CURRENT_TIMESTAMP,
-                        delete_reason = '作者自行删除', updated_at = CURRENT_TIMESTAMP, version = c.version + 1
-                    FROM doomed d
-                    WHERE c.id = d.id
-                    RETURNING d.article_id, d.status AS previous_status
-                ), visible AS (
-                    SELECT article_id, count(*)::integer AS n FROM removed WHERE previous_status = 'VISIBLE' GROUP BY article_id
-                ), counted AS (
-                    UPDATE content.article_stat s
-                    SET comment_count = GREATEST(0, s.comment_count - v.n), updated_at = CURRENT_TIMESTAMP
-                    FROM visible v
-                    WHERE s.article_id = v.article_id
-                    RETURNING s.article_id
-                )
-                SELECT COALESCE((SELECT sum(n)::integer FROM visible), 0)
-                """, new MapSqlParameterSource()
-                .addValue("articleId", articleId)
-                .addValue("commentId", commentId)
-                .addValue("actorId", actorId), Integer.class);
-        return visibleRemoved == null ? 0 : visibleRemoved;
+        return CommentThreadLocks.softDeleteThread(jdbc, articleId, commentId, actorId, "作者自行删除", true).visible();
     }
 
     @Override
