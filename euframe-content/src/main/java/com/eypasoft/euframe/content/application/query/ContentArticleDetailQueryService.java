@@ -43,9 +43,10 @@ public class ContentArticleDetailQueryService implements GetContentArticleDetail
     public Optional<ContentArticleDetailView> getPublicDetail(long articleId, Long viewerId) {
         return cachedDetails.read(articleId).map(detail -> {
             access.requireReadable(detail, viewerId);
-            return detail.withBodyHtml(bodyAccess.readable(
-                articleId, Long.parseLong(detail.authorId()), viewerId, detail.bodyHtml()))
-                .withDownloads(bodyAccess.downloads(articleId, Long.parseLong(detail.authorId()), viewerId, detail.downloads()));
+            long authorId = Long.parseLong(detail.authorId());
+            ContentBodyAccessService.GrantResolver resolver = bodyAccess.resolver(viewerId);
+            return detail.withBodyHtml(resolver.readable(articleId, authorId, detail.bodyHtml()))
+                    .withDownloads(resolver.downloads(articleId, authorId, detail.downloads()));
         });
     }
 

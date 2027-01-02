@@ -6,6 +6,7 @@ import com.eypasoft.euframe.content.ContentPolicyTestFixture;
 
 import com.eypasoft.euframe.content.adapter.out.sanitization.JsoupContentBodyPolicy;
 import com.eypasoft.euframe.content.application.command.CreateContentArticleCommand;
+import com.eypasoft.euframe.content.application.port.out.ArticleParticipationPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ArticleTaxonomyReader;
 import com.eypasoft.euframe.content.application.port.out.ContentArticleReader;
@@ -14,6 +15,7 @@ import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.port.out.PreviewMediaDelivery;
 import com.eypasoft.euframe.content.application.port.out.RichTextSanitizerPort;
 import com.eypasoft.euframe.content.application.port.out.TaxonomyCatalogPort;
+import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -23,12 +25,14 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.eypasoft.euframe.content.api.model.ArticleRevisionStatus;
@@ -38,6 +42,7 @@ import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ArticleVisibility;
 import com.eypasoft.euframe.content.domain.model.ContentArticle;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
 import com.eypasoft.euframe.content.api.model.GameArchitecture;
 import com.eypasoft.euframe.content.domain.model.GameContent;
 import com.eypasoft.euframe.content.api.model.GamePlatform;
@@ -225,6 +230,52 @@ class ContentArticleDetailQueryServiceTest {
         assertNull(chapters.get(2).id());
         assertNull(chapters.get(2).publishedAt());
         assertEquals(19, literature.wordCount());
+    }
+
+    @Test
+    void getPublicDetailChecksPassAndCommentAtMostOnceWhenBothBodyAndDownloadsAreGated() {
+        ArticleParticipationPort participation = mock(ArticleParticipationPort.class);
+        ViewerAccessPassPort passes = mock(ViewerAccessPassPort.class);
+        CachedContentArticleDetails cached = mock(CachedContentArticleDetails.class);
+        when(participation.hasVisibleComment(1L, 10L)).thenReturn(true);
+        when(passes.activePassRating(10L)).thenReturn(Optional.empty());
+
+        Instant now = Instant.parse("2026-07-18T12:00:00Z");
+        ContentArticleDetailView cachedView = new ContentArticleDetailView(
+                "1", "9", ArticleType.VIDEO, ArticleStatus.PUBLISHED, ArticleVisibility.PUBLIC, "Video", "Summary",
+                "<p>Public</p><div data-hide=\"reply\"><p>Reply secret</p></div><div data-hide=\"pass\"><p>Pass secret</p></div>",
+                ContentRating.GENERAL, now, now, 0, List.of("tag"), List.of(), null, null,
+                new ContentArticleDetailView.StatisticsView(10, 2, 3, 4),
+                new ContentArticleDetailView.VideoContentView("VIDEO", List.of()),
+                new ContentArticleDetailView.DownloadsView(
+                        List.of(
+                                new ContentArticleDetailView.DownloadResourceView(
+                                        "101", "one.mp4", "VIDEO", 100L, DownloadPolicy.REPLY, false),
+                                new ContentArticleDetailView.DownloadResourceView(
+                                        "103", "two.mp4", "VIDEO", 100L, DownloadPolicy.PASS, false)),
+                        DownloadPolicy.PASS,
+                        false));
+        when(cached.read(1L)).thenReturn(Optional.of(cachedView));
+
+        var assembler = new ArticleDetailViewAssembler(assetReader, deliveryPort, taxonomyReader, Optional.empty());
+        var detailService = new ContentArticleDetailQueryService(
+                articleReader,
+                assembler,
+                revisions,
+                new ArticleRevisionViewAssembler(assetReader, deliveryPort, taxonomyCatalog, sanitizer),
+                cached,
+                new ContentBodyAccessService(new JsoupContentBodyPolicy(), participation, passes),
+                ContentPolicyTestFixture.allowingReads());
+
+        ContentArticleDetailView result = detailService.getPublicDetail(1L, 10L).orElseThrow();
+
+        assertTrue(result.bodyHtml().contains("Reply secret"));
+        assertFalse(result.bodyHtml().contains("Pass secret"));
+        assertFalse(result.downloads().ebookAllowed());
+        assertTrue(result.downloads().resources().get(0).allowed());
+        assertFalse(result.downloads().resources().get(1).allowed());
+        verify(participation, times(1)).hasVisibleComment(1L, 10L);
+        verify(passes, times(1)).activePassRating(10L);
     }
 
     private static ContentArticleDetailView.GameReleaseView firstRelease(ContentArticleDetailView detail) {
