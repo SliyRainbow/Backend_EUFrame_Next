@@ -53,11 +53,6 @@ public class ArticleTrendingScoreRefreshService {
         }
     }
 
-    /** 按当前业务日期立即刷新（供管理操作或测试显式触发）。 */
-    public int refreshNow() {
-        return refreshFor(clock.today());
-    }
-
     /** 按指定业务日期立即刷新，绕过调度锁用于同步测试与运维补偿。 */
     public int refreshFor(LocalDate rankingDay) {
         int processed = scores.refreshAll(rankingDay);
