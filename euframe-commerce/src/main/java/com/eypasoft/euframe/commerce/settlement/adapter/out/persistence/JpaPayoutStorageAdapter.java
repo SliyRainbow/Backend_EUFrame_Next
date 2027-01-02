@@ -5,11 +5,10 @@ import com.eypasoft.euframe.commerce.domain.WithdrawalStatus;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.PayoutPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantWithdrawal;
 import com.eypasoft.euframe.commerce.settlement.domain.SealedPayoutAccount;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -74,15 +73,19 @@ class JpaPayoutStorageAdapter implements PayoutPersistencePort {
 
     @Override
     public PageResult<MerchantWithdrawal> findWithdrawalsByMerchant(long merchantId, PageWindow window) {
-        return toPage(withdrawals.findByMerchantIdOrderByIdDesc(merchantId, request(window)), window);
+        return JpaPages.toResult(
+                withdrawals.findByMerchantIdOrderByIdDesc(merchantId, JpaPages.request(window)),
+                window, JpaPayoutStorageAdapter::toDomain);
     }
 
     @Override
     public PageResult<MerchantWithdrawal> findWithdrawalsByStatus(WithdrawalStatus status, PageWindow window) {
         // 排队与打款中按先来后到办；办结的看最近的
         boolean pending = status == WithdrawalStatus.REQUESTED || status == WithdrawalStatus.PROCESSING;
-        return toPage(pending ? withdrawals.findByStatusOrderByIdAsc(status.name(), request(window))
-                : withdrawals.findByStatusOrderByIdDesc(status.name(), request(window)), window);
+        return JpaPages.toResult(
+                pending ? withdrawals.findByStatusOrderByIdAsc(status.name(), JpaPages.request(window))
+                        : withdrawals.findByStatusOrderByIdDesc(status.name(), JpaPages.request(window)),
+                window, JpaPayoutStorageAdapter::toDomain);
     }
 
     @Override
@@ -94,15 +97,6 @@ class JpaPayoutStorageAdapter implements PayoutPersistencePort {
     public WithdrawalTotals withdrawalTotalsOf(long merchantId) {
         MerchantWithdrawalRepository.TotalsRow row = withdrawals.totals(merchantId);
         return new WithdrawalTotals(row.getWithdrawing(), row.getPaid());
-    }
-
-    private static PageRequest request(PageWindow window) {
-        return PageRequest.of(window.number(), window.size());
-    }
-
-    private static PageResult<MerchantWithdrawal> toPage(Page<MerchantWithdrawalEntity> page, PageWindow window) {
-        return PageResult.of(page.getContent().stream().map(JpaPayoutStorageAdapter::toDomain).toList(), window,
-                page.getTotalElements());
     }
 
     private static MerchantWithdrawal toDomain(MerchantWithdrawalEntity entity) {

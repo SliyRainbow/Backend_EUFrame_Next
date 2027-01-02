@@ -9,6 +9,7 @@ import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationImages;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSentiment;
 import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.commerce.evaluation.domain.ProductEvaluation;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
@@ -105,7 +106,7 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
     @Override
     public PageResult<ProductEvaluation> findVisibleByProduct(long productId, EvaluationFilter filter,
                                                               PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ProductEvaluationEntity> page;
         if (filter == EvaluationFilter.WITH_IMAGES) {
             page = evaluations.findVisibleWithImagesByProduct(productId, request);
@@ -116,7 +117,7 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
             short max = (short) (sentiment == null ? 5 : sentiment.maxScore());
             page = evaluations.findVisibleByProductAndScore(productId, min, max, request);
         }
-        return toPage(page, window);
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override
@@ -131,24 +132,24 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
     @Override
     public PageResult<ProductEvaluation> findVisibleByMerchant(long merchantId, ReplyFilter filter,
                                                                PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ProductEvaluationEntity> page = switch (filter) {
             case ALL -> evaluations.findVisibleByMerchant(merchantId, request);
             case REPLIED -> evaluations.findVisibleRepliedByMerchant(merchantId, request);
             case UNREPLIED -> evaluations.findVisibleUnrepliedByMerchant(merchantId, request);
         };
-        return toPage(page, window);
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override
     public PageResult<ProductEvaluation> findForModeration(EvaluationVisibility filter, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ProductEvaluationEntity> page = switch (filter) {
             case ALL -> evaluations.findAllByOrderByCreatedAtDescIdDesc(request);
             case VISIBLE -> evaluations.findByHiddenAtIsNullOrderByCreatedAtDescIdDesc(request);
             case HIDDEN -> evaluations.findByHiddenAtIsNotNullOrderByCreatedAtDescIdDesc(request);
         };
-        return toPage(page, window);
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override
@@ -203,11 +204,7 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
-        return toPage(evaluations.findAll(spec, request), window);
-    }
-
-    private PageResult<ProductEvaluation> toPage(Page<ProductEvaluationEntity> page, PageWindow window) {
-        return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+        return JpaPages.toBatchResult(evaluations.findAll(spec, request), window, this::toDomainBatch);
     }
 
     private static void applyMutableState(ProductEvaluationEntity entity, ProductEvaluation evaluation) {

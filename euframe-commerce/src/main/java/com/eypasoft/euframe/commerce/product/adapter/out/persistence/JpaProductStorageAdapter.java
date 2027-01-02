@@ -13,6 +13,7 @@ import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
@@ -118,17 +119,18 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
 
     @Override
     public PageResult<Product> findByMerchant(long merchantId, ProductStatus status, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ProductEntity> page = status == null
                 ? products.findByMerchantIdOrderByIdDesc(merchantId, request)
                 : products.findByMerchantIdAndStatusOrderByIdDesc(merchantId, status.name(), request);
-        return toPage(page, window);
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override
     public PageResult<Product> findByStatus(ProductStatus status, PageWindow window) {
-        return toPage(products.findByStatusOrderByCreatedAtAscIdAsc(
-                status.name(), PageRequest.of(window.number(), window.size())), window);
+        return JpaPages.toBatchResult(
+                products.findByStatusOrderByCreatedAtAscIdAsc(status.name(), JpaPages.request(window)),
+                window, this::toDomainBatch);
     }
 
     @Override
@@ -440,10 +442,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     private ProductEntity loadForUpdate(long productId) {
         return products.findById(productId).orElseThrow(() ->
                 new IllegalStateException("product disappeared before save: " + productId));
-    }
-
-    private PageResult<Product> toPage(Page<ProductEntity> page, PageWindow window) {
-        return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
     }
 
     /** 一次 IN 查询装配全部规格与图册/参数，而不是每件商品各查一次。 */
