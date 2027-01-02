@@ -70,7 +70,6 @@ class UserGrowthStatsBatchQueryTest {
         assertThat(stats.getOnceTasks().getFirst().getDoneCount()).isEqualTo(1);
         assertThat(stats.getOnceTasks().getFirst().isFinished()).isTrue();
         verify(rewards, times(1)).taskCompletionSummaries(7L, List.of("DAILY_LOGIN", "ONCE_REGISTER"), START_OF_TODAY);
-        verify(rewards, never()).taskCompletions(anyLong(), any(Instant.class));
     }
 
     @Test
@@ -88,7 +87,6 @@ class UserGrowthStatsBatchQueryTest {
         assertThat(stats.getDailyTasks()).isEmpty();
         assertThat(stats.getOnceTasks()).isEmpty();
         verify(rewards, never()).taskCompletionSummaries(anyLong(), anyCollection(), any(Instant.class));
-        verify(rewards, never()).taskCompletions(anyLong(), any(Instant.class));
     }
 
     @Test
@@ -99,7 +97,6 @@ class UserGrowthStatsBatchQueryTest {
         when(rules.tasks()).thenReturn(tasks);
         assertThat(service.getUserGrowthStats(7L).getDailyTasks()).hasSize(40);
         verify(rewards, times(1)).taskCompletionSummaries(eq(7L), any(Collection.class), eq(START_OF_TODAY));
-        verify(rewards, never()).taskCompletions(anyLong(), any(Instant.class));
     }
 
     private static GrowthRuleDTO.Task task(String code, String type, int limit, boolean active) {

@@ -12,7 +12,6 @@ import java.util.Optional;
 public interface GrowthRewardPersistencePort {
     Optional<Reward> find(Long userId, String businessKey);
     long completedTaskCount(Long userId, String taskCode, Instant since);
-    Map<String, Long> taskCompletions(Long userId, Instant since);
     Map<String, TaskCompletionSummary> taskCompletionSummaries(Long userId, Collection<String> taskCodes, Instant startOfToday);
     void record(Reward reward);
     void appendExperience(ExperienceChange change);
