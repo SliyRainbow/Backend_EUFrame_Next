@@ -95,7 +95,7 @@ public class SearchService {
             return List.of();
         }
         int effectiveLimit = normalizeTrendingLimit(limit);
-        ContentRating effectiveRating = effectiveRating(viewerRating);
+        ContentRating effectiveRating = ContentRating.orDefault(viewerRating);
         List<ContentSearchView.TrendingTag> tags = content.trendingTags(effectiveLimit, effectiveRating);
         if (tags == null || tags.isEmpty()) {
             return List.of();
@@ -119,7 +119,7 @@ public class SearchService {
 
     public String trendingCacheKey(int limit, ContentRating viewerRating) {
         RuntimeSettingsProvider.FeatureModules modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
-        return normalizeTrendingLimit(limit) + ":" + effectiveRating(viewerRating).name() + ":" + modules.contentMask();
+        return normalizeTrendingLimit(limit) + ":" + ContentRating.orDefault(viewerRating).name() + ":" + modules.contentMask();
     }
 
     private static int normalizeTrendingLimit(int limit) {
@@ -127,10 +127,6 @@ public class SearchService {
             return 1;
         }
         return Math.min(limit, MAX_TRENDING_LIMIT);
-    }
-
-    private static ContentRating effectiveRating(ContentRating viewerRating) {
-        return viewerRating == null ? ContentRating.GENERAL : viewerRating;
     }
 
     public SearchResponse searchOverview(String keyword, ContentRating viewerRating, ForumSearchViewer viewer) {

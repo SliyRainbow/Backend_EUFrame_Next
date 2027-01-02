@@ -160,8 +160,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     @Override
     public List<FeedRow> read(FeedRequest request) {
         // 分级上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧
-        ContentRating viewerRating = request.viewerRating() == null
-                ? ContentRating.GENERAL : request.viewerRating();
+        ContentRating viewerRating = ContentRating.orDefault(request.viewerRating());
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("limit", request.limit())
                 .addValue("viewerRatings", viewerRating.atMostNames());
@@ -220,7 +219,7 @@ public class JdbcContentFeedReader implements ContentFeedReader {
     public List<FeedRow> readByIds(Collection<Long> articleIds, ContentRating viewerRating) {
         if (articleIds.isEmpty()) return List.of();
         MapSqlParameterSource parameters = new MapSqlParameterSource()
-                .addValue("viewerRatings", (viewerRating == null ? ContentRating.GENERAL : viewerRating).atMostNames())
+                .addValue("viewerRatings", ContentRating.orDefault(viewerRating).atMostNames())
                 .addValue("articleIds", articleIds);
         String candidateSql = "SELECT a.id, a.published_at FROM content.article a " + WHERE_PUBLIC
                 + " AND a.id IN (:articleIds)" + ContentVisibilitySql.enabledTypes(access, parameters);

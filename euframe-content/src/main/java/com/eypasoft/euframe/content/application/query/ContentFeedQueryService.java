@@ -136,7 +136,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         if (feedSort == ContentFeedReader.FeedSort.CURATED) {
             List<ContentFeedReader.FeedRow> curatedRows = reader.read(
                     new ContentFeedReader.FeedRequest(
-                            articleType, feedSort, null, pageSize, effective(viewerRating),
+                            articleType, feedSort, null, pageSize, ContentRating.orDefault(viewerRating),
                             termIds, List.of(), null, clock.today()
                     )
             );
@@ -147,7 +147,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
                 : new Anchor(decodeCursor(cursor, articleType, normalizedCategory), null, null);
         List<ContentFeedReader.FeedRow> fetched = reader.read(
                 new ContentFeedReader.FeedRequest(
-                        articleType, feedSort, anchor.cursor(), pageSize + 1, effective(viewerRating), termIds, List.of(),
+                        articleType, feedSort, anchor.cursor(), pageSize + 1, ContentRating.orDefault(viewerRating), termIds, List.of(),
                         anchor.seed(), anchor.rankingDay()
                 )
         );
@@ -170,7 +170,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
                 ? null : ContentFeedReader.FeedCursor.latest(before.at(), before.idBelow());
         return toItems(reader.read(new ContentFeedReader.FeedRequest(
                 null, ContentFeedReader.FeedSort.LATEST, anchor, Math.min(limit, MAX_LIMIT),
-                effective(viewerRating), List.of(), List.copyOf(authorIds)
+                ContentRating.orDefault(viewerRating), List.of(), List.copyOf(authorIds)
         )));
     }
 
@@ -181,7 +181,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         var modules = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings);
         List<Long> requested = articleIds.stream().filter(Objects::nonNull).distinct().limit(MAX_IDS).toList();
         Map<Long, ContentFeedReader.FeedRow> visible = new HashMap<>();
-        reader.readByIds(requested, effective(viewerRating)).forEach(row -> {
+        reader.readByIds(requested, ContentRating.orDefault(viewerRating)).forEach(row -> {
             if (modules.allowsArticleType(row.type().name())) {
                 visible.put(row.id(), row);
             }
@@ -201,12 +201,7 @@ public class ContentFeedQueryService implements GetContentFeedUseCase, ListConte
         String normalizedCategory = category == null || category.isBlank()
                 ? "all" : category.trim().toLowerCase(Locale.ROOT);
         return normalizedType + ':' + normalizedSort + ':' + normalizedSize + ':'
-                + effective(viewerRating).name() + ':' + normalizedCategory;
-    }
-
-    /** 分级上限缺省时回退至最严格的 {@link ContentRating#GENERAL}，保证访问控制默认收紧。 */
-    private static ContentRating effective(ContentRating viewerRating) {
-        return viewerRating == null ? ContentRating.GENERAL : viewerRating;
+                + ContentRating.orDefault(viewerRating).name() + ':' + normalizedCategory;
     }
 
     /** 按页批量加载作者资料、封面与预览媒体资产，避免逐条回表引发 N+1 查询。 */

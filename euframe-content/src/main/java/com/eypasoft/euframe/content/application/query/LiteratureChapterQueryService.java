@@ -55,6 +55,6 @@ public class LiteratureChapterQueryService implements ReadLiteratureChapterUseCa
     /** 作者读自己的作品不受分级限制；上限缺失按最严处理，门禁的失败方向必须是收紧 */
     private static boolean readableBy(LiteratureChapterReader.ReadableChapterRow row, Long viewerId, ContentRating viewerRating) {
         if (viewerId != null && viewerId == row.authorId()) return true;
-        return (viewerRating == null ? ContentRating.GENERAL : viewerRating).allows(row.rating());
+        return ContentRating.orDefault(viewerRating).allows(row.rating());
     }
 }

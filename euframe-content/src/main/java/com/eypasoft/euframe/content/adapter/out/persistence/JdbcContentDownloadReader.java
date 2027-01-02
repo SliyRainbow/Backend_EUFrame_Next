@@ -42,7 +42,7 @@ public class JdbcContentDownloadReader implements ContentDownloadReader {
                         + (articleId == null ? "" : " AND a.id = :articleId"),
                 new MapSqlParameterSource().addValue("assetId", assetId).addValue("articleId", articleId)
                         .addValue("viewerId", viewerId == null ? 0L : viewerId)
-                        .addValue("viewerRatings", (rating == null ? ContentRating.GENERAL : rating).atMostNames()),
+                        .addValue("viewerRatings", ContentRating.orDefault(rating).atMostNames()),
                 (rs, row) -> new Permission(rs.getLong("id"), rs.getLong("author_id"),
                         DownloadPolicy.valueOf(rs.getString("policy"))));
     }

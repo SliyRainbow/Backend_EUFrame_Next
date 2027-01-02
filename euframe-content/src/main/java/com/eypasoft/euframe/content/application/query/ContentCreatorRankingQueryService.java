@@ -36,15 +36,10 @@ public class ContentCreatorRankingQueryService implements RankContentCreatorsUse
     )
     public List<ContentCreatorView> topCreators(int limit, ContentRating viewerRating) {
         if (limit <= 0) return List.of();
-        return reader.topCreators(Math.min(limit, MAX_LIMIT), effectiveRating(viewerRating));
+        return reader.topCreators(Math.min(limit, MAX_LIMIT), ContentRating.orDefault(viewerRating));
     }
 
     public static String cacheKey(int limit, ContentRating viewerRating) {
-        return Math.min(limit, MAX_LIMIT) + ":" + effectiveRating(viewerRating).name();
-    }
-
-    /** 分级上限缺失按最严处理，与 feed 的兜底方向一致 */
-    private static ContentRating effectiveRating(ContentRating viewerRating) {
-        return viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        return Math.min(limit, MAX_LIMIT) + ":" + ContentRating.orDefault(viewerRating).name();
     }
 }

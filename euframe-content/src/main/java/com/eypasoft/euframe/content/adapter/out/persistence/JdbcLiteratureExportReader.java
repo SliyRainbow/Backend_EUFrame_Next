@@ -29,7 +29,7 @@ public class JdbcLiteratureExportReader implements LiteratureExportReader {
         if (header.isEmpty()) return Optional.empty();
         Header book = header.get();
         if ((viewerId == null || viewerId != book.authorId())
-                && !(rating == null ? ContentRating.GENERAL : rating).allows(book.rating())) {
+                && !ContentRating.orDefault(rating).allows(book.rating())) {
             throw new BusinessException(403, "该内容受内容分级限制");
         }
         // Check before materializing bodies. The same snapshot protects this bound against concurrent edits.

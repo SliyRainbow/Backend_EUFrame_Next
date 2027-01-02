@@ -512,7 +512,7 @@ public class MeilisearchContentSearchAdapter implements ContentSearchReader, Con
     }
 
     private static String ratingFilter(ContentRating viewerRating) {
-        ContentRating safe = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating safe = ContentRating.orDefault(viewerRating);
         String joined = safe.atMostNames().stream()
                 .map(MeilisearchClient::quoteFilterLiteral)
                 .collect(Collectors.joining(", "));

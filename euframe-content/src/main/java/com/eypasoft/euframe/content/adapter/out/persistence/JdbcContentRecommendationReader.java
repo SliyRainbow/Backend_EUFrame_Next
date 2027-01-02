@@ -380,7 +380,7 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
 
     /** 分级上限缺失按最严（GENERAL）处理：门禁的失败方向必须是收紧。 */
     private static MapSqlParameterSource viewer(ContentRating viewerRating) {
-        ContentRating effective = viewerRating == null ? ContentRating.GENERAL : viewerRating;
+        ContentRating effective = ContentRating.orDefault(viewerRating);
         return new MapSqlParameterSource("viewerRatings", effective.atMostNames());
     }
 

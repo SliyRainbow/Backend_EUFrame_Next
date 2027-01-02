@@ -100,7 +100,7 @@ public class LiteratureReadingProgressService implements LiteratureReadingProgre
 
     private static boolean readableBy(LiteratureChapterReader.ReadableChapterRow row, long viewerId, ContentRating viewerRating) {
         if (viewerId == row.authorId()) return true;
-        return (viewerRating == null ? ContentRating.GENERAL : viewerRating).allows(row.rating());
+        return ContentRating.orDefault(viewerRating).allows(row.rating());
     }
 
     private static LiteratureReadingProgressView toView(LiteratureReadingProgressStore.StoredProgress row) {
