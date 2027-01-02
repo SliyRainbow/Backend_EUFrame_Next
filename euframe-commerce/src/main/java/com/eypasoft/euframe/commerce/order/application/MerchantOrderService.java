@@ -51,7 +51,7 @@ public class MerchantOrderService {
     public PageResult<MerchantOrderView> list(long userId, OrderStatus status, PageWindow window) {
         Merchant merchant = workspace.requireMerchant(userId);
         PageResult<ShopOrder> page = orders.findByMerchant(merchant.id(), status, window);
-        Map<Long, IdentityAccountView> buyers = resolveBuyers(page.content());
+        Map<Long, IdentityAccountView> buyers = OrderViews.resolveBuyers(page.content(), accounts);
         // 本店名片整页只取一次：订单视图买家、商户、平台共用，字段要齐
         MerchantSummary seller = merchants.summaryOf(merchant);
         return page.map(order -> toMerchantView(order, seller, buyers));
@@ -63,7 +63,7 @@ public class MerchantOrderService {
         Merchant merchant = workspace.requireMerchant(userId);
         ShopOrder order = requireOwnOrder(merchant, orderId);
         return new MerchantOrderDetail(
-                toMerchantView(order, merchants.summaryOf(merchant), resolveBuyers(List.of(order))),
+                toMerchantView(order, merchants.summaryOf(merchant), OrderViews.resolveBuyers(List.of(order), accounts)),
                 orders.findEvents(orderId));
     }
 
@@ -88,21 +88,13 @@ public class MerchantOrderService {
                 .orElseThrow(() -> new BusinessException(404, "commerce.order.not_found", "订单不存在"));
     }
 
-    /** 批量加载当前页订单买家的账户名片（展示名与头像），避免逐单查询。 */
-    private Map<Long, IdentityAccountView> resolveBuyers(List<ShopOrder> page) {
-        List<Long> buyerIds = page.stream().map(ShopOrder::buyerUserId).distinct().toList();
-        if (buyerIds.isEmpty()) return Map.of();
-        return accounts.findByIds(buyerIds);
-    }
-
     private MerchantOrderView toMerchantView(ShopOrder order, MerchantSummary seller,
                                              Map<Long, IdentityAccountView> buyers) {
         IdentityAccountView buyer = buyers.get(order.buyerUserId());
-        String buyerName = buyer != null ? buyer.displayName() : null;
-        String buyerAvatarUrl = buyer != null && buyer.avatar() != null && !buyer.avatar().isBlank()
-                ? buyer.avatar().trim()
-                : null;
-        return new MerchantOrderView(OrderViews.of(order, seller), buyerName, buyerAvatarUrl);
+        return new MerchantOrderView(
+                OrderViews.of(order, seller),
+                OrderViews.buyerDisplayName(buyer),
+                OrderViews.buyerAvatarUrl(buyer));
     }
 
     /**

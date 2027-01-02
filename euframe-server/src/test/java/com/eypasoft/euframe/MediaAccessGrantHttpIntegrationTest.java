@@ -1,5 +1,6 @@
 package com.eypasoft.euframe;
 
+import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.objectstorage.DeliveryMode;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProvider;
 import com.eypasoft.euframe.objectstorage.ObjectStorageProviderFactory;
@@ -13,6 +14,7 @@ import com.eypasoft.euframe.system.service.StorageLocationAdminService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +22,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -44,6 +47,11 @@ class MediaAccessGrantHttpIntegrationTest extends ApplicationHttpTestSupport {
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json = JsonMapper.builder().build();
     @TempDir Path root;
+
+    @BeforeEach
+    void resetCachedSessionCookieDomain(@Autowired MediaDeliveryPort delivery) {
+        ReflectionTestUtils.setField(delivery, "cookieDomain", null);
+    }
 
     @Test
     void nativeLocalTicketsAreScopedReplayableForRangesAndRevokedWithTheUserSession(

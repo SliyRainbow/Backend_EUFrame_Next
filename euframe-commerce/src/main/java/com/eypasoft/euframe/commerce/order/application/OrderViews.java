@@ -8,6 +8,11 @@ import com.eypasoft.euframe.commerce.order.domain.Consignee;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 订单聚合到买家、商户和平台共用查询投影的转换。
@@ -80,5 +85,22 @@ public final class OrderViews {
                 line.quantity(),
                 line.lineTotalAmount(),
                 line.lineTotalPoints());
+    }
+
+    /** 批量加载订单买家的账户名片（展示名与头像），避免逐单查询。 */
+    static Map<Long, IdentityAccountView> resolveBuyers(List<ShopOrder> orders, IdentityAccountDirectory accounts) {
+        List<Long> buyerIds = orders.stream().map(ShopOrder::buyerUserId).distinct().toList();
+        if (buyerIds.isEmpty()) return Map.of();
+        return accounts.findByIds(buyerIds);
+    }
+
+    static String buyerDisplayName(IdentityAccountView buyer) {
+        return buyer != null ? buyer.displayName() : null;
+    }
+
+    static String buyerAvatarUrl(IdentityAccountView buyer) {
+        return buyer != null && buyer.avatar() != null && !buyer.avatar().isBlank()
+                ? buyer.avatar().trim()
+                : null;
     }
 }
