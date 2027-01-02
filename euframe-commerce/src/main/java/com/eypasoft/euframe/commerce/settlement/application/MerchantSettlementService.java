@@ -92,12 +92,27 @@ public class MerchantSettlementService {
         return clock.instant().minus(AfterSale.AFTER_RECEIPT_WINDOW).minus(SAFETY_MARGIN);
     }
 
+    /** 一次批量结算开始前加载全部分级抽成，避免逐单持锁重复扫表。 */
+    Map<String, MerchantTier> loadTiersByCode() {
+        return merchants.findTiers().stream()
+                .collect(Collectors.toMap(MerchantTier::code, Function.identity()));
+    }
+
     /**
-     * 由 {@link MerchantSettlementJob} 逐单调用，以独立事务结算订单。
+     * 以独立事务结算单笔订单（供单笔调用方使用）。
      *
      * @return 满足条件且本次完成结算时为 true；订单已结算或存在售后等情况时为 false
      */
     public boolean settle(long orderId) {
+        return settle(orderId, loadTiersByCode());
+    }
+
+    /**
+     * 由 {@link MerchantSettlementJob} 逐单调用，使用本轮预加载的商户分级以独立事务结算订单。
+     *
+     * @return 满足条件且本次完成结算时为 true；订单已结算或存在售后等情况时为 false
+     */
+    boolean settle(long orderId, Map<String, MerchantTier> tiersByCode) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
             ShopOrder order = orders.findByIdForUpdate(orderId).orElse(null);
             if (order == null || !isDue(order) || afterSales.findOpenByOrder(orderId).isPresent()) return false;
@@ -107,7 +122,7 @@ public class MerchantSettlementService {
             MerchantSettlement settlement = order.paymentMethod() == PaymentMethod.POINTS
                     ? MerchantSettlement.ofPoints(order.id(), shop.id(), order.totalPoints(), now)
                     : MerchantSettlement.ofMoney(order.id(), shop.id(), order.paymentMethod(), order.totalAmount(),
-                            order.shippingAmount(), commissionRateOf(shop), now);
+                            order.shippingAmount(), commissionRateOf(shop, tiersByCode), now);
             order.markSettled(now);
             orders.save(order);
             settlements.save(settlement);
@@ -155,10 +170,8 @@ public class MerchantSettlementService {
         return received != null && received.isBefore(receivedBefore());
     }
 
-    private BigDecimal commissionRateOf(Merchant shop) {
-        Map<String, MerchantTier> tiers = merchants.findTiers().stream()
-                .collect(Collectors.toMap(MerchantTier::code, Function.identity()));
-        MerchantTier tier = tiers.get(shop.tierCode());
+    private BigDecimal commissionRateOf(Merchant shop, Map<String, MerchantTier> tiersByCode) {
+        MerchantTier tier = tiersByCode.get(shop.tierCode());
         if (tier == null) throw new IllegalStateException("shop tier missing: " + shop.tierCode());
         return tier.commissionRate();
     }

@@ -3,8 +3,11 @@ package com.eypasoft.euframe.commerce.settlement.application;
 import com.eypasoft.euframe.commerce.aftersale.application.InMemoryAfterSales;
 import com.eypasoft.euframe.commerce.aftersale.domain.AfterSale;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
+import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
+import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantPersistencePort;
+import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
@@ -28,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.mockito.AdditionalAnswers;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -64,15 +70,23 @@ class MerchantSettlementServiceTest {
 
     /** 两件同款（单价 39.90 元或 400 积分），已付款、已发货，在 {@code receivedAt} 确认收货。 */
     private ShopOrder fulfilledOrder(PaymentMethod method, Instant receivedAt) {
-        ShopOrder order = paidOrder(method);
+        return fulfilledOrder(MERCHANT, method, receivedAt);
+    }
+
+    private ShopOrder fulfilledOrder(long merchantId, PaymentMethod method, Instant receivedAt) {
+        ShopOrder order = paidOrder(merchantId, method);
         order.ship("顺丰速运", "SF1001", null, receivedAt.minus(Duration.ofDays(2)));
         order.confirmReceipt(receivedAt);
         return orders.save(order);
     }
 
     private ShopOrder paidOrder(PaymentMethod method) {
+        return paidOrder(MERCHANT, method);
+    }
+
+    private ShopOrder paidOrder(long merchantId, PaymentMethod method) {
         String orderNo = "20261001" + String.format("%04d", orderSequence.incrementAndGet());
-        ShopOrder order = OrderTestFixtures.pendingOrder(orderNo, BUYER, MERCHANT,
+        ShopOrder order = OrderTestFixtures.pendingOrder(orderNo, BUYER, merchantId,
                 List.of(OrderLine.of(100L, 7L, "亚克力立牌", "标准款", new BigDecimal("39.90"), 400L, 2)),
                 "key-" + orderNo, RECEIVED.minus(Duration.ofDays(3)));
         order.markPaid(method, RECEIVED.minus(Duration.ofDays(3)));
@@ -216,5 +230,78 @@ class MerchantSettlementServiceTest {
 
         verify(mockedOrders).findOrderNosByIds(List.of(settledOrder.id()));
         verify(mockedOrders, never()).findAllByIds(any());
+    }
+
+    @Test
+    void sweepBatchLoadsCommissionTiersOnceAcrossMultipleOrdersAndPreservesCommissions() {
+        long premiumMerchant = 12L;
+        long premiumShopkeeper = 32L;
+        merchants.withShop(premiumMerchant, premiumShopkeeper);
+        merchants.save(new Merchant(premiumMerchant, premiumShopkeeper, MerchantStorageStub.DISPLAY_NAME,
+                null, null, MerchantStatus.ACTIVE, "PREMIUM"));
+
+        ShopOrder standardCash = fulfilledOrder(MERCHANT, PaymentMethod.CASH, RECEIVED);
+        ShopOrder standardBalance = fulfilledOrder(MERCHANT, PaymentMethod.BALANCE, RECEIVED.plusSeconds(30));
+        ShopOrder premiumCash = fulfilledOrder(premiumMerchant, PaymentMethod.CASH, RECEIVED.plusSeconds(60));
+        ShopOrder pointsOrder = fulfilledOrder(MERCHANT, PaymentMethod.POINTS, RECEIVED.plusSeconds(90));
+
+        MerchantPersistencePort trackedMerchants = mock(MerchantPersistencePort.class,
+                AdditionalAnswers.delegatesTo(merchants));
+        MerchantSettlementService service = new MerchantSettlementService(
+                settlements, payouts, orders, afterSales, trackedMerchants, merchants.workspace(),
+                wallet, TransactionOperations.withoutTransaction(), Clock.fixed(DUE.plusSeconds(120), ZoneOffset.UTC));
+        ScheduledTaskRunner runNow = (name, lease, task) -> {
+            task.run();
+            return true;
+        };
+
+        new MerchantSettlementJob(settlements, service, runNow).sweep();
+
+        verify(trackedMerchants, times(1)).findTiers();
+        assertThat(orders.findById(standardCash.id()).orElseThrow().settledAt()).isNotNull();
+        assertThat(orders.findById(standardBalance.id()).orElseThrow().settledAt()).isNotNull();
+        assertThat(orders.findById(premiumCash.id()).orElseThrow().settledAt()).isNotNull();
+        assertThat(orders.findById(pointsOrder.id()).orElseThrow().settledAt()).isNotNull();
+
+        List<MerchantSettlement> standardSettlements = settlements.findByMerchant(MERCHANT, new PageWindow(0, 20))
+                .content();
+        assertThat(standardSettlements).hasSize(3);
+        assertThat(standardSettlements).filteredOn(s -> s.orderId() == standardCash.id()).singleElement()
+                .satisfies(s -> {
+                    assertThat(s.commissionRate()).isEqualByComparingTo("0.05");
+                    assertThat(s.commissionAmount()).isEqualByComparingTo("3.99");
+                    assertThat(s.netAmount()).isEqualByComparingTo("75.81");
+                });
+        assertThat(standardSettlements).filteredOn(s -> s.orderId() == standardBalance.id()).singleElement()
+                .satisfies(s -> {
+                    assertThat(s.commissionRate()).isEqualByComparingTo("0.05");
+                    assertThat(s.commissionAmount()).isEqualByComparingTo("3.99");
+                    assertThat(s.netAmount()).isEqualByComparingTo("75.81");
+                });
+
+        // 优选商户抽 3%：79.80 * 0.03 = 2.394 -> 四舍五入 2.39，店铺所得 77.41
+        MerchantSettlement premiumSettlement = settlements.findByMerchant(premiumMerchant, new PageWindow(0, 20))
+                .content().getFirst();
+        assertThat(premiumSettlement.orderId()).isEqualTo(premiumCash.id());
+        assertThat(premiumSettlement.commissionRate()).isEqualByComparingTo("0.03");
+        assertThat(premiumSettlement.commissionAmount()).isEqualByComparingTo("2.39");
+        assertThat(premiumSettlement.netAmount()).isEqualByComparingTo("77.41");
+    }
+
+    @Test
+    void sweepBatchSkipsLoadingCommissionTiersWhenNoOrdersAreDue() {
+        MerchantPersistencePort trackedMerchants = mock(MerchantPersistencePort.class,
+                AdditionalAnswers.delegatesTo(merchants));
+        MerchantSettlementService service = new MerchantSettlementService(
+                settlements, payouts, orders, afterSales, trackedMerchants, merchants.workspace(),
+                wallet, TransactionOperations.withoutTransaction(), Clock.fixed(DUE, ZoneOffset.UTC));
+        ScheduledTaskRunner runNow = (name, lease, task) -> {
+            task.run();
+            return true;
+        };
+
+        new MerchantSettlementJob(settlements, service, runNow).sweep();
+
+        verify(trackedMerchants, never()).findTiers();
     }
 }
