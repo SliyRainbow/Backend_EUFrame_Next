@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.content.application.support;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.Sha256;
 
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
@@ -40,12 +41,7 @@ public final class MediaContentInspector {
         }
         String mimeType = detectMimeType(bytes, expectedMimeType);
         if (bytes.length != expectedSize) return new Inspection(mimeType, expectedSize, null);
-        try {
-            return new Inspection(mimeType, expectedSize,
-                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("Required digest algorithm is unavailable", exception);
-        }
+        return new Inspection(mimeType, expectedSize, Sha256.hex(bytes));
     }
 
     public static Inspection inspect(
