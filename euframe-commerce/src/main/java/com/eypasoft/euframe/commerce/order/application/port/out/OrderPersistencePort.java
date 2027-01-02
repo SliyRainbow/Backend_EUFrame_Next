@@ -100,6 +100,11 @@ public interface OrderPersistencePort {
     /** 单号查重：orderNo 生成撞 uk_shop_order_no 时重试。 */
     Optional<ShopOrder> findByOrderNo(String orderNo);
 
+    /** 轻量单号存在性检查（不加载订单行与发货记录），供结算生成单号防碰撞使用。 */
+    default boolean existsByOrderNo(String orderNo) {
+        return findByOrderNo(orderNo).isPresent();
+    }
+
     /** 超时取消扫描：待支付且创建时间早于 {@code before} 的订单，最老的在前，至多 {@code limit} 张。 */
     List<ShopOrder> findPendingBefore(Instant before, int limit);
 

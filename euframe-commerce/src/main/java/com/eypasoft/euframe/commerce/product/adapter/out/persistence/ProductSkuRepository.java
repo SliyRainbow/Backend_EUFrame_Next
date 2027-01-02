@@ -68,6 +68,34 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
                     @Param("now") Instant now);
 
     /**
+     * 批量原子扣减多个规格的库存：单条 PostgreSQL 语句先按 {@code id ASC} 加行锁，再对库存充足
+     * （或 {@code stock_quantity IS NULL} 不限量）的行扣减并递增乐观锁版本，返回实际扣减成功的 SKU ID。
+     */
+    @Transactional
+    @Query(value = """
+            WITH locked AS (
+                SELECT s.id, d.quantity
+                  FROM commerce.product_sku s
+                  JOIN UNNEST(CAST(:skuIds AS bigint[]), CAST(:quantities AS integer[])) AS d(sku_id, quantity)
+                    ON s.id = d.sku_id
+                 ORDER BY s.id ASC
+                   FOR UPDATE OF s
+            )
+            UPDATE commerce.product_sku s
+               SET stock_quantity = CASE WHEN s.stock_quantity IS NULL THEN NULL
+                                         ELSE s.stock_quantity - l.quantity END,
+                   updated_at = :now,
+                   version = s.version + 1
+              FROM locked l
+             WHERE s.id = l.id
+               AND (s.stock_quantity IS NULL OR s.stock_quantity >= l.quantity)
+            RETURNING s.id
+            """, nativeQuery = true)
+    List<Long> deductAll(@Param("skuIds") Long[] skuIds,
+                         @Param("quantities") Integer[] quantities,
+                         @Param("now") Instant now);
+
+    /**
      * 取消/退款回补同时递增乐观锁版本。不限量的规格保留 NULL。
      */
     @Modifying

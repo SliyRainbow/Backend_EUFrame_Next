@@ -23,6 +23,7 @@ import com.eypasoft.euframe.commerce.order.application.port.out.ShippingAddressP
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShippingAddress;
+import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
@@ -60,6 +61,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -189,6 +191,102 @@ class StockDeductionConcurrencyIntegrationTest {
     @Test
     void staleSkuEditCannotOverwriteACommittedRestock() {
         assertStaleEditRejected(true);
+    }
+
+    @Test
+    void deductAllUpdatesMultipleFiniteAndUnlimitedSkusInOneQuery() {
+        long skuA = insertSkuWithStock(10);
+        long skuB = insertSkuWithStock(null);
+        long skuC = insertSkuWithStock(5);
+
+        // Pass unsorted order; adapter & SQL lock and update in ascending skuId order
+        var deducted = stock.deductAll(List.of(
+                new StockPort.StockDeduction(skuC, 2),
+                new StockPort.StockDeduction(skuB, 99),
+                new StockPort.StockDeduction(skuA, 4)), Instant.now());
+
+        assertThat(deducted).containsExactlyInAnyOrder(skuA, skuB, skuC);
+        assertThat(readStock(skuA)).isEqualTo(6);
+        assertThat(readStock(skuB)).isNull();
+        assertThat(readStock(skuC)).isEqualTo(3);
+    }
+
+    @Test
+    void staleSkuEditCannotOverwriteACommittedBatchDeduction() {
+        long skuId = insertSkuWithStock(5);
+        var entityManager = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Throwable failure = catchThrowable(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                var editing = entityManager.find(ProductSkuEntity.class, skuId);
+                try {
+                    executor.submit(() -> assertThat(stock.deductAll(
+                            List.of(new StockPort.StockDeduction(skuId, 2)), Instant.now()))
+                            .containsExactly(skuId)).get(10, TimeUnit.SECONDS);
+                } catch (Exception concurrentFailure) {
+                    throw new IllegalStateException("Concurrent batch deduction failed", concurrentFailure);
+                }
+                editing.setDisplayName("Edited after batch deduction");
+            }));
+            assertThat(readStock(skuId)).isEqualTo(3);
+            assertThat(failure).isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+        }
+    }
+
+    @Test
+    void partialStockFailureInBatchCheckoutRollsBackAllStockChangesWith409() {
+        long skuA = insertSkuWithStock(10);
+        long skuB = insertSkuWithStock(1);
+
+        var products = mock(ProductPersistencePort.class);
+        var purchaseSkus = new java.util.HashMap<Long, PurchaseSku>();
+        // Snapshot still reports 10 for both SKUs so requireCanBuy passes and deductAll catches the shortage
+        purchaseSkus.put(skuA, new PurchaseSku(skuA, merchantId, ProductStatus.LISTED, "充足商品", null, null,
+                ProductSku.rehydrate(skuA, null, "Standard", new SkuPricing(BigDecimal.ONE, null, null), 10, 0, true, null)));
+        purchaseSkus.put(skuB, new PurchaseSku(skuB, merchantId, ProductStatus.LISTED, "缺货商品", null, null,
+                ProductSku.rehydrate(skuB, null, "Standard", new SkuPricing(BigDecimal.ONE, null, null), 10, 0, true, null)));
+        when(products.findPurchaseSkus(any())).thenReturn(purchaseSkus);
+        var addresses = mock(ShippingAddressPersistencePort.class);
+        when(addresses.findDefaultOf(21L))
+                .thenReturn(Optional.of(ShippingAddress.create(21L, OrderTestFixtures.consignee(), true)));
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.mallEnabled()).thenReturn(true);
+        var shipping = mock(MerchantShippingService.class);
+        when(shipping.policiesOf(any()))
+                .thenReturn(Map.of(merchantId, new ShippingPolicy(BigDecimal.ZERO, 0L, null, null)));
+        var service = new CheckoutService(mock(CartPersistencePort.class), new InMemoryOrders(Clock.systemUTC()), products,
+                stock, mock(MerchantSalePolicy.class), shipping,
+                mock(SpendDiscountService.class), mock(ProductDiscountService.class), addresses, settings);
+
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(status ->
+                service.checkout(21L,
+                        List.of(new CheckoutService.Item(skuA, 3), new CheckoutService.Item(skuB, 2)),
+                        null, null, "batch-rollback-probe", null)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.order.stock_insufficient");
+                    assertThat(e.getMessage()).isEqualTo("「缺货商品」库存不足");
+                });
+
+        // Transaction rolled back: skuA must NOT have been deducted
+        assertThat(readStock(skuA)).isEqualTo(10);
+        assertThat(readStock(skuB)).isEqualTo(1);
+    }
+
+    @Test
+    void reversedBatchDeductionsCompleteConcurrentlyWithoutDeadlock() throws Exception {
+        long first = insertSkuWithStock(20);
+        long second = insertSkuWithStock(20);
+        runTogether(
+                () -> assertThat(stock.deductAll(List.of(
+                        new StockPort.StockDeduction(first, 3),
+                        new StockPort.StockDeduction(second, 2)), Instant.now()))
+                        .containsExactlyInAnyOrder(first, second),
+                () -> assertThat(stock.deductAll(List.of(
+                        new StockPort.StockDeduction(second, 4),
+                        new StockPort.StockDeduction(first, 5)), Instant.now()))
+                        .containsExactlyInAnyOrder(first, second));
+        assertThat(readStock(first)).isEqualTo(12);
+        assertThat(readStock(second)).isEqualTo(14);
     }
 
     private void assertStaleEditRejected(boolean restock) {

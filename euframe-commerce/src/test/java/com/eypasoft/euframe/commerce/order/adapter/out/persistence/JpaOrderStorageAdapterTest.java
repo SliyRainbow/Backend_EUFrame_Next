@@ -122,6 +122,21 @@ class JpaOrderStorageAdapterTest {
         verify(orders, never()).findAllById(any());
     }
 
+    @Test
+    void existsByOrderNoDelegatesDirectlyWithoutLoadingAggregate() {
+        when(orders.existsByOrderNo("ORD-101")).thenReturn(true);
+        when(orders.existsByOrderNo("ORD-999")).thenReturn(false);
+
+        assertThat(adapter.existsByOrderNo("ORD-101")).isTrue();
+        assertThat(adapter.existsByOrderNo("ORD-999")).isFalse();
+
+        verify(orders).existsByOrderNo("ORD-101");
+        verify(orders).existsByOrderNo("ORD-999");
+        verify(orders, never()).findByOrderNo(anyString());
+        verify(lines, never()).findByOrderIdOrderByIdAsc(anyLong());
+        verify(shipments, never()).findById(anyLong());
+    }
+
     private static ShopOrderEntity orderEntity(long id, String orderNo, OrderStatus status) {
         ShopOrderEntity entity = new ShopOrderEntity(orderNo, BUYER_ID, MERCHANT_ID, null, FIXED_NOW);
         ReflectionTestUtils.setField(entity, "id", id);

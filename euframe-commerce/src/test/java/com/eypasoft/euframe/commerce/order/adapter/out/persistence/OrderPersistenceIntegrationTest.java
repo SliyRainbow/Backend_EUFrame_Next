@@ -25,6 +25,7 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -60,6 +61,7 @@ class OrderPersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
+    private PlatformTransactionManager transactions;
     private OrderPersistencePort orders;
     private long merchantId;
 
@@ -73,7 +75,7 @@ class OrderPersistenceIntegrationTest {
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
-        PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
+        transactions = new JpaTransactionManager(entityManagerFactory);
         var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
         JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
         orders = new JpaOrderStorageAdapter(
@@ -460,6 +462,42 @@ class OrderPersistenceIntegrationTest {
         assertThat(events.get(0).to()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(events.get(1).to()).isEqualTo(OrderStatus.PAID);
         assertThat(events.get(1).actor()).isEqualTo(OrderActor.BUYER);
+    }
+
+    @Test
+    void existsByOrderNoChecksPresenceAndAppendEventsPersistsBatch() {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID);
+        assertThat(orders.existsByOrderNo("202609250001")).isFalse();
+
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609250001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-evt-batch", FIXED_NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609250002", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "金属徽章", "标准款", "12.00", null, 1)), "key-evt-batch", FIXED_NOW));
+
+        assertThat(orders.existsByOrderNo("202609250001")).isTrue();
+        assertThat(orders.existsByOrderNo("202609250002")).isTrue();
+        assertThat(orders.existsByOrderNo("202609259999")).isFalse();
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> orders.appendEvents(List.of(
+                new OrderPersistencePort.NewOrderEvent(
+                        first.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, BUYER_ID, null),
+                new OrderPersistencePort.NewOrderEvent(
+                        second.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, BUYER_ID, "batch-note"))));
+
+        assertThat(orders.findEvents(first.id())).singleElement().satisfies(event -> {
+            assertThat(event.from()).isNull();
+            assertThat(event.to()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(event.actor()).isEqualTo(OrderActor.BUYER);
+            assertThat(event.actorId()).isEqualTo(BUYER_ID);
+            assertThat(event.note()).isNull();
+        });
+        assertThat(orders.findEvents(second.id())).singleElement().satisfies(event -> {
+            assertThat(event.from()).isNull();
+            assertThat(event.to()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(event.actor()).isEqualTo(OrderActor.BUYER);
+            assertThat(event.actorId()).isEqualTo(BUYER_ID);
+            assertThat(event.note()).isEqualTo("batch-note");
+        });
     }
 
     // ------------------------------------------------------------------
