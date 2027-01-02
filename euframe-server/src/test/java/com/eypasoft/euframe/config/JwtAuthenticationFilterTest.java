@@ -24,11 +24,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.anyString;
 
 class JwtAuthenticationFilterTest {
 
@@ -71,6 +74,8 @@ class JwtAuthenticationFilterTest {
         var principal = (AuthenticatedAccount) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         assertThat(principal.getId()).isEqualTo(user.id());
         assertThat(principal.getSessionId()).isEqualTo(10L);
+        verify(blacklist).isTokenRevoked(anyString(), eq(42L), anyLong());
+        verifyNoMoreInteractions(blacklist);
     }
 
     @Test
@@ -129,7 +134,8 @@ class JwtAuthenticationFilterTest {
 
     @Test
     void redisFailureReturnsServiceUnavailableWithoutExecutingTheRequest() throws Exception {
-        when(blacklist.isRevoked(anyString())).thenThrow(new DataAccessResourceFailureException("private connection detail"));
+        when(blacklist.isTokenRevoked(anyString(), eq(42L), anyLong()))
+                .thenThrow(new DataAccessResourceFailureException("private connection detail"));
         var request = request(jwtUtil.generateToken(42L, 3L, 10L));
         var response = new MockHttpServletResponse();
         var chain = mock(FilterChain.class);
@@ -176,9 +182,8 @@ class JwtAuthenticationFilterTest {
     void downstreamFailurePropagatesOnce(String scenario) throws Exception {
         String token = scenario.equals("websocket")
                 ? jwtUtil.generateShortLivedTicket(42L, 3L) : jwtUtil.generateToken(42L, 3L, 10L);
-        when(blacklist.isRevoked(anyString())).thenReturn(scenario.equals("revoked"));
-        when(blacklist.isUserTokenRevoked(org.mockito.ArgumentMatchers.eq(42L),
-                org.mockito.ArgumentMatchers.anyLong())).thenReturn(scenario.equals("user-revoked"));
+        when(blacklist.isTokenRevoked(anyString(), eq(42L), anyLong()))
+                .thenReturn(scenario.equals("revoked") || scenario.equals("user-revoked"));
         when(users.findById(42L)).thenReturn(java.util.Optional.of(account(3L)));
         var calls = new AtomicInteger();
         var failure = new IOException("downstream");
