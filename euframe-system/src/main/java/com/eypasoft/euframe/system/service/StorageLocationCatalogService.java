@@ -31,7 +31,7 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
     @Override
     @Transactional(readOnly = true)
     public Optional<StorageLocationDefinition> find(String locationCode) {
-        return repository.findByLocationCode(normalize(locationCode))
+        return repository.findByLocationCode(normalizeCode(locationCode))
                 .filter(StorageLocationEntity::isEnabled)
                 .map(this::definition);
     }
@@ -39,7 +39,7 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
     @Override
     @Transactional(readOnly = true)
     public Optional<StorageLocationDefinition> findAny(String locationCode) {
-        return repository.findByLocationCode(normalize(locationCode)).map(this::definition);
+        return repository.findByLocationCode(normalizeCode(locationCode)).map(this::definition);
     }
 
     @Override
@@ -86,7 +86,7 @@ public class StorageLocationCatalogService implements StorageLocationCatalog {
                 entity.getUpdatedAt());
     }
 
-    private static String normalize(String locationCode) {
+    static String normalizeCode(String locationCode) {
         return locationCode == null ? "" : locationCode.trim().toLowerCase(Locale.ROOT);
     }
 }

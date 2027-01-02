@@ -27,7 +27,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -86,9 +85,9 @@ public class StorageLocationAdminService implements ManageStorageLocationsUseCas
     @Transactional
     public LocationView save(SaveLocation command) {
         validate(command);
-        String code = normalize(command.locationCode());
+        String code = StorageLocationCatalogService.normalizeCode(command.locationCode());
         StorageAdapterDescriptor adapter = requireAdapter(command.providerKind()).descriptor();
-        String kind = normalize(adapter.providerKind());
+        String kind = StorageLocationCatalogService.normalizeCode(adapter.providerKind());
         DeliveryMode delivery = DeliveryMode.fromCode(command.deliveryMode())
                 .filter(adapter.deliveryModes()::contains)
                 .orElseThrow(() -> new BusinessException("该适配器不支持所选交付方式"));
@@ -190,7 +189,7 @@ public class StorageLocationAdminService implements ManageStorageLocationsUseCas
     }
 
     private static void validate(SaveLocation command) {
-        if (command == null || !CODE.matcher(normalize(command.locationCode())).matches()) {
+        if (command == null || !CODE.matcher(StorageLocationCatalogService.normalizeCode(command.locationCode())).matches()) {
             throw new BusinessException("位置代码格式无效");
         }
         if (command.displayName() == null || command.displayName().isBlank() || command.displayName().length() > 128) {
@@ -325,9 +324,5 @@ public class StorageLocationAdminService implements ManageStorageLocationsUseCas
 
     private static String trim(String value) {
         return value == null ? "" : value.trim();
-    }
-
-    private static String normalize(String value) {
-        return trim(value).toLowerCase(Locale.ROOT);
     }
 }
