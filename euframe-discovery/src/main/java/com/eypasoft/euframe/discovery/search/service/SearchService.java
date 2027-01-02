@@ -33,7 +33,6 @@ import java.util.concurrent.Executor;
 
 @Service
 public class SearchService {
-    public static final int DEFAULT_TRENDING_LIMIT = 10;
     public static final int MAX_TRENDING_LIMIT = 10;
     private static final int OVERVIEW_SIZE = 8;
 
