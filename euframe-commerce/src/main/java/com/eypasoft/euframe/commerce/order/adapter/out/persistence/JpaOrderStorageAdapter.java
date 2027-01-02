@@ -19,8 +19,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
@@ -75,6 +79,75 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
         List<OrderLine> persistedLines = creating ? insertLines(saved.getId(), order.lines()) : order.lines();
         saveShipment(saved.getId(), order.shipment(), creating);
         return toDomain(saved, persistedLines, order.shipment());
+    }
+
+    @Override
+    public List<ShopOrder> saveAllNew(List<ShopOrder> newOrders) {
+        if (newOrders == null || newOrders.isEmpty()) return List.of();
+        int orderCount = newOrders.size();
+        int totalLineCount = 0;
+        int shipmentCount = 0;
+        for (ShopOrder order : newOrders) {
+            Objects.requireNonNull(order, "order");
+            if (order.id() != ShopOrder.UNSAVED_ID) {
+                throw new IllegalArgumentException("saveAllNew only accepts unsaved orders, got id=" + order.id());
+            }
+            totalLineCount += order.lines().size();
+            if (order.shipment() != null) shipmentCount++;
+        }
+
+        Instant now = clock.instant();
+        List<Long> orderIds = insertOrderBatch(newOrders, now);
+        if (orderIds.size() != orderCount) {
+            throw new IllegalStateException("expected " + orderCount + " inserted order ids, got " + orderIds.size());
+        }
+
+        List<Long> lineIds = insertLineBatch(newOrders, orderIds, totalLineCount);
+        if (lineIds.size() != totalLineCount) {
+            throw new IllegalStateException("expected " + totalLineCount + " inserted line ids, got " + lineIds.size());
+        }
+
+        if (shipmentCount > 0) {
+            insertShipmentBatch(newOrders, orderIds, shipmentCount, now);
+        }
+
+        List<ShopOrder> persisted = new ArrayList<>(orderCount);
+        int lineCursor = 0;
+        for (int i = 0; i < orderCount; i++) {
+            ShopOrder source = newOrders.get(i);
+            List<OrderLine> sourceLines = source.lines();
+            List<OrderLine> persistedLines = new ArrayList<>(sourceLines.size());
+            for (OrderLine line : sourceLines) {
+                persistedLines.add(new OrderLine(
+                        lineIds.get(lineCursor++),
+                        line.productId(),
+                        line.skuId(),
+                        line.productTitle(),
+                        line.skuName(),
+                        line.imageUrl(),
+                        line.unitPriceAmount(),
+                        line.unitPricePoints(),
+                        line.quantity()));
+            }
+            persisted.add(ShopOrder.rehydrate(
+                    orderIds.get(i),
+                    source.orderNo(),
+                    source.buyerUserId(),
+                    source.merchantId(),
+                    source.idempotencyKey(),
+                    persistedLines,
+                    source.status(),
+                    source.paymentMethod(),
+                    source.paidAt(),
+                    source.cancelledAt(),
+                    source.cancelReason(),
+                    source.createdAt(),
+                    source.shipment(),
+                    source.settledAt(),
+                    source.charges(),
+                    source.automaticSettlement()));
+        }
+        return persisted;
     }
 
     @Override
@@ -346,6 +419,133 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
             return entity;
         }).toList();
         return toDomainLines(lines.saveAll(entities));
+    }
+
+    private List<Long> insertOrderBatch(List<ShopOrder> newOrders, Instant now) {
+        int size = newOrders.size();
+        String[] orderNos = new String[size];
+        Long[] buyerUserIds = new Long[size];
+        Long[] merchantIds = new Long[size];
+        String[] statuses = new String[size];
+        BigDecimal[] totalAmounts = new BigDecimal[size];
+        Long[] totalPoints = new Long[size];
+        BigDecimal[] shippingAmounts = new BigDecimal[size];
+        Long[] shippingPoints = new Long[size];
+        BigDecimal[] discountAmounts = new BigDecimal[size];
+        String[] idempotencyKeys = new String[size];
+        String[] paymentMethods = new String[size];
+        OffsetDateTime[] paidAts = new OffsetDateTime[size];
+        OffsetDateTime[] cancelledAts = new OffsetDateTime[size];
+        String[] cancelReasons = new String[size];
+        OffsetDateTime[] settledAts = new OffsetDateTime[size];
+        String[] settlementModes = new String[size];
+        OffsetDateTime[] createdAts = new OffsetDateTime[size];
+        for (int i = 0; i < size; i++) {
+            ShopOrder order = newOrders.get(i);
+            orderNos[i] = order.orderNo();
+            buyerUserIds[i] = order.buyerUserId();
+            merchantIds[i] = order.merchantId();
+            statuses[i] = order.status().name();
+            totalAmounts[i] = order.totalAmount();
+            totalPoints[i] = order.totalPoints();
+            shippingAmounts[i] = order.shippingAmount();
+            shippingPoints[i] = order.shippingPoints();
+            discountAmounts[i] = order.discountAmount();
+            idempotencyKeys[i] = order.idempotencyKey();
+            paymentMethods[i] = order.paymentMethod() == null ? null : order.paymentMethod().name();
+            paidAts[i] = toUtcOffset(order.paidAt());
+            cancelledAts[i] = toUtcOffset(order.cancelledAt());
+            cancelReasons[i] = order.cancelReason();
+            settledAts[i] = toUtcOffset(order.settledAt());
+            settlementModes[i] = order.automaticSettlement() ? "AUTOMATIC" : "EXTERNAL";
+            createdAts[i] = toUtcOffset(order.createdAt());
+        }
+        return orders.insertBatch(
+                orderNos, buyerUserIds, merchantIds, statuses,
+                totalAmounts, totalPoints,
+                shippingAmounts, shippingPoints, discountAmounts,
+                idempotencyKeys, paymentMethods, paidAts,
+                cancelledAts, cancelReasons, settledAts,
+                settlementModes, createdAts, now);
+    }
+
+    private List<Long> insertLineBatch(List<ShopOrder> newOrders, List<Long> orderIds, int totalLineCount) {
+        if (totalLineCount == 0) return List.of();
+        Long[] lineOrderIds = new Long[totalLineCount];
+        Long[] productIds = new Long[totalLineCount];
+        Long[] skuIds = new Long[totalLineCount];
+        String[] productTitles = new String[totalLineCount];
+        String[] skuNames = new String[totalLineCount];
+        String[] imageUrls = new String[totalLineCount];
+        BigDecimal[] unitPriceAmounts = new BigDecimal[totalLineCount];
+        Long[] unitPricePoints = new Long[totalLineCount];
+        Integer[] quantities = new Integer[totalLineCount];
+        BigDecimal[] lineTotalAmounts = new BigDecimal[totalLineCount];
+        Long[] lineTotalPoints = new Long[totalLineCount];
+        int idx = 0;
+        for (int i = 0; i < newOrders.size(); i++) {
+            Long orderId = orderIds.get(i);
+            for (OrderLine line : newOrders.get(i).lines()) {
+                lineOrderIds[idx] = orderId;
+                productIds[idx] = line.productId();
+                skuIds[idx] = line.skuId();
+                productTitles[idx] = line.productTitle();
+                skuNames[idx] = line.skuName();
+                imageUrls[idx] = line.imageUrl();
+                unitPriceAmounts[idx] = line.unitPriceAmount();
+                unitPricePoints[idx] = line.unitPricePoints();
+                quantities[idx] = line.quantity();
+                lineTotalAmounts[idx] = line.lineTotalAmount();
+                lineTotalPoints[idx] = line.lineTotalPoints();
+                idx++;
+            }
+        }
+        return lines.insertBatch(
+                lineOrderIds, productIds, skuIds, productTitles, skuNames, imageUrls,
+                unitPriceAmounts, unitPricePoints, quantities, lineTotalAmounts, lineTotalPoints);
+    }
+
+    private void insertShipmentBatch(List<ShopOrder> newOrders, List<Long> orderIds, int shipmentCount, Instant now) {
+        Long[] shipmentOrderIds = new Long[shipmentCount];
+        String[] receiverNames = new String[shipmentCount];
+        String[] receiverPhones = new String[shipmentCount];
+        String[] provinces = new String[shipmentCount];
+        String[] cities = new String[shipmentCount];
+        String[] districts = new String[shipmentCount];
+        String[] details = new String[shipmentCount];
+        String[] postalCodes = new String[shipmentCount];
+        String[] carriers = new String[shipmentCount];
+        String[] trackingNos = new String[shipmentCount];
+        OffsetDateTime[] shippedAts = new OffsetDateTime[shipmentCount];
+        String[] merchantNotes = new String[shipmentCount];
+        OffsetDateTime[] confirmedAts = new OffsetDateTime[shipmentCount];
+        int idx = 0;
+        for (int i = 0; i < newOrders.size(); i++) {
+            OrderShipment shipment = newOrders.get(i).shipment();
+            if (shipment == null) continue;
+            Consignee consignee = shipment.consignee();
+            shipmentOrderIds[idx] = orderIds.get(i);
+            receiverNames[idx] = consignee.name();
+            receiverPhones[idx] = consignee.phone();
+            provinces[idx] = consignee.province();
+            cities[idx] = consignee.city();
+            districts[idx] = consignee.district();
+            details[idx] = consignee.detail();
+            postalCodes[idx] = consignee.postalCode();
+            carriers[idx] = shipment.carrier();
+            trackingNos[idx] = shipment.trackingNo();
+            shippedAts[idx] = toUtcOffset(shipment.shippedAt());
+            merchantNotes[idx] = shipment.merchantNote();
+            confirmedAts[idx] = toUtcOffset(shipment.confirmedAt());
+            idx++;
+        }
+        shipments.insertBatch(
+                shipmentOrderIds, receiverNames, receiverPhones, provinces, cities, districts, details, postalCodes,
+                carriers, trackingNos, shippedAts, merchantNotes, confirmedAts, now);
+    }
+
+    private static OffsetDateTime toUtcOffset(Instant instant) {
+        return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
     }
 
     private ShopOrderEntity loadForUpdate(long orderId) {
