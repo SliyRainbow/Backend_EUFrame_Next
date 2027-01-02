@@ -27,6 +27,10 @@ node --test tools/dependency-exposure.test.mjs
 
 # 4. Audit production Maven dependencies against OSV (run after verify + SBOM generation)
 node tools/audit-maven-sbom.mjs
+
+# 5. Verify branch-protection manifest and quality.yml workflow parity (offline)
+node tools/check-branch-protection.mjs
+node --test tools/check-branch-protection.test.mjs
 ```
 
 ### Cross-Repo API Caller Audit
@@ -63,6 +67,7 @@ This repository uses [Lefthook](https://github.com/evilmartians/lefthook) (`left
 
 - Runs `mvn -B --no-transfer-progress checkstyle:check` when staged `*.java` or `config/checkstyle/checkstyle.xml` files change.
 - Runs `node --test tools/dependency-exposure.test.mjs` when staged `tools/**` or `config/dependency-exposure.json` files change.
+- Runs `node tools/check-branch-protection.mjs` when staged `.github/rulesets/**`, `.github/workflows/quality.yml`, or `tools/check-branch-protection*.mjs` files change.
 - Slow suites (such as full Testcontainers `mvn verify`) stay out of `pre-commit` and should be run before pushing/opening a PR.
 
 Install hooks once after cloning:
@@ -88,6 +93,12 @@ lefthook run pre-commit
 Repository administrators should maintain an active GitHub `main` branch ruleset matching `.github/rulesets/main-protection.json` (targeting `~DEFAULT_BRANCH`, requiring pull requests before merge with `0` approving reviews so solo-maintainer workflows remain unblocked, blocking force pushes and branch deletion, and requiring the `build` GitHub Actions status check from `.github/workflows/quality.yml`):
 
 ```sh
+# Offline manifest + workflow parity check (validates main-protection.json and build.needs in quality.yml)
+node tools/check-branch-protection.mjs
+
+# Live read-only parity check against the active GitHub ruleset (ruleset 31037257 / "Protect main")
+node tools/check-branch-protection.mjs --live
+
 # Apply the ruleset initially
 gh api --method POST /repos/SliyRainbow/Backend_EUFrame_Next/rulesets --input .github/rulesets/main-protection.json
 

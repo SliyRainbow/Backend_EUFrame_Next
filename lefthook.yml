@@ -7,3 +7,6 @@ pre-commit:
     dependency-exposure-tests:
       glob: "{tools/**,config/dependency-exposure.json}"
       run: node --test tools/dependency-exposure.test.mjs
+    branch-protection-parity:
+      glob: "{.github/rulesets/**,.github/workflows/quality.yml,tools/check-branch-protection*.mjs}"
+      run: node tools/check-branch-protection.mjs
