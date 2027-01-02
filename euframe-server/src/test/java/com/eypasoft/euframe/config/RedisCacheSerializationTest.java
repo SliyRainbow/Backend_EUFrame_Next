@@ -11,6 +11,8 @@ import com.eypasoft.euframe.content.api.query.TagStatistics;
 import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
 import com.eypasoft.euframe.recommendation.engine.domain.RecallChannel;
+import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
+import com.eypasoft.euframe.user.growth.domain.LevelThreshold;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.transaction.TransactionAwareCacheDecorator;
 import org.springframework.data.redis.cache.RedisCache;
@@ -219,6 +221,35 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void growthRulesSurviveTheRoundTrip() {
+        var levels = List.of(
+                new GrowthRuleDTO.Level(1L, 1, 0, "萌新", null, null),
+                new GrowthRuleDTO.Level(5_000_000_002L, 2, 100, "常客", "https://cdn.example/lv2.png", "{\"badge\":true}")
+        );
+        var thresholds = List.of(
+                new LevelThreshold(2, 100L),
+                new LevelThreshold(1, 0L)
+        );
+        var task = new GrowthRuleDTO.Task(
+                10L, "DAILY_COMMENT", "发表评论", "评论任意作品", 10, 5, 3, "DAILY", true);
+        var tasks = List.of(
+                task,
+                new GrowthRuleDTO.Task(11L, "FIRST_POST", "首次投稿", null, 50, 20, 1, "ONCE", false)
+        );
+        var signIns = List.of(
+                new GrowthRuleDTO.SignIn(20L, 1, 5, 5, null, false),
+                new GrowthRuleDTO.SignIn(21L, 7, 30, 20, "{\"bonus\":\"frame\"}", true)
+        );
+
+        assertThat(roundTrip(levels)).isEqualTo(levels);
+        assertThat(roundTrip(thresholds)).isEqualTo(thresholds);
+        assertThat(roundTrip(tasks)).isEqualTo(tasks);
+        assertThat(roundTrip(task)).isEqualTo(task);
+        assertThat(roundTrip(signIns)).isEqualTo(signIns);
+        assertThat(roundTrip(List.of())).isEqualTo(List.of());
+    }
+
+    @Test
     void cachePrefixUsesVersionTwoNamespace() {
         var manager = config.cacheManager(mock(RedisConnectionFactory.class));
         manager.afterPropertiesSet();
@@ -230,6 +261,7 @@ class RedisCacheSerializationTest {
                 .isEqualTo("euframe:cache:v2:content-article:");
         assertThat(manager.getCache("content-tag-statistics")).isNotNull();
         assertThat(manager.getCache("search-trending")).isNotNull();
+        assertThat(manager.getCache("growth-rules")).isNotNull();
     }
 
     private Object roundTrip(Object value) {

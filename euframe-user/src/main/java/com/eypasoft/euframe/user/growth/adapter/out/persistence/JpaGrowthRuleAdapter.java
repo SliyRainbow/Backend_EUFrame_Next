@@ -3,6 +3,8 @@ package com.eypasoft.euframe.user.growth.adapter.out.persistence;
 import com.eypasoft.euframe.user.dto.GrowthRuleDTO;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRulePersistencePort;
 import com.eypasoft.euframe.user.growth.domain.LevelThreshold;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -24,24 +26,61 @@ public class JpaGrowthRuleAdapter implements GrowthRulePersistencePort {
     }
 
     @Override
+    @Cacheable(cacheNames = "growth-rules", key = "'levels'", sync = true)
     public List<GrowthRuleDTO.Level> levels() {
         return levels.findAllByOrderByLevelAsc().stream().map(JpaGrowthRuleAdapter::toDto).toList();
     }
+
     @Override
+    @Cacheable(cacheNames = "growth-rules", key = "'level-thresholds'", sync = true)
     public List<LevelThreshold> levelThresholds() {
         return levels.findAllByOrderByMinExpDesc().stream().map(rule -> new LevelThreshold(rule.getLevel(), rule.getMinExp())).toList();
     }
-    @Override public List<GrowthRuleDTO.Task> tasks() { return tasks.findAll().stream().map(JpaGrowthRuleAdapter::toDto).toList(); }
-    @Override public Optional<GrowthRuleDTO.Task> task(String code) { return Optional.ofNullable(tasks.findByTaskCode(code)).map(JpaGrowthRuleAdapter::toDto); }
+
     @Override
+    @Cacheable(cacheNames = "growth-rules", key = "'tasks'", sync = true)
+    public List<GrowthRuleDTO.Task> tasks() {
+        return tasks.findAll().stream().map(JpaGrowthRuleAdapter::toDto).toList();
+    }
+
+    @Override
+    @Cacheable(cacheNames = "growth-rules", key = "'task:' + #code", condition = "#code != null", unless = "#result == null")
+    public Optional<GrowthRuleDTO.Task> task(String code) {
+        return Optional.ofNullable(tasks.findByTaskCode(code)).map(JpaGrowthRuleAdapter::toDto);
+    }
+
+    @Override
+    @Cacheable(cacheNames = "growth-rules", key = "'sign-in-configs'", sync = true)
     public List<GrowthRuleDTO.SignIn> signInConfigs() {
         return signInConfigs.findAllByOrderByDayNumberAsc().stream().map(JpaGrowthRuleAdapter::toDto).toList();
     }
-    @Override public void saveLevel(GrowthRuleDTO.Level level) { levels.save(toEntity(level)); }
-    @Override public void deleteLevel(Long id) { levels.deleteById(id); }
-    @Override public void saveTask(GrowthRuleDTO.Task task) { tasks.save(toEntity(task)); }
-    @Override public void deleteTask(Long id) { tasks.deleteById(id); }
+
     @Override
+    @CacheEvict(cacheNames = "growth-rules", allEntries = true)
+    public void saveLevel(GrowthRuleDTO.Level level) {
+        levels.save(toEntity(level));
+    }
+
+    @Override
+    @CacheEvict(cacheNames = "growth-rules", allEntries = true)
+    public void deleteLevel(Long id) {
+        levels.deleteById(id);
+    }
+
+    @Override
+    @CacheEvict(cacheNames = "growth-rules", allEntries = true)
+    public void saveTask(GrowthRuleDTO.Task task) {
+        tasks.save(toEntity(task));
+    }
+
+    @Override
+    @CacheEvict(cacheNames = "growth-rules", allEntries = true)
+    public void deleteTask(Long id) {
+        tasks.deleteById(id);
+    }
+
+    @Override
+    @CacheEvict(cacheNames = "growth-rules", allEntries = true)
     public void replaceSignInConfigs(List<GrowthRuleDTO.SignIn> configs) {
         Map<Integer, SignInConfig> existing = signInConfigs.findAllForUpdate().stream()
                 .collect(Collectors.toMap(SignInConfig::getDayNumber, Function.identity()));
