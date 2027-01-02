@@ -1,6 +1,9 @@
 package com.eypasoft.euframe.commerce.order.application;
 
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
+import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.merchant.application.InMemoryShippingPolicies;
@@ -32,11 +35,20 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class CheckoutServiceTest {
@@ -703,5 +715,104 @@ class CheckoutServiceTest {
         assertThat(order.lines()).hasSize(2);
         assertThat(order.lines().get(0).imageUrl()).isEqualTo("https://cdn.example.com/sku-custom.png");
         assertThat(order.lines().get(1).imageUrl()).isEqualTo("https://cdn.example.com/cover.png");
+    }
+
+    @Test
+    void multiSkuMultiMerchantCheckoutBatchesStockDeductionsOrderNoChecksAndEvents() {
+        long skuA = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
+        long skuB = listedSku(MERCHANT_B, "金属徽章", "12.00", null, 100);
+        long skuC = listedSku(MERCHANT_A, "挂件", "19.90", null, 100);
+        assertThat(skuA).isLessThan(skuB).isLessThan(skuC);
+
+        StockPort recordingStock = mock(StockPort.class);
+        when(recordingStock.deductAll(any(), any())).thenAnswer(invocation -> {
+            List<StockPort.StockDeduction> batch = invocation.getArgument(0);
+            Instant at = invocation.getArgument(1);
+            return stock.deductAll(batch, at);
+        });
+        OrderPersistencePort spyingOrders = spy(orders);
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT_A, SHOPKEEPER_A).withShop(MERCHANT_B, SHOPKEEPER_B);
+        CheckoutService batchedService = new CheckoutService(carts, spyingOrders, products, recordingStock,
+                merchants.salePolicy(), shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
+                discounts.service(products, merchants, clock), addresses, settings, clock);
+
+        // Pass SKUs in descending order: stock batch must still be sorted ascending while lines preserve input order
+        List<ShopOrder> created = batchedService.checkout(BUYER,
+                List.of(new CheckoutService.Item(skuC, 3), new CheckoutService.Item(skuB, 1),
+                        new CheckoutService.Item(skuA, 2)),
+                null, null, "key-batch-ops", null);
+
+        assertThat(created).hasSize(2);
+        assertThat(created.get(0).lines()).extracting(line -> line.skuId()).containsExactly(skuC, skuA);
+        assertThat(created.get(1).lines()).extracting(line -> line.skuId()).containsExactly(skuB);
+        assertThat(stock.stockOf(skuA)).isEqualTo(98);
+        assertThat(stock.stockOf(skuB)).isEqualTo(99);
+        assertThat(stock.stockOf(skuC)).isEqualTo(97);
+
+        verify(recordingStock, times(1)).deductAll(List.of(
+                new StockPort.StockDeduction(skuA, 2),
+                new StockPort.StockDeduction(skuB, 1),
+                new StockPort.StockDeduction(skuC, 3)), NOW);
+        verify(recordingStock, never()).deduct(anyLong(), anyInt(), any());
+
+        verify(spyingOrders, times(2)).existsByOrderNo(anyString());
+        verify(spyingOrders, never()).findByOrderNo(anyString());
+
+        verify(spyingOrders, times(1)).appendEvents(List.of(
+                new OrderPersistencePort.NewOrderEvent(
+                        created.get(0).id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, BUYER, null),
+                new OrderPersistencePort.NewOrderEvent(
+                        created.get(1).id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, BUYER, null)));
+        assertThat(orders.findEvents(created.get(0).id())).singleElement()
+                .satisfies(e -> assertThat(e.to()).isEqualTo(OrderStatus.PENDING_PAYMENT));
+        assertThat(orders.findEvents(created.get(1).id())).singleElement()
+                .satisfies(e -> assertThat(e.to()).isEqualTo(OrderStatus.PENDING_PAYMENT));
+    }
+
+    @Test
+    void partialBatchStockFailureReportsFirstMissingSkuInAscendingOrderWith409() {
+        long skuA = listedSku(MERCHANT_A, "第一件商品", "39.90", null, 10);
+        long skuB = listedSku(MERCHANT_B, "第二件缺货商品", "12.00", null, 10);
+        long skuC = listedSku(MERCHANT_B, "第三件也缺货商品", "15.00", null, 10);
+
+        // Simulate concurrent depletion after requireCanBuy: only skuA succeeds in batch deduction
+        StockPort partialStock = mock(StockPort.class);
+        when(partialStock.deductAll(any(), any())).thenReturn(Set.of(skuA));
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT_A, SHOPKEEPER_A).withShop(MERCHANT_B, SHOPKEEPER_B);
+        CheckoutService batchedService = new CheckoutService(carts, orders, products, partialStock,
+                merchants.salePolicy(), shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
+                discounts.service(products, merchants, clock), addresses, settings, clock);
+
+        assertThatThrownBy(() -> batchedService.checkout(BUYER,
+                List.of(new CheckoutService.Item(skuC, 1), new CheckoutService.Item(skuB, 1),
+                        new CheckoutService.Item(skuA, 1)),
+                null, null, "key-partial-stock", null))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("commerce.order.stock_insufficient");
+                    assertThat(e.getMessage()).isEqualTo("「第二件缺货商品」库存不足");
+                });
+        assertThat(orders.findAll(null, new PageWindow(0, 20)).content()).isEmpty();
+    }
+
+    @Test
+    void orderNoCollisionRetriesUsingLightweightExistsByOrderNo() {
+        long skuA = listedSku(MERCHANT_A, "亚克力立牌", "39.90", null, 100);
+        OrderPersistencePort spyingOrders = spy(orders);
+        when(spyingOrders.existsByOrderNo(anyString())).thenReturn(true, false);
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT_A, SHOPKEEPER_A).withShop(MERCHANT_B, SHOPKEEPER_B);
+        CheckoutService retryingService = new CheckoutService(carts, spyingOrders, products, stock,
+                merchants.salePolicy(), shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
+                discounts.service(products, merchants, clock), addresses, settings, clock);
+
+        List<ShopOrder> created = retryingService.checkout(BUYER,
+                List.of(new CheckoutService.Item(skuA, 1)), null, null, "key-collision", null);
+
+        assertThat(created).hasSize(1);
+        verify(spyingOrders, times(2)).existsByOrderNo(anyString());
+        verify(spyingOrders, never()).findByOrderNo(anyString());
     }
 }

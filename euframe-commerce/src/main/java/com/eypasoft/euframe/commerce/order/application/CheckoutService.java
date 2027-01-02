@@ -44,6 +44,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -147,24 +149,34 @@ public class CheckoutService {
         requireConfirmed(priced, confirmedTotals);
 
         // 5) 与取消/退款回补按相同 SKU 顺序加锁，避免反向购物车互相等待；报价及订单行顺序不变。
-        for (ResolvedItem item : resolved.stream().sorted(Comparator.comparingLong(line -> line.sku().id())).toList()) {
-            if (!stock.deduct(item.sku().id(), item.quantity(), now)) {
-                throw new BusinessException(409, "commerce.order.stock_insufficient",
-                        "「" + item.product().title() + "」库存不足");
-            }
+        List<ResolvedItem> sorted = resolved.stream()
+                .sorted(Comparator.comparingLong(line -> line.sku().id()))
+                .toList();
+        List<StockPort.StockDeduction> deductions = sorted.stream()
+                .map(item -> new StockPort.StockDeduction(item.sku().id(), item.quantity()))
+                .toList();
+        Set<Long> deductedIds = stock.deductAll(deductions, now);
+        Optional<ResolvedItem> missing = sorted.stream()
+                .filter(item -> !deductedIds.contains(item.sku().id()))
+                .findFirst();
+        if (missing.isPresent()) {
+            throw new BusinessException(409, "commerce.order.stock_insufficient",
+                    "「" + missing.get().product().title() + "」库存不足");
         }
 
         // 6) 按商户分组拆单，每张单带上按店铺设置算好的满减与运费
-        List<ShopOrder> created = new ArrayList<>();
+        List<ShopOrder> created = new ArrayList<>(priced.size());
+        List<OrderPersistencePort.NewOrderEvent> newEvents = new ArrayList<>(priced.size());
         for (PricedOrder group : priced) {
             // 这一批订单共用同一个幂等键：它标识的是这次结算，不是某一张单
             ShopOrder order = ShopOrder.create(generateOrderNo(), buyerId, group.merchantId(),
                     group.lines(), idempotencyKey, now, OrderShipment.of(consignee), group.charges());
             ShopOrder saved = orders.save(order);
-            orders.appendEvent(saved.id(), null, OrderStatus.PENDING_PAYMENT,
-                    OrderActor.BUYER, buyerId, null);
+            newEvents.add(new OrderPersistencePort.NewOrderEvent(
+                    saved.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, buyerId, null));
             created.add(saved);
         }
+        orders.appendEvents(newEvents);
 
         // 7) 购物车来源：成功后清掉已下单的条目
         if (cartItemIds != null && !cartItemIds.isEmpty()) {
@@ -322,7 +334,7 @@ public class CheckoutService {
     }
 
     private boolean orderNoExists(String orderNo) {
-        return orders.findByOrderNo(orderNo).isPresent();
+        return orders.existsByOrderNo(orderNo);
     }
 
     private static void validateSource(List<Item> items, List<Long> cartItemIds) {

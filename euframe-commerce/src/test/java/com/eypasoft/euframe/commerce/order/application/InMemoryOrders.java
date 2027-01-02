@@ -190,6 +190,11 @@ public final class InMemoryOrders implements OrderPersistencePort {
     }
 
     @Override
+    public boolean existsByOrderNo(String orderNo) {
+        return stored.values().stream().anyMatch(order -> order.orderNo().equals(orderNo));
+    }
+
+    @Override
     public List<ShopOrder> findPendingBefore(Instant before, int limit) {
         return stored.values().stream()
                 .filter(order -> order.status() == OrderStatus.PENDING_PAYMENT)

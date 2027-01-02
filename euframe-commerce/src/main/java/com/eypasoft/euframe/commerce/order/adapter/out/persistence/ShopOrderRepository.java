@@ -139,6 +139,8 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     Optional<ShopOrderEntity> findByOrderNo(String orderNo);
 
+    boolean existsByOrderNo(String orderNo);
+
     /** 超时取消扫描：待支付且创建时间早于阈值的订单，最老的先处理，每轮至多取 {@code limit} 张。 */
     List<ShopOrderEntity> findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(String status, Instant before, Limit limit);
 

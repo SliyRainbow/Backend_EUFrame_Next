@@ -179,6 +179,11 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     @Override
+    public boolean existsByOrderNo(String orderNo) {
+        return orders.existsByOrderNo(orderNo);
+    }
+
+    @Override
     public List<ShopOrder> findPendingBefore(Instant before, int limit) {
         List<ShopOrderEntity> entities = orders.findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(
                 OrderStatus.PENDING_PAYMENT.name(), before, Limit.of(limit));
