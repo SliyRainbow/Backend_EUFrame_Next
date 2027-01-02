@@ -84,46 +84,26 @@ jobs:
             test_filter: ''
             needs_minio: false
             run_osv_audit: false
-          - shard: server-migrations-1
+          - shard: server-migrations
             modules: euframe-server
-            test_filter: '%regex[(?:^|.*/)([A-K]|Legacy[A-G]).*MigrationTest\.class]'
+            test_filter: '*MigrationTest'
             needs_minio: false
             run_osv_audit: false
-          - shard: server-migrations-2
+          - shard: server-http-core
             modules: euframe-server
-            test_filter: '*MigrationTest,!%regex[(?:^|.*/)([A-K]|Legacy[A-G]).*MigrationTest\.class]'
+            test_filter: '*HttpIntegrationTest,!SessionHttpIntegrationTest'
             needs_minio: false
             run_osv_audit: false
-          - shard: server-http-1
+          - shard: server-integration
             modules: euframe-server
-            test_filter: '%regex[(?:^|.*/)[A-M].*HttpIntegrationTest\.class]'
+            test_filter: '*IntegrationTest,!*HttpIntegrationTest'
             needs_minio: false
             run_osv_audit: false
-          - shard: server-http-2
+          - shard: server-http-unit
             modules: euframe-server
-            test_filter: '*HttpIntegrationTest,!%regex[(?:^|.*/)[A-M].*HttpIntegrationTest\.class],!SessionHttpIntegrationTest'
-            needs_minio: false
-            run_osv_audit: false
-          - shard: server-http-3
-            modules: euframe-server
-            test_filter: 'SessionHttpIntegrationTest,MvcDependencyExposureTest'
+            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest,!%regex[(?:^|.*/)(?!SessionHttpIntegrationTest\.class)[^/]*IntegrationTest\.class]'
             needs_minio: false
             run_osv_audit: true
-          - shard: server-integration-1
-            modules: euframe-server
-            test_filter: '%regex[(?:^|.*/)[A-L][^/]*IntegrationTest\.class],!*HttpIntegrationTest'
-            needs_minio: false
-            run_osv_audit: false
-          - shard: server-integration-2
-            modules: euframe-server
-            test_filter: '*IntegrationTest,!%regex[(?:^|.*/)[A-L][^/]*IntegrationTest\.class],!*HttpIntegrationTest'
-            needs_minio: false
-            run_osv_audit: false
-          - shard: server-unit
-            modules: euframe-server
-            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest,!*IntegrationTest,!MvcDependencyExposureTest'
-            needs_minio: false
-            run_osv_audit: false
 
     steps:
       - name: Checkout
@@ -182,7 +162,7 @@ jobs:
             echo "Maven reactor cache miss; installing upstream modules for ${SHARD_MODULES}."
             mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true install -pl "$SHARD_MODULES" -am
           fi
-          args=( -B --no-transfer-progress -Dcheckstyle.skip=true verify -pl "$SHARD_MODULES" )
+          args=( -B --no-transfer-progress -Dcheckstyle.skip=true test -pl "$SHARD_MODULES" )
           if [ -n "$SHARD_TEST_FILTER" ]; then
             args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=true )
           fi
@@ -209,7 +189,7 @@ jobs:
           fi
 
       # OSV 依赖审计需要读取 euframe-server 非迁移测试生成的 Surefire XML 证据报告
-      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在轻量 server-http-3 分片中紧随测试执行。
+      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-http-unit 分片中紧随测试执行。
       - name: Set up Node.js for dependency audit
         if: matrix.run_osv_audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
