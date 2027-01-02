@@ -177,8 +177,10 @@ public class MeilisearchForumSearchAdapter implements ForumSearchPort, ForumSear
 
     private SearchSlice searchViaDatabase(String keyword, PageWindow window, ForumSearchViewer viewer) {
         long offset = window.offset();
-        long total = fallback.countPublishedByKeyword(keyword, viewer);
         List<TopicRecord> rows = fallback.searchPublished(keyword, offset, window.size(), viewer);
+        long total = (rows.size() < window.size() && (offset == 0 || !rows.isEmpty()))
+                ? offset + rows.size()
+                : fallback.countPublishedByKeyword(keyword, viewer);
         return new SearchSlice(rows, total);
     }
 

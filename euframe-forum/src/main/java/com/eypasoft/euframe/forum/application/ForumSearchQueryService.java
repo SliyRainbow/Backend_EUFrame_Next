@@ -60,8 +60,13 @@ public class ForumSearchQueryService implements SearchForumUseCase {
             total = slice.totalElements();
         } else {
             long offset = window.offset();
-            total = topics.countPublishedByKeyword(trimmed, viewer);
             rows = topics.searchPublished(trimmed, offset, window.size(), viewer);
+            total = (rows.size() < window.size() && (offset == 0 || !rows.isEmpty()))
+                    ? offset + rows.size()
+                    : topics.countPublishedByKeyword(trimmed, viewer);
+        }
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), window, total);
         }
         Map<Long, AuthorSummary> authorMap = authors.findByIds(
                 rows.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));

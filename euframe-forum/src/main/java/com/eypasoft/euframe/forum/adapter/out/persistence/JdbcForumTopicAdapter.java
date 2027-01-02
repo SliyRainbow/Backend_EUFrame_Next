@@ -533,12 +533,16 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         MapSqlParameterSource params = baseSearchViewerParameters(viewer)
                 .addValue("limit", limit)
                 .addValue("offset", offset);
-        String matchWhere = buildForumKeywordWhere(keyword, params);
-        String relevance = buildForumRelevanceOrder(keyword, params);
-        String sql = "WITH selected AS MATERIALIZED (\n"
+        List<String> tokens = splitForumTokens(keyword);
+        String matchWhere = buildForumKeywordWhere(tokens, params);
+        String relevance = buildForumRelevanceOrder(keyword, tokens, params);
+        String tagMatchedCte = buildTagMatchedCte(tokens);
+        String tagMatchedJoin = tokens.isEmpty() ? "" : "    LEFT JOIN tag_matched tm ON tm.topic_id = t.id\n";
+        String sql = "WITH " + tagMatchedCte + "selected AS MATERIALIZED (\n"
                 + "    SELECT t.id, " + relevance + " AS relevance_rank, t.last_reply_at\n"
                 + "    FROM forum.topic t\n"
                 + "    JOIN forum.board b ON b.id = t.board_id\n"
+                + tagMatchedJoin
                 + "    WHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere + "\n"
                 + "    ORDER BY relevance_rank DESC, t.last_reply_at DESC, t.id DESC\n"
                 + "    LIMIT :limit OFFSET :offset\n"
@@ -553,7 +557,7 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     @Override
     public long countPublishedByKeyword(String keyword, ForumSearchViewer viewer) {
         MapSqlParameterSource params = baseSearchViewerParameters(viewer);
-        String matchWhere = buildForumKeywordWhere(keyword, params);
+        String matchWhere = buildForumKeywordWhere(splitForumTokens(keyword), params);
         Long count = jdbc.queryForObject("SELECT count(*) FROM forum.topic t JOIN forum.board b ON b.id = t.board_id"
                 + "\nWHERE " + LISTED + " AND " + SEARCH_BOARD_ACCESS + " AND " + matchWhere, params, Long.class);
         return count == null ? 0 : count;
@@ -593,8 +597,8 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
 
     private static String searchPrivileged(String topicAlias) {
         return """
-                (:moderator OR %1$s.author_id = :viewerId OR EXISTS (
-                    SELECT 1 FROM forum.board_moderator bm WHERE bm.board_id = %1$s.board_id AND bm.user_id = :viewerId))
+                (:moderator OR %1$s.author_id = :viewerId OR (CAST(:viewerId AS bigint) IS NOT NULL
+                    AND %1$s.board_id = ANY(ARRAY(SELECT bm.board_id FROM forum.board_moderator bm WHERE bm.user_id = :viewerId))))
                 """.formatted(topicAlias);
     }
 
@@ -603,8 +607,9 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 (%1$s.view_access = 'PUBLIC'
                  OR (%1$s.view_access = 'SIGNIN' AND CAST(:viewerId AS bigint) IS NOT NULL)
                  OR (%1$s.view_access = 'VIP' AND :vip)
-                 OR (%1$s.view_access = 'REPLY' AND EXISTS (SELECT 1 FROM forum.reply r
-                     WHERE r.topic_id = %1$s.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
+                 OR (%1$s.view_access = 'REPLY' AND CAST(:viewerId AS bigint) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM forum.reply r
+                         WHERE r.topic_id = %1$s.id AND r.author_id = :viewerId AND r.status = 'PUBLISHED'))))
                 """.formatted(topicAlias);
     }
 
@@ -616,8 +621,21 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 .addValue("moderator", current.moderator());
     }
 
-    private static String buildForumKeywordWhere(String keyword, MapSqlParameterSource params) {
-        List<String> tokens = splitForumTokens(keyword);
+    private static String buildTagMatchedCte(List<String> tokens) {
+        if (tokens.isEmpty()) return "";
+        List<String> predicates = new ArrayList<>(tokens.size());
+        for (int index = 0; index < tokens.size(); index++) {
+            predicates.add("tg.name ILIKE :fkw_" + index + " ESCAPE '\\'");
+        }
+        return "tag_matched AS MATERIALIZED (\n"
+                + "    SELECT DISTINCT tt.topic_id\n"
+                + "    FROM forum.topic_tag tt\n"
+                + "    JOIN forum.tag tg ON tg.id = tt.tag_id\n"
+                + "    WHERE " + String.join(" OR ", predicates) + "\n"
+                + "),\n";
+    }
+
+    private static String buildForumKeywordWhere(List<String> tokens, MapSqlParameterSource params) {
         if (tokens.isEmpty()) return "FALSE";
         List<String> clauses = new ArrayList<>(tokens.size());
         for (int index = 0; index < tokens.size(); index++) {
@@ -638,22 +656,18 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
         return "(" + String.join(" AND ", clauses) + ")";
     }
 
-    private static String buildForumRelevanceOrder(String keyword, MapSqlParameterSource params) {
+    private static String buildForumRelevanceOrder(String keyword, List<String> tokens, MapSqlParameterSource params) {
         String trimmed = keyword == null ? "" : keyword.trim();
         params.addValue("exactTopicLower", trimmed.toLowerCase(Locale.ROOT));
         params.addValue("prefixTopicPattern", SqlLikePatterns.escape(trimmed) + "%");
         params.addValue("phraseTopicPattern", "%" + SqlLikePatterns.escape(trimmed) + "%");
-        List<String> tokens = splitForumTokens(keyword);
         List<String> titleAll = new ArrayList<>(tokens.size());
-        List<String> tagAny = new ArrayList<>(tokens.size());
         for (int index = 0; index < tokens.size(); index++) {
             String param = "fkw_" + index;
             titleAll.add("t.title ILIKE :" + param + " ESCAPE '\\'");
-            tagAny.add("EXISTS (SELECT 1 FROM forum.topic_tag tt JOIN forum.tag tg ON tg.id = tt.tag_id"
-                    + " WHERE tt.topic_id = t.id AND tg.name ILIKE :" + param + " ESCAPE '\\')");
         }
         String allTitleExpr = titleAll.isEmpty() ? "FALSE" : String.join(" AND ", titleAll);
-        String anyTagExpr = tagAny.isEmpty() ? "FALSE" : String.join(" OR ", tagAny);
+        String anyTagExpr = tokens.isEmpty() ? "FALSE" : "tm.topic_id IS NOT NULL";
         return """
                 CASE
                     WHEN lower(t.title) = :exactTopicLower THEN 400
