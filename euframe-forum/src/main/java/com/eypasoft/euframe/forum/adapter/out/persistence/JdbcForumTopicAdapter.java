@@ -702,15 +702,6 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
-    public boolean tryMarkViewed(long topicId, String viewerKey, java.time.LocalDate day) {
-        return jdbc.update("""
-                INSERT INTO forum.topic_view_dedup (topic_id, viewer_key, viewed_on)
-                VALUES (:topicId, :viewerKey, :day)
-                ON CONFLICT DO NOTHING
-                """, Map.of("topicId", topicId, "viewerKey", viewerKey, "day", day)) > 0;
-    }
-
-    @Override
     public int purgeViewMarksBefore(java.time.LocalDate day) {
         return jdbc.update("""
                 WITH batch AS (
@@ -719,14 +710,6 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
                 )
                 DELETE FROM forum.topic_view_dedup WHERE ctid IN (SELECT ctid FROM batch)
                 """, Map.of("day", day));
-    }
-
-    @Override
-    public void increaseViewCount(long topicId) {
-        jdbc.update("""
-                UPDATE forum.topic SET view_count = view_count + 1
-                WHERE id = :id AND status = 'PUBLISHED'
-                """, Map.of("id", topicId));
     }
 
     @Override

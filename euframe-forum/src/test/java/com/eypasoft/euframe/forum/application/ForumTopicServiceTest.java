@@ -449,8 +449,6 @@ class ForumTopicServiceTest {
         service.getTopic(TOPIC_ID, viewer, "u7");
 
         verify(topics, times(2)).recordUniqueView(TOPIC_ID, "u7", BUSINESS_TODAY);
-        verify(topics, never()).tryMarkViewed(anyLong(), any(), any());
-        verify(topics, never()).increaseViewCount(anyLong());
     }
 
     @Test
@@ -460,7 +458,6 @@ class ForumTopicServiceTest {
         service(false).getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), "u7");
 
         verify(topics, never()).recordUniqueView(anyLong(), any(), any());
-        verify(topics, never()).increaseViewCount(anyLong());
     }
 
     // ---------- 采纳回答 ----------
