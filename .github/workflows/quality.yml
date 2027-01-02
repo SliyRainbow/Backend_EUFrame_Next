@@ -93,9 +93,14 @@ jobs:
             test_filter: '*MigrationTest,!%regex[(?:^|.*/)([A-K]|Legacy[A-G]).*MigrationTest\.class]'
             needs_minio: false
             run_osv_audit: false
-          - shard: server-http
+          - shard: server-http-1
             modules: euframe-server
-            test_filter: '*HttpIntegrationTest,MvcDependencyExposureTest'
+            test_filter: '%regex[(?:^|.*/)([A-M]|Payment).*HttpIntegrationTest\.class]'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-http-2
+            modules: euframe-server
+            test_filter: '*HttpIntegrationTest,MvcDependencyExposureTest,!%regex[(?:^|.*/)([A-M]|Payment).*HttpIntegrationTest\.class]'
             needs_minio: false
             run_osv_audit: true
           - shard: server-integration
@@ -182,7 +187,7 @@ jobs:
           fi
 
       # OSV 依赖审计需要读取 euframe-server 非迁移测试生成的 Surefire XML 证据报告
-      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-http 分片中紧随测试执行。
+      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-http-2 分片中紧随测试执行。
       - name: Set up Node.js for dependency audit
         if: matrix.run_osv_audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

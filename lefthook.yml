@@ -9,4 +9,4 @@ pre-commit:
       run: node --test tools/dependency-exposure.test.mjs
     branch-protection-parity:
       glob: "{.github/rulesets/**,.github/workflows/quality.yml,tools/check-branch-protection*.mjs}"
-      run: node tools/check-branch-protection.mjs
+      run: node tools/check-branch-protection.mjs && node --test tools/check-branch-protection.test.mjs
