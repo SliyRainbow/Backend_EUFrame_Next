@@ -117,4 +117,18 @@ class JdbcValuesTest {
         assertNull(JdbcValues.timestampInstant(rs, "created_at"));
         verify(rs).getTimestamp("created_at");
     }
+
+    @Test
+    void utcOffsetReturnsUtcOffsetDateTimeWhenNotNull() {
+        Instant instant = Instant.parse("2026-04-15T04:30:00.123456Z");
+        OffsetDateTime result = JdbcValues.utcOffset(instant);
+
+        assertEquals(OffsetDateTime.ofInstant(instant, ZoneOffset.UTC), result);
+        assertEquals(ZoneOffset.UTC, result.getOffset());
+    }
+
+    @Test
+    void utcOffsetReturnsNullWhenNull() {
+        assertNull(JdbcValues.utcOffset(null));
+    }
 }

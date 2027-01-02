@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.content.application.port.out.LiteratureReadingProgressStore;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -9,7 +10,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
 
@@ -41,7 +41,7 @@ public class JdbcLiteratureReadingProgressStore implements LiteratureReadingProg
                 .addValue("articleId", articleId)
                 .addValue("chapterId", chapterId)
                 .addValue("scrollRatio", scrollRatio)
-                .addValue("updatedAt", OffsetDateTime.ofInstant(updatedAt, ZoneOffset.UTC));
+                .addValue("updatedAt", JdbcValues.utcOffset(updatedAt));
 
         jdbc.update("""
                 INSERT INTO content.literature_reading_progress

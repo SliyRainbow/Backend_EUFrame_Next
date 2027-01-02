@@ -2,6 +2,7 @@ package com.eypasoft.euframe.recommendation.feedback.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.recommendation.feedback.application.port.out.RecommendationFeedbackPort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 
@@ -39,7 +39,7 @@ public class JdbcRecommendationFeedbackAdapter implements RecommendationFeedback
                 INSERT INTO recommendation.dismissed_article (user_id, article_id, dismissed_at)
                 VALUES (:userId, :articleId, :at)
                 ON CONFLICT (user_id, article_id) DO UPDATE SET dismissed_at = EXCLUDED.dismissed_at
-                """, user(userId).addValue("articleId", articleId).addValue("at", utc(at)));
+                """, user(userId).addValue("articleId", articleId).addValue("at", JdbcValues.utcOffset(at)));
     }
 
     /** 沿索引数到第 keep 部，更早的删掉；没超出时 OFFSET 之后什么也没有，删 0 行。 */
@@ -100,7 +100,7 @@ public class JdbcRecommendationFeedbackAdapter implements RecommendationFeedback
                 INSERT INTO recommendation.muted_author (user_id, author_id, muted_at)
                 VALUES (:userId, :authorId, :at)
                 ON CONFLICT (user_id, author_id) DO UPDATE SET muted_at = EXCLUDED.muted_at
-                """, user(userId).addValue("authorId", authorId).addValue("at", utc(at)));
+                """, user(userId).addValue("authorId", authorId).addValue("at", JdbcValues.utcOffset(at)));
     }
 
     @Override
@@ -131,7 +131,7 @@ public class JdbcRecommendationFeedbackAdapter implements RecommendationFeedback
                 INSERT INTO recommendation.muted_tag (user_id, tag_id, muted_at)
                 VALUES (:userId, :tagId, :at)
                 ON CONFLICT (user_id, tag_id) DO UPDATE SET muted_at = EXCLUDED.muted_at
-                """, user(userId).addValue("tagId", tagId).addValue("at", utc(at)));
+                """, user(userId).addValue("tagId", tagId).addValue("at", JdbcValues.utcOffset(at)));
     }
 
     @Override
@@ -152,9 +152,5 @@ public class JdbcRecommendationFeedbackAdapter implements RecommendationFeedback
 
     private static MapSqlParameterSource user(long userId) {
         return new MapSqlParameterSource("userId", userId);
-    }
-
-    private static OffsetDateTime utc(Instant instant) {
-        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 }

@@ -20,8 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -328,8 +326,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                 .addValue("partNumber", part.partNumber())
                 .addValue("byteSize", part.byteSize())
                 .addValue("etag", part.etag())
-                .addValue("uploadedAt", part.uploadedAt() == null
-                        ? null : OffsetDateTime.ofInstant(part.uploadedAt(), ZoneOffset.UTC));
+                .addValue("uploadedAt", JdbcValues.utcOffset(part.uploadedAt()));
         jdbc.update("""
                 INSERT INTO content.media_upload_part (session_id, part_number, byte_size, etag, uploaded_at)
                 VALUES (:sessionId, :partNumber, :byteSize, :etag, COALESCE(:uploadedAt, CURRENT_TIMESTAMP))
@@ -392,7 +389,7 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
                 .addValue("kind", session.mediaKind().name())
                 .addValue("mimeType", session.expectedMimeType())
                 .addValue("size", session.expectedSize())
-                .addValue("expiresAt", OffsetDateTime.ofInstant(session.expiresAt(), ZoneOffset.UTC))
+                .addValue("expiresAt", JdbcValues.utcOffset(session.expiresAt()))
                 .addValue("idempotencyKey", session.idempotencyKey())
                 .addValue("purpose", session.purpose().name());
     }

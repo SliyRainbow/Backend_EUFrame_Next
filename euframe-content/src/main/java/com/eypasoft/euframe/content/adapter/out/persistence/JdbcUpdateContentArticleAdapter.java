@@ -15,8 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Array;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -98,8 +96,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 .addValue("summary", model.summary()).addValue("bodyHtml", model.sanitizedBodyHtml())
                 .addValue("searchText", ArticleSearchText.from(model.title(), model.summary(), model.sanitizedBodyHtml()))
                 .addValue("coverAssetId", model.coverAssetId()).addValue("rating", model.rating().name())
-                .addValue("publishedAt", model.publishedAt() == null ? null
-                        : OffsetDateTime.ofInstant(model.publishedAt(), ZoneOffset.UTC));
+                .addValue("publishedAt", JdbcValues.utcOffset(model.publishedAt()));
         try {
             Long newVersion = jdbc.query("""
                     UPDATE content.article

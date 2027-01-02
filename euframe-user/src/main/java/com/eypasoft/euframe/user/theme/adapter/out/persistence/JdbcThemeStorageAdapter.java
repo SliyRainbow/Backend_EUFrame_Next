@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.user.theme.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.theme.application.port.out.ThemePersistencePort;
 import com.eypasoft.euframe.user.theme.domain.ThemeSettings;
 import com.eypasoft.euframe.user.theme.domain.UserTheme;
@@ -14,7 +15,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
 
@@ -76,7 +76,7 @@ class JdbcThemeStorageAdapter implements ThemePersistencePort {
                 .addValue("enabled", theme.enabled())
                 .addValue("schemaVersion", ThemeSettings.SCHEMA_VERSION)
                 .addValue("settings", write(theme.settings()))
-                .addValue("savedAt", OffsetDateTime.ofInstant(theme.updatedAt(), ZoneOffset.UTC)));
+                .addValue("savedAt", JdbcValues.utcOffset(theme.updatedAt())));
         return theme;
     }
 

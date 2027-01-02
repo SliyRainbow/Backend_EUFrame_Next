@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.history.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.recommendation.history.application.port.in.CoViewQuery.CoView;
@@ -12,7 +13,6 @@ import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 
@@ -40,8 +40,8 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
                     last_viewed_at = GREATEST(recommendation.view_history.last_viewed_at, EXCLUDED.last_viewed_at)
                 """, new MapSqlParameterSource("userId", userId)
                 .addValue("articleId", articleId)
-                .addValue("viewedAt", utc(viewedAt))
-                .addValue("startOfToday", utc(startOfToday)));
+                .addValue("viewedAt", JdbcValues.utcOffset(viewedAt))
+                .addValue("startOfToday", JdbcValues.utcOffset(startOfToday)));
     }
 
     @Override
@@ -63,7 +63,7 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
         if (after != null) {
             sql.append(" AND (vh.last_viewed_at < :afterViewedAt"
                     + " OR (vh.last_viewed_at = :afterViewedAt AND vh.article_id < :afterArticleId))");
-            parameters.addValue("afterViewedAt", utc(after.viewedAt())).addValue("afterArticleId", after.articleId());
+            parameters.addValue("afterViewedAt", JdbcValues.utcOffset(after.viewedAt())).addValue("afterArticleId", after.articleId());
         }
         if (type != null) {
             sql.append(" AND a.article_type = :articleType");
@@ -109,7 +109,7 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
                 DELETE FROM recommendation.view_history history
                 USING expired
                 WHERE history.user_id = expired.user_id AND history.article_id = expired.article_id
-                """, new MapSqlParameterSource("cutoff", utc(cutoff)).addValue("batchSize", batchSize));
+                """, new MapSqlParameterSource("cutoff", JdbcValues.utcOffset(cutoff)).addValue("batchSize", batchSize));
     }
 
     static final String CO_VIEWS_SQL = """
@@ -193,9 +193,5 @@ public class JdbcViewHistoryAdapter implements ViewHistoryPort {
                         .addValue("perSeedLimit", perSeedLimit),
                 (rs, rowNumber) -> new CoView(rs.getLong("seed_id"), rs.getLong("article_id"), rs.getInt("shared"),
                         rs.getInt("seed_viewers"), rs.getInt("article_viewers")));
-    }
-
-    private static OffsetDateTime utc(Instant instant) {
-        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 }
