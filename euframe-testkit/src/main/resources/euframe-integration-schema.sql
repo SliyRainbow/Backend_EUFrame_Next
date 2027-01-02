@@ -10792,6 +10792,13 @@ CREATE INDEX idx_forum_reply_topic_hot ON forum.reply USING btree (topic_id, rea
 
 
 --
+-- Name: idx_forum_reply_topic_root_id; Type: INDEX; Schema: forum; Owner: -
+--
+
+CREATE INDEX idx_forum_reply_topic_root_id ON forum.reply USING btree (topic_id, id) WHERE ((parent_reply_id IS NULL) AND ((status)::text = 'PUBLISHED'::text));
+
+
+--
 -- Name: idx_forum_subject_discovery_summary_rank; Type: INDEX; Schema: forum; Owner: -
 --
 

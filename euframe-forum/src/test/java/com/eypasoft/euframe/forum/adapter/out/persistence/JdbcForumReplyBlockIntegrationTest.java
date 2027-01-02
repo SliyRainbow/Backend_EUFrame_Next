@@ -163,6 +163,14 @@ class JdbcForumReplyBlockIntegrationTest {
                  WHERE p.topic_id = ? AND p.parent_reply_id IS NULL
                  ORDER BY g.n, p.id
                 """, topicId, OTHER, OTHER, topicId);
+        // Seed non-published root floors (HIDDEN / DELETED) alongside published floors and nested children
+        // to confirm root-floor pagination skips them at the index level without heap-fetch filtering.
+        jdbc.update("""
+                INSERT INTO forum.reply (topic_id, author_id, floor_no, reaction_count, content_html, status)
+                SELECT ?, ?, 120 + g, 0, '<p>Unpublished floor ' || g || '</p>',
+                       CASE WHEN g % 2 = 0 THEN 'DELETED' ELSE 'HIDDEN' END
+                  FROM generate_series(1, 40) AS g
+                """, topicId, OTHER);
         jdbc.execute("VACUUM ANALYZE forum.reply");
 
         List<Long> pageFloorIds = floorIds.subList(0, 20);
@@ -198,6 +206,64 @@ class JdbcForumReplyBlockIntegrationTest {
                 .contains("Index Only Scan")
                 .contains("idx_forum_reply_parent_published");
 
+        List<ReplyRecord> oldestFloors = probed.listFloors(topicId, null, 21, ReplySort.OLDEST, null);
+        assertThat(oldestFloors).hasSize(21);
+        assertThat(oldestFloors).isSortedAccordingTo(Comparator.comparingLong(ReplyRecord::id));
+        String oldestFloorsPlan = capturingJdbc.explainLast();
+        assertThat(oldestFloorsPlan)
+                .as("listFloors(OLDEST) EXPLAIN plan:\n%s", oldestFloorsPlan)
+                .contains("Index Scan using idx_forum_reply_topic_root_id")
+                .doesNotContain("Sort");
+        assertThat(replyScanSection(oldestFloorsPlan))
+                .as("listFloors(OLDEST) reply scan node should not heap-filter child/unpublished rows:\n%s",
+                        oldestFloorsPlan)
+                .doesNotContain("Filter:")
+                .doesNotContain("Rows Removed by Filter");
+
+        List<ReplyRecord> oldestNextPage = probed.listFloors(
+                topicId, oldestFloors.getLast().id(), 21, ReplySort.OLDEST, null);
+        assertThat(oldestNextPage).hasSize(21);
+        assertThat(oldestNextPage).isSortedAccordingTo(Comparator.comparingLong(ReplyRecord::id));
+        String oldestNextPlan = capturingJdbc.explainLast();
+        assertThat(oldestNextPlan)
+                .as("listFloors(OLDEST, cursor) EXPLAIN plan:\n%s", oldestNextPlan)
+                .contains("Index Scan using idx_forum_reply_topic_root_id")
+                .doesNotContain("Sort");
+        assertThat(replyScanSection(oldestNextPlan))
+                .as("listFloors(OLDEST, cursor) reply scan node should not heap-filter child/unpublished rows:\n%s",
+                        oldestNextPlan)
+                .doesNotContain("Filter:")
+                .doesNotContain("Rows Removed by Filter");
+
+        List<ReplyRecord> newestFloors = probed.listFloors(topicId, null, 21, ReplySort.NEWEST, null);
+        assertThat(newestFloors).hasSize(21);
+        assertThat(newestFloors).isSortedAccordingTo(Comparator.comparingLong(ReplyRecord::id).reversed());
+        String newestFloorsPlan = capturingJdbc.explainLast();
+        assertThat(newestFloorsPlan)
+                .as("listFloors(NEWEST) EXPLAIN plan:\n%s", newestFloorsPlan)
+                .contains("Index Scan Backward using idx_forum_reply_topic_root_id")
+                .doesNotContain("Sort");
+        assertThat(replyScanSection(newestFloorsPlan))
+                .as("listFloors(NEWEST) reply scan node should not heap-filter child/unpublished rows:\n%s",
+                        newestFloorsPlan)
+                .doesNotContain("Filter:")
+                .doesNotContain("Rows Removed by Filter");
+
+        List<ReplyRecord> newestNextPage = probed.listFloors(
+                topicId, newestFloors.getLast().id(), 21, ReplySort.NEWEST, null);
+        assertThat(newestNextPage).hasSize(21);
+        assertThat(newestNextPage).isSortedAccordingTo(Comparator.comparingLong(ReplyRecord::id).reversed());
+        String newestNextPlan = capturingJdbc.explainLast();
+        assertThat(newestNextPlan)
+                .as("listFloors(NEWEST, cursor) EXPLAIN plan:\n%s", newestNextPlan)
+                .contains("Index Scan Backward using idx_forum_reply_topic_root_id")
+                .doesNotContain("Sort");
+        assertThat(replyScanSection(newestNextPlan))
+                .as("listFloors(NEWEST, cursor) reply scan node should not heap-filter child/unpublished rows:\n%s",
+                        newestNextPlan)
+                .doesNotContain("Filter:")
+                .doesNotContain("Rows Removed by Filter");
+
         List<ReplyRecord> hotFloors = probed.listFloors(topicId, null, 21, ReplySort.HOT, null);
         assertThat(hotFloors).hasSize(21);
         assertThat(hotFloors).isSortedAccordingTo(
@@ -208,6 +274,11 @@ class JdbcForumReplyBlockIntegrationTest {
                 .as("listFloors(HOT) EXPLAIN plan:\n%s", hotFloorsPlan)
                 .contains("idx_forum_reply_topic_hot")
                 .doesNotContain("Sort");
+    }
+
+    private static String replyScanSection(String plan) {
+        int subPlanIndex = plan.indexOf("SubPlan ");
+        return subPlanIndex >= 0 ? plan.substring(0, subPlanIndex) : plan;
     }
 
     private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
