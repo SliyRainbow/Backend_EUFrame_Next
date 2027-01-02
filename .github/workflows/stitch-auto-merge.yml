@@ -1,0 +1,90 @@
+# Enable GitHub native auto-merge for Google Stitch bot PRs, then re-run main CI
+# after those merges. pull_request_target uses this default-branch workflow and a
+# write token, so this file must never check out or execute pull-request code.
+name: stitch-auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, closed]
+
+# Least privilege at workflow level; jobs that merge or dispatch request more.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  enable-auto-merge:
+    name: enable-auto-merge
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # No actions/checkout: inspect the PR through the API only.
+      - name: Enable auto-merge when the Stitch PR is eligible
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          if [ "${AUTHOR}" != "google-labs-stitch[bot]" ]; then
+            echo "Skip: author is ${AUTHOR}, not google-labs-stitch[bot]."
+            exit 0
+          fi
+          if [ "${DRAFT}" = "true" ]; then
+            echo "Skip: PR #${PR_NUMBER} is still a draft."
+            exit 0
+          fi
+          if [ "${BASE_REF}" != "${DEFAULT_BRANCH}" ]; then
+            echo "Skip: PR #${PR_NUMBER} targets ${BASE_REF}, not ${DEFAULT_BRANCH}."
+            exit 0
+          fi
+
+          # Leave workflow edits that control merging or Flyway checks for a human.
+          changed_files="$(
+            gh api --paginate --jq '.[] | .filename, (.previous_filename // empty)' \
+              "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files"
+          )"
+          if printf '%s\n' "${changed_files}" | grep -Fxq '.github/workflows/stitch-auto-merge.yml' \
+            || printf '%s\n' "${changed_files}" | grep -Fxq '.github/workflows/flyway-version-guard.yml'; then
+            echo "Skip: PR #${PR_NUMBER} changes stitch-auto-merge.yml or flyway-version-guard.yml; manual review required."
+            # Drop a previously queued auto-merge so a later protected-file edit cannot land unattended.
+            gh pr merge --disable-auto "${PR_URL}" || true
+            exit 0
+          fi
+
+          echo "Enabling auto-merge (merge commit) for ${PR_URL}"
+          gh pr merge --auto --merge "${PR_URL}"
+
+  # GITHUB_TOKEN merges do not emit push events, so main CI would otherwise stay stale.
+  dispatch-main-ci:
+    name: dispatch-main-ci
+    if: >-
+      github.event.action == 'closed'
+      && github.event.pull_request.merged == true
+      && github.event.pull_request.user.login == 'google-labs-stitch[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: stitch-dispatch-main-ci
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch main-branch CI workflows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # These are the workflows that normally run on push to main.
+          gh workflow run quality.yml --ref main
+          gh workflow run api-contract-audit.yml --ref main
