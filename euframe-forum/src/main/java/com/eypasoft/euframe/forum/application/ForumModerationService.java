@@ -179,23 +179,22 @@ public class ForumModerationService implements ManageForumUseCase {
                                                                     int page, int size) {
         String normalizedStatus = normalizeTopicStatus(status);
         String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        int pageSize = clampSize(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
 
         List<TopicRecord> rows = topics.pageForAdmin(normalizedStatus, boardId, normalizedKeyword,
-                pageIndex * pageSize, pageSize);
-        long total = (pageIndex == 0 && rows.size() < pageSize)
+                window.number() * window.size(), window.size());
+        long total = (window.number() == 0 && rows.size() < window.size())
                 ? rows.size()
                 : topics.countForAdmin(normalizedStatus, boardId, normalizedKeyword);
         if (rows.isEmpty()) {
-            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+            return PageResult.of(List.of(), window, total);
         }
         Map<Long, AuthorSummary> authorMap = authors.findByIds(
                 rows.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));
         List<ForumAdministrationView.TopicItem> items = rows.stream()
                 .map(topic -> toTopicItem(topic, authorMap.get(topic.authorId())))
                 .toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     @Override
@@ -209,19 +208,18 @@ public class ForumModerationService implements ManageForumUseCase {
     public PageResult<ForumAdministrationView.TopicEvent> listTopicHistory(long topicId, int page, int size) {
         topics.findStatus(topicId).filter(TOPIC_STATUSES::contains)
                 .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
-        int pageIndex = Math.max(0, page - 1);
-        int pageSize = clampSize(size);
-        long offset = (long) pageIndex * pageSize;
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
+        long offset = (long) window.number() * window.size();
         long total = history.countTopicEvents(topicId);
-        if (offset >= total) return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+        if (offset >= total) return PageResult.of(List.of(), window, total);
 
-        var events = history.listTopicEvents(topicId, offset, pageSize);
+        var events = history.listTopicEvents(topicId, offset, window.size());
         var operators = authors.findByIds(events.stream()
                 .map(ForumTopicHistoryPort.TopicEvent::operatorId).collect(Collectors.toSet()));
         var items = events.stream().map(event -> new ForumAdministrationView.TopicEvent(
                 event.id(), event.action(), event.detail(), resolveDisplayName(operators, event.operatorId()),
                 event.createdAt())).toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     @Override
@@ -379,23 +377,22 @@ public class ForumModerationService implements ManageForumUseCase {
             String status, Long topicId, Long authorId, String keyword, int page, int size) {
         String normalizedStatus = normalizeReplyStatus(status);
         String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
-        int pageSize = clampSize(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
 
         List<AdminReplyRecord> rows = replies.pageForAdmin(
-                normalizedStatus, topicId, authorId, normalizedKeyword, pageIndex * pageSize, pageSize);
-        long total = (pageIndex == 0 && rows.size() < pageSize)
+                normalizedStatus, topicId, authorId, normalizedKeyword, window.number() * window.size(), window.size());
+        long total = (window.number() == 0 && rows.size() < window.size())
                 ? rows.size()
                 : replies.countForAdmin(normalizedStatus, topicId, authorId, normalizedKeyword);
         if (rows.isEmpty()) {
-            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+            return PageResult.of(List.of(), window, total);
         }
 
         Map<Long, AuthorSummary> authorMap = replyAuthors(rows);
         List<ForumAdministrationView.ReplyItem> items = rows.stream()
                 .map(row -> toReplyItem(row, authorMap))
                 .toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     private Map<Long, AuthorSummary> replyAuthors(List<AdminReplyRecord> rows) {
@@ -599,9 +596,5 @@ public class ForumModerationService implements ManageForumUseCase {
             throw new BusinessException(400, "说明最长 500 字");
         }
         return normalized;
-    }
-
-    private static int clampSize(int size) {
-        return PageSizePolicy.BACKOFFICE.resolve(size);
     }
 }

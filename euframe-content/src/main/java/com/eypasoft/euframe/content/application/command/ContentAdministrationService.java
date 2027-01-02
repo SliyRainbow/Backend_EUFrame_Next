@@ -3,7 +3,6 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
-import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.content.api.ManageContentUseCase;
@@ -132,7 +131,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
             ArticleType type, ArticleStatus status, String keyword, int page, int size
     ) {
         return content.find(
-                type, status, keyword, new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size))
+                type, status, keyword, PageSizePolicy.BACKOFFICE.fromOneBased(page, size)
         );
     }
 

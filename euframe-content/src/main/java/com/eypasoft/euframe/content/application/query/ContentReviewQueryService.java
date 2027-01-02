@@ -7,7 +7,6 @@ import com.eypasoft.euframe.content.api.query.ContentAdministrationView;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
-import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.api.ContentReviewQuery;
 import com.eypasoft.euframe.content.application.port.out.ArticleRevisionPort;
 import com.eypasoft.euframe.content.application.port.out.ContentAdministrationPort;
@@ -93,7 +92,7 @@ public class ContentReviewQueryService implements ContentReviewQuery {
         return content.findReviewQueue(
                 type,
                 subject,
-                new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size))
+                PageSizePolicy.BACKOFFICE.fromOneBased(page, size)
         );
     }
 

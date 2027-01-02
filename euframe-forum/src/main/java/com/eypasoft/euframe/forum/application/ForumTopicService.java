@@ -159,7 +159,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
         Long viewerId = safeViewer.present() ? safeViewer.id() : null;
         Long boardId = resolveBoardId(boardSlug);
-        int limit = clampSize(size);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         StreamSort streamSort = toStreamSort(sort);
         StreamFilter streamFilter = toStreamFilter(filter);
 
@@ -415,7 +415,7 @@ public class ForumTopicService implements ForumTopicUseCase {
         if (!allBoards && (boardIds == null || boardIds.isEmpty())) {
             return new TopicPage(List.of(), List.of(), null, false);
         }
-        int limit = clampSize(size);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         List<TopicRecord> rows = topics.listByStatusForBoards(
                 status, allBoards ? List.of() : boardIds, parseTimeCursor(cursor), limit + 1);
         boolean hasMore = rows.size() > limit;
@@ -435,7 +435,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     @Override
     @Transactional(readOnly = true)
     public TopicPage listFavorites(long userId, String cursor, int size, Viewer viewer) {
-        int limit = clampSize(size);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         List<FavoriteRecord> rows = topics.listFavorites(userId, parseTimeCursor(cursor), limit + 1, searchViewer(viewer));
         boolean hasMore = rows.size() > limit;
         List<FavoriteRecord> page = hasMore ? rows.subList(0, limit) : rows;
@@ -451,7 +451,7 @@ public class ForumTopicService implements ForumTopicUseCase {
     }
 
     private TopicPage authorPage(long authorId, Set<String> statuses, String cursor, int size, Viewer viewer) {
-        int limit = clampSize(size);
+        int limit = PageSizePolicy.PUBLIC.resolve(size);
         List<TopicRecord> rows = topics.listByAuthor(authorId, statuses, parseTimeCursor(cursor), limit + 1, searchViewer(viewer));
         boolean hasMore = rows.size() > limit;
         List<TopicRecord> page = hasMore ? rows.subList(0, limit) : rows;
@@ -755,10 +755,6 @@ public class ForumTopicService implements ForumTopicUseCase {
             throw new BusinessException(400, "阅读权限设置无效");
         }
         return normalized;
-    }
-
-    private static int clampSize(int size) {
-        return PageSizePolicy.PUBLIC.resolve(size);
     }
 
     private static StreamSort toStreamSort(TopicSort sort) {
