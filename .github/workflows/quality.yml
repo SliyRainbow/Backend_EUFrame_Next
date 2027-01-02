@@ -38,7 +38,7 @@ jobs:
       # maven-checkstyle-plugin 绑定在 validate 阶段，-DskipTests install 会对全量 26 个模块执行
       # Checkstyle 检查、主代码/测试代码编译与打包，并将 com.eypasoft 产物安装到本地仓库供后续分片复用。
       # 跳过 spring-boot:repackage 并清理 ~/.m2 中的 euframe-server 产物，避免上传约 107 MB 的 fat JAR；
-      # 同时缓存轻量的 euframe-server/target/{classes,test-classes} 供 4 个 server 分片直接复用，避免重复编译。
+      # 同时缓存轻量的 euframe-server/target/{classes,test-classes} 供 6 个 server 分片直接复用，避免重复编译。
       - name: Compile, check style, and install reactor artifacts
         run: mvn -B --no-transfer-progress -T 1C -DskipTests -Dspring-boot.repackage.skip=true install
 
@@ -83,19 +83,34 @@ jobs:
             test_filter: ''
             needs_minio: true
             run_osv_audit: false
-          - shard: commerce-user-social
-            modules: euframe-commerce,euframe-user,euframe-forum,euframe-message,euframe-recommendation,euframe-engagement
+          - shard: commerce
+            modules: euframe-commerce
             test_filter: ''
             needs_minio: false
             run_osv_audit: false
-          - shard: server-migrations
-            modules: euframe-server
-            test_filter: '*MigrationTest'
+          - shard: user-social
+            modules: euframe-user,euframe-forum,euframe-message,euframe-recommendation,euframe-engagement
+            test_filter: ''
             needs_minio: false
             run_osv_audit: false
-          - shard: server-http-core
+          - shard: server-migrations-a
             modules: euframe-server
-            test_filter: '*HttpIntegrationTest,!SessionHttpIntegrationTest'
+            test_filter: '%regex[(?:^|.*/)[A-K][^/]*MigrationTest\.class]'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-migrations-b
+            modules: euframe-server
+            test_filter: '*MigrationTest,!%regex[(?:^|.*/)[A-K][^/]*MigrationTest\.class]'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-http-core-a
+            modules: euframe-server
+            test_filter: '%regex[(?:^|.*/)[A-M][^/]*HttpIntegrationTest\.class]'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-http-core-b
+            modules: euframe-server
+            test_filter: '*HttpIntegrationTest,!SessionHttpIntegrationTest,!%regex[(?:^|.*/)[A-M][^/]*HttpIntegrationTest\.class]'
             needs_minio: false
             run_osv_audit: false
           - shard: server-integration
