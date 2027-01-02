@@ -2,7 +2,6 @@ package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.OverseeCashPaymentsUseCase;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
-import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
@@ -13,7 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 /** 管理后台看现金通道的收款。只读；退款本身随售后一起做。 */
 @Service
@@ -46,8 +44,7 @@ public class CashPaymentOversightService implements OverseeCashPaymentsUseCase {
     /** 一页里的订单号一次查齐。 */
     private Map<Long, String> orderNosOf(List<PaymentAttempt> found) {
         if (found.isEmpty()) return Map.of();
-        return orders.findAllByIds(found.stream().map(PaymentAttempt::orderId).distinct().toList()).stream()
-                .collect(Collectors.toMap(ShopOrder::id, ShopOrder::orderNo));
+        return orders.findOrderNosByIds(found.stream().map(PaymentAttempt::orderId).distinct().toList());
     }
 
     private static CashPaymentView toView(PaymentAttempt attempt, Map<Long, String> orderNos) {

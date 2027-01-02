@@ -6,6 +6,7 @@ import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -24,16 +25,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class MerchantSettlementServiceTest {
 
@@ -194,5 +198,23 @@ class MerchantSettlementServiceTest {
         assertThat(orders.findById(first.id()).orElseThrow().settledAt()).isNotNull();
         assertThat(orders.findById(second.id()).orElseThrow().settledAt()).isNotNull();
         assertThat(orders.findById(notYet.id()).orElseThrow().settledAt()).isNull();
+    }
+
+    @Test
+    void listMineUsesOrderNoProjectionInsteadOfLoadingFullOrders() {
+        ShopOrder settledOrder = fulfilledOrder(PaymentMethod.CASH, RECEIVED);
+        serviceAt(DUE).settle(settledOrder.id());
+        OrderPersistencePort mockedOrders = mock(OrderPersistencePort.class);
+        when(mockedOrders.findOrderNosByIds(List.of(settledOrder.id())))
+                .thenReturn(Map.of(settledOrder.id(), settledOrder.orderNo()));
+        MerchantSettlementService service = new MerchantSettlementService(
+                settlements, payouts, mockedOrders, afterSales, merchants, merchants.workspace(),
+                wallet, TransactionOperations.withoutTransaction(), Clock.fixed(DUE, ZoneOffset.UTC));
+
+        assertThat(service.listMine(SHOPKEEPER, new PageWindow(0, 20)).content()).singleElement()
+                .satisfies(view -> assertThat(view.orderNo()).isEqualTo(settledOrder.orderNo()));
+
+        verify(mockedOrders).findOrderNosByIds(List.of(settledOrder.id()));
+        verify(mockedOrders, never()).findAllByIds(any());
     }
 }

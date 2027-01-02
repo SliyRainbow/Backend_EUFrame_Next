@@ -7,11 +7,13 @@ import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * 订单的持久化出站端口。
@@ -30,6 +32,20 @@ public interface OrderPersistencePort {
 
     /** 按 id 批量取（列表页一次取齐，不逐条查）。查不到的 id 不出现在结果里。 */
     List<ShopOrder> findAllByIds(Collection<Long> orderIds);
+
+    /** 按 id 批量取订单头部投影（不含订单行与发货记录）。查不到的 id 不出现在结果里。 */
+    default Map<Long, OrderHeader> findHeadersByIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return Map.of();
+        return findAllByIds(orderIds.stream().distinct().toList()).stream()
+                .collect(Collectors.toUnmodifiableMap(ShopOrder::id, OrderHeader::from));
+    }
+
+    /** 按 id 批量取订单号（不含订单行与发货记录）。查不到的 id 不出现在结果里。 */
+    default Map<Long, String> findOrderNosByIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return Map.of();
+        return findAllByIds(orderIds.stream().distinct().toList()).stream()
+                .collect(Collectors.toUnmodifiableMap(ShopOrder::id, ShopOrder::orderNo));
+    }
 
     /**
      * 按 id 取并锁住订单行，直到当前事务结束。必须在事务里调用。
@@ -138,6 +154,22 @@ public interface OrderPersistencePort {
      * 评价表因此不再复制一份，读时来这里批量取。查不到的 id 不出现在结果里。</p>
      */
     Map<Long, String> findSkuNamesByLineIds(Collection<Long> lineIds);
+
+    /** 订单头部的只读投影（不含订单行与发货记录），供售后、退款与结算等视图批量读取。 */
+    record OrderHeader(long id, String orderNo, long buyerUserId, long merchantId,
+                       PaymentMethod paymentMethod, BigDecimal totalAmount, long totalPoints) {
+
+        public static OrderHeader from(ShopOrder order) {
+            return new OrderHeader(
+                    order.id(),
+                    order.orderNo(),
+                    order.buyerUserId(),
+                    order.merchantId(),
+                    order.paymentMethod(),
+                    order.totalAmount(),
+                    order.totalPoints());
+        }
+    }
 
     /** Pending order event payload for batch appends. */
     record NewOrderEvent(long orderId, OrderStatus from, OrderStatus to, OrderActor actor,

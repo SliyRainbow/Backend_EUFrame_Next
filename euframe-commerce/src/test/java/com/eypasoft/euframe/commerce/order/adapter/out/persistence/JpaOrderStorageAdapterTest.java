@@ -1,6 +1,8 @@
 package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
+import com.eypasoft.euframe.commerce.domain.PaymentMethod;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.OrderHeader;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -13,14 +15,17 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Unit tests for {@link JpaOrderStorageAdapter#findByBuyer} keyword search pagination and count short-circuiting. */
@@ -135,6 +140,99 @@ class JpaOrderStorageAdapterTest {
         verify(orders, never()).findByOrderNo(anyString());
         verify(lines, never()).findByOrderIdOrderByIdAsc(anyLong());
         verify(shipments, never()).findById(anyLong());
+    }
+
+    @Test
+    void findHeadersByIdsProjectsDirectlyWithoutLoadingLinesOrShipments() {
+        ShopOrderRepository.OrderHeaderProjection paid = headerProjection(
+                101L, "ORD-101", BUYER_ID, MERCHANT_ID, "CASH", new BigDecimal("79.80"), 0L);
+        ShopOrderRepository.OrderHeaderProjection pending = headerProjection(
+                102L, "ORD-102", BUYER_ID, MERCHANT_ID, null, new BigDecimal("39.90"), 400L);
+        when(orders.findHeadersByIdIn(List.of(101L, 102L))).thenReturn(List.of(paid, pending));
+
+        Map<Long, OrderHeader> result = adapter.findHeadersByIds(List.of(101L, 102L, 101L));
+
+        assertThat(result).containsOnly(
+                entry(101L, new OrderHeader(101L, "ORD-101", BUYER_ID, MERCHANT_ID,
+                        PaymentMethod.CASH, new BigDecimal("79.80"), 0L)),
+                entry(102L, new OrderHeader(102L, "ORD-102", BUYER_ID, MERCHANT_ID,
+                        null, new BigDecimal("39.90"), 400L)));
+        assertThat(adapter.findHeadersByIds(List.of())).isEmpty();
+        assertThat(adapter.findHeadersByIds(null)).isEmpty();
+        verify(orders).findHeadersByIdIn(List.of(101L, 102L));
+        verify(orders, never()).findAllById(any());
+        verifyNoInteractions(lines, shipments);
+    }
+
+    @Test
+    void findOrderNosByIdsProjectsDirectlyWithoutLoadingLinesOrShipments() {
+        ShopOrderRepository.OrderNoProjection first = orderNoProjection(101L, "ORD-101");
+        ShopOrderRepository.OrderNoProjection second = orderNoProjection(102L, "ORD-102");
+        when(orders.findOrderNosByIdIn(List.of(101L, 102L))).thenReturn(List.of(first, second));
+
+        Map<Long, String> result = adapter.findOrderNosByIds(List.of(101L, 102L, 101L));
+
+        assertThat(result).containsOnly(entry(101L, "ORD-101"), entry(102L, "ORD-102"));
+        assertThat(adapter.findOrderNosByIds(List.of())).isEmpty();
+        assertThat(adapter.findOrderNosByIds(null)).isEmpty();
+        verify(orders).findOrderNosByIdIn(List.of(101L, 102L));
+        verify(orders, never()).findAllById(any());
+        verifyNoInteractions(lines, shipments);
+    }
+
+    private static ShopOrderRepository.OrderHeaderProjection headerProjection(
+            long id, String orderNo, long buyerUserId, long merchantId,
+            String paymentMethod, BigDecimal totalAmount, long totalPoints) {
+        return new ShopOrderRepository.OrderHeaderProjection() {
+            @Override
+            public Long getId() {
+                return id;
+            }
+
+            @Override
+            public String getOrderNo() {
+                return orderNo;
+            }
+
+            @Override
+            public Long getBuyerUserId() {
+                return buyerUserId;
+            }
+
+            @Override
+            public Long getMerchantId() {
+                return merchantId;
+            }
+
+            @Override
+            public String getPaymentMethod() {
+                return paymentMethod;
+            }
+
+            @Override
+            public BigDecimal getTotalAmount() {
+                return totalAmount;
+            }
+
+            @Override
+            public Long getTotalPoints() {
+                return totalPoints;
+            }
+        };
+    }
+
+    private static ShopOrderRepository.OrderNoProjection orderNoProjection(long id, String orderNo) {
+        return new ShopOrderRepository.OrderNoProjection() {
+            @Override
+            public Long getId() {
+                return id;
+            }
+
+            @Override
+            public String getOrderNo() {
+                return orderNo;
+            }
+        };
     }
 
     private static ShopOrderEntity orderEntity(long id, String orderNo, OrderStatus status) {
