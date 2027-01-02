@@ -758,6 +758,42 @@ class ForumTopicServiceTest {
     }
 
     @Test
+    void getTopicChecksBoardModeratorAtMostOnceForAuthenticatedNonAuthorViewer() {
+        ForumModeratorPersistencePort moderators = mock(ForumModeratorPersistencePort.class);
+        long viewerId = AUTHOR_ID + 11;
+        when(moderators.isModerator(3L, viewerId)).thenReturn(false);
+        stubTopic(topic("PUBLISHED"));
+        when(topics.tryMarkViewed(TOPIC_ID, "u18", BUSINESS_TODAY)).thenReturn(true);
+
+        var service = service(false, moderators);
+        var detail = service.getTopic(TOPIC_ID, new Viewer(viewerId, false, false), "u18");
+
+        assertEquals("PUBLISHED", detail.status());
+        assertTrue(detail.accessible());
+        assertEquals("<p>正文</p>", detail.contentHtml());
+        verify(topics, times(1)).increaseViewCount(TOPIC_ID);
+        verify(moderators, times(1)).isModerator(3L, viewerId);
+
+        ForumModeratorPersistencePort bannedModerators = mock(ForumModeratorPersistencePort.class);
+        long ordinaryViewerId = AUTHOR_ID + 12;
+        long boardModeratorId = AUTHOR_ID + 13;
+        when(bannedModerators.isModerator(3L, ordinaryViewerId)).thenReturn(false);
+        when(bannedModerators.isModerator(3L, boardModeratorId)).thenReturn(true);
+        stubTopic(bannedAuthorTopic());
+
+        var bannedService = service(false, bannedModerators);
+        var maskedDetail = bannedService.getTopic(TOPIC_ID, new Viewer(ordinaryViewerId, false, false), null);
+        assertTrue(maskedDetail.contentMasked());
+        assertEquals("", maskedDetail.contentHtml());
+        verify(bannedModerators, times(1)).isModerator(3L, ordinaryViewerId);
+
+        var moderatorDetail = bannedService.getTopic(TOPIC_ID, new Viewer(boardModeratorId, false, false), null);
+        assertEquals(false, moderatorDetail.contentMasked());
+        assertEquals("<p>正文</p>", moderatorDetail.contentHtml());
+        verify(bannedModerators, times(1)).isModerator(3L, boardModeratorId);
+    }
+
+    @Test
     void deactivatedBoardsHideTopicsFromVisitorsWhilePreservingLabelsOnPartialPatch() {
         TopicRecord inHiddenBoard = new TopicRecord(TOPIC_ID, 3L, "chat", "聊天灌水", AUTHOR_ID, "DISCUSSION", null,
                 "标题", "<p>正文</p>", "", "PUBLISHED", "PUBLIC", false, "NONE", false,

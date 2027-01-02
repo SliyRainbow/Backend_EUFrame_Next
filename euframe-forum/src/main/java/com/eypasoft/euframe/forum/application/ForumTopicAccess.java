@@ -24,7 +24,11 @@ class ForumTopicAccess {
     }
 
     boolean canAccessBoard(TopicRecord topic, Viewer viewer) {
-        if (isAuthor(topic, viewer) || canModerate(topic, viewer)) {
+        return isAuthor(topic, viewer) || canAccessBoard(topic, viewer, canModerate(topic, viewer));
+    }
+
+    boolean canAccessBoard(TopicRecord topic, Viewer viewer, boolean moderator) {
+        if (isAuthor(topic, viewer) || moderator) {
             return true;
         }
         return topic.boardActive() && allows(topic.boardViewAccess(), viewer, false);
@@ -37,7 +41,10 @@ class ForumTopicAccess {
     }
 
     Body body(TopicRecord topic, Viewer viewer) {
-        boolean moderator = canModerate(topic, viewer);
+        return body(topic, viewer, canModerate(topic, viewer));
+    }
+
+    Body body(TopicRecord topic, Viewer viewer, boolean moderator) {
         boolean privileged = moderator || isAuthor(topic, viewer);
         boolean boardAllowed = privileged || (topic.boardActive() && allows(topic.boardViewAccess(), viewer, false));
         boolean needsReply = "REPLY".equals(topic.viewAccess())
