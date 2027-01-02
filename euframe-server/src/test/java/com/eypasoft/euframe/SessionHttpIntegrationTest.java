@@ -544,6 +544,103 @@ class SessionHttpIntegrationTest extends ApplicationHttpTestSupport {
         assertThat(remaining.get(0).path("current").asBoolean()).isTrue();
     }
 
+    @Test
+    void stompConnectedAdvertisesMessagesFeatureAndKeepsNotificationsWorkingWhenDisabled(
+            @Autowired org.springframework.messaging.simp.SimpMessagingTemplate messages,
+            @Autowired com.eypasoft.euframe.system.service.SysConfigService settings) throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var client = HttpClient.newHttpClient();
+        var reg = post(client, "/api/v1/auth/register", "",
+                "{\"username\":\"msgmoduleprobe\",\"email\":\"msgmoduleprobe@example.test\",\"password\":\"Password1234\"}");
+        assertThat(reg.statusCode()).as(reg.body()).isEqualTo(201);
+        var login = post(client, "/api/v1/auth/login", "", "{\"account\":\"msgmoduleprobe\",\"password\":\"Password1234\"}");
+        assertThat(login.statusCode()).isEqualTo(200);
+        String userId = mapper.readTree(login.body()).path("data").path("id").asText();
+        String authCookie = "euframe_token=" + cookies(login).get("euframe_token");
+
+        var stomp = new org.springframework.web.socket.messaging.WebSocketStompClient(
+                new org.springframework.web.socket.client.standard.StandardWebSocketClient());
+        stomp.setMessageConverter(new org.springframework.messaging.converter.JacksonJsonMessageConverter());
+        var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
+        scheduler.initialize();
+        stomp.setTaskScheduler(scheduler);
+        org.springframework.messaging.simp.stomp.StompSession enabledSession = null;
+        org.springframework.messaging.simp.stomp.StompSession disabledSession = null;
+        try {
+            var ticket1 = post(client, "/api/v1/auth/socket/ticket", authCookie, "{}");
+            assertThat(ticket1.statusCode()).isEqualTo(200);
+            var headers1 = new org.springframework.messaging.simp.stomp.StompHeaders();
+            headers1.add("Authorization", "Bearer " + mapper.readTree(ticket1.body()).path("data").path("ticket").asText());
+            var enabledConnected = new java.util.concurrent.CompletableFuture<org.springframework.messaging.simp.stomp.StompHeaders>();
+            enabledSession = stomp.connectAsync("ws://127.0.0.1:" + port + "/api/ws/websocket",
+                    new org.springframework.web.socket.WebSocketHttpHeaders(), headers1,
+                    new org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter() {
+                        @Override
+                        public void afterConnected(org.springframework.messaging.simp.stomp.StompSession session,
+                                                   org.springframework.messaging.simp.stomp.StompHeaders connectedHeaders) {
+                            enabledConnected.complete(connectedHeaders);
+                        }
+                    }).get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(enabledConnected.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .getFirst(com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity.FEATURE_MESSAGES_HEADER))
+                    .isEqualTo("true");
+
+            settings.saveConfig("feature_modules", null, Map.of("messages", false), null);
+
+            var dmUnread = request(client, "/api/v1/messages/unread", authCookie);
+            assertThat(dmUnread.statusCode()).isEqualTo(403);
+            assertThat(mapper.readTree(dmUnread.body()).path("code").asText()).isEqualTo("system.module_disabled");
+            assertThat(request(client, "/api/v1/messages/notifications/unread", authCookie).statusCode()).isEqualTo(200);
+            assertThat(request(client, "/api/v1/messages/notifications/preferences", authCookie).statusCode()).isEqualTo(200);
+
+            var ticket2 = post(client, "/api/v1/auth/socket/ticket", authCookie, "{}");
+            assertThat(ticket2.statusCode()).isEqualTo(200);
+            var headers2 = new org.springframework.messaging.simp.stomp.StompHeaders();
+            headers2.add("Authorization", "Bearer " + mapper.readTree(ticket2.body()).path("data").path("ticket").asText());
+            var disabledConnected = new java.util.concurrent.CompletableFuture<org.springframework.messaging.simp.stomp.StompHeaders>();
+            disabledSession = stomp.connectAsync("ws://127.0.0.1:" + port + "/api/ws/websocket",
+                    new org.springframework.web.socket.WebSocketHttpHeaders(), headers2,
+                    new org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter() {
+                        @Override
+                        public void afterConnected(org.springframework.messaging.simp.stomp.StompSession session,
+                                                   org.springframework.messaging.simp.stomp.StompHeaders connectedHeaders) {
+                            disabledConnected.complete(connectedHeaders);
+                        }
+                    }).get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(disabledConnected.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .getFirst(com.eypasoft.euframe.message.realtime.security.StompOutboundSecurity.FEATURE_MESSAGES_HEADER))
+                    .isEqualTo("false");
+
+            disabledSession.setAutoReceipt(true);
+            var notificationsReceived = new java.util.concurrent.LinkedBlockingQueue<Map<?, ?>>();
+            var notificationsReady = new java.util.concurrent.CompletableFuture<Void>();
+            disabledSession.subscribe("/user/exchange/amq.direct/notifications",
+                    new org.springframework.messaging.simp.stomp.StompFrameHandler() {
+                        @Override
+                        public java.lang.reflect.Type getPayloadType(org.springframework.messaging.simp.stomp.StompHeaders frame) {
+                            return Map.class;
+                        }
+
+                        @Override
+                        public void handleFrame(org.springframework.messaging.simp.stomp.StompHeaders frame, Object payload) {
+                            notificationsReceived.add((Map<?, ?>) payload);
+                        }
+                    }).addReceiptTask(() -> notificationsReady.complete(null));
+            notificationsReady.get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+            messages.convertAndSendToUser(userId, "/exchange/amq.direct/notifications", Map.of("title", "live notice"));
+            var pushed = notificationsReceived.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(pushed).isNotNull();
+            assertThat(pushed.get("title")).isEqualTo("live notice");
+        } finally {
+            settings.saveConfig("feature_modules", null, Map.of("messages", true), null);
+            if (enabledSession != null && enabledSession.isConnected()) enabledSession.disconnect();
+            if (disabledSession != null && disabledSession.isConnected()) disabledSession.disconnect();
+            stomp.stop();
+            scheduler.shutdown();
+        }
+    }
+
     private HttpResponse<String> delete(HttpClient client, String path, String cookie) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(15))

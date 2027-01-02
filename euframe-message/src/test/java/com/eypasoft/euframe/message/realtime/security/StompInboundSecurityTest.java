@@ -369,8 +369,14 @@ class StompInboundSecurityTest {
         for (String generalUserDest : List.of(
                 "/user/exchange/amq.direct/notifications",
                 "/user/exchange/amq.direct/errors")) {
-            assertThat(governed.authorizeSubscribe(subscribeAccessor(generalUserDest, "42", "USER")))
-                    .as(generalUserDest).isTrue();
+            var accessor = subscribeAccessor(generalUserDest, "42", "USER");
+            accessor.setLeaveMutable(true);
+            var frame = org.springframework.messaging.support.MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+            assertThat(governed.preSend(frame, null)).as(generalUserDest).isSameAs(frame);
+            assertThat(accessor.getFirstNativeHeader("durable")).isEqualTo("false");
+            assertThat(accessor.getFirstNativeHeader("auto-delete")).isEqualTo("true");
+            assertThat(governed.authorizeSubscribe(subscribeAccessor(generalUserDest, null, null)))
+                    .as(generalUserDest + " anon").isFalse();
         }
 
         when(settings.featureModules()).thenReturn(

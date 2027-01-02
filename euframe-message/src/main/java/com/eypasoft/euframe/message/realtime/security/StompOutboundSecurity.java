@@ -10,7 +10,11 @@ import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -20,10 +24,12 @@ import java.util.regex.Pattern;
 
 /**
  * 出站 STOMP 消息安全守卫：实时校验会话吊销/角色降权与分集访问权限，确保多实例环境下登出与令牌吊销即时生效，
- * 并仅对分集弹幕房间广播可见性采用短周期单调时钟合并，消除高并发房间内的重复数据库查询风暴。
+ * 并在 CONNECTED 帧宣告 {@code x-feature-messages} 能力头供客户端按模块开关跳过私信订阅；
+ * 仅对分集弹幕房间广播可见性采用短周期单调时钟合并，消除高并发房间内的重复数据库查询风暴。
  */
 @Component
 public class StompOutboundSecurity implements ChannelInterceptor {
+    public static final String FEATURE_MESSAGES_HEADER = "x-feature-messages";
     private static final Pattern EPISODE = Pattern.compile("^/topic/video-episode\\.(?:stats\\.)?([0-9]{1,19})$");
     private static final int MAX_CACHE_ENTRIES = 8192;
 
@@ -59,7 +65,12 @@ public class StompOutboundSecurity implements ChannelInterceptor {
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
-        if (SimpMessageHeaderAccessor.getMessageType(message.getHeaders()) != SimpMessageType.MESSAGE) return message;
+        SimpMessageType messageType = SimpMessageHeaderAccessor.getMessageType(message.getHeaders());
+        if (messageType == SimpMessageType.CONNECT_ACK
+                || StompCommand.CONNECTED.equals(StompHeaderAccessor.getCommand(message.getHeaders()))) {
+            return decorateConnectedFrame(message);
+        }
+        if (messageType != SimpMessageType.MESSAGE) return message;
         var session = registry.find(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
         if (session == null) return null;
         String destination = SimpMessageHeaderAccessor.getDestination(message.getHeaders());
@@ -90,6 +101,24 @@ public class StompOutboundSecurity implements ChannelInterceptor {
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    private Message<?> decorateConnectedFrame(Message<?> message) {
+        boolean messagesEnabled;
+        try {
+            messagesEnabled = RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages();
+        } catch (RuntimeException unavailable) {
+            messagesEnabled = false;
+        }
+        String headerValue = Boolean.toString(messagesEnabled);
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
+        if (accessor != null && accessor.isMutable()) {
+            accessor.setNativeHeader(FEATURE_MESSAGES_HEADER, headerValue);
+            return message;
+        }
+        StompHeaderAccessor copy = StompHeaderAccessor.wrap(message);
+        copy.setNativeHeader(FEATURE_MESSAGES_HEADER, headerValue);
+        return MessageBuilder.createMessage(message.getPayload(), copy.getMessageHeaders());
     }
 
     private static boolean isDirectMessageDestination(String destination) {
