@@ -3,11 +3,13 @@ package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.OrderHeader;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.PendingOrderCandidate;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Limit;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -178,6 +180,58 @@ class JpaOrderStorageAdapterTest {
         verify(orders).findOrderNosByIdIn(List.of(101L, 102L));
         verify(orders, never()).findAllById(any());
         verifyNoInteractions(lines, shipments);
+    }
+
+    @Test
+    void findPendingCandidatesBeforeProjectsDirectlyWithoutLoadingLinesOrShipments() {
+        Instant cutoff = FIXED_NOW.minusSeconds(1800);
+        Instant firstCreated = cutoff.minusSeconds(120);
+        Instant secondCreated = cutoff.minusSeconds(60);
+        when(orders.findPendingCandidatesBefore(OrderStatus.PENDING_PAYMENT.name(), cutoff, Limit.of(10)))
+                .thenReturn(List.of(
+                        pendingCandidateProjection(101L, firstCreated),
+                        pendingCandidateProjection(102L, secondCreated)));
+
+        List<PendingOrderCandidate> result = adapter.findPendingCandidatesBefore(cutoff, 10);
+
+        assertThat(result).containsExactly(
+                new PendingOrderCandidate(101L, firstCreated),
+                new PendingOrderCandidate(102L, secondCreated));
+        assertThat(adapter.findPendingCandidatesBefore(cutoff, 0)).isEmpty();
+        assertThat(adapter.findPendingCandidatesBefore(cutoff, -1)).isEmpty();
+        verify(orders).findPendingCandidatesBefore(OrderStatus.PENDING_PAYMENT.name(), cutoff, Limit.of(10));
+        verify(orders, never()).findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(any(), any(), any());
+        verifyNoInteractions(lines, shipments);
+    }
+
+    @Test
+    void findShippedIdsBeforeProjectsDirectlyWithoutLoadingLinesOrShipments() {
+        Instant cutoff = FIXED_NOW.minusSeconds(86400);
+        when(orders.findShippedOverdueIdsWithoutOpenAfterSale(cutoff, 10))
+                .thenReturn(List.of(201L, 202L));
+
+        List<Long> result = adapter.findShippedIdsBefore(cutoff, 10);
+
+        assertThat(result).containsExactly(201L, 202L);
+        assertThat(adapter.findShippedIdsBefore(cutoff, 0)).isEmpty();
+        assertThat(adapter.findShippedIdsBefore(cutoff, -5)).isEmpty();
+        verify(orders).findShippedOverdueIdsWithoutOpenAfterSale(cutoff, 10);
+        verify(orders, never()).findShippedOverdueWithoutOpenAfterSale(any(), any(int.class));
+        verifyNoInteractions(lines, shipments);
+    }
+
+    private static ShopOrderRepository.PendingOrderCandidateProjection pendingCandidateProjection(long id, Instant createdAt) {
+        return new ShopOrderRepository.PendingOrderCandidateProjection() {
+            @Override
+            public Long getId() {
+                return id;
+            }
+
+            @Override
+            public Instant getCreatedAt() {
+                return createdAt;
+            }
+        };
     }
 
     private static ShopOrderRepository.OrderHeaderProjection headerProjection(

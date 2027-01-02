@@ -4,6 +4,7 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.OrderHeader;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.PendingOrderCandidate;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
@@ -109,6 +110,8 @@ class OrderPersistenceIntegrationTest {
     @AfterEach
     void tearDown() {
         // 顺序即依赖方向：事件/行引用订单、订单引用买家与商户、商品引用商户、商户引用账号。
+        executeSql("DELETE FROM commerce.after_sale WHERE order_id IN"
+                + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + "))");
         executeSql("DELETE FROM commerce.order_event WHERE order_id IN"
                 + " (SELECT id FROM commerce.shop_order WHERE buyer_user_id IN (" + BUYER_ID + ", " + OWNER_ID + "))");
         executeSql("DELETE FROM commerce.order_line WHERE order_id IN"
@@ -223,6 +226,87 @@ class OrderPersistenceIntegrationTest {
         executedSql.clear();
         assertThat(orders.findHeadersByIds(List.of())).isEmpty();
         assertThat(orders.findOrderNosByIds(List.of())).isEmpty();
+        assertThat(executedSql).isEmpty();
+    }
+
+    @Test
+    void sweepProjectionQueriesReturnOrderedCandidatesWithoutHydratingLinesOrFullAggregates() {
+        Instant oldestCreated = FIXED_NOW.minusSeconds(3600);
+        Instant olderCreated = FIXED_NOW.minusSeconds(2400);
+        Instant freshCreated = FIXED_NOW.minusSeconds(300);
+
+        ShopOrder oldestPending = orders.save(OrderTestFixtures.pendingOrder("202609270001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)), "key-sweep-p1", oldestCreated));
+        ShopOrder olderPending = orders.save(OrderTestFixtures.pendingOrder("202609270002", BUYER_ID, merchantId,
+                List.of(line(null, null, "金属徽章", "标准款", "15.00", null, 1)), "key-sweep-p2", olderCreated));
+        orders.save(OrderTestFixtures.pendingOrder("202609270003", BUYER_ID, merchantId,
+                List.of(line(null, null, "帆布包", "标准款", "59.00", null, 1)), "key-sweep-p3", freshCreated));
+
+        Instant pendingCutoff = FIXED_NOW.minusSeconds(1800);
+        executedSql.clear();
+        List<PendingOrderCandidate> pendingCandidates = orders.findPendingCandidatesBefore(pendingCutoff, 10);
+        List<String> pendingQueries = List.copyOf(executedSql);
+
+        assertThat(pendingCandidates).containsExactly(
+                new PendingOrderCandidate(oldestPending.id(), oldestCreated),
+                new PendingOrderCandidate(olderPending.id(), olderCreated));
+        assertThat(orders.findPendingCandidatesBefore(pendingCutoff, 1))
+                .containsExactly(new PendingOrderCandidate(oldestPending.id(), oldestCreated));
+        assertThat(pendingQueries).singleElement().satisfies(sql -> {
+            String lower = sql.toLowerCase(Locale.ROOT);
+            assertThat(lower).contains("shop_order");
+            assertThat(lower).doesNotContain("order_line");
+            assertThat(lower).doesNotContain("order_shipment");
+        });
+
+        Instant shippedOldest = FIXED_NOW.minusSeconds(86400 * 20L);
+        Instant shippedOlder = FIXED_NOW.minusSeconds(86400 * 18L);
+        Instant shippedHeld = FIXED_NOW.minusSeconds(86400 * 19L);
+        Instant shippedFresh = FIXED_NOW.minusSeconds(86400 * 2L);
+
+        ShopOrder s1 = OrderTestFixtures.pendingOrder("202609270011", BUYER_ID, merchantId,
+                List.of(line(null, null, "商品A", "默认", "20.00", null, 1)), "key-sweep-s1", shippedOldest.minusSeconds(60));
+        s1.markPaid(PaymentMethod.CASH, shippedOldest.minusSeconds(30));
+        s1.ship("顺丰速运", "SF-SWEEP-1", null, shippedOldest);
+        ShopOrder savedS1 = orders.save(s1);
+
+        ShopOrder s2 = OrderTestFixtures.pendingOrder("202609270012", BUYER_ID, merchantId,
+                List.of(line(null, null, "商品B", "默认", "20.00", null, 1)), "key-sweep-s2", shippedOlder.minusSeconds(60));
+        s2.markPaid(PaymentMethod.CASH, shippedOlder.minusSeconds(30));
+        s2.ship("顺丰速运", "SF-SWEEP-2", null, shippedOlder);
+        ShopOrder savedS2 = orders.save(s2);
+
+        ShopOrder held = OrderTestFixtures.pendingOrder("202609270013", BUYER_ID, merchantId,
+                List.of(line(null, null, "商品C", "默认", "20.00", null, 1)), "key-sweep-s3", shippedHeld.minusSeconds(60));
+        held.markPaid(PaymentMethod.CASH, shippedHeld.minusSeconds(30));
+        held.ship("顺丰速运", "SF-SWEEP-3", null, shippedHeld);
+        ShopOrder savedHeld = orders.save(held);
+        executeSql("INSERT INTO commerce.after_sale (order_id, type, status, reason, due_at) VALUES ("
+                + savedHeld.id() + ", 'REFUND_ONLY', 'REQUESTED', '有破损', now())");
+
+        ShopOrder freshShipped = OrderTestFixtures.pendingOrder("202609270014", BUYER_ID, merchantId,
+                List.of(line(null, null, "商品D", "默认", "20.00", null, 1)), "key-sweep-s4", shippedFresh.minusSeconds(60));
+        freshShipped.markPaid(PaymentMethod.CASH, shippedFresh.minusSeconds(30));
+        freshShipped.ship("顺丰速运", "SF-SWEEP-4", null, shippedFresh);
+        orders.save(freshShipped);
+
+        Instant shippedCutoff = FIXED_NOW.minusSeconds(86400 * 15L);
+        executedSql.clear();
+        List<Long> shippedIds = orders.findShippedIdsBefore(shippedCutoff, 10);
+        List<String> shippedQueries = List.copyOf(executedSql);
+
+        assertThat(shippedIds).containsExactly(savedS1.id(), savedS2.id());
+        assertThat(orders.findShippedIdsBefore(shippedCutoff, 1)).containsExactly(savedS1.id());
+        assertThat(shippedQueries).singleElement().satisfies(sql -> {
+            String lower = sql.toLowerCase(Locale.ROOT);
+            assertThat(lower).contains("shop_order");
+            assertThat(lower).doesNotContain("order_line");
+            assertThat(lower).doesNotContain("select o.*");
+        });
+
+        executedSql.clear();
+        assertThat(orders.findPendingCandidatesBefore(pendingCutoff, 0)).isEmpty();
+        assertThat(orders.findShippedIdsBefore(shippedCutoff, 0)).isEmpty();
         assertThat(executedSql).isEmpty();
     }
 

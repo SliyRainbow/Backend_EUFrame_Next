@@ -1,5 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.PendingOrderCandidate;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
@@ -15,13 +17,17 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class OrderTimeoutCancellationJobTest {
 
@@ -101,5 +107,32 @@ class OrderTimeoutCancellationJobTest {
         job(orders, slow).sweepBatch();
 
         verify(lifecycle, org.mockito.Mockito.times(1)).cancelOverdue(anyLong(), anyBoolean());
+    }
+
+    @Test
+    void sweepBatchQueriesLightweightCandidatesWithoutHydratingOrders() {
+        OrderPersistencePort port = mock(OrderPersistencePort.class);
+        Instant overdueCutoff = NOW.minus(OrderTimeoutCancellationJob.PENDING_TTL);
+        when(port.findPendingCandidatesBefore(overdueCutoff, OrderTimeoutCancellationJob.BATCH_SIZE))
+                .thenReturn(List.of(
+                        new PendingOrderCandidate(101L, overdueCutoff.minusSeconds(60)),
+                        new PendingOrderCandidate(102L, overdueCutoff.minus(OrderTimeoutCancellationJob.CHANNEL_UNREACHABLE_GRACE).minusSeconds(1))));
+
+        new OrderTimeoutCancellationJob(port, lifecycle, mock(ScheduledTaskRunner.class), Clock.fixed(NOW, ZoneOffset.UTC))
+                .sweepBatch();
+
+        verify(port).findPendingCandidatesBefore(overdueCutoff, OrderTimeoutCancellationJob.BATCH_SIZE);
+        verify(port, never()).findPendingBefore(any(), anyInt());
+        verify(lifecycle).cancelOverdue(101L, false);
+        verify(lifecycle).cancelOverdue(102L, true);
+    }
+
+    @Test
+    void emptyBatchDoesNotInvokeLifecycle() {
+        InMemoryOrders orders = new InMemoryOrders(Clock.fixed(NOW, ZoneOffset.UTC));
+
+        job(orders, Clock.fixed(NOW, ZoneOffset.UTC)).sweepBatch();
+
+        verifyNoInteractions(lifecycle);
     }
 }
