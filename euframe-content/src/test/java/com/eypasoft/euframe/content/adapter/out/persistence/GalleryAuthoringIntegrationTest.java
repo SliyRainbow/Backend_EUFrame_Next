@@ -14,10 +14,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import javax.sql.DataSource;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,6 +34,7 @@ class GalleryAuthoringIntegrationTest {
     private static final List<Long> IMAGE_IDS = List.of(9_871_101L, 9_871_102L, 9_871_103L, 9_871_104L);
     private static final String REQUEST_HASH = "e".repeat(64);
 
+    private DataSource dataSource;
     private JdbcTemplate jdbc;
     private JdbcCreateContentArticleAdapter creates;
     private JdbcUpdateContentArticleAdapter updates;
@@ -42,7 +45,7 @@ class GalleryAuthoringIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        DataSource dataSource = PostgresIntegrationDatabase.dataSource();
+        dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
         creates = new JdbcCreateContentArticleAdapter(namedJdbc);
@@ -121,6 +124,71 @@ class GalleryAuthoringIntegrationTest {
     }
 
     @Test
+    void rejectsSpecifiedImageIdsWhenCreatingGallery() {
+        requestId = UUID.randomUUID();
+        assertThrows(BusinessException.class, () -> creates.create(requestId, AUTHOR_ID, REQUEST_HASH,
+                model(GalleryLayout.GRID, List.of(
+                        image(null, IMAGE_IDS.get(0), 0, "合法"),
+                        image(9_871_999L, IMAGE_IDS.get(1), 1, "非法指定 ID")
+                ))));
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT count(*) FROM content.gallery_image gi JOIN content.article a ON a.id = gi.article_id WHERE a.author_id = ?",
+                Long.class, AUTHOR_ID));
+    }
+
+    @Test
+    void batchesMixedImageWritesAndThrowsConflictWhenARetainedImageDisappearsDuringUpdate() {
+        requestId = UUID.randomUUID();
+        articleId = creates.create(requestId, AUTHOR_ID, REQUEST_HASH, model(GalleryLayout.GRID, List.of(
+                image(null, IMAGE_IDS.get(0), 0, "图一"),
+                image(null, IMAGE_IDS.get(1), 1, "图二")
+        ))).articleId();
+        List<Long> created = imageRowIds();
+        assertEquals(2, created.size());
+
+        AtomicInteger insertBatches = new AtomicInteger();
+        AtomicInteger updateBatches = new AtomicInteger();
+        NamedParameterJdbcTemplate countingJdbc = new NamedParameterJdbcTemplate(dataSource) {
+            @Override
+            public int[] batchUpdate(String sql, SqlParameterSource[] batchArgs) {
+                if (sql.contains("INSERT INTO content.gallery_image")) insertBatches.incrementAndGet();
+                if (sql.contains("UPDATE content.gallery_image")) updateBatches.incrementAndGet();
+                return super.batchUpdate(sql, batchArgs);
+            }
+        };
+        new JdbcGalleryContentWriter(countingJdbc).replaceImages(articleId, List.of(
+                image(created.get(1), IMAGE_IDS.get(1), 0, "图二更新"),
+                image(null, IMAGE_IDS.get(2), 1, "图三新增"),
+                image(created.get(0), IMAGE_IDS.get(0), 2, "图一更新"),
+                image(null, IMAGE_IDS.get(3), 3, "图四新增")
+        ));
+        assertEquals(1, updateBatches.get());
+        assertEquals(1, insertBatches.get());
+
+        GalleryContent gallery = (GalleryContent) reader.findById(articleId).orElseThrow().content();
+        assertEquals(List.of("图二更新", "图三新增", "图一更新", "图四新增"),
+                gallery.images().stream().map(GalleryContent.GalleryImage::title).toList());
+        assertEquals(List.of(created.get(1), created.get(0)),
+                List.of(gallery.images().get(0).id(), gallery.images().get(2).id()));
+
+        NamedParameterJdbcTemplate racingJdbc = new NamedParameterJdbcTemplate(dataSource) {
+            @Override
+            public int[] batchUpdate(String sql, SqlParameterSource[] batchArgs) {
+                if (sql.contains("UPDATE content.gallery_image")) {
+                    jdbc.update("DELETE FROM content.gallery_image WHERE id = ?", created.get(0));
+                }
+                return super.batchUpdate(sql, batchArgs);
+            }
+        };
+        BusinessException conflict = assertThrows(BusinessException.class, () ->
+                new JdbcGalleryContentWriter(racingJdbc).replaceImages(articleId, List.of(
+                        image(created.get(1), IMAGE_IDS.get(1), 0, "仍存在"),
+                        image(created.get(0), IMAGE_IDS.get(0), 1, "并发删除")
+                )));
+        assertEquals(409, conflict.getStatus());
+    }
+
+    @Test
     void approvalRequiresAtLeastOneReadyImage() {
         requestId = UUID.randomUUID();
         articleId = creates.create(requestId, AUTHOR_ID, REQUEST_HASH, model(GalleryLayout.MASONRY, List.of())).articleId();
@@ -169,6 +237,7 @@ class GalleryAuthoringIntegrationTest {
     private void cleanup() {
         if (requestId != null) jdbc.update("DELETE FROM content.article_command WHERE request_id = ?", requestId);
         if (articleId != null) jdbc.update("DELETE FROM content.article WHERE id = ?", articleId);
+        jdbc.update("DELETE FROM content.article WHERE author_id = ?", AUTHOR_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?, ?, ?)", IMAGE_IDS.toArray());
         jdbc.update("DELETE FROM identity.user_account WHERE id = ?", AUTHOR_ID);
     }

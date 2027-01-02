@@ -16,12 +16,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import javax.sql.DataSource;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,6 +39,7 @@ class GameAuthoringIntegrationTest {
     private static final String REQUEST_HASH = "d".repeat(64);
     private static final String BAIDU = "https://pan.baidu.com/s/1abc";
 
+    private DataSource dataSource;
     private JdbcTemplate jdbc;
     private JdbcCreateContentArticleAdapter creates;
     private JdbcUpdateContentArticleAdapter updates;
@@ -49,7 +52,7 @@ class GameAuthoringIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        DataSource dataSource = PostgresIntegrationDatabase.dataSource();
+        dataSource = PostgresIntegrationDatabase.dataSource();
         jdbc = new JdbcTemplate(dataSource);
         NamedParameterJdbcTemplate namedJdbc = new NamedParameterJdbcTemplate(dataSource);
         creates = new JdbcCreateContentArticleAdapter(namedJdbc);
@@ -190,6 +193,108 @@ class GameAuthoringIntegrationTest {
     }
 
     @Test
+    void rejectsSpecifiedChildIdsWhenCreatingGame() {
+        assertThrows(BusinessException.class, () -> create(ArticleStatus.DRAFT,
+                List.of(release(9_873_991L, "1.0", 0, List.of(), List.of()))));
+        jdbc.update("DELETE FROM content.article_command WHERE request_id = ?", requestId);
+        assertThrows(BusinessException.class, () -> create(ArticleStatus.DRAFT,
+                List.of(release(null, "1.0", 0, List.of(pkg(9_873_992L, 0, 0, "非法")), List.of()))));
+        jdbc.update("DELETE FROM content.article_command WHERE request_id = ?", requestId);
+        assertThrows(BusinessException.class, () -> create(ArticleStatus.DRAFT,
+                List.of(release(null, "1.0", 0, List.of(), List.of(link(9_873_993L, 0))))));
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT count(*) FROM content.game_release gr JOIN content.article a ON a.id = gr.article_id WHERE a.author_id = ?",
+                Long.class, AUTHOR_ID));
+    }
+
+    @Test
+    void batchesMultiPackageAndMultiLinkWritesAndThrowsConflictOnMissingIds() {
+        create(ArticleStatus.DRAFT, List.of(
+                release(null, "1.0", 0,
+                        List.of(pkg(null, 0, 0, "本体"), pkg(null, 1, 1, "补丁")),
+                        List.of(link(null, 0), link(null, 1))),
+                release(null, "1.1", 1,
+                        List.of(),
+                        List.of(link(null, 0)))
+        ));
+        GameContent before = game();
+        long release10 = before.releases().get(0).id();
+        long release11 = before.releases().get(1).id();
+        long pkgMain = before.releases().get(0).packages().get(0).id();
+        long pkgPatch = before.releases().get(0).packages().get(1).id();
+        long link10a = before.releases().get(0).links().get(0).id();
+        long link10b = before.releases().get(0).links().get(1).id();
+        long link11a = before.releases().get(1).links().get(0).id();
+
+        AtomicInteger pkgInsertBatches = new AtomicInteger();
+        AtomicInteger pkgUpdateBatches = new AtomicInteger();
+        AtomicInteger linkInsertBatches = new AtomicInteger();
+        AtomicInteger linkUpdateBatches = new AtomicInteger();
+        NamedParameterJdbcTemplate countingJdbc = new NamedParameterJdbcTemplate(dataSource) {
+            @Override
+            public int[] batchUpdate(String sql, SqlParameterSource[] batchArgs) {
+                if (sql.contains("INSERT INTO content.game_package")) pkgInsertBatches.incrementAndGet();
+                if (sql.contains("UPDATE content.game_package")) pkgUpdateBatches.incrementAndGet();
+                if (sql.contains("INSERT INTO content.game_download_link")) linkInsertBatches.incrementAndGet();
+                if (sql.contains("UPDATE content.game_download_link")) linkUpdateBatches.incrementAndGet();
+                return super.batchUpdate(sql, batchArgs);
+            }
+        };
+        new JdbcGameContentWriter(countingJdbc).replaceReleases(articleId, List.of(
+                release(release10, "1.0", 0,
+                        List.of(pkg(pkgPatch, 1, 0, "补丁置顶"), pkg(null, 2, 1, "DLC新包")),
+                        List.of(link(link10b, 0), link(null, 1))),
+                release(release11, "1.1", 1,
+                        List.of(pkg(pkgMain, 0, 0, "迁移本体")),
+                        List.of(link(link11a, 0), link(link10a, 1)))
+        ));
+        assertEquals(1, pkgInsertBatches.get());
+        assertEquals(1, pkgUpdateBatches.get());
+        assertEquals(1, linkInsertBatches.get());
+        assertEquals(1, linkUpdateBatches.get());
+
+        GameContent after = game();
+        assertEquals(List.of("补丁置顶", "DLC新包"),
+                after.releases().get(0).packages().stream().map(GameContent.GamePackage::label).toList());
+        assertEquals(List.of("迁移本体"),
+                after.releases().get(1).packages().stream().map(GameContent.GamePackage::label).toList());
+        assertEquals(List.of(link11a, link10a),
+                after.releases().get(1).links().stream().map(GameContent.GameDownloadLink::id).toList());
+
+        NamedParameterJdbcTemplate missingPkgJdbc = new NamedParameterJdbcTemplate(dataSource) {
+            @Override
+            public int[] batchUpdate(String sql, SqlParameterSource[] batchArgs) {
+                if (sql.contains("UPDATE content.game_package")) {
+                    jdbc.update("DELETE FROM content.game_package WHERE id = ?", pkgMain);
+                }
+                return super.batchUpdate(sql, batchArgs);
+            }
+        };
+        BusinessException pkgConflict = assertThrows(BusinessException.class, () ->
+                new JdbcGameContentWriter(missingPkgJdbc).replaceReleases(articleId, List.of(
+                        release(release10, "1.0", 0, List.of(pkg(pkgPatch, 1, 0, "补丁置顶")), List.of(link(link10b, 0))),
+                        release(release11, "1.1", 1, List.of(pkg(pkgMain, 0, 0, "并发删除")), List.of(link(link11a, 0)))
+                )));
+        assertEquals(409, pkgConflict.getStatus());
+
+        NamedParameterJdbcTemplate missingLinkJdbc = new NamedParameterJdbcTemplate(dataSource) {
+            @Override
+            public int[] batchUpdate(String sql, SqlParameterSource[] batchArgs) {
+                if (sql.contains("UPDATE content.game_download_link")) {
+                    jdbc.update("DELETE FROM content.game_download_link WHERE id = ?", link11a);
+                }
+                return super.batchUpdate(sql, batchArgs);
+            }
+        };
+        BusinessException linkConflict = assertThrows(BusinessException.class, () ->
+                new JdbcGameContentWriter(missingLinkJdbc).replaceReleases(articleId, List.of(
+                        release(release10, "1.0", 0, List.of(pkg(pkgPatch, 1, 0, "补丁置顶")), List.of(link(link10b, 0))),
+                        release(release11, "1.1", 1, List.of(), List.of(link(link11a, 0)))
+                )));
+        assertEquals(409, linkConflict.getStatus());
+    }
+
+    @Test
     void revealsLinksOnlyToReadersWhoCanReadTheGameOrToItsAuthor() {
         create(ArticleStatus.DRAFT, List.of(release(null, "1.0", 0, List.of(), List.of(link(null, 0)))));
         long linkId = game().releases().getFirst().links().getFirst().id();
@@ -279,6 +384,7 @@ class GameAuthoringIntegrationTest {
     private void cleanup() {
         if (requestId != null) jdbc.update("DELETE FROM content.article_command WHERE request_id = ?", requestId);
         if (articleId != null) jdbc.update("DELETE FROM content.article WHERE id = ?", articleId);
+        jdbc.update("DELETE FROM content.article WHERE author_id = ?", AUTHOR_ID);
         jdbc.update("DELETE FROM content.media_asset WHERE id IN (?, ?, ?)", PACKAGE_ASSETS.toArray());
         jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?)", AUTHOR_ID, READER_ID);
     }

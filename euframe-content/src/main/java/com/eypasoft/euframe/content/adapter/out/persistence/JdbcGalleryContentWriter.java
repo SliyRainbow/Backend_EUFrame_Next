@@ -5,6 +5,7 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -28,10 +29,12 @@ final class JdbcGalleryContentWriter {
     void insert(long articleId, ContentArticleWriteModel.GalleryWriteModel gallery) {
         jdbc.update("INSERT INTO content.gallery_article (article_id, layout_style) VALUES (:articleId, :layout)",
                 Map.of("articleId", articleId, "layout", gallery.layout().name()));
+        List<MapSqlParameterSource> inserts = new ArrayList<>(gallery.images().size());
         for (ContentArticleWriteModel.GalleryImageWriteModel image : gallery.images()) {
             if (image.imageId() != null) throw new BusinessException("创建图集时不能指定图片 ID");
-            insertImage(articleId, image);
+            inserts.add(imageParameters(articleId, image));
         }
+        insertImages(inserts);
     }
 
     void replace(long articleId, ContentArticleWriteModel.GalleryWriteModel gallery) {
@@ -53,27 +56,40 @@ final class JdbcGalleryContentWriter {
                     """, new MapSqlParameterSource().addValue("offset", JdbcChildRows.TEMPORARY_POSITION_OFFSET)
                     .addValue("articleId", articleId).addValue("ids", retained));
         }
+        List<MapSqlParameterSource> inserts = new ArrayList<>();
+        List<MapSqlParameterSource> updates = new ArrayList<>();
         for (ContentArticleWriteModel.GalleryImageWriteModel image : images) {
             if (image.imageId() == null) {
-                insertImage(articleId, image);
-                continue;
+                inserts.add(imageParameters(articleId, image));
+            } else {
+                updates.add(imageParameters(articleId, image).addValue("imageId", image.imageId()));
             }
-            int updated = jdbc.update("""
-                    UPDATE content.gallery_image
-                    SET thumbnail_asset_id = CASE WHEN image_asset_id = :imageAssetId THEN thumbnail_asset_id END,
-                        image_asset_id = :imageAssetId, position = :position,
-                        title = :title, caption = :caption, alt_text = :altText
-                    WHERE id = :imageId AND article_id = :articleId
-                    """, imageParameters(articleId, image).addValue("imageId", image.imageId()));
-            if (updated != 1) throw new BusinessException(409, "图集图片在编辑期间已发生变化");
         }
+        updateImages(updates);
+        insertImages(inserts);
     }
 
-    private void insertImage(long articleId, ContentArticleWriteModel.GalleryImageWriteModel image) {
-        jdbc.update("""
+    private void insertImages(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        jdbc.batchUpdate("""
                 INSERT INTO content.gallery_image (article_id, image_asset_id, position, title, caption, alt_text)
                 VALUES (:articleId, :imageAssetId, :position, :title, :caption, :altText)
-                """, imageParameters(articleId, image));
+                """, rows.toArray(MapSqlParameterSource[]::new));
+    }
+
+    private void updateImages(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        int[] updated = jdbc.batchUpdate("""
+                UPDATE content.gallery_image
+                SET thumbnail_asset_id = CASE WHEN image_asset_id = :imageAssetId THEN thumbnail_asset_id END,
+                    image_asset_id = :imageAssetId, position = :position,
+                    title = :title, caption = :caption, alt_text = :altText
+                WHERE id = :imageId AND article_id = :articleId
+                """, rows.toArray(MapSqlParameterSource[]::new));
+        if (updated.length != rows.size()) throw new BusinessException(409, "图集图片在编辑期间已发生变化");
+        for (int count : updated) {
+            if (count != 1) throw new BusinessException(409, "图集图片在编辑期间已发生变化");
+        }
     }
 
     private MapSqlParameterSource imageParameters(long articleId, ContentArticleWriteModel.GalleryImageWriteModel image) {
