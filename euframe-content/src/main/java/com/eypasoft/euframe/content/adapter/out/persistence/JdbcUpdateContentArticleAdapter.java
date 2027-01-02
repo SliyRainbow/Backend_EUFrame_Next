@@ -7,7 +7,6 @@ import com.eypasoft.euframe.content.application.port.out.UpdateContentArticlePor
 import com.eypasoft.euframe.content.api.model.ArticleStatus;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -73,7 +72,7 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 SELECT id, author_id, status, version
                 FROM content.article
                 WHERE id = ANY(CAST(:ids AS bigint[])) AND deleted_at IS NULL
-                """, new MapSqlParameterSource().addValue("ids", bigintArray(ids)), rs -> {
+                """, new MapSqlParameterSource().addValue("ids", JdbcSqlArrays.bigintArray(ids)), rs -> {
             long id = rs.getLong("id");
             states.put(id, new BatchArticleState(
                     id,
@@ -163,8 +162,8 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
         }
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("authorId", authorId)
-                .addValue("ids", bigintArray(ids))
-                .addValue("versions", bigintArray(versions));
+                .addValue("ids", JdbcSqlArrays.bigintArray(ids))
+                .addValue("versions", JdbcSqlArrays.bigintArray(versions));
         if (extraParameters != null) {
             extraParameters.forEach(parameters::addValue);
         }
@@ -179,11 +178,6 @@ public class JdbcUpdateContentArticleAdapter implements UpdateContentArticlePort
                 RETURNING a.id
                 """.formatted(setClause);
         return new HashSet<>(jdbc.query(sql, parameters, (rs, rowNumber) -> rs.getLong("id")));
-    }
-
-    private static SqlTypeValue bigintArray(Long[] values) {
-        return (ps, paramIndex, sqlType, typeName) ->
-                ps.setArray(paramIndex, ps.getConnection().createArrayOf("bigint", values));
     }
 
     private static Set<Long> longSet(Array array) throws SQLException {

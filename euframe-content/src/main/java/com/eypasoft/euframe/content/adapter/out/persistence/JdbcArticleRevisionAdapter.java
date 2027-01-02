@@ -9,7 +9,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
-import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -156,12 +155,9 @@ public class JdbcArticleRevisionAdapter implements ArticleRevisionPort {
     @Override
     public void deleteBatch(Collection<Long> articleIds) {
         if (articleIds == null || articleIds.isEmpty()) return;
-        Long[] ids = articleIds.toArray(Long[]::new);
-        SqlTypeValue idArray = (ps, paramIndex, sqlType, typeName) ->
-                ps.setArray(paramIndex, ps.getConnection().createArrayOf("bigint", ids));
         jdbc.update(
                 "DELETE FROM content.article_revision WHERE article_id = ANY(CAST(:ids AS bigint[]))",
-                new MapSqlParameterSource().addValue("ids", idArray)
+                new MapSqlParameterSource().addValue("ids", JdbcSqlArrays.bigintArray(articleIds))
         );
     }
 
