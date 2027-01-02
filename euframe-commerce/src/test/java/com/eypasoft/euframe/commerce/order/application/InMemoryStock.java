@@ -3,7 +3,9 @@ package com.eypasoft.euframe.commerce.order.application;
 import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -13,6 +15,7 @@ import java.util.Map;
 public final class InMemoryStock implements StockPort {
 
     private final Map<Long, Integer> stockBySku = new HashMap<>();
+    private final List<List<StockDeduction>> restoreBatches = new ArrayList<>();
 
     public void setStock(long skuId, Integer stock) {
         stockBySku.put(skuId, stock);
@@ -20,6 +23,10 @@ public final class InMemoryStock implements StockPort {
 
     public Integer stockOf(long skuId) {
         return stockBySku.get(skuId);
+    }
+
+    public List<List<StockDeduction>> restoreBatches() {
+        return List.copyOf(restoreBatches);
     }
 
     @Override
@@ -36,5 +43,12 @@ public final class InMemoryStock implements StockPort {
         Integer current = stockBySku.get(skuId);
         if (current == null) return;
         stockBySku.put(skuId, current + quantity);
+    }
+
+    @Override
+    public void restoreAll(List<StockDeduction> restorations, Instant now) {
+        if (restorations == null || restorations.isEmpty()) return;
+        restoreBatches.add(List.copyOf(restorations));
+        StockPort.super.restoreAll(restorations, now);
     }
 }

@@ -19,7 +19,9 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 
 /**
  * 待支付订单的取消与超时回收。
@@ -107,11 +109,16 @@ public class OrderLifecycleService {
     /** 在已锁住订单行的事务里取消。 */
     private OrderView cancel(ShopOrder order, String reason, OrderActor actor, Long actorId) {
         OrderStatus from = order.status();
-        order.cancel(reason, clock.instant());
+        Instant now = clock.instant();
+        order.cancel(reason, now);
         // 与结算和退款统一 SKU 锁顺序；旧订单的展示顺序可能不同，已删除规格无需回补。
-        for (OrderLine line : order.lines().stream().filter(item -> item.skuId() != null)
-                .sorted(Comparator.comparingLong(OrderLine::skuId)).toList()) {
-            stock.restore(line.skuId(), line.quantity(), clock.instant());
+        List<StockPort.StockDeduction> restorations = order.lines().stream()
+                .filter(item -> item.skuId() != null)
+                .sorted(Comparator.comparingLong(OrderLine::skuId))
+                .map(line -> new StockPort.StockDeduction(line.skuId(), line.quantity()))
+                .toList();
+        if (!restorations.isEmpty()) {
+            stock.restoreAll(restorations, now);
         }
         ShopOrder saved = orders.save(order);
         orders.appendEvent(saved.id(), from, OrderStatus.CANCELLED, actor, actorId, reason);

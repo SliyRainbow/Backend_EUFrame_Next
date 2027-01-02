@@ -37,6 +37,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -355,9 +356,13 @@ class RefundExecutor {
     /** 没发过货就退了款：货还在店里，库存加回去。规格已被删除（skuId 置空）的行无处可补，跳过。 */
     private void restock(ShopOrder order, Instant now) {
         // Match checkout/cancellation lock order, including orders created before that ordering was enforced.
-        for (OrderLine line : order.lines().stream().filter(item -> item.skuId() != null)
-                .sorted(java.util.Comparator.comparingLong(OrderLine::skuId)).toList()) {
-            stock.restore(line.skuId(), line.quantity(), now);
+        List<StockPort.StockDeduction> restorations = order.lines().stream()
+                .filter(item -> item.skuId() != null)
+                .sorted(Comparator.comparingLong(OrderLine::skuId))
+                .map(line -> new StockPort.StockDeduction(line.skuId(), line.quantity()))
+                .toList();
+        if (!restorations.isEmpty()) {
+            stock.restoreAll(restorations, now);
         }
     }
 

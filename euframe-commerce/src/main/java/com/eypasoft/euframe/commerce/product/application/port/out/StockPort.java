@@ -40,6 +40,17 @@ public interface StockPort {
     /** 取消/退款回补。不限量的规格保留 NULL，更新时间与并发控制版本照常前进。 */
     void restore(long skuId, int quantity, Instant now);
 
-    /** 单条批量扣减项。 */
+    /**
+     * 批量原子回补多个规格的库存，按 SKU ID 升序加锁以保持与扣减一致的锁顺序。
+     * 不限量的规格保留 NULL，更新时间与并发控制版本照常前进。
+     */
+    default void restoreAll(List<StockDeduction> restorations, Instant now) {
+        if (restorations == null || restorations.isEmpty()) return;
+        for (StockDeduction restoration : restorations) {
+            restore(restoration.skuId(), restoration.quantity(), now);
+        }
+    }
+
+    /** 单条批量扣减/回补项。 */
     record StockDeduction(long skuId, int quantity) { }
 }
