@@ -9,6 +9,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Component
 public class NotificationOutboxAdapter implements NotificationEventPort {
     private final RealtimeOutboxService outbox;
@@ -22,5 +25,27 @@ public class NotificationOutboxAdapter implements NotificationEventPort {
     public void enqueueCreated(long userId, NotificationView notification) {
         outbox.enqueue("NOTIFICATION", notification.id(), RealtimeEventConsumer.NOTIFICATION_CREATED,
                 new RealtimeEventPayloads.NotificationCreated(userId, notification));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void enqueueCreatedBatch(List<CreatedNotification> events) {
+        if (events == null || events.isEmpty()) {
+            return;
+        }
+        List<RealtimeOutboxService.NewOutboxEvent> batch = new ArrayList<>(events.size());
+        for (CreatedNotification event : events) {
+            if (event == null || event.notification() == null) {
+                continue;
+            }
+            batch.add(new RealtimeOutboxService.NewOutboxEvent(
+                    "NOTIFICATION",
+                    event.notification().id(),
+                    RealtimeEventConsumer.NOTIFICATION_CREATED,
+                    new RealtimeEventPayloads.NotificationCreated(event.userId(), event.notification())));
+        }
+        if (!batch.isEmpty()) {
+            outbox.enqueueBatch(batch);
+        }
     }
 }

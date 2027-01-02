@@ -1,6 +1,7 @@
 package com.eypasoft.euframe.message.notification.application;
 
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort.CreatedNotification;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NotificationPreferenceUpdate;
@@ -12,6 +13,7 @@ import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
 import java.util.List;
@@ -315,10 +317,15 @@ class NotificationServiceTest {
         verify(persistence, times(1)).insertAllIfAbsent(anyList());
         verify(persistence, never()).insertIfAbsent(any());
         verify(accounts, times(1)).findByIds(Set.of(ACTOR_ID));
-        verify(events, times(1)).enqueueCreated(eq(deliveredA), any());
-        verify(events, times(1)).enqueueCreated(eq(deliveredB), any());
-        verify(events, never()).enqueueCreated(eq(blockedRecipient), any());
-        verify(events, never()).enqueueCreated(eq(mutedRecipient), any());
-        verify(events, never()).enqueueCreated(eq(dedupedRecipient), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<CreatedNotification>> outboxCaptor = ArgumentCaptor.forClass(List.class);
+        verify(events, times(1)).enqueueCreatedBatch(outboxCaptor.capture());
+        verify(events, never()).enqueueCreated(anyLong(), any());
+        assertThat(outboxCaptor.getValue())
+                .extracting(CreatedNotification::userId, item -> item.notification().id(), item -> item.notification().actorName())
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(deliveredA, "10", "Alice"),
+                        org.assertj.core.groups.Tuple.tuple(deliveredB, "11", "Alice")
+                );
     }
 }

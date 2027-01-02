@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -49,6 +50,58 @@ public class RealtimeOutboxService {
         } catch (JacksonException e) {
             throw new IllegalArgumentException("实时事件序列化失败", e);
         }
+    }
+
+    @Transactional
+    public List<UUID> enqueueBatch(List<NewOutboxEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return List.of();
+        }
+        List<NewOutboxEvent> validEvents = events.stream().filter(Objects::nonNull).toList();
+        if (validEvents.isEmpty()) {
+            return List.of();
+        }
+        int size = validEvents.size();
+        List<UUID> ids = new ArrayList<>(size);
+        List<String> aggregateTypes = new ArrayList<>(size);
+        List<String> aggregateIds = new ArrayList<>(size);
+        List<String> eventTypes = new ArrayList<>(size);
+        List<String> payloads = new ArrayList<>(size);
+        try {
+            for (NewOutboxEvent event : validEvents) {
+                ids.add(UUID.randomUUID());
+                aggregateTypes.add(event.aggregateType());
+                aggregateIds.add(event.aggregateId());
+                eventTypes.add(event.eventType());
+                payloads.add(objectMapper.writeValueAsString(event.payload()));
+            }
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException("实时事件序列化失败", e);
+        }
+        jdbc.update("""
+                INSERT INTO message.outbox_event (
+                    id, aggregate_type, aggregate_id, event_type, payload
+                )
+                SELECT
+                    batch.id,
+                    batch.aggregate_type,
+                    batch.aggregate_id,
+                    batch.event_type,
+                    CAST(batch.payload AS jsonb)
+                FROM unnest(
+                    CAST(ARRAY[:ids] AS uuid[]),
+                    CAST(ARRAY[:aggregateTypes] AS text[]),
+                    CAST(ARRAY[:aggregateIds] AS text[]),
+                    CAST(ARRAY[:eventTypes] AS text[]),
+                    CAST(ARRAY[:payloads] AS text[])
+                ) AS batch(id, aggregate_type, aggregate_id, event_type, payload)
+                """, new MapSqlParameterSource()
+                .addValue("ids", ids)
+                .addValue("aggregateTypes", aggregateTypes)
+                .addValue("aggregateIds", aggregateIds)
+                .addValue("eventTypes", eventTypes)
+                .addValue("payloads", payloads));
+        return List.copyOf(ids);
     }
 
     @Transactional
@@ -181,6 +234,8 @@ public class RealtimeOutboxService {
                 .addValue("cutoff", cutoff)
                 .addValue("limit", boundedLimit));
     }
+
+    public record NewOutboxEvent(String aggregateType, String aggregateId, String eventType, Object payload) { }
 
     public record OutboxRecord(UUID id, String eventType, String payload, int attempts) { }
 
