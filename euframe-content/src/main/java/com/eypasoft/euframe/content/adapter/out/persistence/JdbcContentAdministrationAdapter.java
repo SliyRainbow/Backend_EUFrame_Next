@@ -326,20 +326,6 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     @Override
-    public boolean isUsableReviewImage(long articleId, long assetId, long reviewerId) {
-        Boolean usable = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM content.article a
-                    JOIN content.media_asset m ON m.id=:assetId AND m.owner_id IN (a.author_id,:reviewerId)
-                    WHERE a.id=:articleId AND a.deleted_at IS NULL
-                      AND m.status='READY' AND m.media_kind='IMAGE'
-                )
-                """, Map.of("articleId", articleId, "assetId", assetId, "reviewerId", reviewerId), Boolean.class);
-        return Boolean.TRUE.equals(usable);
-    }
-
-    @Override
     public Set<Long> findUsableReviewImageIds(long articleId, Collection<Long> assetIds, long reviewerId) {
         if (assetIds == null || assetIds.isEmpty()) {
             return Set.of();

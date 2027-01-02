@@ -569,7 +569,6 @@ class ContentAdministrationServiceTest {
 
         assertEquals(3L, service.revise(11L, multiImageRevision, 7L));
         verify(content, times(1)).findUsableReviewImageIds(11L, allCandidates, 7L);
-        verify(content, never()).isUsableReviewImage(anyLong(), anyLong(), anyLong());
 
         // Reject unauthorized or non-ready asset (90L missing from usable set) with a single bulk query
         when(content.findUsableReviewImageIds(11L, allCandidates, 7L)).thenReturn(Set.of(23L, 51L, 52L, 88L, 89L));
@@ -638,7 +637,6 @@ class ContentAdministrationServiceTest {
 
         assertEquals(5L, service.revise(11L, pendingEdit, 7L));
         verify(content, times(1)).findUsableReviewImageIds(11L, newCandidates, 7L);
-        verify(content, never()).isUsableReviewImage(anyLong(), anyLong(), anyLong());
 
         // Reject when 82L is unauthorized / not ready
         when(content.findUsableReviewImageIds(11L, newCandidates, 7L)).thenReturn(Set.of(51L, 81L));
