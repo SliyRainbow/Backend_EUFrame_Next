@@ -277,30 +277,11 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     @Override
-    public List<ShopOrder> findPendingBefore(Instant before, int limit) {
-        List<ShopOrderEntity> entities = orders.findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(
-                OrderStatus.PENDING_PAYMENT.name(), before, Limit.of(limit));
-        return toDomainBatch(entities);
-    }
-
-    @Override
     public List<PendingOrderCandidate> findPendingCandidatesBefore(Instant before, int limit) {
         if (limit <= 0) return List.of();
         return orders.findPendingCandidatesBefore(OrderStatus.PENDING_PAYMENT.name(), before, Limit.of(limit)).stream()
                 .map(candidate -> new PendingOrderCandidate(candidate.getId(), candidate.getCreatedAt()))
                 .toList();
-    }
-
-    @Override
-    public List<ShopOrder> findShippedBefore(Instant before) {
-        return findShippedBefore(before, 500);
-    }
-
-    @Override
-    public List<ShopOrder> findShippedBefore(Instant before, int limit) {
-        if (limit <= 0) return List.of();
-        List<ShopOrderEntity> entities = orders.findShippedOverdueWithoutOpenAfterSale(before, limit);
-        return toDomainBatch(entities);
     }
 
     @Override

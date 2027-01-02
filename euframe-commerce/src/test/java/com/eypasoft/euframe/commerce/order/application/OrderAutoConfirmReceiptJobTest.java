@@ -16,8 +16,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -85,8 +83,6 @@ class OrderAutoConfirmReceiptJobTest {
         job(port, Clock.fixed(NOW, ZoneOffset.UTC)).sweepBatch();
 
         verify(port).findShippedIdsBefore(cutoff, OrderAutoConfirmReceiptJob.BATCH_SIZE);
-        verify(port, never()).findShippedBefore(any());
-        verify(port, never()).findShippedBefore(any(), anyInt());
         verify(shipping).confirmReceiptBySystem(201L);
         verify(shipping).confirmReceiptBySystem(202L);
     }

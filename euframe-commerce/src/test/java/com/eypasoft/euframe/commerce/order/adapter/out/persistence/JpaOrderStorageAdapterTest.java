@@ -207,7 +207,6 @@ class JpaOrderStorageAdapterTest {
         assertThat(adapter.findPendingCandidatesBefore(cutoff, 0)).isEmpty();
         assertThat(adapter.findPendingCandidatesBefore(cutoff, -1)).isEmpty();
         verify(orders).findPendingCandidatesBefore(OrderStatus.PENDING_PAYMENT.name(), cutoff, Limit.of(10));
-        verify(orders, never()).findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(any(), any(), any());
         verifyNoInteractions(lines, shipments);
     }
 
@@ -223,7 +222,6 @@ class JpaOrderStorageAdapterTest {
         assertThat(adapter.findShippedIdsBefore(cutoff, 0)).isEmpty();
         assertThat(adapter.findShippedIdsBefore(cutoff, -5)).isEmpty();
         verify(orders).findShippedOverdueIdsWithoutOpenAfterSale(cutoff, 10);
-        verify(orders, never()).findShippedOverdueWithoutOpenAfterSale(any(), any(int.class));
         verifyNoInteractions(lines, shipments);
     }
 
