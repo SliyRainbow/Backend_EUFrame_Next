@@ -8,16 +8,20 @@ import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersist
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 import java.util.stream.Stream;
 import java.util.stream.Collectors;
 
@@ -32,17 +36,29 @@ public class StorefrontService {
     private final MerchantDirectory merchants;
     private final RuntimeSettingsProvider runtimeSettings;
     private final ProductDiscountService discounts;
+    private final Executor readExecutor;
 
     public StorefrontService(ProductPersistencePort products,
                              ProductCategoryPersistencePort categories,
                              MerchantDirectory merchants,
                              RuntimeSettingsProvider runtimeSettings,
                              ProductDiscountService discounts) {
+        this(products, categories, merchants, runtimeSettings, discounts, Runnable::run);
+    }
+
+    @Autowired
+    public StorefrontService(ProductPersistencePort products,
+                             ProductCategoryPersistencePort categories,
+                             MerchantDirectory merchants,
+                             RuntimeSettingsProvider runtimeSettings,
+                             ProductDiscountService discounts,
+                             @Qualifier(StorefrontReadExecutorConfig.BEAN_NAME) Executor readExecutor) {
         this.products = products;
         this.categories = categories;
         this.merchants = merchants;
         this.runtimeSettings = runtimeSettings;
         this.discounts = discounts;
+        this.readExecutor = Objects.requireNonNull(readExecutor, "readExecutor");
     }
 
     /**
@@ -53,19 +69,16 @@ public class StorefrontService {
      *                   就只剩直挂的商品，子分类下的全被藏起来了
      * @param keyword    为 null 时不搜；按标题/副标题模糊匹配
      */
-    @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long categoryId, String keyword, StorefrontSort sort,
                                                       PageWindow window) {
         return list(null, categoryId, keyword, sort, StorefrontFilter.NONE, window);
     }
 
-    @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
                                                       StorefrontSort sort, PageWindow window) {
         return list(merchantId, categoryId, keyword, sort, StorefrontFilter.NONE, window);
     }
 
-    @Transactional(readOnly = true)
     public PageResult<StorefrontProductCardView> list(Long merchantId, Long categoryId, String keyword,
                                                       StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
@@ -73,11 +86,22 @@ public class StorefrontService {
         StorefrontFilter effectiveFilter = filter == null ? StorefrontFilter.NONE : filter;
         PageResult<ProductPersistencePort.ProductCard> page =
                 products.findListedCards(merchantId, expandCategory(categoryId), keyword, sort, effectiveFilter, window);
-        // 一次取齐本页涉及的卖家名片，而不是每件商品查一次
-        Map<Long, MerchantSummary> sellers = merchants.summariesOf(
-                page.content().stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());
-        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(
-                page.content().stream().map(ProductPersistencePort.ProductCard::id).toList());
+        if (page.content().isEmpty()) {
+            return page.map(card -> toCardView(card, Map.of(), Map.of()));
+        }
+        // 一次取齐本页涉及的卖家名片与有效折扣，并行执行而不是串行等待
+        List<Long> merchantIds = page.content().stream()
+                .map(ProductPersistencePort.ProductCard::merchantId)
+                .distinct()
+                .toList();
+        List<Long> productIds = page.content().stream()
+                .map(ProductPersistencePort.ProductCard::id)
+                .toList();
+        var sellersFuture = ParallelReads.supply(() -> merchants.summariesOf(merchantIds), readExecutor);
+        var salesFuture = ParallelReads.supply(() -> discounts.activeDiscountsOf(productIds), readExecutor);
+        ParallelReads.awaitAll(sellersFuture, salesFuture);
+        Map<Long, MerchantSummary> sellers = sellersFuture.join();
+        Map<Long, ProductDiscount> sales = salesFuture.join();
         return page.map(card -> toCardView(card, sellers, sales));
     }
 
@@ -97,24 +121,29 @@ public class StorefrontService {
     }
 
     /** 商品详情。非在售商品对买家等同于不存在。 */
-    @Transactional(readOnly = true)
     public StorefrontProductView get(long productId) {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
         Product product = products.findById(productId)
                 .filter(candidate -> candidate.status().isPurchasable())
                 .orElseThrow(() -> new BusinessException(404, "commerce.product.not_found", "商品不存在"));
-        var merchant = merchants.requireActive(product.merchantId());
-        return toView(product, Map.of(merchant.id(), merchants.summaryOf(merchant)),
-                discounts.activeDiscountsOf(List.of(product.id())));
+        var merchantFuture = ParallelReads.supply(() -> merchants.requireActive(product.merchantId()), readExecutor);
+        var salesFuture = ParallelReads.supply(() -> discounts.activeDiscountsOf(List.of(product.id())), readExecutor);
+        ParallelReads.awaitAll(merchantFuture, salesFuture);
+        var merchant = merchantFuture.join();
+        return toView(product, Map.of(merchant.id(), merchants.summaryOf(merchant)), salesFuture.join());
     }
 
     /** 上新三件、活动三件、最多四个类目各两件；所有价格沿用商品详情的折扣规则。 */
-    @Transactional(readOnly = true)
     public StorefrontDiscoveryView discovery() {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
-        var arrivalIds = products.findAvailableLatestIds(3);
-        var previews = products.findCategoryPreviews(4, 2);
-        var promoted = discounts.promotedSales(3);
+        var arrivalIdsFuture = ParallelReads.supply(() -> products.findAvailableLatestIds(3), readExecutor);
+        var previewsFuture = ParallelReads.supply(() -> products.findCategoryPreviews(4, 2), readExecutor);
+        var promotedFuture = ParallelReads.supply(() -> discounts.promotedSales(3), readExecutor);
+        var categoriesFuture = ParallelReads.supply(categories::findActive, readExecutor);
+        ParallelReads.awaitAll(arrivalIdsFuture, previewsFuture, promotedFuture, categoriesFuture);
+        var arrivalIds = arrivalIdsFuture.join();
+        var previews = previewsFuture.join();
+        var promoted = promotedFuture.join();
         var ids = Stream.of(
                         arrivalIds.stream(),
                         previews.stream().flatMap(preview -> preview.productIds().stream()),
@@ -122,13 +151,30 @@ public class StorefrontService {
                 .flatMap(s -> s)
                 .distinct()
                 .toList();
+        if (ids.isEmpty()) {
+            return new StorefrontDiscoveryView(List.of(), List.of(), List.of());
+        }
         var cards = products.findListedCardsByIds(ids);
-        var sellers = merchants.summariesOf(cards.stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());
-        var activeDiscounts = discounts.activeDiscountsOf(cards.stream().map(ProductPersistencePort.ProductCard::id).toList());
+        if (cards.isEmpty()) {
+            return new StorefrontDiscoveryView(List.of(), List.of(), List.of());
+        }
+        List<Long> merchantIds = cards.stream()
+                .map(ProductPersistencePort.ProductCard::merchantId)
+                .distinct()
+                .toList();
+        List<Long> cardIds = cards.stream()
+                .map(ProductPersistencePort.ProductCard::id)
+                .toList();
+        var sellersFuture = ParallelReads.supply(() -> merchants.summariesOf(merchantIds), readExecutor);
+        var activeDiscountsFuture = ParallelReads.supply(() -> discounts.activeDiscountsOf(cardIds), readExecutor);
+        ParallelReads.awaitAll(sellersFuture, activeDiscountsFuture);
+        var sellers = sellersFuture.join();
+        var activeDiscounts = activeDiscountsFuture.join();
         var views = cards.stream().collect(Collectors.toMap(
                 ProductPersistencePort.ProductCard::id,
                 card -> toCardView(card, sellers, activeDiscounts)));
-        var activeCategories = categories.findActive().stream().collect(Collectors.toMap(ProductCategory::id, category -> category));
+        var activeCategories = categoriesFuture.join().stream()
+                .collect(Collectors.toMap(ProductCategory::id, category -> category));
         var departments = previews.stream().filter(preview -> activeCategories.containsKey(preview.categoryId()))
                 .map(preview -> new StorefrontDiscoveryView.Department(activeCategories.get(preview.categoryId()),
                         preview.productIds().stream().map(views::get).filter(Objects::nonNull).toList()))
