@@ -3,6 +3,7 @@ package com.eypasoft.euframe.user.identity.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
+import com.eypasoft.euframe.common.utils.RandomTokens;
 import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
@@ -17,10 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -35,8 +34,6 @@ import java.util.UUID;
 @Service
 public class RefreshSessionService implements RefreshSessionUseCase {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final int SELECTOR_BYTES = 32;   // 43 字符 base64url
     private static final int VERIFIER_BYTES = 32;
 
@@ -317,8 +314,8 @@ public class RefreshSessionService implements RefreshSessionUseCase {
             SessionChannel channel,
             UUID applicationId
     ) {
-        String selector = randomToken(SELECTOR_BYTES);
-        String verifier = randomToken(VERIFIER_BYTES);
+        String selector = RandomTokens.base64Url(SELECTOR_BYTES);
+        String verifier = RandomTokens.base64Url(VERIFIER_BYTES);
         RefreshSession session = new RefreshSession();
         session.setUserId(userId);
         session.setFamilyId(familyId);
@@ -353,11 +350,5 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     private static boolean matchesVerifier(String verifier, RefreshSession session) {
         return MessageDigest.isEqual(Sha256.hex(verifier, StandardCharsets.US_ASCII).getBytes(StandardCharsets.US_ASCII),
                 session.getRefreshVerifierHash().getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static String randomToken(int bytes) {
-        byte[] buffer = new byte[bytes];
-        RANDOM.nextBytes(buffer);
-        return URL_ENCODER.encodeToString(buffer);
     }
 }
