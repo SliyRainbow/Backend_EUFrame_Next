@@ -87,16 +87,6 @@ public class RealtimeOutboxService {
         }
     }
 
-    @Transactional
-    public void markPublished(OutboxRecord record) {
-        markPublishedBatch(List.of(record));
-    }
-
-    @Transactional
-    public void markFailed(OutboxRecord record, Throwable error) {
-        markFailedBatch(List.of(new FailedOutboxRecord(record, error)));
-    }
-
     private void markPublishedBatch(List<OutboxRecord> published) {
         List<OutboxRecord> sorted = published.stream()
                 .sorted(Comparator.comparing(OutboxRecord::id))

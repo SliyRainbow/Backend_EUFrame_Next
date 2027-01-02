@@ -43,10 +43,12 @@ class RealtimeOutboxPersistenceIntegrationTest {
             jdbc.update("UPDATE message.outbox_event SET locked_at = now() - interval '3 minutes' WHERE id = ?", id);
             var next = outbox.claimBatch(100).stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow();
             assertThat(next.attempts()).isEqualTo(first.attempts() + 1);
-            outbox.markPublished(first);
-            outbox.markFailed(first, new IllegalStateException("late failure"));
+            outbox.settleBatch(List.of(first), List.of());
+            outbox.settleBatch(
+                    List.of(),
+                    List.of(new RealtimeOutboxService.FailedOutboxRecord(first, new IllegalStateException("late failure"))));
             assertThat(status(id)).isEqualTo("PROCESSING");
-            outbox.markPublished(next);
+            outbox.settleBatch(List.of(next), List.of());
             assertThat(status(id)).isEqualTo("PUBLISHED");
         } finally { jdbc.update("DELETE FROM message.outbox_event WHERE id = ?", id); }
     }
@@ -56,7 +58,9 @@ class RealtimeOutboxPersistenceIntegrationTest {
         UUID id = outbox.enqueue("TEST", "retry", "TEST", Map.of());
         try {
             var record = outbox.claimBatch(100).stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow();
-            outbox.markFailed(record, new IllegalStateException("not delivered"));
+            outbox.settleBatch(
+                    List.of(),
+                    List.of(new RealtimeOutboxService.FailedOutboxRecord(record, new IllegalStateException("not delivered"))));
             assertThat(status(id)).isEqualTo("PENDING");
             assertThat(jdbc.queryForObject("SELECT available_at > CURRENT_TIMESTAMP FROM message.outbox_event WHERE id = ?", Boolean.class, id)).isTrue();
         } finally { jdbc.update("DELETE FROM message.outbox_event WHERE id = ?", id); }
