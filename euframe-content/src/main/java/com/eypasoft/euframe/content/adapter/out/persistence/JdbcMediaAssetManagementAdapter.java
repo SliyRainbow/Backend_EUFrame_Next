@@ -3,7 +3,6 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetManagementPort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetDeletionPort;
 import com.eypasoft.euframe.content.api.model.MediaAssetStatus;
-import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -43,7 +42,7 @@ public class JdbcMediaAssetManagementAdapter implements MediaAssetManagementPort
                 FOR UPDATE
                 """, new MapSqlParameterSource()
                 .addValue("owner", ownerId)
-                .addValue("ids", bigintArray(ids)), rs -> {
+                .addValue("ids", JdbcSqlArrays.bigintArray(ids)), rs -> {
             locked.put(rs.getLong("id"), new OwnedAsset(
                     rs.getString("original_filename"),
                     MediaAssetStatus.valueOf(rs.getString("status"))
@@ -61,11 +60,10 @@ public class JdbcMediaAssetManagementAdapter implements MediaAssetManagementPort
     @Override
     public Set<Long> findInUseBatch(Collection<Long> assetIds) {
         if (assetIds == null || assetIds.isEmpty()) return Set.of();
-        Long[] ids = assetIds.toArray(Long[]::new);
         return new HashSet<>(jdbc.query(
                 "SELECT asset.id FROM content.media_asset asset WHERE asset.id = ANY(CAST(:ids AS bigint[])) AND "
                         + MediaAssetUsageSql.IN_USE,
-                new MapSqlParameterSource().addValue("ids", bigintArray(ids)),
+                new MapSqlParameterSource().addValue("ids", JdbcSqlArrays.bigintArray(assetIds)),
                 (rs, row) -> rs.getLong("id")
         ));
     }
@@ -92,7 +90,7 @@ public class JdbcMediaAssetManagementAdapter implements MediaAssetManagementPort
     public void deleteBatch(Collection<Long> assetIds) {
         if (assetIds == null || assetIds.isEmpty()) return;
         Long[] ids = assetIds.stream().sorted().toArray(Long[]::new);
-        MapSqlParameterSource params = new MapSqlParameterSource().addValue("ids", bigintArray(ids));
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("ids", JdbcSqlArrays.bigintArray(ids));
         jdbc.update("""
                 UPDATE content.media_asset SET status = 'DELETED', updated_at = CURRENT_TIMESTAMP,
                     version = version + 1 WHERE id = ANY(CAST(:ids AS bigint[]))
@@ -102,11 +100,6 @@ public class JdbcMediaAssetManagementAdapter implements MediaAssetManagementPort
                 SELECT id FROM UNNEST(CAST(:ids AS bigint[])) AS t(id)
                 ON CONFLICT DO NOTHING
                 """, params);
-    }
-
-    private static SqlTypeValue bigintArray(Long[] values) {
-        return (ps, paramIndex, sqlType, typeName) ->
-                ps.setArray(paramIndex, ps.getConnection().createArrayOf("bigint", values));
     }
 
     @Override
