@@ -289,6 +289,98 @@ class StockDeductionConcurrencyIntegrationTest {
         assertThat(readStock(second)).isEqualTo(14);
     }
 
+    @Test
+    void restoreAllUpdatesMultipleFiniteAndUnlimitedSkusInOneQuery() {
+        long skuA = insertSkuWithStock(6);
+        long skuB = insertSkuWithStock(null);
+        long skuC = insertSkuWithStock(3);
+        long versionA = readVersion(skuA);
+        long versionB = readVersion(skuB);
+        long versionC = readVersion(skuC);
+        Instant restoreAt = Instant.parse("2026-10-01T12:34:56Z");
+
+        stock.restoreAll(List.of(
+                new StockPort.StockDeduction(skuC, 2),
+                new StockPort.StockDeduction(skuB, 5),
+                new StockPort.StockDeduction(skuA, 4)), restoreAt);
+
+        assertThat(readStock(skuA)).isEqualTo(10);
+        assertThat(readStock(skuB)).isNull();
+        assertThat(readStock(skuC)).isEqualTo(5);
+        assertThat(readVersion(skuA)).isEqualTo(versionA + 1);
+        assertThat(readVersion(skuB)).isEqualTo(versionB + 1);
+        assertThat(readVersion(skuC)).isEqualTo(versionC + 1);
+        assertThat(readUpdatedAt(skuA)).isEqualTo(restoreAt);
+        assertThat(readUpdatedAt(skuB)).isEqualTo(restoreAt);
+        assertThat(readUpdatedAt(skuC)).isEqualTo(restoreAt);
+    }
+
+    @Test
+    void restoreAllAggregatesDuplicateSkuQuantitiesSafely() {
+        long skuA = insertSkuWithStock(5);
+        long skuB = insertSkuWithStock(10);
+        long versionA = readVersion(skuA);
+        long versionB = readVersion(skuB);
+
+        stock.restoreAll(List.of(
+                new StockPort.StockDeduction(skuB, 1),
+                new StockPort.StockDeduction(skuA, 2),
+                new StockPort.StockDeduction(skuA, 3)), Instant.now());
+
+        assertThat(readStock(skuA)).isEqualTo(10);
+        assertThat(readStock(skuB)).isEqualTo(11);
+        assertThat(readVersion(skuA)).isEqualTo(versionA + 1);
+        assertThat(readVersion(skuB)).isEqualTo(versionB + 1);
+    }
+
+    @Test
+    void restoreAllWithEmptyOrNullListIsANoOp() {
+        long skuId = insertSkuWithStock(5);
+        long version = readVersion(skuId);
+
+        stock.restoreAll(List.of(), Instant.now());
+        stock.restoreAll(null, Instant.now());
+
+        assertThat(readStock(skuId)).isEqualTo(5);
+        assertThat(readVersion(skuId)).isEqualTo(version);
+    }
+
+    @Test
+    void staleSkuEditCannotOverwriteACommittedBatchRestoration() {
+        long skuId = insertSkuWithStock(5);
+        var entityManager = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Throwable failure = catchThrowable(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                var editing = entityManager.find(ProductSkuEntity.class, skuId);
+                try {
+                    executor.submit(() -> stock.restoreAll(
+                            List.of(new StockPort.StockDeduction(skuId, 2)), Instant.now()))
+                            .get(10, TimeUnit.SECONDS);
+                } catch (Exception concurrentFailure) {
+                    throw new IllegalStateException("Concurrent batch restoration failed", concurrentFailure);
+                }
+                editing.setDisplayName("Edited after batch restoration");
+            }));
+            assertThat(readStock(skuId)).isEqualTo(7);
+            assertThat(failure).isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+        }
+    }
+
+    @Test
+    void reversedBatchRestorationsCompleteConcurrentlyWithoutDeadlock() throws Exception {
+        long first = insertSkuWithStock(10);
+        long second = insertSkuWithStock(10);
+        runTogether(
+                () -> stock.restoreAll(List.of(
+                        new StockPort.StockDeduction(first, 3),
+                        new StockPort.StockDeduction(second, 2)), Instant.now()),
+                () -> stock.restoreAll(List.of(
+                        new StockPort.StockDeduction(second, 4),
+                        new StockPort.StockDeduction(first, 5)), Instant.now()));
+        assertThat(readStock(first)).isEqualTo(18);
+        assertThat(readStock(second)).isEqualTo(16);
+    }
+
     private void assertStaleEditRejected(boolean restock) {
         long skuId = insertSkuWithStock(5);
         var entityManager = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
@@ -431,6 +523,30 @@ class StockDeductionConcurrencyIntegrationTest {
                      "SELECT stock_quantity FROM commerce.product_sku WHERE id = " + skuId)) {
             rs.next();
             return (Integer) rs.getObject(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private long readVersion(long skuId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT version FROM commerce.product_sku WHERE id = " + skuId)) {
+            rs.next();
+            return rs.getLong(1);
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private Instant readUpdatedAt(long skuId) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT updated_at FROM commerce.product_sku WHERE id = " + skuId)) {
+            rs.next();
+            return rs.getTimestamp(1).toInstant();
         } catch (SQLException exception) {
             throw new IllegalStateException(exception);
         }

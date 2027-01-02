@@ -10,10 +10,13 @@ import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderNotificationPort.Event;
 import com.eypasoft.euframe.commerce.order.domain.Consignee;
+import com.eypasoft.euframe.commerce.order.domain.OrderLine;
+import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.commerce.payment.application.FakeEpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient.RefundOutcome;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
+import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.junit.jupiter.api.Test;
@@ -335,5 +338,35 @@ class MerchantAfterSaleServiceTest {
                 .extracting(AfterSaleView::id).containsExactly(waiting.id());
         assertThat(bed.merchant.ofOrder(SHOPKEEPER, second.id())).extracting(AfterSaleView::id)
                 .isEqualTo(List.of(answered.id()));
+    }
+
+    @Test
+    void approvingAnUnshippedMultiSkuOrderRestocksInOneAscendingBatch() {
+        long skuA = 7L;
+        long skuB = 12L;
+        long skuC = 25L;
+        bed.stock.setStock(skuA, 5);
+        bed.stock.setStock(skuB, null);
+        bed.stock.setStock(skuC, 8);
+        ShopOrder order = OrderTestFixtures.pendingOrder("202610019901", BUYER, AfterSaleTestBed.MERCHANT,
+                List.of(
+                        OrderLine.of(103L, skuC, "挂件", "标准款", new BigDecimal("19.90"), 200L, 2),
+                        OrderLine.of(104L, null, "已删规格", "旧款", new BigDecimal("9.90"), 100L, 1),
+                        OrderLine.of(102L, skuB, "不限量徽章", "标准款", new BigDecimal("12.00"), 100L, 3),
+                        OrderLine.of(101L, skuA, "亚克力立牌", "标准款", new BigDecimal("39.90"), 400L, 1)),
+                "key-multi-refund", bed.clock.instant());
+        order.markPaid(PaymentMethod.BALANCE, bed.clock.instant());
+        ShopOrder saved = bed.orders.save(order);
+        AfterSaleView view = requested(saved, REFUND_ONLY);
+
+        bed.merchant.approve(SHOPKEEPER, view.id());
+
+        assertThat(bed.stock.restoreBatches()).containsExactly(List.of(
+                new StockPort.StockDeduction(skuA, 1),
+                new StockPort.StockDeduction(skuB, 3),
+                new StockPort.StockDeduction(skuC, 2)));
+        assertThat(bed.stock.stockOf(skuA)).isEqualTo(6);
+        assertThat(bed.stock.stockOf(skuB)).isNull();
+        assertThat(bed.stock.stockOf(skuC)).isEqualTo(10);
     }
 }

@@ -10,6 +10,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.commerce.product.application.port.out.StockPort;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,14 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * 取消与超时回收。重点是审计问题 4：关单之前先问现金通道，钱可能已经在路上。
@@ -192,5 +201,63 @@ class OrderLifecycleServiceTest {
 
         assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.PAID);
         assertThat(cashPayments.closed()).isEmpty();
+    }
+
+    @Test
+    void cancellingMultiSkuOrderRestoresAllSkusInSingleAscendingBatchAndSkipsDeletedSkus() {
+        long skuA = 7L;
+        long skuB = 12L;
+        long skuC = 25L;
+        stock.setStock(skuA, 6);
+        stock.setStock(skuB, null);
+        stock.setStock(skuC, 4);
+
+        StockPort recordingStock = mock(StockPort.class);
+        doAnswer(invocation -> {
+            List<StockPort.StockDeduction> batch = invocation.getArgument(0);
+            Instant at = invocation.getArgument(1);
+            stock.restoreAll(batch, at);
+            return null;
+        }).when(recordingStock).restoreAll(any(), any());
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(11L, 31L);
+        OrderLifecycleService batchedService = new OrderLifecycleService(orders, recordingStock, cashPayments,
+                merchants.directory(), notifications.notifier(merchants),
+                TransactionOperations.withoutTransaction(), clock);
+
+        ShopOrder order = orders.save(OrderTestFixtures.pendingOrder("202609200002", BUYER, 11L,
+                List.of(
+                        OrderLine.of(103L, skuC, "挂件", "标准款", new BigDecimal("19.90"), null, 2),
+                        OrderLine.of(104L, null, "已删规格", "旧款", new BigDecimal("9.90"), null, 5),
+                        OrderLine.of(102L, skuB, "不限量徽章", "标准款", new BigDecimal("12.00"), null, 3),
+                        OrderLine.of(101L, skuA, "亚克力立牌", "标准款", new BigDecimal("39.90"), null, 1),
+                        OrderLine.of(101L, skuA, "亚克力立牌", "标准款", new BigDecimal("39.90"), null, 2)),
+                "key-multi", NOW));
+
+        batchedService.cancelByBuyer(BUYER, order.id());
+
+        List<StockPort.StockDeduction> expectedBatch = List.of(
+                new StockPort.StockDeduction(skuA, 1),
+                new StockPort.StockDeduction(skuA, 2),
+                new StockPort.StockDeduction(skuB, 3),
+                new StockPort.StockDeduction(skuC, 2));
+        verify(recordingStock, times(1)).restoreAll(expectedBatch, NOW);
+        verify(recordingStock, never()).restore(anyLong(), anyInt(), any());
+        assertThat(stock.restoreBatches()).containsExactly(expectedBatch);
+        assertThat(stock.stockOf(skuA)).isEqualTo(9);
+        assertThat(stock.stockOf(skuB)).isNull();
+        assertThat(stock.stockOf(skuC)).isEqualTo(6);
+    }
+
+    @Test
+    void cancellingOrderWithOnlyDeletedSkusDoesNotInvokeStockRestoration() {
+        ShopOrder order = orders.save(OrderTestFixtures.pendingOrder("202609200003", BUYER, 11L,
+                List.of(OrderLine.of(104L, null, "已删规格", "旧款", new BigDecimal("9.90"), null, 2)),
+                "key-deleted-sku", NOW));
+
+        service.cancelByBuyer(BUYER, order.id());
+
+        assertThat(orders.findById(order.id()).orElseThrow().status()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(stock.restoreBatches()).isEmpty();
     }
 }

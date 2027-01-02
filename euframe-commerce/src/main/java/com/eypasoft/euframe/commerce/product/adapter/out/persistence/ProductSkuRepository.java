@@ -109,4 +109,31 @@ interface ProductSkuRepository extends JpaRepository<ProductSkuEntity, Long> {
     int restoreStock(@Param("skuId") Long skuId,
                      @Param("quantity") int quantity,
                      @Param("now") Instant now);
+
+    /**
+     * 批量原子回补多个规格的库存：单条 PostgreSQL 语句先按 {@code id ASC} 加行锁，再回补库存并递增乐观锁版本。
+     * 不限量的规格（{@code stock_quantity IS NULL}）保留 NULL，更新时间与版本照常前进。
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            WITH locked AS (
+                SELECT s.id, d.quantity
+                  FROM commerce.product_sku s
+                  JOIN UNNEST(CAST(:skuIds AS bigint[]), CAST(:quantities AS integer[])) AS d(sku_id, quantity)
+                    ON s.id = d.sku_id
+                 ORDER BY s.id ASC
+                   FOR UPDATE OF s
+            )
+            UPDATE commerce.product_sku s
+               SET stock_quantity = CASE WHEN s.stock_quantity IS NULL THEN NULL
+                                         ELSE s.stock_quantity + l.quantity END,
+                   updated_at = :now,
+                   version = s.version + 1
+              FROM locked l
+             WHERE s.id = l.id
+            """, nativeQuery = true)
+    int restoreAll(@Param("skuIds") Long[] skuIds,
+                   @Param("quantities") Integer[] quantities,
+                   @Param("now") Instant now);
 }
