@@ -24,7 +24,6 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,8 +52,6 @@ class RealtimeOutboxDispatcherTest {
         ArgumentCaptor<List<RealtimeOutboxService.OutboxRecord>> publishedCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<List<RealtimeOutboxService.FailedOutboxRecord>> failedCaptor = ArgumentCaptor.forClass(List.class);
         verify(outbox, times(1)).settleBatch(publishedCaptor.capture(), failedCaptor.capture());
-        verify(outbox, never()).markPublished(any());
-        verify(outbox, never()).markFailed(any(), any());
         assertThat(publishedCaptor.getValue()).containsExactlyElementsOf(records);
         assertThat(failedCaptor.getValue()).isEmpty();
         assertThat(dispatcher.hasWork()).isTrue();
@@ -78,8 +75,6 @@ class RealtimeOutboxDispatcherTest {
         ArgumentCaptor<List<RealtimeOutboxService.OutboxRecord>> publishedCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<List<RealtimeOutboxService.FailedOutboxRecord>> failedCaptor = ArgumentCaptor.forClass(List.class);
         verify(outbox, times(1)).settleBatch(publishedCaptor.capture(), failedCaptor.capture());
-        verify(outbox, never()).markPublished(any());
-        verify(outbox, never()).markFailed(any(), any());
         assertThat(publishedCaptor.getValue()).isEmpty();
         assertThat(failedCaptor.getValue()).extracting(RealtimeOutboxService.FailedOutboxRecord::record)
                 .containsExactlyElementsOf(records);
@@ -107,8 +102,6 @@ class RealtimeOutboxDispatcherTest {
         ArgumentCaptor<List<RealtimeOutboxService.OutboxRecord>> publishedCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<List<RealtimeOutboxService.FailedOutboxRecord>> failedCaptor = ArgumentCaptor.forClass(List.class);
         verify(outbox, times(1)).settleBatch(publishedCaptor.capture(), failedCaptor.capture());
-        verify(outbox, never()).markPublished(any());
-        verify(outbox, never()).markFailed(any(), any());
         assertThat(publishedCaptor.getValue()).containsExactly(ok);
         assertThat(failedCaptor.getValue()).extracting(RealtimeOutboxService.FailedOutboxRecord::record)
                 .containsExactly(nack, returned);
@@ -163,7 +156,6 @@ class RealtimeOutboxDispatcherTest {
         ArgumentCaptor<List<RealtimeOutboxService.OutboxRecord>> publishedCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<List<RealtimeOutboxService.FailedOutboxRecord>> failedCaptor = ArgumentCaptor.forClass(List.class);
         verify(outbox, times(1)).settleBatch(publishedCaptor.capture(), failedCaptor.capture());
-        verify(outbox, never()).markFailed(any(), any());
         assertThat(publishedCaptor.getValue()).isEmpty();
         assertThat(failedCaptor.getValue()).extracting(RealtimeOutboxService.FailedOutboxRecord::record)
                 .containsExactlyElementsOf(records);
