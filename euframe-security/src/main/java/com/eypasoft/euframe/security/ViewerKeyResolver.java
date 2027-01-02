@@ -1,12 +1,8 @@
 package com.eypasoft.euframe.security;
 
+import com.eypasoft.euframe.common.utils.Sha256;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
-
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 
 /**
  * 生成用于短期浏览去重的访问者标识。
@@ -38,16 +34,6 @@ public class ViewerKeyResolver {
 
         String clientIp = clientIpResolver.resolve(request);
         if (clientIp == null || clientIp.isBlank()) return null;
-        return "ip:" + sha256Hex(clientIp).substring(0, HASH_PREFIX_LENGTH);
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            // SHA-256 是 JDK 必须提供的算法，这里不可能发生。
-            throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
+        return "ip:" + Sha256.hex(clientIp).substring(0, HASH_PREFIX_LENGTH);
     }
 }

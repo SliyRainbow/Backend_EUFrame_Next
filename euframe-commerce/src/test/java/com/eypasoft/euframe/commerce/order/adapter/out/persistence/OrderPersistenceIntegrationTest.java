@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
@@ -267,6 +268,109 @@ class OrderPersistenceIntegrationTest {
                 "idx_order_line_product_title_trgm",
                 "idx_order_line_sku_name_trgm",
                 "idx_merchant_display_name_trgm");
+    }
+
+    @Test
+    void buyerKeywordSearchUsesInitPlansWithoutCorrelatedSubPlans() throws NoSuchMethodException {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID, "Luna 50%_\\Studio");
+
+        ShopOrder matchedByOrderNo = OrderTestFixtures.pendingOrder("ORD-InitPlan-001", BUYER_ID, merchantId,
+                List.of(line(null, null, "Plain Badge", "Basic", "12.00", null, 1)),
+                null, FIXED_NOW);
+        matchedByOrderNo.markPaid(PaymentMethod.BALANCE, FIXED_NOW);
+        ShopOrder savedOrderNo = orders.save(matchedByOrderNo);
+
+        ShopOrder matchedByTitle = OrderTestFixtures.pendingOrder("ORD-Other-002", BUYER_ID, merchantId,
+                List.of(line(null, null, "InitPlan Acrylic 100%_\\Stand", "Regular", "39.90", null, 1)),
+                null, FIXED_NOW.plusSeconds(10));
+        matchedByTitle.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(10));
+        ShopOrder savedTitle = orders.save(matchedByTitle);
+
+        ShopOrder matchedBySku = OrderTestFixtures.pendingOrder("ORD-Other-003", BUYER_ID, merchantId,
+                List.of(line(null, null, "Poster", "InitPlan_Deluxe", "25.00", null, 1)),
+                null, FIXED_NOW.plusSeconds(20));
+        ShopOrder savedSku = orders.save(matchedBySku);
+
+        ShopOrder matchedByMerchant = OrderTestFixtures.pendingOrder("ORD-Other-004", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "Keychain", "Mini", "15.00", null, 1)),
+                null, FIXED_NOW.plusSeconds(30));
+        matchedByMerchant.markPaid(PaymentMethod.BALANCE, FIXED_NOW.plusSeconds(30));
+        ShopOrder savedMerchant = orders.save(matchedByMerchant);
+
+        // Functional checks across all four fields, status filter, and escaped wildcards (%, _, \)
+        assertThat(orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "initplan", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedTitle.id(), savedOrderNo.id());
+        assertThat(orders.findByBuyer(BUYER_ID, OrderStatus.PENDING_PAYMENT, "initplan_deluxe", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedSku.id());
+        assertThat(orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "50%_\\studio", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedMerchant.id());
+        assertThat(orders.findByBuyer(BUYER_ID, OrderStatus.PAID, "100%_\\stand", new PageWindow(0, 10)).content())
+                .extracting(ShopOrder::id).containsExactly(savedTitle.id());
+
+        executeSql("SELECT gin_clean_pending_list('commerce.idx_shop_order_order_no_trgm')");
+        executeSql("SELECT gin_clean_pending_list('commerce.idx_order_line_product_title_trgm')");
+        executeSql("SELECT gin_clean_pending_list('commerce.idx_order_line_sku_name_trgm')");
+        executeSql("SELECT gin_clean_pending_list('commerce.idx_merchant_display_name_trgm')");
+        executeSql("ANALYZE commerce.shop_order");
+        executeSql("ANALYZE commerce.order_line");
+        executeSql("ANALYZE commerce.merchant");
+
+        String searchSql = bindBuyerSearchParams(
+                ShopOrderRepository.class.getDeclaredMethod(
+                        "searchByBuyerIds", Long.class, String.class, String.class, int.class, long.class)
+                        .getAnnotation(Query.class).value(),
+                BUYER_ID, null, "%initplan%", 10, 0L);
+        String searchByStatusSql = bindBuyerSearchParams(
+                ShopOrderRepository.class.getDeclaredMethod(
+                        "searchByBuyerIds", Long.class, String.class, String.class, int.class, long.class)
+                        .getAnnotation(Query.class).value(),
+                BUYER_ID, "PAID", "%initplan%", 10, 0L);
+        String countSql = bindBuyerSearchParams(
+                ShopOrderRepository.class.getDeclaredMethod(
+                        "countSearchByBuyer", Long.class, String.class, String.class)
+                        .getAnnotation(Query.class).value(),
+                BUYER_ID, null, "%initplan%", 10, 0L);
+        String countByStatusSql = bindBuyerSearchParams(
+                ShopOrderRepository.class.getDeclaredMethod(
+                        "countSearchByBuyer", Long.class, String.class, String.class)
+                        .getAnnotation(Query.class).value(),
+                BUYER_ID, "PAID", "%initplan%", 10, 0L);
+
+        String searchPlan = explainAnalyze(searchSql);
+        String searchByStatusPlan = explainAnalyze(searchByStatusSql);
+        String countPlan = explainAnalyze(countSql);
+        String countByStatusPlan = explainAnalyze(countByStatusSql);
+
+        assertThat(searchPlan)
+                .as("searchByBuyerIds (status=null) EXPLAIN (ANALYZE, BUFFERS):\n%s", searchPlan)
+                .contains("InitPlan")
+                .doesNotContain("SubPlan")
+                .contains("idx_shop_order_buyer")
+                .contains("idx_order_line_product_title_trgm")
+                .contains("idx_order_line_sku_name_trgm")
+                .contains("idx_merchant_display_name_trgm");
+        assertThat(searchByStatusPlan)
+                .as("searchByBuyerIds (status=PAID) EXPLAIN (ANALYZE, BUFFERS):\n%s", searchByStatusPlan)
+                .contains("InitPlan")
+                .doesNotContain("SubPlan")
+                .contains("idx_order_line_product_title_trgm")
+                .contains("idx_order_line_sku_name_trgm")
+                .contains("idx_merchant_display_name_trgm");
+        assertThat(countPlan)
+                .as("countSearchByBuyer (status=null) EXPLAIN (ANALYZE, BUFFERS):\n%s", countPlan)
+                .contains("InitPlan")
+                .doesNotContain("SubPlan")
+                .contains("idx_shop_order_buyer")
+                .contains("idx_order_line_product_title_trgm")
+                .contains("idx_order_line_sku_name_trgm")
+                .contains("idx_merchant_display_name_trgm");
+        assertThat(countByStatusPlan)
+                .as("countSearchByBuyer (status=PAID) EXPLAIN (ANALYZE, BUFFERS):\n%s", countByStatusPlan)
+                .contains("InitPlan")
+                .doesNotContain("SubPlan")
+                .contains("idx_order_line_product_title_trgm")
+                .contains("idx_order_line_sku_name_trgm")
+                .contains("idx_merchant_display_name_trgm");
     }
 
     @Test
@@ -618,6 +722,43 @@ class OrderPersistenceIntegrationTest {
         ProxyFactory proxy = new ProxyFactory(repository);
         proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
         return (T) proxy.getProxy();
+    }
+
+    private static String bindBuyerSearchParams(String sql, long buyerUserId, String status,
+                                                String pattern, int limit, long offset) {
+        String statusLiteral = status == null ? "NULL" : "'" + status.replace("'", "''") + "'";
+        String patternLiteral = "'" + pattern.replace("'", "''") + "'";
+        return sql
+                .replace(":buyerUserId", Long.toString(buyerUserId))
+                .replace(":status", statusLiteral)
+                .replace(":pattern", patternLiteral)
+                .replace(":limit", Integer.toString(limit))
+                .replace(":offset", Long.toString(offset));
+    }
+
+    private static String explainAnalyze(String sql) {
+        StringBuilder plan = new StringBuilder();
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection()) {
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET LOCAL enable_seqscan = off");
+                try (ResultSet rs = statement.executeQuery("EXPLAIN (ANALYZE, BUFFERS) " + sql)) {
+                    while (rs.next()) {
+                        if (!plan.isEmpty()) {
+                            plan.append('\n');
+                        }
+                        plan.append(rs.getString(1));
+                    }
+                }
+                connection.rollback();
+                return plan.toString();
+            } finally {
+                connection.setAutoCommit(previousAutoCommit);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
     }
 
     private void executeSql(String sql) {

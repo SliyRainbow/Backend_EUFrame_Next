@@ -4,12 +4,16 @@ import com.eypasoft.euframe.forum.application.port.out.ForumReplyPersistencePort
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -253,6 +257,28 @@ class JdbcForumReplyDeletionIntegrationTest {
             assertThat(lockedPage1.getFirst().id()).isEqualTo(lockedFloor);
             assertThat(lockedPage1.getFirst().childCount()).isEqualTo(1);
 
+            // Batched child_count across multiple floors and children in a single page
+            var allPublished = replies.pageForAdmin("PUBLISHED", null, null, null, 0, 20);
+            assertThat(allPublished)
+                    .filteredOn(row -> row.id() == hiddenFloor || row.id() == lockedFloor)
+                    .allSatisfy(row -> assertThat(row.childCount()).isEqualTo(1));
+            assertThat(allPublished)
+                    .filteredOn(row -> row.id() == hiddenChildPublished || row.id() == lockedChild)
+                    .allSatisfy(row -> assertThat(row.childCount()).isZero());
+
+            // Verify query plan decorrelates keyword OR into an InitPlan and materializes page CTE
+            var capturingJdbc = new CapturingNamedJdbc(source);
+            var probed = new JdbcForumReplyAdapter(capturingJdbc);
+            assertThat(probed.countForAdmin("PUBLISHED", null, null, "alphahiddentitle")).isEqualTo(2);
+            String countPlan = capturingJdbc.explainLast();
+            assertThat(countPlan).contains("InitPlan");
+
+            assertThat(probed.pageForAdmin("PUBLISHED", null, null, "alphahiddentitle", 0, 20)).hasSize(2);
+            String pagePlan = capturingJdbc.explainLast();
+            assertThat(pagePlan).contains("InitPlan");
+            assertThat(pagePlan).contains("CTE Scan on page");
+            assertThat(pagePlan).doesNotContain("SubPlan");
+
             // Direct vs parent-cascade delete attribution:
             // hiddenChildDeleted has a direct DELETE event (earlier) AND parent gets a newer DELETE event;
             // direct DELETE must still win for hiddenChildDeleted, while hiddenChildPublished inherits parent DELETE.
@@ -305,5 +331,33 @@ class JdbcForumReplyDeletionIntegrationTest {
         return jdbc.queryForObject("INSERT INTO forum.reply(topic_id,parent_reply_id,author_id,floor_no,content_html,created_at)"
                 + " VALUES(?,?,?,?,?,?) RETURNING id", Long.class, topic, parent, author, floor, contentHtml,
                 Timestamp.from(Instant.parse(time)));
+    }
+
+    private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
+        private String lastSql;
+        private SqlParameterSource lastParams;
+
+        private CapturingNamedJdbc(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, SqlParameterSource paramSource, Class<T> requiredType) {
+            this.lastSql = sql;
+            this.lastParams = paramSource;
+            return super.queryForObject(sql, paramSource, requiredType);
+        }
+
+        private String explainLast() {
+            List<String> lines = super.queryForList("EXPLAIN " + lastSql, lastParams, String.class);
+            return String.join("\n", lines);
+        }
     }
 }

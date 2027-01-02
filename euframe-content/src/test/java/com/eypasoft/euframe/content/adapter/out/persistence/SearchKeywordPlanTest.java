@@ -149,6 +149,128 @@ class SearchKeywordPlanTest {
         }
     }
 
+    @Test
+    void buildRelevanceScoreExpressionReturnsZeroWhenKeywordIsBlankOrNull() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        TagSynonymMemoryCache cache = mockCache(jdbc, Map.of());
+
+        for (String raw : new String[]{null, "", "   \t\n  "}) {
+            SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, cache, raw);
+            MapSqlParameterSource params = new MapSqlParameterSource();
+
+            assertThat(plan.buildRelevanceScoreExpression(params)).isEqualTo("0");
+            assertThat(params.getValues()).isEmpty();
+        }
+    }
+
+    @Test
+    void buildRelevanceScoreExpressionUsesSingleUncorrelatedAnyArrayUnionWithoutExists() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        TagSynonymMemoryCache cache = mockCache(jdbc, Map.of());
+
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, cache, "pony_100%\\art");
+        MapSqlParameterSource params = new MapSqlParameterSource();
+
+        String sql = plan.buildRelevanceScoreExpression(params);
+
+        assertThat(sql).contains("a.id = ANY(ARRAY(");
+        assertThat(sql).doesNotContainIgnoringCase("EXISTS");
+        assertThat(sql).doesNotContain("= a.id");
+        assertThat(sql).contains("SELECT at.article_id FROM content.article_tag at");
+        assertThat(sql).contains("JOIN content.tag t ON t.id = at.tag_id");
+        assertThat(sql).contains("WHERE (t.name ILIKE :kw_0_0 ESCAPE '\\')");
+        assertThat(sql).contains("SELECT cr.article_id FROM content.article_credit cr");
+        assertThat(sql).contains("WHERE (cr.credited_name ILIKE :kw_0_0 ESCAPE '\\')");
+        assertThat(sql).contains("SELECT ma.article_id FROM content.music_article ma");
+        assertThat(sql).contains("WHERE (ma.album_title ILIKE :kw_0_0 ESCAPE '\\' OR ma.album_artist ILIKE :kw_0_0 ESCAPE '\\')");
+        assertThat(sql).contains("SELECT mt.article_id FROM content.music_track mt");
+        assertThat(sql).contains("WHERE (mt.artist ILIKE :kw_0_0 ESCAPE '\\' OR mt.title ILIKE :kw_0_0 ESCAPE '\\')");
+        assertThat(sql).contains("SELECT ga.article_id FROM content.game_article ga");
+        assertThat(sql).contains("WHERE (ga.developer ILIKE :kw_0_0 ESCAPE '\\' OR ga.engine ILIKE :kw_0_0 ESCAPE '\\')");
+        assertThat(sql).doesNotContain("canonicalTag_");
+
+        assertThat(params.getValue("exactTitleLower")).isEqualTo("pony_100%\\art");
+        assertThat(params.getValue("prefixTitlePattern")).isEqualTo("pony\\_100\\%\\\\art%");
+        assertThat(params.getValue("phrasePattern")).isEqualTo("%pony\\_100\\%\\\\art%");
+        assertThat(params.getValue("kw_0_0")).isEqualTo("%pony\\_100\\%\\\\art%");
+        assertThat(params.hasValue("canonicalTag_0")).isFalse();
+    }
+
+    @Test
+    void buildRelevanceScoreExpressionExpandsSynonymsAndIncludesCanonicalTagBranch() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        EquivalenceGroup twilightGroup = new EquivalenceGroup(42L, List.of("Twilight Sparkle", "紫悦"));
+        TagSynonymMemoryCache cache = mockCache(jdbc, Map.of(
+                "twilight sparkle", twilightGroup,
+                "紫悦", twilightGroup
+        ));
+
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, cache, "Twilight Sparkle");
+        MapSqlParameterSource params = new MapSqlParameterSource();
+
+        String sql = plan.buildRelevanceScoreExpression(params);
+
+        assertThat(sql).containsOnlyOnce("a.id = ANY(ARRAY(");
+        assertThat(sql).doesNotContainIgnoringCase("EXISTS");
+        assertThat(sql).contains("t.name ILIKE :kw_0_0 ESCAPE '\\' OR t.name ILIKE :kw_0_1 ESCAPE '\\'");
+        assertThat(sql).contains("cr.credited_name ILIKE :kw_0_0 ESCAPE '\\' OR cr.credited_name ILIKE :kw_0_1 ESCAPE '\\'");
+        assertThat(sql).contains("ma.album_title ILIKE :kw_0_0 ESCAPE '\\' OR ma.album_artist ILIKE :kw_0_0 ESCAPE '\\'"
+                + " OR ma.album_title ILIKE :kw_0_1 ESCAPE '\\' OR ma.album_artist ILIKE :kw_0_1 ESCAPE '\\'");
+        assertThat(sql).contains("mt.artist ILIKE :kw_0_0 ESCAPE '\\' OR mt.title ILIKE :kw_0_0 ESCAPE '\\'"
+                + " OR mt.artist ILIKE :kw_0_1 ESCAPE '\\' OR mt.title ILIKE :kw_0_1 ESCAPE '\\'");
+        assertThat(sql).contains("ga.developer ILIKE :kw_0_0 ESCAPE '\\' OR ga.engine ILIKE :kw_0_0 ESCAPE '\\'"
+                + " OR ga.developer ILIKE :kw_0_1 ESCAPE '\\' OR ga.engine ILIKE :kw_0_1 ESCAPE '\\'");
+        assertThat(sql).contains("UNION SELECT at.article_id FROM content.article_tag at WHERE at.tag_id IN (:canonicalTag_0)");
+
+        assertThat(params.getValue("kw_0_0")).isEqualTo("%Twilight Sparkle%");
+        assertThat(params.getValue("kw_0_1")).isEqualTo("%紫悦%");
+        assertThat(params.getValue("canonicalTag_0")).isEqualTo(42L);
+    }
+
+    @Test
+    void buildRelevanceScoreExpressionAggregatesMultiTokenAndCanonicalTagsWithMatchPredicateParity() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        EquivalenceGroup ponyGroup = new EquivalenceGroup(7L, List.of("MLP", "小马"));
+        EquivalenceGroup musicGroup = new EquivalenceGroup(88L, List.of("OST", "原声"));
+        TagSynonymMemoryCache cache = mockCache(jdbc, Map.of(
+                "mlp", ponyGroup,
+                "小马", ponyGroup,
+                "ost", musicGroup,
+                "原声", musicGroup
+        ));
+
+        SearchKeywordPlan plan = SearchKeywordPlan.build(jdbc, cache, "MLP remix OST");
+        MapSqlParameterSource scoreParams = new MapSqlParameterSource();
+        MapSqlParameterSource matchParams = new MapSqlParameterSource();
+
+        String scoreSql = plan.buildRelevanceScoreExpression(scoreParams);
+        plan.buildMatchPredicate(matchParams);
+
+        assertThat(scoreSql).containsOnlyOnce("a.id = ANY(ARRAY(");
+        assertThat(scoreSql).doesNotContainIgnoringCase("EXISTS");
+        assertThat(scoreSql).contains(
+                "t.name ILIKE :kw_0_0 ESCAPE '\\' OR t.name ILIKE :kw_0_1 ESCAPE '\\'"
+                        + " OR t.name ILIKE :kw_1_0 ESCAPE '\\'"
+                        + " OR t.name ILIKE :kw_2_0 ESCAPE '\\' OR t.name ILIKE :kw_2_1 ESCAPE '\\'");
+        assertThat(scoreSql).contains(
+                "cr.credited_name ILIKE :kw_0_0 ESCAPE '\\' OR cr.credited_name ILIKE :kw_0_1 ESCAPE '\\'"
+                        + " OR cr.credited_name ILIKE :kw_1_0 ESCAPE '\\'"
+                        + " OR cr.credited_name ILIKE :kw_2_0 ESCAPE '\\' OR cr.credited_name ILIKE :kw_2_1 ESCAPE '\\'");
+        assertThat(scoreSql).contains(
+                "UNION SELECT at.article_id FROM content.article_tag at WHERE at.tag_id IN (:canonicalTag_0, :canonicalTag_2)");
+        assertThat(scoreSql).doesNotContain("canonicalTag_1");
+
+        for (Map.Entry<String, Object> entry : scoreParams.getValues().entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith("kw_") || key.startsWith("canonicalTag_")) {
+                assertThat(matchParams.getValue(key)).isEqualTo(entry.getValue());
+            }
+        }
+        assertThat(scoreParams.getValue("canonicalTag_0")).isEqualTo(7L);
+        assertThat(scoreParams.hasValue("canonicalTag_1")).isFalse();
+        assertThat(scoreParams.getValue("canonicalTag_2")).isEqualTo(88L);
+    }
+
     private static TagSynonymMemoryCache mockCache(
             NamedParameterJdbcTemplate jdbc,
             Map<String, EquivalenceGroup> groups

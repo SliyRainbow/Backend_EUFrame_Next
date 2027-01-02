@@ -183,7 +183,6 @@ final class SearchKeywordPlan {
         parameters.addValue("phrasePattern", "%" + SqlLikePatterns.escape(rawQuery) + "%");
 
         List<String> allTitleMatches = new ArrayList<>(groups.size());
-        List<String> anyMetadataMatches = new ArrayList<>(groups.size());
         List<String> allSummaryMatches = new ArrayList<>(groups.size());
 
         for (int index = 0; index < groups.size(); index++) {
@@ -198,11 +197,10 @@ final class SearchKeywordPlan {
             }
             allTitleMatches.add("(" + String.join(" OR ", titleOrs) + ")");
             allSummaryMatches.add("(" + String.join(" OR ", summaryOrs) + ")");
-            anyMetadataMatches.add(buildMetadataCheckForScore(index, group, parameters));
         }
 
         String titleAllExpr = String.join(" AND ", allTitleMatches);
-        String metadataAnyExpr = String.join(" OR ", anyMetadataMatches);
+        String metadataAnyExpr = buildMetadataCheckForScore(parameters);
         String summaryAllExpr = String.join(" AND ", allSummaryMatches);
 
         return """
@@ -288,38 +286,63 @@ final class SearchKeywordPlan {
         return union.toString();
     }
 
-    private static String buildMetadataCheckForScore(int tokenIndex, TokenGroup group, MapSqlParameterSource parameters) {
+    private String buildMetadataCheckForScore(MapSqlParameterSource parameters) {
         List<String> tagLikes = new ArrayList<>();
         List<String> creditLikes = new ArrayList<>();
         List<String> albumLikes = new ArrayList<>();
         List<String> trackLikes = new ArrayList<>();
         List<String> gameLikes = new ArrayList<>();
-        for (int termIndex = 0; termIndex < group.terms().size(); termIndex++) {
-            String likeParam = "kw_" + tokenIndex + "_" + termIndex;
-            tagLikes.add("t.name ILIKE :" + likeParam + " ESCAPE '\\'");
-            creditLikes.add("cr.credited_name ILIKE :" + likeParam + " ESCAPE '\\'");
-            albumLikes.add("ma.album_title ILIKE :" + likeParam + " ESCAPE '\\' OR ma.album_artist ILIKE :" + likeParam + " ESCAPE '\\'");
-            trackLikes.add("mt.artist ILIKE :" + likeParam + " ESCAPE '\\' OR mt.title ILIKE :" + likeParam + " ESCAPE '\\'");
-            gameLikes.add("ga.developer ILIKE :" + likeParam + " ESCAPE '\\' OR ga.engine ILIKE :" + likeParam + " ESCAPE '\\'");
+        List<String> canonicalTagParams = new ArrayList<>();
+
+        for (int tokenIndex = 0; tokenIndex < groups.size(); tokenIndex++) {
+            TokenGroup group = groups.get(tokenIndex);
+            for (int termIndex = 0; termIndex < group.terms().size(); termIndex++) {
+                String likeParam = "kw_" + tokenIndex + "_" + termIndex;
+                tagLikes.add("t.name ILIKE :" + likeParam + " ESCAPE '\\'");
+                creditLikes.add("cr.credited_name ILIKE :" + likeParam + " ESCAPE '\\'");
+                albumLikes.add("ma.album_title ILIKE :" + likeParam + " ESCAPE '\\' OR ma.album_artist ILIKE :" + likeParam + " ESCAPE '\\'");
+                trackLikes.add("mt.artist ILIKE :" + likeParam + " ESCAPE '\\' OR mt.title ILIKE :" + likeParam + " ESCAPE '\\'");
+                gameLikes.add("ga.developer ILIKE :" + likeParam + " ESCAPE '\\' OR ga.engine ILIKE :" + likeParam + " ESCAPE '\\'");
+            }
+            if (group.canonicalTagId() != null) {
+                String canonicalParam = "canonicalTag_" + tokenIndex;
+                parameters.addValue(canonicalParam, group.canonicalTagId());
+                canonicalTagParams.add(":" + canonicalParam);
+            }
         }
-        StringBuilder check = new StringBuilder();
-        if (group.canonicalTagId() != null) {
-            String canonicalParam = "canonicalTag_" + tokenIndex;
-            parameters.addValue(canonicalParam, group.canonicalTagId());
-            check.append("EXISTS (SELECT 1 FROM content.article_tag at WHERE at.article_id = a.id AND at.tag_id = :")
-                    .append(canonicalParam).append(") OR ");
+
+        StringBuilder union = new StringBuilder();
+        union.append("""
+                a.id = ANY(ARRAY(
+                    SELECT at.article_id FROM content.article_tag at
+                    JOIN content.tag t ON t.id = at.tag_id
+                    WHERE (%s)
+                    UNION
+                    SELECT cr.article_id FROM content.article_credit cr
+                    WHERE (%s)
+                    UNION
+                    SELECT ma.article_id FROM content.music_article ma
+                    WHERE (%s)
+                    UNION
+                    SELECT mt.article_id FROM content.music_track mt
+                    WHERE (%s)
+                    UNION
+                    SELECT ga.article_id FROM content.game_article ga
+                    WHERE (%s)
+                """.formatted(
+                String.join(" OR ", tagLikes),
+                String.join(" OR ", creditLikes),
+                String.join(" OR ", albumLikes),
+                String.join(" OR ", trackLikes),
+                String.join(" OR ", gameLikes)
+        ));
+        if (!canonicalTagParams.isEmpty()) {
+            union.append(" UNION SELECT at.article_id FROM content.article_tag at WHERE at.tag_id IN (")
+                    .append(String.join(", ", canonicalTagParams))
+                    .append(")");
         }
-        check.append("EXISTS (SELECT 1 FROM content.article_tag at JOIN content.tag t ON t.id = at.tag_id WHERE at.article_id = a.id AND (")
-                .append(String.join(" OR ", tagLikes)).append("))")
-                .append(" OR EXISTS (SELECT 1 FROM content.article_credit cr WHERE cr.article_id = a.id AND (")
-                .append(String.join(" OR ", creditLikes)).append("))")
-                .append(" OR EXISTS (SELECT 1 FROM content.music_article ma WHERE ma.article_id = a.id AND (")
-                .append(String.join(" OR ", albumLikes)).append("))")
-                .append(" OR EXISTS (SELECT 1 FROM content.music_track mt WHERE mt.article_id = a.id AND (")
-                .append(String.join(" OR ", trackLikes)).append("))")
-                .append(" OR EXISTS (SELECT 1 FROM content.game_article ga WHERE ga.article_id = a.id AND (")
-                .append(String.join(" OR ", gameLikes)).append("))");
-        return check.toString();
+        union.append("))");
+        return union.toString();
     }
 
     record TokenGroup(String rawToken, Long canonicalTagId, List<String> terms) {

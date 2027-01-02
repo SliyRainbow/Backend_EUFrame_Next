@@ -71,13 +71,16 @@ public class JdbcContentTagAdapter implements ContentTagPort {
         if (keyword != null && !keyword.isBlank()) {
             parameters.addValue("keyword", "%" + SqlLikePatterns.escape(keyword) + "%");
             predicates.add("""
-                    (t.name ILIKE :keyword ESCAPE '\\'
-                       OR EXISTS (
-                           SELECT 1 FROM content.tag_alias sub_alias
-                           JOIN content.tag sub_tag ON sub_tag.id = sub_alias.tag_id
-                           WHERE sub_alias.canonical_tag_id = t.id
-                             AND sub_tag.name ILIKE :keyword ESCAPE '\\'
-                       ))
+                    t.id IN (
+                        SELECT matched.id
+                        FROM content.tag matched
+                        WHERE matched.name ILIKE :keyword ESCAPE '\\'
+                        UNION
+                        SELECT sub_alias.canonical_tag_id
+                        FROM content.tag_alias sub_alias
+                        JOIN content.tag sub_tag ON sub_tag.id = sub_alias.tag_id
+                        WHERE sub_tag.name ILIKE :keyword ESCAPE '\\'
+                    )
                     """);
         }
         if (filter == TagFilter.WITH_ALIASES) {
@@ -102,7 +105,6 @@ public class JdbcContentTagAdapter implements ContentTagPort {
                 ORDER BY t.usage_count DESC, t.id ASC
                 LIMIT :limit OFFSET :offset
                 """;
-        String countSql = "SELECT count(*) FROM content.tag t" + whereClause;
         List<ContentTagView.TagSummary> items = jdbc.query(listSql, parameters, (rs, rowNumber) -> {
             long canonicalId = rs.getLong("canonical_tag_id");
             ContentTagView.TagRef canonical = rs.wasNull() ? null
@@ -110,6 +112,10 @@ public class JdbcContentTagAdapter implements ContentTagPort {
             return new ContentTagView.TagSummary(rs.getLong("id"), rs.getString("name"),
                     rs.getInt("usage_count"), canonical, rs.getInt("alias_count"));
         });
+        if (page.offset() == 0 && items.size() < page.size()) {
+            return PageResult.of(items, page, items.size());
+        }
+        String countSql = "SELECT count(*) FROM content.tag t" + whereClause;
         Long total = jdbc.queryForObject(countSql, parameters, Long.class);
         return PageResult.of(items, page, total == null ? 0 : total);
     }

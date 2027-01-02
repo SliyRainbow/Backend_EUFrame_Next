@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.out.delivery;
 
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 
 import javax.crypto.Mac;
@@ -7,7 +8,6 @@ import javax.crypto.spec.SecretKeySpec;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -42,7 +42,7 @@ public final class WorkerGatewaySigner {
      * <p>由于该值使用独立前缀域 {@code EUFRAME-MEDIA-OPEN-V1} 经 SHA-256 派生并纳入 HMAC-SHA256 签名载荷，
      * 无法与同站 {@code EUFRAME-MEDIA-SESSION-V1} 会话绑定碰撞，亦无法在缺少网关主密钥的情况下由客户端篡改切换。</p>
      */
-    public static final String OPEN_BINDING = sha256Base64Url(OPEN_DOMAIN);
+    public static final String OPEN_BINDING = Sha256.base64Url(OPEN_DOMAIN);
 
     private final String baseUrl;
     private final String audience;
@@ -123,17 +123,7 @@ public final class WorkerGatewaySigner {
 
     /** The value a link carries for the browser that holds this session cookie. */
     static String binding(MediaDeliveryPort.BrowserSession session) {
-        return sha256Base64Url(SESSION_DOMAIN + "\n" + session.value());
-    }
-
-    private static String sha256Base64Url(String text) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(text.getBytes(StandardCharsets.UTF_8));
-            return BASE64_URL.encodeToString(digest);
-        } catch (GeneralSecurityException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
-        }
+        return Sha256.base64Url(SESSION_DOMAIN + "\n" + session.value());
     }
 
     private MediaDeliveryPort.AccessGrant link(

@@ -48,6 +48,9 @@ class JdbcAccountRecordsReaderTest {
 
         String sql = sqlCaptor.getValue();
         assertThat(sql).doesNotContain("OVER()");
+        assertThat(sql).contains("o.id = ANY(ARRAY(");
+        assertThat(sql).contains("o.merchant_id = ANY(ARRAY(");
+        assertThat(sql).doesNotContain("OR EXISTS");
         assertThat(sql).contains("ORDER BY o.created_at DESC, o.id DESC LIMIT :branchLimit)");
         assertThat(sql).contains("UNION ALL (SELECT p.id, 'CONTENT_PASS' AS kind, p.created_at");
         assertThat(sql).contains("ORDER BY p.created_at DESC, p.id DESC LIMIT :branchLimit)");
@@ -199,5 +202,57 @@ class JdbcAccountRecordsReaderTest {
         assertThat(paramsCaptor.getValue().getValue("limit")).isEqualTo(5);
         assertThat(paramsCaptor.getValue().getValue("offset")).isEqualTo(10L);
         assertThat(paramsCaptor.getValue().getValue("branchLimit")).isEqualTo(15L);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void ordersKeywordSearchDecorrelatesShopPredicateInPageAndCountQueries() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        var reader = new JdbcAccountRecordsReader(jdbc);
+        var rows = List.of(
+                new AccountRecordsReader.OrderReference(101L, AccountOrderView.Kind.SHOP, null),
+                new AccountRecordsReader.OrderReference(102L, AccountOrderView.Kind.SHOP, null)
+        );
+        when(jdbc.query(anyString(), any(MapSqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(rows);
+        when(jdbc.queryForObject(anyString(), any(MapSqlParameterSource.class), eq(Long.class)))
+                .thenReturn(5L);
+
+        reader.orders(42L, null, "artbook", new PageWindow(0, 2));
+
+        var pageSqlCaptor = ArgumentCaptor.forClass(String.class);
+        var countSqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(pageSqlCaptor.capture(), any(MapSqlParameterSource.class), any(RowMapper.class));
+        verify(jdbc).queryForObject(countSqlCaptor.capture(), any(MapSqlParameterSource.class), eq(Long.class));
+
+        for (String sql : List.of(pageSqlCaptor.getValue(), countSqlCaptor.getValue())) {
+            assertThat(sql).contains("o.id = ANY(ARRAY(");
+            assertThat(sql).contains("o.merchant_id = ANY(ARRAY(");
+            assertThat(sql).doesNotContain("OR EXISTS");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void walletSplitsRechargeJoinIntoTwoIndexBackedLeftJoins() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        var reader = new JdbcAccountRecordsReader(jdbc);
+        when(jdbc.query(anyString(), any(MapSqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of());
+
+        reader.wallet(42L, "BALANCE", new PageWindow(0, 10));
+
+        var sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sqlCaptor.capture(), any(MapSqlParameterSource.class), any(RowMapper.class));
+
+        String sql = sqlCaptor.getValue();
+        int rechargeJoinCount = sql.split("LEFT JOIN commerce\\.wallet_recharge", -1).length - 1;
+        assertThat(rechargeJoinCount).isEqualTo(2);
+        assertThat(sql).contains("LEFT JOIN commerce.wallet_recharge r_direct");
+        assertThat(sql).contains("LEFT JOIN commerce.wallet_recharge r_linked");
+        assertThat(sql).contains("COALESCE(r_direct.pay_no, r_linked.pay_no) AS pay_no");
+        assertThat(sql).contains("COALESCE(r_direct.status, r_linked.status) AS status");
+        assertThat(sql).contains("COALESCE(r_direct.channel, r_linked.channel) AS channel");
+        assertThat(sql).contains("COALESCE(r_direct.amount, r_linked.amount) AS recharge_amount");
     }
 }

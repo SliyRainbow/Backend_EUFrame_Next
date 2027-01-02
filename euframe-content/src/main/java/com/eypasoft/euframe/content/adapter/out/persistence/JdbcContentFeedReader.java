@@ -5,6 +5,7 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 import com.eypasoft.euframe.content.application.port.out.ContentFeedReader;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.common.utils.JdbcValues;
+import com.eypasoft.euframe.common.utils.SplitMix64;
 import com.eypasoft.euframe.content.api.model.ArticleType;
 import com.eypasoft.euframe.content.api.model.ContentRating;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -401,15 +402,9 @@ public class JdbcContentFeedReader implements ContentFeedReader {
 
     /** 确定性 64 位哈希映射到 {@code (0, 1]} 区间。 */
     private static double uniformHash(long articleId, long seed) {
-        long z = mix64(articleId) ^ mix64(seed + 0x9E3779B97F4A7C15L);
-        z = mix64(z);
+        long z = SplitMix64.mix(articleId) ^ SplitMix64.mix(seed + SplitMix64.GOLDEN_GAMMA);
+        z = SplitMix64.mix(z);
         return ((z >>> 11) + 1L) * 0x1.0p-53;
-    }
-
-    private static long mix64(long z) {
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        return z ^ (z >>> 31);
     }
 
     private record BandRow(long id, double baseScore) { }
