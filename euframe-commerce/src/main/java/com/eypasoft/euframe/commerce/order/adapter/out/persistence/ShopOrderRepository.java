@@ -70,19 +70,15 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
 
     String BUYER_KEYWORD_WHERE = """
             WHERE LOWER(o.order_no) LIKE :pattern ESCAPE '\\'
-               OR EXISTS (
-                   SELECT 1 FROM commerce.order_line l
-                   WHERE l.order_id = o.id
-                     AND (
-                         LOWER(l.product_title) LIKE :pattern ESCAPE '\\'
-                         OR LOWER(l.sku_name) LIKE :pattern ESCAPE '\\'
-                     )
-               )
-               OR EXISTS (
-                   SELECT 1 FROM commerce.merchant m
-                   WHERE m.id = o.merchant_id
-                     AND LOWER(m.display_name) LIKE :pattern ESCAPE '\\'
-               )
+               OR o.id = ANY(ARRAY(
+                   SELECT l.order_id FROM commerce.order_line l
+                   WHERE LOWER(l.product_title) LIKE :pattern ESCAPE '\\'
+                      OR LOWER(l.sku_name) LIKE :pattern ESCAPE '\\'
+               ))
+               OR o.merchant_id = ANY(ARRAY(
+                   SELECT m.id FROM commerce.merchant m
+                   WHERE LOWER(m.display_name) LIKE :pattern ESCAPE '\\'
+               ))
             """;
 
     @Query(value = """
