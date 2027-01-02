@@ -411,12 +411,20 @@ class JdbcCreatorDashboardReaderIntegrationTest {
         assertFalse(summaryPlan.contains("WindowAgg"), "Summary query should not use WindowAgg:\n" + summaryPlan);
 
         String itemsExplainSql = bindExplainParams(dashboardQueries.get(1),
-                OWNER_ID, 6, OWNER_ID, 6, OWNER_ID, 5);
+                OWNER_ID, OWNER_ID, 6, OWNER_ID, 6, OWNER_ID, 6, 6, OWNER_ID, 6, 5);
         String itemsPlan = String.join("\n",
                 jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + itemsExplainSql, String.class));
         assertFalse(itemsPlan.contains("WindowAgg"), "Dashboard items query should not use WindowAgg:\n" + itemsPlan);
         assertTrue(itemsPlan.contains("idx_article_author_updated"),
                 "Recent items branch should use idx_article_author_updated:\n" + itemsPlan);
+        assertTrue(itemsPlan.contains("idx_article_author_status_updated"),
+                "Pending and published branches should use idx_article_author_status_updated:\n" + itemsPlan);
+        assertEquals(1, countOccurrences(itemsPlan, " on article_stat "),
+                "Dashboard items query should scan article_stat only once:\n" + itemsPlan);
+        assertEquals(1, countOccurrences(itemsPlan, " on article_revision "),
+                "Dashboard items query should scan article_revision only once:\n" + itemsPlan);
+        assertFalse(itemsPlan.contains("SubPlan"),
+                "Dashboard items query should not use correlated SubPlan for fallback covers:\n" + itemsPlan);
 
         // Verify unfiltered works query sorted by UPDATED also uses idx_article_author_updated without WindowAgg
         executedSql.clear();
@@ -429,6 +437,121 @@ class JdbcCreatorDashboardReaderIntegrationTest {
         assertFalse(worksPlan.contains("WindowAgg"), "Works query should not use WindowAgg:\n" + worksPlan);
         assertTrue(worksPlan.contains("idx_article_author_updated"),
                 "Unfiltered works UPDATED query should use idx_article_author_updated:\n" + worksPlan);
+        assertFalse(worksPlan.contains("SubPlan"),
+                "Works UPDATED query should not use correlated SubPlan for fallback covers:\n" + worksPlan);
+
+        // Verify works query sorted by VIEWS also avoids correlated SubPlan for fallback covers
+        executedSql.clear();
+        var worksByViews = countingService.works(OWNER_ID, null, null, WorkSort.VIEWS, 1, 20);
+        assertEquals(20, worksByViews.content().size());
+        String viewsExplainSql = bindExplainParams(executedSql.getFirst(), OWNER_ID, 20, 0);
+        String viewsPlan = String.join("\n",
+                jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + viewsExplainSql, String.class));
+        assertFalse(viewsPlan.contains("SubPlan"),
+                "Works VIEWS query should not use correlated SubPlan for fallback covers:\n" + viewsPlan);
+    }
+
+    @Test
+    void batchedFallbackCoversMatchEffectiveCoverSemanticsAcrossAllTypesAndSorts() {
+        long explicitCoverId = insertMediaAsset(10, OWNER_ID);
+        long videoAssetId = insertMediaAsset(11, OWNER_ID);
+        long videoPosterFirstId = insertMediaAsset(12, OWNER_ID);
+        long videoPosterSecondId = insertMediaAsset(13, OWNER_ID);
+        long audioAssetId = insertMediaAsset(14, OWNER_ID);
+        long musicCoverFirstId = insertMediaAsset(15, OWNER_ID);
+        long musicCoverSecondId = insertMediaAsset(16, OWNER_ID);
+        long galleryImageId = insertMediaAsset(17, OWNER_ID);
+        long galleryThumbId = insertMediaAsset(18, OWNER_ID);
+        long galleryFallbackOnlyImageId = insertMediaAsset(19, OWNER_ID);
+
+        // 1. VIDEO without explicit cover: picks episode with lowest (position, id)
+        insertArticle(1, OWNER_ID, "VIDEO", "PUBLISHED", "Video fallback", 1, stats(100, 10, 1, 1), null);
+        insertRevision(ARTICLE_ID_BASE + 1, "REJECTED", "Check poster");
+        jdbc.update("INSERT INTO content.video_article (article_id) VALUES (?)", ARTICLE_ID_BASE + 1);
+        jdbc.update("""
+                INSERT INTO content.video_episode (article_id, title, position, video_asset_id, poster_asset_id)
+                VALUES (?, 'Ep 2', 1, ?, ?), (?, 'Ep 1', 0, ?, ?)
+                """, ARTICLE_ID_BASE + 1, videoAssetId, videoPosterSecondId,
+                ARTICLE_ID_BASE + 1, videoAssetId, videoPosterFirstId);
+
+        // 2. VIDEO whose first episode has NULL poster: stays null even if second episode has a poster
+        insertArticle(2, OWNER_ID, "VIDEO", "DRAFT", "Video null first poster", 2, stats(20, 2, 0, 0), null);
+        jdbc.update("INSERT INTO content.video_article (article_id) VALUES (?)", ARTICLE_ID_BASE + 2);
+        jdbc.update("""
+                INSERT INTO content.video_episode (article_id, title, position, video_asset_id, poster_asset_id)
+                VALUES (?, 'Ep 1', 0, ?, NULL), (?, 'Ep 2', 1, ?, ?)
+                """, ARTICLE_ID_BASE + 2, videoAssetId, ARTICLE_ID_BASE + 2, videoAssetId, videoPosterSecondId);
+
+        // 3. MUSIC without explicit cover: picks track with lowest (position, id)
+        insertArticle(3, OWNER_ID, "MUSIC", "PUBLISHED", "Music fallback", 3, stats(80, 30, 2, 2), null);
+        jdbc.update("INSERT INTO content.music_article (article_id) VALUES (?)", ARTICLE_ID_BASE + 3);
+        jdbc.update("""
+                INSERT INTO content.music_track (
+                    article_id, title, track_number, position, audio_asset_id, cover_asset_id
+                ) VALUES (?, 'Track 2', 2, 1, ?, ?), (?, 'Track 1', 1, 0, ?, ?)
+                """, ARTICLE_ID_BASE + 3, audioAssetId, musicCoverSecondId,
+                ARTICLE_ID_BASE + 3, audioAssetId, musicCoverFirstId);
+
+        // 4. GALLERY without explicit cover: prefers thumbnail_asset_id over image_asset_id on first image
+        insertArticle(4, OWNER_ID, "GALLERY", "IN_REVIEW", "Gallery thumb fallback", 4, stats(60, 20, 3, 1), null);
+        jdbc.update("INSERT INTO content.gallery_article (article_id, layout_style) VALUES (?, 'GRID')",
+                ARTICLE_ID_BASE + 4);
+        jdbc.update("""
+                INSERT INTO content.gallery_image (article_id, image_asset_id, thumbnail_asset_id, position, title)
+                VALUES (?, ?, ?, 0, 'First'), (?, ?, NULL, 1, 'Second')
+                """, ARTICLE_ID_BASE + 4, galleryImageId, galleryThumbId,
+                ARTICLE_ID_BASE + 4, galleryFallbackOnlyImageId);
+
+        // 5. VIDEO with explicit cover: explicit cover takes precedence over episode poster
+        insertArticle(5, OWNER_ID, "VIDEO", "PUBLISHED", "Video explicit", 5, stats(50, 50, 0, 0), explicitCoverId);
+        jdbc.update("INSERT INTO content.video_article (article_id) VALUES (?)", ARTICLE_ID_BASE + 5);
+        jdbc.update("""
+                INSERT INTO content.video_episode (article_id, title, position, video_asset_id, poster_asset_id)
+                VALUES (?, 'Ep 1', 0, ?, ?)
+                """, ARTICLE_ID_BASE + 5, videoAssetId, videoPosterSecondId);
+
+        CreatorDashboardView.Dashboard dashboard = service.dashboard(OWNER_ID);
+        var updatedWorks = service.works(OWNER_ID, null, null, WorkSort.UPDATED, 1, 20).content();
+        var viewsWorks = service.works(OWNER_ID, null, null, WorkSort.VIEWS, 1, 20).content();
+        var likesWorks = service.works(OWNER_ID, null, null, WorkSort.LIKES, 1, 20).content();
+
+        assertEquals("/api/v1/media/" + videoPosterFirstId + "/content",
+                findByTitle(dashboard.pendingItems(), "Video fallback").coverUrl());
+        assertEquals("/api/v1/media/" + videoPosterFirstId + "/content",
+                findByTitle(dashboard.topItems(), "Video fallback").coverUrl());
+        assertEquals("/api/v1/media/" + musicCoverFirstId + "/content",
+                findByTitle(dashboard.topItems(), "Music fallback").coverUrl());
+        assertEquals("/api/v1/media/" + galleryThumbId + "/content",
+                findByTitle(dashboard.pendingItems(), "Gallery thumb fallback").coverUrl());
+        assertEquals("/api/v1/media/" + explicitCoverId + "/content",
+                findByTitle(dashboard.topItems(), "Video explicit").coverUrl());
+        assertNull(findByTitle(dashboard.pendingItems(), "Video null first poster").coverUrl());
+
+        for (List<CreatorDashboardView.Item> page : List.of(updatedWorks, viewsWorks, likesWorks)) {
+            assertEquals("/api/v1/media/" + videoPosterFirstId + "/content",
+                    findByTitle(page, "Video fallback").coverUrl());
+            assertNull(findByTitle(page, "Video null first poster").coverUrl());
+            assertEquals("/api/v1/media/" + musicCoverFirstId + "/content",
+                    findByTitle(page, "Music fallback").coverUrl());
+            assertEquals("/api/v1/media/" + galleryThumbId + "/content",
+                    findByTitle(page, "Gallery thumb fallback").coverUrl());
+            assertEquals("/api/v1/media/" + explicitCoverId + "/content",
+                    findByTitle(page, "Video explicit").coverUrl());
+        }
+    }
+
+    private static CreatorDashboardView.Item findByTitle(List<CreatorDashboardView.Item> items, String title) {
+        return items.stream().filter(item -> item.title().equals(title)).findFirst().orElseThrow();
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        int fromIndex = 0;
+        while ((fromIndex = text.indexOf(needle, fromIndex)) >= 0) {
+            count++;
+            fromIndex += needle.length();
+        }
+        return count;
     }
 
     private void insertRevision(long articleId, String status, String rejectionReason) {
