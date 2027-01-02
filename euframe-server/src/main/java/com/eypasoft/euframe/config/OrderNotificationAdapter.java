@@ -8,7 +8,6 @@ import org.springframework.stereotype.Component;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * 订单进展 → 买家或店主的站内通知；commerce 模块自身不依赖 message 模块。
@@ -30,35 +29,14 @@ public class OrderNotificationAdapter implements OrderNotificationPort {
 
     @Override
     public void publish(OrderNotice notice) {
-        sideEffects.run("order-notification", () -> record(notice));
+        NotificationDispatchSupport.publishOne(
+                notifications, sideEffects, "order-notification", notice, OrderNotificationAdapter::toNewNotification);
     }
 
     @Override
     public void publishAll(List<OrderNotice> notices) {
-        if (notices == null || notices.isEmpty()) {
-            return;
-        }
-        List<NewNotification> records = notices.stream()
-                .filter(Objects::nonNull)
-                .map(OrderNotificationAdapter::toNewNotification)
-                .toList();
-        if (records.isEmpty()) {
-            return;
-        }
-        sideEffects.run("order-notification-batch", () -> notifications.recordBatch(records));
-    }
-
-    private void record(OrderNotice notice) {
-        Map<String, String> payload = new HashMap<>(notice.details());
-        payload.put("orderNo", notice.orderNo());
-        notifications.record(
-                notice.recipientId(),
-                notice.event().name(),
-                null,
-                "ORDER",
-                String.valueOf(notice.orderId()),
-                payload,
-                notice.dedupeKey());
+        NotificationDispatchSupport.publishBatch(
+                notifications, sideEffects, "order-notification-batch", notices, OrderNotificationAdapter::toNewNotification);
     }
 
     private static NewNotification toNewNotification(OrderNotice notice) {

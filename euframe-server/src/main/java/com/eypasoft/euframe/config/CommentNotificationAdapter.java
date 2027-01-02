@@ -6,7 +6,6 @@ import com.eypasoft.euframe.message.notification.application.port.out.Notificati
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 文章评论 → 站内通知桥接；interaction 模块自身不依赖 message 模块。
@@ -28,33 +27,14 @@ public class CommentNotificationAdapter implements CommentNotificationPort {
 
     @Override
     public void publish(CommentNotification notification) {
-        sideEffects.run("comment-notification", () -> record(notification));
+        NotificationDispatchSupport.publishOne(
+                notifications, sideEffects, "comment-notification", notification, CommentNotificationAdapter::toNewNotification);
     }
 
     @Override
     public void publishAll(List<CommentNotification> batch) {
-        if (batch == null || batch.isEmpty()) {
-            return;
-        }
-        List<NewNotification> records = batch.stream()
-                .filter(Objects::nonNull)
-                .map(CommentNotificationAdapter::toNewNotification)
-                .toList();
-        if (records.isEmpty()) {
-            return;
-        }
-        sideEffects.run("comment-notification-batch", () -> notifications.recordBatch(records));
-    }
-
-    private void record(CommentNotification notification) {
-        notifications.record(
-                notification.recipientId(),
-                notification.type(),
-                notification.actorId(),
-                "ARTICLE",
-                String.valueOf(notification.articleId()),
-                notification.payload(),
-                notification.dedupeKey());
+        NotificationDispatchSupport.publishBatch(
+                notifications, sideEffects, "comment-notification-batch", batch, CommentNotificationAdapter::toNewNotification);
     }
 
     private static NewNotification toNewNotification(CommentNotification notification) {
