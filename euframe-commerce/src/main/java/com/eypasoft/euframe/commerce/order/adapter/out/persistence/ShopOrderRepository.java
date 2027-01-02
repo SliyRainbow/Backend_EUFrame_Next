@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -140,6 +141,48 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
     Optional<ShopOrderEntity> findByOrderNo(String orderNo);
 
     boolean existsByOrderNo(String orderNo);
+
+    /** 只取订单头部所需列，供售后列表等视图批量读取，避免加载行与发货记录。 */
+    @Query("""
+            SELECT o.id AS id,
+                   o.orderNo AS orderNo,
+                   o.buyerUserId AS buyerUserId,
+                   o.merchantId AS merchantId,
+                   o.paymentMethod AS paymentMethod,
+                   o.totalAmount AS totalAmount,
+                   o.totalPoints AS totalPoints
+            FROM ShopOrderEntity o
+            WHERE o.id IN :ids
+            """)
+    List<OrderHeaderProjection> findHeadersByIdIn(@Param("ids") Collection<Long> ids);
+
+    /** 只取 (id, order_no) 两列，供退款、结算与现金通道监管列表批量读取。 */
+    @Query("SELECT o.id AS id, o.orderNo AS orderNo FROM ShopOrderEntity o WHERE o.id IN :ids")
+    List<OrderNoProjection> findOrderNosByIdIn(@Param("ids") Collection<Long> ids);
+
+    /** {@link #findHeadersByIdIn} 的投影。 */
+    interface OrderHeaderProjection {
+        Long getId();
+
+        String getOrderNo();
+
+        Long getBuyerUserId();
+
+        Long getMerchantId();
+
+        String getPaymentMethod();
+
+        BigDecimal getTotalAmount();
+
+        Long getTotalPoints();
+    }
+
+    /** {@link #findOrderNosByIdIn} 的投影。 */
+    interface OrderNoProjection {
+        Long getId();
+
+        String getOrderNo();
+    }
 
     /** 超时取消扫描：待支付且创建时间早于阈值的订单，最老的先处理，每轮至多取 {@code limit} 张。 */
     List<ShopOrderEntity> findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(String status, Instant before, Limit limit);

@@ -3,6 +3,7 @@ package com.eypasoft.euframe.commerce.order.adapter.out.persistence;
 import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.OrderHeader;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
 import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
@@ -12,6 +13,7 @@ import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,15 +68,23 @@ class OrderPersistenceIntegrationTest {
     private EntityManagerFactory entityManagerFactory;
     private PlatformTransactionManager transactions;
     private OrderPersistencePort orders;
+    private List<String> executedSql;
     private long merchantId;
 
     @BeforeEach
     void setUp() {
         DataSource source = PostgresIntegrationDatabase.dataSource();
+        executedSql = new CopyOnWriteArrayList<>();
         LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(source);
         factory.setPackagesToScan(CartItemEntity.class.getPackageName());
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setJpaPropertyMap(Map.of(
+                "hibernate.session_factory.statement_inspector",
+                (StatementInspector) sql -> {
+                    executedSql.add(sql);
+                    return sql;
+                }));
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
@@ -153,6 +166,64 @@ class OrderPersistenceIntegrationTest {
         assertThat(orders.findSkuNamesByLineIds(List.of(lineIds.get(0), lineIds.get(1), 987_654_321L)))
                 .containsOnly(entry(lineIds.get(0), "云宝黛西款"), entry(lineIds.get(1), "紫悦款"));
         assertThat(orders.findSkuNamesByLineIds(List.of())).isEmpty();
+    }
+
+    @Test
+    void findHeadersByIdsAndFindOrderNosByIdsQueryOnlyShopOrderTable() {
+        ShopOrder cashOrder = OrderTestFixtures.pendingOrder("202609260001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", 400L, 2)), "key-proj-1", FIXED_NOW);
+        cashOrder.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(30));
+        ShopOrder savedCash = orders.save(cashOrder);
+
+        ShopOrder pendingOrder = orders.save(OrderTestFixtures.pendingOrder("202609260002", BUYER_ID, merchantId,
+                List.of(line(null, null, "金属徽章", "标准款", "15.00", 500L, 1)), "key-proj-2", FIXED_NOW));
+
+        executedSql.clear();
+        Map<Long, OrderHeader> headers = orders.findHeadersByIds(List.of(savedCash.id(), pendingOrder.id(), 987_654_321L));
+        List<String> headerQueries = List.copyOf(executedSql);
+
+        assertThat(headers).hasSize(2);
+        assertThat(headers.get(savedCash.id())).satisfies(header -> {
+            assertThat(header.id()).isEqualTo(savedCash.id());
+            assertThat(header.orderNo()).isEqualTo("202609260001");
+            assertThat(header.buyerUserId()).isEqualTo(BUYER_ID);
+            assertThat(header.merchantId()).isEqualTo(merchantId);
+            assertThat(header.paymentMethod()).isEqualTo(PaymentMethod.CASH);
+            assertThat(header.totalAmount()).isEqualByComparingTo("79.80");
+            assertThat(header.totalPoints()).isEqualTo(800L);
+        });
+        assertThat(headers.get(pendingOrder.id())).satisfies(header -> {
+            assertThat(header.id()).isEqualTo(pendingOrder.id());
+            assertThat(header.orderNo()).isEqualTo("202609260002");
+            assertThat(header.paymentMethod()).isNull();
+            assertThat(header.totalAmount()).isEqualByComparingTo("15.00");
+            assertThat(header.totalPoints()).isEqualTo(500L);
+        });
+        assertThat(headerQueries).singleElement().satisfies(sql -> {
+            String lower = sql.toLowerCase(Locale.ROOT);
+            assertThat(lower).contains("shop_order");
+            assertThat(lower).doesNotContain("order_line");
+            assertThat(lower).doesNotContain("order_shipment");
+        });
+
+        executedSql.clear();
+        Map<Long, String> orderNos = orders.findOrderNosByIds(List.of(savedCash.id(), pendingOrder.id(), 987_654_321L));
+        List<String> orderNoQueries = List.copyOf(executedSql);
+
+        assertThat(orderNos).containsOnly(
+                entry(savedCash.id(), "202609260001"),
+                entry(pendingOrder.id(), "202609260002"));
+        assertThat(orderNoQueries).singleElement().satisfies(sql -> {
+            String lower = sql.toLowerCase(Locale.ROOT);
+            assertThat(lower).contains("shop_order");
+            assertThat(lower).doesNotContain("order_line");
+            assertThat(lower).doesNotContain("order_shipment");
+        });
+
+        executedSql.clear();
+        assertThat(orders.findHeadersByIds(List.of())).isEmpty();
+        assertThat(orders.findOrderNosByIds(List.of())).isEmpty();
+        assertThat(executedSql).isEmpty();
     }
 
     @Test

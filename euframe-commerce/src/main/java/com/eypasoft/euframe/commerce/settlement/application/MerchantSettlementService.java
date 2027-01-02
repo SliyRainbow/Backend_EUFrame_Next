@@ -125,9 +125,8 @@ public class MerchantSettlementService {
     public PageResult<SettlementView> listMine(long userId, PageWindow window) {
         long merchantId = workspace.requireMerchant(userId).id();
         PageResult<MerchantSettlement> page = settlements.findByMerchant(merchantId, window);
-        Map<Long, String> orderNos = orders.findAllByIds(page.content().stream().map(MerchantSettlement::orderId)
-                        .toList()).stream()
-                .collect(Collectors.toMap(ShopOrder::id, ShopOrder::orderNo));
+        Map<Long, String> orderNos = orders.findOrderNosByIds(
+                page.content().stream().map(MerchantSettlement::orderId).distinct().toList());
         return page.map(settlement -> SettlementView.of(settlement, orderNos.get(settlement.orderId())));
     }
 

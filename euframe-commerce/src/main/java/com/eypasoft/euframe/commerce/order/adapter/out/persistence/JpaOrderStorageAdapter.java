@@ -146,6 +146,26 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     }
 
     @Override
+    public Map<Long, OrderHeader> findHeadersByIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return Map.of();
+        List<Long> distinctIds = orderIds.stream().distinct().toList();
+        return orders.findHeadersByIdIn(distinctIds).stream()
+                .collect(Collectors.toUnmodifiableMap(
+                        ShopOrderRepository.OrderHeaderProjection::getId,
+                        JpaOrderStorageAdapter::toOrderHeader));
+    }
+
+    @Override
+    public Map<Long, String> findOrderNosByIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return Map.of();
+        List<Long> distinctIds = orderIds.stream().distinct().toList();
+        return orders.findOrderNosByIdIn(distinctIds).stream()
+                .collect(Collectors.toUnmodifiableMap(
+                        ShopOrderRepository.OrderNoProjection::getId,
+                        ShopOrderRepository.OrderNoProjection::getOrderNo));
+    }
+
+    @Override
     public PageResult<ShopOrder> findAll(OrderStatus status, PageWindow window) {
         PageRequest request = JpaPages.request(window);
         Page<ShopOrderEntity> page = status == null
@@ -373,6 +393,17 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                 entity.getUnitPriceAmount(),
                 entity.getUnitPricePoints(),
                 entity.getQuantity())).toList();
+    }
+
+    private static OrderHeader toOrderHeader(ShopOrderRepository.OrderHeaderProjection projection) {
+        return new OrderHeader(
+                projection.getId(),
+                projection.getOrderNo(),
+                projection.getBuyerUserId(),
+                projection.getMerchantId(),
+                projection.getPaymentMethod() == null ? null : PaymentMethod.valueOf(projection.getPaymentMethod()),
+                projection.getTotalAmount(),
+                projection.getTotalPoints());
     }
 
     private static OrderEventRecord toEventRecord(OrderEventEntity entity) {

@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.OverseeCashPaymentsUseCase.CashPaymentView;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
@@ -13,9 +14,16 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class CashPaymentOversightServiceTest {
 
@@ -77,5 +85,24 @@ class CashPaymentOversightServiceTest {
                 .extracting(CashPaymentView::channelTradeNo, CashPaymentView::orderNo)
                 .containsExactly(tuple("T-2", "202610030001"),
                         tuple("T-3", "202610030002"));
+    }
+
+    @Test
+    void oversightViewsUseOrderNoProjectionInsteadOfLoadingFullOrders() {
+        long orderId = order("202610030009");
+        PaymentAttempt late = link(orderId, "202610030009-0000000a");
+        late.recordUnapplied("T-9", null, NOW);
+        attempts.save(late);
+        OrderPersistencePort mockedOrders = mock(OrderPersistencePort.class);
+        when(mockedOrders.findOrderNosByIds(List.of(orderId))).thenReturn(Map.of(orderId, "202610030009"));
+        CashPaymentOversightService oversight = new CashPaymentOversightService(attempts, mockedOrders);
+
+        assertThat(oversight.paymentsOf(orderId)).singleElement()
+                .satisfies(view -> assertThat(view.orderNo()).isEqualTo("202610030009"));
+        assertThat(oversight.refundsDue(new PageWindow(0, 20)).content()).singleElement()
+                .satisfies(view -> assertThat(view.orderNo()).isEqualTo("202610030009"));
+
+        verify(mockedOrders, never()).findAllByIds(any());
+        verify(mockedOrders, times(2)).findOrderNosByIds(List.of(orderId));
     }
 }
