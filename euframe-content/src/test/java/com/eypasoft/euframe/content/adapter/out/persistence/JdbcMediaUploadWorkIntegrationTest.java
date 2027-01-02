@@ -221,9 +221,97 @@ class JdbcMediaUploadWorkIntegrationTest {
         assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.COMPLETED);
     }
 
+    @Test void enqueueExpiredBatchesMultipleSessionsAndDeletesExpiredPartLeases() {
+        UUID second = createUploadingSession();
+        UUID active = createUploadingSession();
+        work.beginPart(id, OWNER, "part:1");
+        work.beginPart(second, OWNER, "part:1");
+        jdbc.update("UPDATE content.media_upload_part_lease SET lease_until=now()-interval '1 second' WHERE session_id IN (?,?)", id, second);
+        long firstVersionBefore = versionOf(id);
+        long secondVersionBefore = versionOf(second);
+        long activeVersionBefore = versionOf(active);
+        expireSession(id);
+        expireSession(second);
+
+        assertThat(work.enqueueExpired(50)).isEqualTo(2);
+
+        assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.EXPIRED);
+        assertThat(sessions.get(second, OWNER).status()).isEqualTo(MediaUploadStatus.EXPIRED);
+        assertThat(sessions.get(active, OWNER).status()).isEqualTo(MediaUploadStatus.UPLOADING);
+        assertThat(versionOf(id)).isEqualTo(firstVersionBefore + 1);
+        assertThat(versionOf(second)).isEqualTo(secondVersionBefore + 1);
+        assertThat(versionOf(active)).isEqualTo(activeVersionBefore);
+        assertCleanupQueued(id);
+        assertCleanupQueued(second);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM content.media_upload_part_lease WHERE session_id IN (?,?)", Long.class, id, second))
+                .isZero();
+    }
+
+    @Test void enqueueExpiredIsANoOpWhenNoSessionsAreExpired() {
+        work.beginPart(id, OWNER, "part:1");
+        jdbc.update("UPDATE content.media_upload_part_lease SET lease_until=now()-interval '1 second' WHERE session_id=?", id);
+        long versionBefore = versionOf(id);
+
+        assertThat(work.enqueueExpired(50)).isZero();
+
+        assertThat(sessions.get(id, OWNER).status()).isEqualTo(MediaUploadStatus.UPLOADING);
+        assertThat(versionOf(id)).isEqualTo(versionBefore);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM content.media_upload_part_lease WHERE session_id=?", Long.class, id))
+                .isEqualTo(1L);
+    }
+
+    @Test void claimBatchesMultipleReadyRowsWithDistinctTokens() {
+        UUID second = createUploadingSession();
+        UUID third = createUploadingSession();
+        work.requestCleanup(id, OWNER, true, "USER_ABORTED");
+        work.requestCleanup(second, OWNER, true, "USER_ABORTED");
+        work.requestCleanup(third, OWNER, true, "USER_ABORTED");
+        jdbc.update("UPDATE content.media_upload_work SET available_at=now()-interval '1 second' WHERE session_id IN (?,?,?)",
+                id, second, third);
+
+        var claimed = work.claim(2);
+
+        assertThat(claimed).hasSize(2);
+        assertThat(claimed).extracting(MediaUploadWorkPort.Work::token).doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(claimed).extracting(MediaUploadWorkPort.Work::action).containsOnly(MediaUploadWorkPort.Action.CLEANUP);
+        assertThat(claimed).extracting(MediaUploadWorkPort.Work::ownerId).containsOnly(OWNER);
+        for (var item : claimed) {
+            assertThat(jdbc.queryForObject("SELECT attempts FROM content.media_upload_work WHERE session_id=?", Integer.class, item.sessionId()))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT token FROM content.media_upload_work WHERE session_id=?", UUID.class, item.sessionId()))
+                    .isEqualTo(item.token());
+        }
+
+        var remaining = work.claim(5);
+        assertThat(remaining).singleElement().satisfies(item -> {
+            assertThat(item.token()).isNotNull();
+            assertThat(claimed).extracting(MediaUploadWorkPort.Work::sessionId).doesNotContain(item.sessionId());
+            assertThat(claimed).extracting(MediaUploadWorkPort.Work::token).doesNotContain(item.token());
+        });
+        assertThat(work.claim(5)).isEmpty();
+    }
+
+    private UUID createUploadingSession() {
+        UUID sessionId = UUID.randomUUID();
+        sessions.create(new MediaUploadSessionPort.NewSession(sessionId, OWNER, "local", "", "content/" + sessionId, "probe.mp4", MediaKind.VIDEO,
+                        "video/mp4", 12, Instant.now().plusSeconds(300), UUID.randomUUID()),
+                new MediaUploadSessionPort.UploadLimits(5, 20L * 1024 * 1024 * 1024));
+        sessions.markUploading(sessionId, OWNER, UploadStrategy.PROXY_MULTIPART,
+                new InitiatedUpload(sessionId.toString(), new StorageConstraints.PartLayout(12, 1)));
+        return sessionId;
+    }
+
+    private long versionOf(UUID sessionId) {
+        return jdbc.queryForObject("SELECT version FROM content.media_upload_session WHERE session_id=?", Long.class, sessionId);
+    }
+
     private void expireSession() {
+        expireSession(id);
+    }
+
+    private void expireSession(UUID sessionId) {
         jdbc.update("UPDATE content.media_upload_session SET created_at=now()-interval '2 minutes', "
-                + "expires_at=now()-interval '1 second' WHERE session_id=?", id);
+                + "expires_at=now()-interval '1 second' WHERE session_id=?", sessionId);
     }
 
     private MediaUploadSessionPort.StoredMediaObject object() {
