@@ -49,6 +49,7 @@ jobs:
         run: node --test tools/dependency-exposure.test.mjs
 
   test:
+    name: test (${{ matrix.shard }})
     needs: [compile-and-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -84,7 +85,7 @@ jobs:
             run_osv_audit: false
           - shard: server-app
             modules: euframe-server
-            test_filter: '!*MigrationTest'
+            test_filter: 'Test*,*Test,*Tests,*TestCase,!*MigrationTest'
             needs_minio: false
             run_osv_audit: true
 
