@@ -18,9 +18,6 @@ public interface ObjectStorageProviderRegistry {
      */
     ObjectStorageProvider require(String locationCode);
 
-    /** 所有已启用位置的 provider（诊断与后台展示用）。 */
-    List<ObjectStorageProvider> all();
-
     /** Enumerate recovery targets without initializing providers. Includes disabled locations. */
     List<String> recoveryLocationCodes();
 }
