@@ -5,8 +5,8 @@ import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * JWT 黑名单：把已 logout 的 token 标记为吊销。
@@ -41,7 +41,7 @@ public class TokenBlacklistService {
         if (jti == null || jti.isBlank()) return;
         long ttlMs = expirationMs - System.currentTimeMillis();
         if (ttlMs <= 0) return;  // 已经过期，没必要存
-        redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", ttlMs, TimeUnit.MILLISECONDS);
+        redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", Duration.ofMillis(ttlMs));
     }
 
     /**
@@ -68,8 +68,7 @@ public class TokenBlacklistService {
         redisTemplate.opsForValue().set(
                 USER_CUTOFF_PREFIX + userId,
                 String.valueOf(now),
-                ttlMs,
-                TimeUnit.MILLISECONDS
+                Duration.ofMillis(ttlMs)
         );
     }
 
