@@ -3,7 +3,6 @@ package com.eypasoft.euframe.recommendation.feedback.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
-import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.BusinessClock;
 import com.eypasoft.euframe.content.api.ContentFeatureQuery;
 import com.eypasoft.euframe.content.api.ContentTagQuery;
@@ -94,7 +93,7 @@ public class RecommendationFeedbackService implements ManageRecommendationFeedba
     public PageResult<RecommendationFeedbackView.DismissedArticle> dismissedArticles(
             long userId, int page, int size, ContentRating viewerRating) {
         PageResult<Entry> rows = feedback.findDismissedArticles(userId,
-                new PageWindow(Math.max(0, page - 1), PageSizePolicy.PUBLIC.resolve(size)));
+                PageSizePolicy.PUBLIC.fromOneBased(page, size));
         Map<Long, ContentFeedView.Item> cards = new HashMap<>();
         contentCards.listVisible(rows.content().stream().map(Entry::id).toList(), viewerRating)
                 .forEach(card -> cards.put(Long.parseLong(card.id()), card));

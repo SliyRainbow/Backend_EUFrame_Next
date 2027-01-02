@@ -82,15 +82,15 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
     @Transactional(readOnly = true)
     public PageResult<ReportView.MyItem> listMine(long reporterId, String status, int page, int size) {
         String normalizedStatus = normalizeFilter(status, STATUSES, "举报状态无效");
-        int pageSize = PageSizePolicy.PUBLIC.resolve(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
 
-        List<ReportRecord> rows = reports.pageByReporter(reporterId, normalizedStatus, (long) pageIndex * pageSize, pageSize);
-        long total = (pageIndex == 0 && rows.size() < pageSize)
+        List<ReportRecord> rows = reports.pageByReporter(
+                reporterId, normalizedStatus, (long) window.number() * window.size(), window.size());
+        long total = (window.number() == 0 && rows.size() < window.size())
                 ? rows.size()
                 : reports.countByReporter(reporterId, normalizedStatus);
         if (rows.isEmpty()) {
-            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+            return PageResult.of(List.of(), window, total);
         }
 
         Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
@@ -98,7 +98,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         List<ReportView.MyItem> items = rows.stream()
                 .map(row -> toMyItem(row, resolved))
                 .toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     // ---------- 管理侧 ----------
@@ -108,15 +108,15 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
     public PageResult<ReportView.Item> list(String status, String targetType, int page, int size) {
         String normalizedStatus = normalizeFilter(status, STATUSES, "举报状态无效");
         String normalizedType = normalizeTargetTypeFilter(targetType);
-        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
 
-        List<ReportRecord> rows = reports.page(normalizedStatus, normalizedType, (long) pageIndex * pageSize, pageSize);
-        long total = (pageIndex == 0 && rows.size() < pageSize)
+        List<ReportRecord> rows = reports.page(
+                normalizedStatus, normalizedType, (long) window.number() * window.size(), window.size());
+        long total = (window.number() == 0 && rows.size() < window.size())
                 ? rows.size()
                 : reports.count(normalizedStatus, normalizedType);
         if (rows.isEmpty()) {
-            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+            return PageResult.of(List.of(), window, total);
         }
 
         Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
@@ -130,7 +130,7 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         List<ReportView.Item> items = rows.stream()
                 .map(row -> toItem(row, resolved, people, mutedAuthors))
                 .toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     @Override

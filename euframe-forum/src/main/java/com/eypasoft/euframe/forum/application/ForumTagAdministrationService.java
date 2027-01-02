@@ -43,15 +43,14 @@ public class ForumTagAdministrationService implements ManageForumTagsUseCase {
     ) {
         AdminTagFilter effectiveFilter = toPersistenceFilter(filter);
         String trimmedKeyword = trimKeyword(keyword);
-        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
         long total = tags.countForAdmin(effectiveFilter, trimmedKeyword);
         List<ForumAdministrationView.TagItem> items = tags.pageForAdmin(
-                        effectiveFilter, trimmedKeyword, pageIndex * pageSize, pageSize)
+                        effectiveFilter, trimmedKeyword, window.number() * window.size(), window.size())
                 .stream()
                 .map(ForumTagAdministrationService::toView)
                 .toList();
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     @Override

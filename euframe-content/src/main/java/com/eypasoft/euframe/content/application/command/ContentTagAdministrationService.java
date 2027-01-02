@@ -3,7 +3,6 @@ package com.eypasoft.euframe.content.application.command;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
-import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.content.api.ManageContentTagsUseCase;
 import com.eypasoft.euframe.content.application.port.out.ContentSearchIndexPort;
 import com.eypasoft.euframe.content.application.port.out.ContentTagPort;
@@ -57,7 +56,7 @@ public class ContentTagAdministrationService implements ManageContentTagsUseCase
         if (trimmed.length() > MAX_KEYWORD_LENGTH) trimmed = trimmed.substring(0, MAX_KEYWORD_LENGTH);
         TagFilter effectiveFilter = filter == null ? TagFilter.ALL : filter;
         return tags.find(trimmed, effectiveFilter, onlyTagIds,
-                new PageWindow(Math.max(0, page - 1), PageSizePolicy.BACKOFFICE.resolve(size)));
+                PageSizePolicy.BACKOFFICE.fromOneBased(page, size));
     }
 
     @Override

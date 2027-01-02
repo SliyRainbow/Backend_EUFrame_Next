@@ -81,13 +81,12 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
     @Transactional(readOnly = true)
     public PageResult<AdminAppealItem> listAppeals(String status, int page, int size) {
         String normalizedStatus = normalizeStatusFilter(status);
-        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        int pageIndex = Math.max(0, page - 1);
+        PageWindow window = PageSizePolicy.BACKOFFICE.fromOneBased(page, size);
 
         long total = appeals.count(normalizedStatus);
-        List<AppealRow> rows = appeals.page(normalizedStatus, (long) pageIndex * pageSize, pageSize);
+        List<AppealRow> rows = appeals.page(normalizedStatus, (long) window.number() * window.size(), window.size());
         List<AdminAppealItem> items = toAdminItems(rows);
-        return PageResult.of(items, new PageWindow(pageIndex, pageSize), total);
+        return PageResult.of(items, window, total);
     }
 
     @Override

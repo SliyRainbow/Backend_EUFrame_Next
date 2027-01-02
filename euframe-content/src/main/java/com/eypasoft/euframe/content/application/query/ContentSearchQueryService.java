@@ -172,7 +172,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             boolean popularFirst,
             ContentRating viewerRating
     ) {
-        PageWindow window = pageRequest(page, size);
+        PageWindow window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         if (keyword == null || keyword.isBlank()) return PageResult.empty(window.number(), window.size());
         PageResult<ContentSearchReader.SearchRow> rows = reader.search(
                 keyword.trim(), type, window, popularFirst, viewerRating
@@ -187,7 +187,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             int size,
             ContentRating viewerRating
     ) {
-        PageWindow window = pageRequest(page, size);
+        PageWindow window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         if (criteria == null || criteria.isEmpty()) return PageResult.empty(window.number(), window.size());
         PageResult<ContentSearchReader.SearchRow> rows = reader.search(criteria, window, viewerRating);
         return map(rows);
@@ -198,7 +198,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
     public PageResult<ContentSearchView.Item> byAuthor(
             long authorId, ArticleType type, AuthorWorkSort sort, String keyword, int page, int size, ContentRating viewerRating
     ) {
-        PageWindow pageable = pageRequest(page, size);
+        PageWindow pageable = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         AuthorWorkSort effectiveSort = sort == null ? AuthorWorkSort.LATEST : sort;
         String normalizedKeyword = keyword == null ? null : keyword.trim();
         if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
@@ -216,13 +216,13 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             throw new BusinessException(400, "标签名称无效");
         }
         return map(reader.findByTag(tag.trim().toLowerCase(Locale.ROOT), keyword == null ? "" : keyword.trim(),
-                type, pageRequest(page, size), viewerRating));
+                type, PageSizePolicy.PUBLIC.fromOneBased(page, size), viewerRating));
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResult<ContentSearchView.Item> ownedBy(long ownerId, ArticleType type, int page, int size) {
-        return map(reader.findOwned(ownerId, type, pageRequest(page, size)));
+        return map(reader.findOwned(ownerId, type, PageSizePolicy.PUBLIC.fromOneBased(page, size)));
     }
 
     @Override
@@ -231,7 +231,7 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             long ownerId, Long viewerId, Long collectionId, ArticleType type, String keyword,
             int page, int size, ContentRating viewerRating
     ) {
-        PageWindow pageable = pageRequest(page, size);
+        PageWindow pageable = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         String normalizedKeyword = keyword == null ? null : keyword.trim();
         if (normalizedKeyword != null && normalizedKeyword.isEmpty()) {
             normalizedKeyword = null;
@@ -243,10 +243,6 @@ public class ContentSearchQueryService implements SearchContentUseCase {
             return map(reader.findFavorites(ownerId, viewerId, collectionId, pageable, viewerRating));
         }
         return map(reader.findFavorites(ownerId, viewerId, collectionId, type, normalizedKeyword, pageable, viewerRating));
-    }
-
-    private PageWindow pageRequest(int page, int size) {
-        return PageSizePolicy.PUBLIC.fromOneBased(page, size);
     }
 
     private PageResult<ContentSearchView.Item> map(PageResult<ContentSearchReader.SearchRow> rows) {

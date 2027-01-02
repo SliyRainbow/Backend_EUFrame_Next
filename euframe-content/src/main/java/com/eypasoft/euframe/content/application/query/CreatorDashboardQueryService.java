@@ -1,7 +1,5 @@
 package com.eypasoft.euframe.content.application.query;
 
-import com.eypasoft.euframe.common.model.PageWindow;
-
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.model.PageResult;
@@ -52,12 +50,9 @@ public class CreatorDashboardQueryService implements GetCreatorDashboardUseCase 
             int page,
             int size
     ) {
-        int pageIndex = Math.max(0, page - 1);
-        int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
-        PageResult<CreatorDashboardView.Item> result = reader.works(
+        return reader.works(
                 ownerId, type, status, keyword, sort == null ? WorkSort.UPDATED : sort,
-                new PageWindow(pageIndex, pageSize));
-        return result;
+                PageSizePolicy.BACKOFFICE.fromOneBased(page, size));
     }
 
     private static Map<String, Long> completeStatusCounts(Map<ArticleStatus, Long> counts) {
