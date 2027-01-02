@@ -5,7 +5,7 @@ import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
@@ -21,7 +21,7 @@ class DatabaseMigrationTest {
 
     @Test
     void migrationsSupportEmptyAndPreFlywayDatabases() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(POSTGRES_IMAGE)
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(POSTGRES_IMAGE)
                 .withDatabaseName("empty_installation")
                 .withUsername("euframe_test")
                 .withPassword("euframe_test")) {
@@ -286,7 +286,7 @@ class DatabaseMigrationTest {
         }
     }
 
-    private static String jdbcUrl(PostgreSQLContainer<?> postgres, String database) {
+    private static String jdbcUrl(PostgreSQLContainer postgres, String database) {
         return "jdbc:postgresql://" + postgres.getHost() + ':' + postgres.getMappedPort(5432) + '/' + database;
     }
 }

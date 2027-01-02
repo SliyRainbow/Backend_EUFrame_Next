@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,7 +38,7 @@ import com.eypasoft.euframe.content.api.model.SubtitleFormat;
 
 /** Release regressions: actual PostgreSQL, seeded V48 upgrades, real aggregate writes. */
 class ContentCreditMigrationTest {
-    private static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>(PostgresTestImage.NAME);
+    private static final PostgreSQLContainer DATABASE = new PostgreSQLContainer(PostgresTestImage.NAME);
     private static final AtomicInteger DATABASE_NUMBER = new AtomicInteger();
     private DriverManagerDataSource source;
     private JdbcTemplate jdbc;

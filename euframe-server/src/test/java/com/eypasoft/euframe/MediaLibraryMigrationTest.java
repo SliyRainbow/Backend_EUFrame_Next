@@ -6,14 +6,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MediaLibraryMigrationTest {
     @Test
     void backfillsExistingRevisionsAndSiteImagesBeforeEnablingLibraryDeletion() {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("102").load().migrate();

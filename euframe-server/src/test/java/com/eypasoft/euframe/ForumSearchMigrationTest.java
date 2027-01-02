@@ -5,7 +5,7 @@ import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import db.migration.V42__forum_public_search_text;
 import org.junit.jupiter.api.Test;
 import org.flywaydb.core.api.migration.Context;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import java.sql.DriverManager;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 class ForumSearchMigrationTest {
     @Test
     void backfillExcludesNestedHiddenHtmlAndDecodesEntities() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
                  var sql = connection.createStatement()) {

@@ -3,7 +3,7 @@ package com.eypasoft.euframe.testsupport;
 import org.postgresql.ds.PGSimpleDataSource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import javax.sql.DataSource;
@@ -17,7 +17,7 @@ import javax.sql.DataSource;
  */
 public final class PostgresIntegrationDatabase {
     private static final DockerImageName IMAGE = DockerImageName.parse(PostgresTestImage.NAME);
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(IMAGE)
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(IMAGE)
             .withDatabaseName("euframe_integration")
             .withUsername("euframe_test")
             .withPassword("euframe_test")
