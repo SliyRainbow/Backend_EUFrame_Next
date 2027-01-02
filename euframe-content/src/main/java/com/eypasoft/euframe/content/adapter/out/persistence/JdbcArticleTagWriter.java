@@ -3,11 +3,14 @@ package com.eypasoft.euframe.content.adapter.out.persistence;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * 给作品挂标签：按名字找标签（没有就建），是别名的换成规范标签，去重后按填写顺序挂上。
@@ -23,11 +26,14 @@ final class JdbcArticleTagWriter {
      */
     private static final String UPSERT = """
             INSERT INTO content.tag (name, normalized_name)
-            VALUES (:name, :normalized)
+            SELECT u.name, u.normalized
+            FROM unnest(CAST(:names AS text[]), CAST(:normalized AS text[])) AS u(name, normalized)
+            ORDER BY u.normalized
             ON CONFLICT (normalized_name) DO UPDATE SET name = content.tag.name
-            RETURNING id
+            RETURNING normalized_name, id
             """;
-    private static final String CANONICAL = "SELECT canonical_tag_id FROM content.tag_alias WHERE tag_id = :tagId";
+    private static final String CANONICAL =
+            "SELECT tag_id, canonical_tag_id FROM content.tag_alias WHERE tag_id IN (:tagIds)";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -41,8 +47,8 @@ final class JdbcArticleTagWriter {
      */
     void write(long articleId, List<String> names) {
         if (names == null || names.isEmpty()) return;
-        java.util.Map<String, String> displayByNormalized = new java.util.TreeMap<>();
-        java.util.List<String> orderedNormalized = new java.util.ArrayList<>(names.size());
+        Map<String, String> displayByNormalized = new TreeMap<>();
+        List<String> orderedNormalized = new ArrayList<>(names.size());
         for (String name : names) {
             if (name == null || name.isBlank()) continue;
             String normalized = name.toLowerCase(Locale.ROOT);
@@ -51,22 +57,36 @@ final class JdbcArticleTagWriter {
         }
         if (displayByNormalized.isEmpty()) return;
 
-        java.util.Map<String, Long> canonicalIdByNormalized = new java.util.HashMap<>(displayByNormalized.size());
+        String[] namesArray = new String[displayByNormalized.size()];
+        String[] normalizedArray = new String[displayByNormalized.size()];
+        int idx = 0;
         for (var entry : displayByNormalized.entrySet()) {
-            Long upserted = jdbc.queryForObject(UPSERT,
-                    Map.of("name", entry.getValue(), "normalized", entry.getKey()), Long.class);
-            if (upserted == null) continue;
-            long tagId = jdbc.queryForList(CANONICAL, Map.of("tagId", upserted), Long.class).stream()
-                    .findFirst().orElse(upserted);
-            canonicalIdByNormalized.put(entry.getKey(), tagId);
+            normalizedArray[idx] = entry.getKey();
+            namesArray[idx] = entry.getValue();
+            idx++;
         }
 
+        Map<String, Long> tagIdByNormalized = new HashMap<>(displayByNormalized.size());
+        jdbc.query(UPSERT, new MapSqlParameterSource()
+                .addValue("names", namesArray)
+                .addValue("normalized", normalizedArray), rs -> {
+            tagIdByNormalized.put(rs.getString("normalized_name"), rs.getLong("id"));
+        });
+        if (tagIdByNormalized.isEmpty()) return;
+
+        Map<Long, Long> canonicalByTagId = new HashMap<>(tagIdByNormalized.size());
+        jdbc.query(CANONICAL, Map.of("tagIds", tagIdByNormalized.values()), rs -> {
+            canonicalByTagId.put(rs.getLong("tag_id"), rs.getLong("canonical_tag_id"));
+        });
+
         Set<Long> attached = new HashSet<>();
-        java.util.List<MapSqlParameterSource> batch = new java.util.ArrayList<>(orderedNormalized.size());
+        List<MapSqlParameterSource> batch = new ArrayList<>(orderedNormalized.size());
         int position = 0;
         for (String normalized : orderedNormalized) {
-            Long tagId = canonicalIdByNormalized.get(normalized);
-            if (tagId == null || !attached.add(tagId)) continue;
+            Long upsertedId = tagIdByNormalized.get(normalized);
+            if (upsertedId == null) continue;
+            long tagId = canonicalByTagId.getOrDefault(upsertedId, upsertedId);
+            if (!attached.add(tagId)) continue;
             batch.add(new MapSqlParameterSource()
                     .addValue("articleId", articleId)
                     .addValue("tagId", tagId)
