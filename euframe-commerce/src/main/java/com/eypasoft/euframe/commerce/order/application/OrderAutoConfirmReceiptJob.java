@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
-import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,13 +62,13 @@ public class OrderAutoConfirmReceiptJob {
     }
 
     void sweepBatch() {
-        List<ShopOrder> overdue = orders.findShippedBefore(clock.instant().minus(CONFIRM_WINDOW), BATCH_SIZE);
-        for (ShopOrder order : overdue) {
+        List<Long> overdueIds = orders.findShippedIdsBefore(clock.instant().minus(CONFIRM_WINDOW), BATCH_SIZE);
+        for (Long orderId : overdueIds) {
             try {
-                shipping.confirmReceiptBySystem(order.id());
+                shipping.confirmReceiptBySystem(orderId);
             } catch (RuntimeException failure) {
                 // 一单失败不挡其它单：记日志，下一轮还会再扫到它
-                log.warn("order auto confirm failed for order {}", order.id(), failure);
+                log.warn("order auto confirm failed for order {}", orderId, failure);
             }
         }
     }

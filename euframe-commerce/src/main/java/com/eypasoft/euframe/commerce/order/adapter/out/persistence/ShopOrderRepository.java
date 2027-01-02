@@ -187,6 +187,25 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
     /** 超时取消扫描：待支付且创建时间早于阈值的订单，最老的先处理，每轮至多取 {@code limit} 张。 */
     List<ShopOrderEntity> findByStatusAndCreatedAtBeforeOrderByCreatedAtAsc(String status, Instant before, Limit limit);
 
+    /** 超时取消轻量扫描：只取待支付且创建时间早于阈值的 (id, createdAt)，最老的先处理，每轮至多取 {@code limit} 张。 */
+    @Query("""
+            SELECT o.id AS id, o.createdAt AS createdAt
+            FROM ShopOrderEntity o
+            WHERE o.status = :status
+              AND o.createdAt < :before
+            ORDER BY o.createdAt ASC
+            """)
+    List<PendingOrderCandidateProjection> findPendingCandidatesBefore(@Param("status") String status,
+                                                                      @Param("before") Instant before,
+                                                                      Limit limit);
+
+    /** {@link #findPendingCandidatesBefore} 的投影。 */
+    interface PendingOrderCandidateProjection {
+        Long getId();
+
+        Instant getCreatedAt();
+    }
+
     /**
      * 超时自动确认扫描：直接按 {@code status = 'SHIPPED'} 与未确认发货记录连接，并排除存在未完结售后的订单，
      * 避免已退款历史发货单在每轮扫描中被反复读取。
@@ -207,4 +226,24 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
             """, nativeQuery = true)
     List<ShopOrderEntity> findShippedOverdueWithoutOpenAfterSale(@Param("before") Instant before,
                                                                  @Param("limit") int limit);
+
+    /**
+     * 超时自动确认轻量扫描：只取满足条件的订单 id，避免装配完整订单、订单行与发货记录。
+     */
+    @Query(value = """
+            SELECT o.id
+            FROM commerce.shop_order o
+            JOIN commerce.order_shipment s ON s.order_id = o.id
+            WHERE o.status = 'SHIPPED'
+              AND s.confirmed_at IS NULL
+              AND s.shipped_at < :before
+              AND NOT EXISTS (
+                  SELECT 1 FROM commerce.after_sale a
+                  WHERE a.order_id = o.id AND a.closed_at IS NULL
+              )
+            ORDER BY s.shipped_at ASC, o.id ASC
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<Long> findShippedOverdueIdsWithoutOpenAfterSale(@Param("before") Instant before,
+                                                         @Param("limit") int limit);
 }

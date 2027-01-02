@@ -1,7 +1,7 @@
 package com.eypasoft.euframe.commerce.order.application;
 
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
-import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.PendingOrderCandidate;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,17 +74,17 @@ public class OrderTimeoutCancellationJob {
         Instant deadline = startedAt.plus(SWEEP_BUDGET);
         Instant overdue = startedAt.minus(PENDING_TTL);
         Instant givenUpOnChannel = overdue.minus(CHANNEL_UNREACHABLE_GRACE);
-        List<ShopOrder> batch = orders.findPendingBefore(overdue, BATCH_SIZE);
-        for (ShopOrder order : batch) {
+        List<PendingOrderCandidate> batch = orders.findPendingCandidatesBefore(overdue, BATCH_SIZE);
+        for (PendingOrderCandidate candidate : batch) {
             if (clock.instant().isAfter(deadline)) {
                 log.info("order timeout sweep stopped at budget, remaining orders go to the next round");
                 return;
             }
             try {
-                lifecycle.cancelOverdue(order.id(), order.createdAt().isBefore(givenUpOnChannel));
+                lifecycle.cancelOverdue(candidate.id(), candidate.createdAt().isBefore(givenUpOnChannel));
             } catch (RuntimeException failure) {
                 // 一单失败不挡其它单：记日志，下一轮还会再扫到它
-                log.warn("order timeout cancel failed for order {}", order.id(), failure);
+                log.warn("order timeout cancel failed for order {}", candidate.id(), failure);
             }
         }
     }
