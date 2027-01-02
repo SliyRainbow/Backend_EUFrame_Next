@@ -41,16 +41,26 @@ final class JdbcGameContentWriter {
         }
         for (ContentArticleWriteModel.GameReleaseWriteModel release : game.releases()) {
             if (release.releaseId() != null) throw new BusinessException("创建游戏时不能指定版本 ID");
-            long releaseId = insertRelease(articleId, release);
             for (ContentArticleWriteModel.GamePackageWriteModel item : release.packages()) {
                 if (item.packageId() != null) throw new BusinessException("创建游戏时不能指定资源文件 ID");
-                insertPackage(articleId, releaseId, item);
             }
             for (ContentArticleWriteModel.GameDownloadLinkWriteModel link : release.links()) {
                 if (link.linkId() != null) throw new BusinessException("创建游戏时不能指定网盘链接 ID");
-                insertLink(articleId, releaseId, link);
             }
         }
+        List<MapSqlParameterSource> packageInserts = new ArrayList<>();
+        List<MapSqlParameterSource> linkInserts = new ArrayList<>();
+        for (ContentArticleWriteModel.GameReleaseWriteModel release : game.releases()) {
+            long releaseId = insertRelease(articleId, release);
+            for (ContentArticleWriteModel.GamePackageWriteModel item : release.packages()) {
+                packageInserts.add(packageParameters(articleId, releaseId, item));
+            }
+            for (ContentArticleWriteModel.GameDownloadLinkWriteModel link : release.links()) {
+                linkInserts.add(linkParameters(articleId, releaseId, link));
+            }
+        }
+        insertPackages(packageInserts);
+        insertLinks(linkInserts);
     }
 
     void replace(long articleId, ContentArticleWriteModel.GameWriteModel game) {
@@ -100,18 +110,32 @@ final class JdbcGameContentWriter {
             releaseIds.add(releaseId);
             writtenReleases.add(releaseId);
         }
+        List<MapSqlParameterSource> packageInserts = new ArrayList<>();
+        List<MapSqlParameterSource> packageUpdates = new ArrayList<>();
+        List<MapSqlParameterSource> linkInserts = new ArrayList<>();
+        List<MapSqlParameterSource> linkUpdates = new ArrayList<>();
         for (int index = 0; index < releases.size(); index++) {
             ContentArticleWriteModel.GameReleaseWriteModel release = releases.get(index);
             long releaseId = writtenReleases.get(index);
             for (ContentArticleWriteModel.GamePackageWriteModel item : release.packages()) {
-                if (item.packageId() == null) insertPackage(articleId, releaseId, item);
-                else updatePackage(articleId, releaseId, item);
+                if (item.packageId() == null) {
+                    packageInserts.add(packageParameters(articleId, releaseId, item));
+                } else {
+                    packageUpdates.add(packageParameters(articleId, releaseId, item).addValue("packageId", item.packageId()));
+                }
             }
             for (ContentArticleWriteModel.GameDownloadLinkWriteModel link : release.links()) {
-                if (link.linkId() == null) insertLink(articleId, releaseId, link);
-                else updateLink(articleId, releaseId, link);
+                if (link.linkId() == null) {
+                    linkInserts.add(linkParameters(articleId, releaseId, link));
+                } else {
+                    linkUpdates.add(linkParameters(articleId, releaseId, link).addValue("linkId", link.linkId()));
+                }
             }
         }
+        updatePackages(packageUpdates);
+        insertPackages(packageInserts);
+        updateLinks(linkUpdates);
+        insertLinks(linkInserts);
         JdbcChildRows.deleteRemoved(jdbc, JdbcChildRows.Table.GAME_RELEASE, articleId, releaseIds,
                 "提交了不属于当前游戏的版本 ID");
     }
@@ -142,38 +166,49 @@ final class JdbcGameContentWriter {
         return release.releaseId();
     }
 
-    private void insertPackage(long articleId, long releaseId, ContentArticleWriteModel.GamePackageWriteModel item) {
-        jdbc.update("""
+    private void insertPackages(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        jdbc.batchUpdate("""
                 INSERT INTO content.game_package (article_id, release_id, asset_id, label, platform, architecture, position)
                 VALUES (:articleId, :releaseId, :assetId, :label, :platform, :architecture, :position)
-                """, packageParameters(articleId, releaseId, item));
+                """, rows.toArray(MapSqlParameterSource[]::new));
     }
 
-    private void updatePackage(long articleId, long releaseId, ContentArticleWriteModel.GamePackageWriteModel item) {
-        int updated = jdbc.update("""
+    private void updatePackages(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        int[] updated = jdbc.batchUpdate("""
                 UPDATE content.game_package
                 SET release_id = :releaseId, asset_id = :assetId, label = :label,
                     platform = :platform, architecture = :architecture, position = :position
                 WHERE id = :packageId AND article_id = :articleId
-                """, packageParameters(articleId, releaseId, item).addValue("packageId", item.packageId()));
-        if (updated != 1) throw new BusinessException(409, "游戏资源文件在编辑期间已发生变化");
+                """, rows.toArray(MapSqlParameterSource[]::new));
+        verifyAllUpdated(updated, rows.size(), "游戏资源文件在编辑期间已发生变化");
     }
 
-    private void insertLink(long articleId, long releaseId, ContentArticleWriteModel.GameDownloadLinkWriteModel link) {
-        jdbc.update("""
+    private void insertLinks(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        jdbc.batchUpdate("""
                 INSERT INTO content.game_download_link (article_id, release_id, label, url, extraction_code, platform, position, download_policy)
                 VALUES (:articleId, :releaseId, :label, :url, :extractionCode, :platform, :position, :downloadPolicy)
-                """, linkParameters(articleId, releaseId, link));
+                """, rows.toArray(MapSqlParameterSource[]::new));
     }
 
-    private void updateLink(long articleId, long releaseId, ContentArticleWriteModel.GameDownloadLinkWriteModel link) {
-        int updated = jdbc.update("""
+    private void updateLinks(List<MapSqlParameterSource> rows) {
+        if (rows.isEmpty()) return;
+        int[] updated = jdbc.batchUpdate("""
                 UPDATE content.game_download_link
                 SET release_id = :releaseId, label = :label, url = :url, extraction_code = :extractionCode,
                     platform = :platform, position = :position, download_policy = :downloadPolicy
                 WHERE id = :linkId AND article_id = :articleId
-                """, linkParameters(articleId, releaseId, link).addValue("linkId", link.linkId()));
-        if (updated != 1) throw new BusinessException(409, "网盘链接在编辑期间已发生变化");
+                """, rows.toArray(MapSqlParameterSource[]::new));
+        verifyAllUpdated(updated, rows.size(), "网盘链接在编辑期间已发生变化");
+    }
+
+    private static void verifyAllUpdated(int[] updated, int expectedSize, String conflictMessage) {
+        if (updated.length != expectedSize) throw new BusinessException(409, conflictMessage);
+        for (int count : updated) {
+            if (count != 1) throw new BusinessException(409, conflictMessage);
+        }
     }
 
     private void insertMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media) {
