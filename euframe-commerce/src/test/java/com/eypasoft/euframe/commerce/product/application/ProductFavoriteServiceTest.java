@@ -1,8 +1,10 @@
 package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
-import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
+import com.eypasoft.euframe.commerce.product.adapter.in.web.dto.StorefrontProductResponse;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
+import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
@@ -22,7 +24,11 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ProductFavoriteServiceTest {
@@ -160,7 +166,7 @@ class ProductFavoriteServiceTest {
         service.add(BUYER, first);
         service.add(BUYER, second);
 
-        PageResult<StorefrontProductView> page = service.listMine(BUYER, FIRST_PAGE);
+        PageResult<StorefrontProductCardView> page = service.listMine(BUYER, FIRST_PAGE);
 
         assertThat(page.content()).extracting(view -> view.product().title())
                 .containsExactly("后收藏的", "先收藏的");
@@ -213,9 +219,72 @@ class ProductFavoriteServiceTest {
         service.add(BUYER, productId);
         discounts.save(new ProductDiscount(productId, null, new BigDecimal("0.50"), NOW.minusSeconds(60), NOW.plusSeconds(60)));
 
-        StorefrontProductView favorite = service.listMine(BUYER, FIRST_PAGE).content().getFirst();
+        StorefrontProductCardView favorite = service.listMine(BUYER, FIRST_PAGE).content().getFirst();
 
-        assertThat(favorite.product().skus().getFirst().priceAmount()).isEqualByComparingTo("19.95");
+        assertThat(favorite.product().activeSkus().getFirst().priceAmount()).isEqualByComparingTo("39.90");
         assertThat(favorite.productDiscount()).isNotNull();
+        assertThat(StorefrontProductResponse.of(favorite).minPriceAmount()).isEqualByComparingTo("19.95");
+    }
+
+    @Test
+    void listMineLoadsCardProjectionsPreservingFavoriteOrderAndSkippingMissingProducts() {
+        ProductPersistencePort mockProducts = mock(ProductPersistencePort.class);
+        InMemoryProductFavorites localFavorites = new InMemoryProductFavorites(productId -> true);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, 31L);
+        ProductFavoriteService localService = new ProductFavoriteService(localFavorites, mockProducts,
+                merchants.directory(), settings,
+                discounts.service(mockProducts, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
+
+        localFavorites.add(BUYER, 10L);
+        localFavorites.add(BUYER, 20L);
+        localFavorites.add(BUYER, 30L);
+
+        ProductPersistencePort.ProductCard card10 = new ProductPersistencePort.ProductCard(
+                10L, MERCHANT, null, "商品A", null, null, NOW,
+                List.of(new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("19.90"), null, null, 5)));
+        ProductPersistencePort.ProductCard card30 = new ProductPersistencePort.ProductCard(
+                30L, MERCHANT, null, "商品C", null, null, NOW,
+                List.of(new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("59.90"), null, null, 3)));
+        // 端口不保证顺序，且 20L 已下架未返回
+        when(mockProducts.findListedCardsByIds(List.of(30L, 20L, 10L))).thenReturn(List.of(card10, card30));
+
+        PageResult<StorefrontProductCardView> page = localService.listMine(BUYER, FIRST_PAGE);
+
+        assertThat(page.content()).extracting(view -> view.product().id()).containsExactly(30L, 10L);
+        assertThat(page.content()).extracting(view -> view.product().title()).containsExactly("商品C", "商品A");
+        assertThat(page.content()).allSatisfy(view ->
+                assertThat(view.merchantName()).isEqualTo(MerchantStorageStub.DISPLAY_NAME));
+        assertThat(page.totalElements()).isEqualTo(3);
+
+        verify(mockProducts).findListedCardsByIds(List.of(30L, 20L, 10L));
+        verify(mockProducts, never()).findListedByIds(any());
+        verify(mockProducts, never()).findById(anyLong());
+    }
+
+    @Test
+    void addChecksListedStatusWithoutLoadingFullProductAggregate() {
+        ProductPersistencePort mockProducts = mock(ProductPersistencePort.class);
+        InMemoryProductFavorites localFavorites = new InMemoryProductFavorites(productId -> productId == 10L);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, 31L);
+        ProductFavoriteService localService = new ProductFavoriteService(localFavorites, mockProducts,
+                merchants.directory(), settings,
+                discounts.service(mockProducts, merchants, Clock.fixed(NOW, ZoneOffset.UTC)));
+
+        when(mockProducts.isListed(10L)).thenReturn(true);
+        when(mockProducts.isListed(20L)).thenReturn(false);
+
+        assertThat(localService.add(BUYER, 10L)).isTrue();
+        assertThatThrownBy(() -> localService.add(BUYER, 20L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException biz = (BusinessException) ex;
+                    assertThat(biz.getStatus()).isEqualTo(404);
+                    assertThat(biz.getMessageKey()).isEqualTo("commerce.product.not_found");
+                    assertThat(biz.getMessage()).isEqualTo("商品不存在");
+                });
+
+        verify(mockProducts).isListed(10L);
+        verify(mockProducts).isListed(20L);
+        verify(mockProducts, never()).findById(anyLong());
     }
 }

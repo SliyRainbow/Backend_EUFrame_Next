@@ -6,7 +6,6 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
-import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
@@ -85,24 +84,24 @@ public class ProductFavoriteService {
      * 更好分页，也让「在售」这条过滤只写在一处。</p>
      */
     @Transactional(readOnly = true)
-    public PageResult<StorefrontProductView> listMine(long userId, PageWindow window) {
+    public PageResult<StorefrontProductCardView> listMine(long userId, PageWindow window) {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
         PageResult<Long> ids = favorites.findProductIdsByUser(userId, window);
         if (ids.content().isEmpty()) {
             return PageResult.of(List.of(), window, ids.totalElements());
         }
 
-        Map<Long, Product> byId = products.findListedByIds(ids.content()).stream()
-                .collect(Collectors.toMap(Product::id, Function.identity()));
+        Map<Long, ProductPersistencePort.ProductCard> byId = products.findListedCardsByIds(ids.content()).stream()
+                .collect(Collectors.toMap(ProductPersistencePort.ProductCard::id, Function.identity()));
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
-                byId.values().stream().map(Product::merchantId).distinct().toList());
+                byId.values().stream().map(ProductPersistencePort.ProductCard::merchantId).distinct().toList());
         Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(byId.keySet());
         // 按收藏顺序还原（端口按 id 返回，不保证与入参同序）；
         // 查不到的直接略过而不是留一个 null——列表里混 null 会把判空推给每一个消费者。
-        List<StorefrontProductView> views = ids.content().stream()
+        List<StorefrontProductCardView> views = ids.content().stream()
                 .map(byId::get)
                 .filter(Objects::nonNull)
-                .map(product -> toView(product, sellers, sales))
+                .map(card -> toCardView(card, sellers, sales))
                 .toList();
         return PageResult.of(views, window, ids.totalElements());
     }
@@ -120,14 +119,14 @@ public class ProductFavoriteService {
     }
 
     private void requirePurchasable(long productId) {
-        products.findById(productId)
-                .filter(product -> product.status().isPurchasable())
-                .orElseThrow(() -> new BusinessException(404, "commerce.product.not_found", "商品不存在"));
+        if (!products.isListed(productId)) {
+            throw new BusinessException(404, "commerce.product.not_found", "商品不存在");
+        }
     }
 
-    private static StorefrontProductView toView(Product product, Map<Long, MerchantSummary> sellers,
-                                                Map<Long, ProductDiscount> sales) {
-        ProductDiscount sale = sales.get(product.id());
-        return new StorefrontProductView(ProductViews.of(product, sale), sellers.get(product.merchantId()), sale);
+    private static StorefrontProductCardView toCardView(ProductPersistencePort.ProductCard card,
+                                                        Map<Long, MerchantSummary> sellers,
+                                                        Map<Long, ProductDiscount> sales) {
+        return new StorefrontProductCardView(card, sellers.get(card.merchantId()), sales.get(card.id()));
     }
 }
