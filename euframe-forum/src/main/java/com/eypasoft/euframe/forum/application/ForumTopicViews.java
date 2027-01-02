@@ -57,7 +57,11 @@ public class ForumTopicViews {
     }
 
     TopicDetail detail(TopicRecord topic, Viewer viewer, boolean favorited, int myScore) {
-        var body = access.body(topic, viewer);
+        return detail(topic, viewer, favorited, myScore, access.canModerate(topic, viewer));
+    }
+
+    TopicDetail detail(TopicRecord topic, Viewer viewer, boolean favorited, int myScore, boolean moderator) {
+        var body = access.body(topic, viewer, moderator);
         boolean masked = BannedAuthorContent.masked(topic.authorInGoodStanding(), body.moderator());
         String contentHtml = "";
         if (body.readable() && !masked) {

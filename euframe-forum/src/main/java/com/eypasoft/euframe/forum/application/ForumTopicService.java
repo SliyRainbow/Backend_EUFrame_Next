@@ -182,15 +182,18 @@ public class ForumTopicService implements ForumTopicUseCase {
     @Transactional
     public TopicDetail getTopic(long topicId, Viewer viewer, String viewKey) {
         Viewer safeViewer = viewer == null ? Viewer.GUEST : viewer;
-        TopicRecord topic = requireVisible(topicId, safeViewer);
-        if ("PUBLISHED".equals(topic.status()) && access.canAccessBoard(topic, safeViewer)
+        TopicRecord topic = topics.findById(topicId)
+                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+        boolean moderator = access.canModerate(topic, safeViewer);
+        requireVisible(topic, safeViewer, moderator);
+        if ("PUBLISHED".equals(topic.status()) && access.canAccessBoard(topic, safeViewer, moderator)
                 && viewKey != null && !viewKey.isBlank()
                 && topics.tryMarkViewed(topicId, viewKey, clock.today())) {
             topics.increaseViewCount(topicId);
         }
         boolean favorited = safeViewer.present() && topics.hasFavorite(topicId, safeViewer.id());
         int myScore = safeViewer.present() ? scores.findUserScore(topicId, safeViewer.id()) : 0;
-        return views.detail(topic, safeViewer, favorited, myScore);
+        return views.detail(topic, safeViewer, favorited, myScore, moderator);
     }
 
     @Override
@@ -556,11 +559,8 @@ public class ForumTopicService implements ForumTopicUseCase {
 
     // ---------- 可见性与组装 ----------
 
-    private TopicRecord requireVisible(long topicId, Viewer viewer) {
-        TopicRecord topic = topics.findById(topicId)
-                .orElseThrow(() -> new BusinessException(404, "帖子不存在"));
+    private static void requireVisible(TopicRecord topic, Viewer viewer, boolean moderator) {
         boolean isAuthor = viewer.present() && viewer.id().equals(topic.authorId());
-        boolean moderator = access.canModerate(topic, viewer);
         if (!topic.boardActive() && !isAuthor && !moderator) {
             throw new BusinessException(404, "帖子不存在");
         }
@@ -571,7 +571,6 @@ public class ForumTopicService implements ForumTopicUseCase {
             default -> false;
         };
         if (!visible) throw new BusinessException(404, "帖子不存在");
-        return topic;
     }
 
     private boolean requiresTopicReview(boolean canBypassReview) {
