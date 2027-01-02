@@ -375,25 +375,9 @@ class CashPaymentSettlement implements CashPaymentPort {
     }
 
     private void closeOpen(long orderId) {
-        closeOpenAttempts(orderId);
-        cancelOpenGroups(orderId, null, clock.instant());
-    }
-
-    private void closeOpenAttempts(long orderId) {
-        for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
-            open.close();
-            attempts.save(open);
-        }
-    }
-
-    private void cancelOpenGroups(long orderId, Long excludeGroupId, Instant now) {
-        for (PaymentGroup open : paymentGroups.findOpenByOrder(orderId)) {
-            if (excludeGroupId != null && open.id() == excludeGroupId) {
-                continue;
-            }
-            open.cancel(now);
-            paymentGroups.save(open);
-        }
+        List<Long> orderIds = List.of(orderId);
+        attempts.closeOpenByOrderIds(orderIds);
+        paymentGroups.cancelOpenByOrderIds(orderIds, null, clock.instant());
     }
 
     private ShopOrder lockOrderOf(PaymentAttempt attempt) {
