@@ -5,49 +5,62 @@ import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.QqOAuthSettin
 import com.eypasoft.euframe.user.identity.application.port.out.QqIdentityProvider;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.ObjectMapper;
-import okhttp3.HttpUrl;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.io.InputStream;
+import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 
 /** QQ's documented token and JSON identity protocol; credentials never leave the fixed provider origin. */
 @Component
 public final class QqHttpIdentityProvider implements QqIdentityProvider {
     static final int MAX_RESPONSE_BYTES = 16 * 1024;
+    private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration DEFAULT_CALL_TIMEOUT = Duration.ofSeconds(12);
     private final ObjectMapper json;
-    private final HttpUrl endpoint;
-    private final OkHttpClient http;
+    private final URI endpoint;
+    private final HttpClient http;
+    private final Duration callTimeout;
 
     @Autowired
     public QqHttpIdentityProvider(ObjectMapper json) {
-        this(json, HttpUrl.get("https://graph.qq.com/"), new OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
-                .writeTimeout(5, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build());
+        this(json, URI.create("https://graph.qq.com/"),
+                HttpClient.newBuilder()
+                        .connectTimeout(DEFAULT_CONNECT_TIMEOUT)
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build(),
+                DEFAULT_CALL_TIMEOUT);
     }
 
-    QqHttpIdentityProvider(ObjectMapper json, HttpUrl endpoint, OkHttpClient http) {
+    QqHttpIdentityProvider(ObjectMapper json, URI endpoint, HttpClient http, Duration callTimeout) {
+        if (http.followRedirects() != HttpClient.Redirect.NEVER) {
+            throw new IllegalArgumentException("QQ identity HTTP client must not follow redirects");
+        }
         this.json = json.rebuild().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
         this.endpoint = endpoint;
-        this.http = http.newBuilder().followRedirects(false).followSslRedirects(false).build();
+        this.http = http;
+        this.callTimeout = callTimeout;
     }
 
     @Override
     public String exchangeCode(QqOAuthSettings settings, String code) {
-        HttpUrl tokenUrl = endpoint.newBuilder().addPathSegments("oauth2.0/token")
-                .addQueryParameter("grant_type", "authorization_code")
-                .addQueryParameter("client_id", settings.appId())
-                .addQueryParameter("client_secret", settings.appKey())
-                .addQueryParameter("code", code)
-                .addQueryParameter("redirect_uri", settings.redirectUri()).build();
-        String token = tokenFrom(get(tokenUrl));
-        String body = get(endpoint.newBuilder().addPathSegments("oauth2.0/me")
-                .addQueryParameter("access_token", token).addQueryParameter("fmt", "json").build());
+        URI tokenUri = uri("oauth2.0/token",
+                "grant_type", "authorization_code",
+                "client_id", settings.appId(),
+                "client_secret", settings.appKey(),
+                "code", code,
+                "redirect_uri", settings.redirectUri());
+        String token = tokenFrom(get(tokenUri));
+        String body = get(uri("oauth2.0/me",
+                "access_token", token,
+                "fmt", "json"));
         try {
             var identity = json.readTree(body);
             String openId = identity.path("openid").asText();
@@ -60,17 +73,40 @@ public final class QqHttpIdentityProvider implements QqIdentityProvider {
         }
     }
 
-    private String get(HttpUrl url) {
-        try (Response response = http.newCall(new Request.Builder().url(url).get().build()).execute()) {
-            var body = response.body();
-            if (!response.isSuccessful() || body == null || body.contentLength() > MAX_RESPONSE_BYTES) throw authError();
-            var source = body.source();
-            if (source.request(MAX_RESPONSE_BYTES + 1L)) throw authError();
-            return source.readUtf8();
+    private URI uri(String path, String... pairs) {
+        StringBuilder query = new StringBuilder();
+        for (int i = 0; i < pairs.length; i += 2) {
+            if (i > 0) query.append('&');
+            query.append(encode(pairs[i])).append('=').append(encode(pairs[i + 1]));
+        }
+        return URI.create(endpoint.resolve(path) + "?" + query);
+    }
+
+    private String get(URI uri) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(uri).timeout(callTimeout).GET().build();
+            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream body = response.body()) {
+                int status = response.statusCode();
+                long contentLength = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
+                if (status < 200 || status >= 300 || contentLength > MAX_RESPONSE_BYTES) throw authError();
+                byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+                if (bytes.length > MAX_RESPONSE_BYTES) throw authError();
+                return new String(bytes, StandardCharsets.UTF_8);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw authError();
+        } catch (BusinessException failure) {
+            throw failure;
         } catch (Exception failure) {
             // Do not attach the URL, provider response or exception: those can contain credentials.
             throw authError();
         }
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private static String tokenFrom(String response) {
