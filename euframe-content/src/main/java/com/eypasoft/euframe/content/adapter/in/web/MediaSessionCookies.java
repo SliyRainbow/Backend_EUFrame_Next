@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.utils.RandomTokens;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.BrowserSession;
 import jakarta.servlet.http.Cookie;
@@ -11,9 +12,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
 
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -32,7 +31,6 @@ public class MediaSessionCookies {
     public static final String COOKIE_NAME = "euframe_media";
     private static final Duration MAX_AGE = Duration.ofDays(180);
 
-    private final SecureRandom random = new SecureRandom();
     private final boolean secure;
     private final Supplier<Optional<String>> domain;
 
@@ -82,9 +80,7 @@ public class MediaSessionCookies {
 
     /** A new session, set as a cookie in this response. */
     public BrowserSession issue(HttpServletResponse response) {
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
-        BrowserSession session = new BrowserSession(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes));
+        BrowserSession session = new BrowserSession(RandomTokens.base64Url(32));
         ResponseCookie.ResponseCookieBuilder cookie = cookie(session.value());
         domain.get().ifPresent(cookie::domain);
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.build().toString());

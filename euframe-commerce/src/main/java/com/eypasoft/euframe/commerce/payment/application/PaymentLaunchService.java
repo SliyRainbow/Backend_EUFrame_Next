@@ -2,13 +2,12 @@ package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentLaunchTicketStore;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.RandomTokens;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -26,8 +25,6 @@ public class PaymentLaunchService {
 
     static final Duration DEFAULT_TTL = Duration.ofMinutes(5);
     static final String LAUNCH_PATH_PREFIX = "/api/v1/commerce/payments/launch/";
-
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PaymentLaunchTicketStore ticketStore;
     private final RuntimeSettingsProvider runtimeSettings;
@@ -138,9 +135,7 @@ public class PaymentLaunchService {
     }
 
     public String generateNonce() {
-        byte[] bytes = new byte[16];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return RandomTokens.base64Url(16);
     }
 
     static boolean isValidHttpsLaunchForm(PaymentForm form) {
@@ -189,8 +184,6 @@ public class PaymentLaunchService {
     }
 
     private static String generateTicket() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return RandomTokens.base64Url(32);
     }
 }
