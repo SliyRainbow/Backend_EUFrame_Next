@@ -1,8 +1,12 @@
 package com.eypasoft.euframe.commerce.product.application;
 
 import com.eypasoft.euframe.commerce.application.port.in.ProductSkuView;
+import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.domain.ProductStatus;
+import com.eypasoft.euframe.commerce.merchant.application.MerchantDirectory;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductCategoryPersistencePort;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductCategory;
@@ -10,21 +14,37 @@ import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
+import com.eypasoft.euframe.common.concurrent.BoundedReadExecutors;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class StorefrontServiceTest {
@@ -468,5 +488,252 @@ class StorefrontServiceTest {
                     assertThat(e.getStatus()).isEqualTo(400);
                     assertThat(e.getMessageKey()).isEqualTo("commerce.storefront.invalid_price_range");
                 });
+    }
+
+    // ------------------------------------------------------------------
+    // 并发只读扇出、空结果短路与异常解包
+    // ------------------------------------------------------------------
+
+    @Test
+    void discoveryRunsWave1FourWaysAndWave3TwoWaysConcurrentlyAndMatchesSequentialOutput() {
+        Product product = seed(1L, "上新", null, 1L, ProductStatus.LISTED);
+        Product promotedOnly = seed(2L, "活动专享", null, 1L, ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(promotedOnly.id(), "消费立减", new BigDecimal("0.50"), NOW.minusSeconds(60), null));
+
+        StorefrontDiscoveryView sequential = storefront.discovery();
+
+        CountDownLatch wave1Barrier = new CountDownLatch(4);
+        CountDownLatch wave3Barrier = new CountDownLatch(2);
+        Set<String> wave1Threads = ConcurrentHashMap.newKeySet();
+        Set<String> wave3Threads = ConcurrentHashMap.newKeySet();
+
+        ProductDiscountService realDiscounts = discounts.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC));
+        MerchantDirectory realMerchants = merchants.directory();
+
+        ProductPersistencePort concurrentProducts = mock(ProductPersistencePort.class);
+        when(concurrentProducts.findAvailableLatestIds(anyInt())).thenAnswer(inv -> {
+            awaitBarrier(wave1Barrier, wave1Threads);
+            return products.findAvailableLatestIds(inv.getArgument(0));
+        });
+        when(concurrentProducts.findCategoryPreviews(anyInt(), anyInt())).thenAnswer(inv -> {
+            awaitBarrier(wave1Barrier, wave1Threads);
+            return products.findCategoryPreviews(inv.getArgument(0), inv.getArgument(1));
+        });
+        when(concurrentProducts.findListedCardsByIds(anyCollection()))
+                .thenAnswer(inv -> products.findListedCardsByIds(inv.getArgument(0)));
+
+        ProductCategoryPersistencePort concurrentCategories = mock(ProductCategoryPersistencePort.class);
+        when(concurrentCategories.findActive()).thenAnswer(inv -> {
+            awaitBarrier(wave1Barrier, wave1Threads);
+            return categories.findActive();
+        });
+
+        ProductDiscountService concurrentDiscounts = mock(ProductDiscountService.class);
+        when(concurrentDiscounts.promotedSales(anyInt())).thenAnswer(inv -> {
+            awaitBarrier(wave1Barrier, wave1Threads);
+            return realDiscounts.promotedSales(inv.getArgument(0));
+        });
+        when(concurrentDiscounts.activeDiscountsOf(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(wave3Barrier, wave3Threads);
+            return realDiscounts.activeDiscountsOf(inv.getArgument(0));
+        });
+
+        MerchantDirectory concurrentMerchants = mock(MerchantDirectory.class);
+        when(concurrentMerchants.summariesOf(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(wave3Barrier, wave3Threads);
+            return realMerchants.summariesOf(inv.getArgument(0));
+        });
+
+        ExecutorService executor = new StorefrontReadExecutorConfig().storefrontReadExecutor(6, 16);
+        try {
+            StorefrontService parallel = new StorefrontService(
+                    concurrentProducts, concurrentCategories, concurrentMerchants, settings, concurrentDiscounts, executor);
+            StorefrontDiscoveryView parallelResult = parallel.discovery();
+
+            assertThat(parallelResult).isEqualTo(sequential);
+            assertThat(wave1Threads).hasSize(4).allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+            assertThat(wave3Threads).hasSize(2).allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+            assertThat(parallelResult.arrivals()).extracting(v -> v.product().id())
+                    .containsExactly(promotedOnly.id(), product.id());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void discoveryShortCircuitsWave2AndWave3WhenWave1HasNoProductIds() {
+        ProductPersistencePort mockProducts = mock(ProductPersistencePort.class);
+        when(mockProducts.findAvailableLatestIds(anyInt())).thenReturn(List.of());
+        when(mockProducts.findCategoryPreviews(anyInt(), anyInt())).thenReturn(List.of());
+
+        ProductCategoryPersistencePort mockCategories = mock(ProductCategoryPersistencePort.class);
+        when(mockCategories.findActive()).thenReturn(categories.findActive());
+
+        MerchantDirectory mockMerchants = mock(MerchantDirectory.class);
+        ProductDiscountService mockDiscounts = mock(ProductDiscountService.class);
+        when(mockDiscounts.promotedSales(anyInt())).thenReturn(List.of());
+
+        ExecutorService executor = new StorefrontReadExecutorConfig().storefrontReadExecutor(6, 16);
+        try {
+            StorefrontService service = new StorefrontService(
+                    mockProducts, mockCategories, mockMerchants, settings, mockDiscounts, executor);
+            StorefrontDiscoveryView result = service.discovery();
+
+            assertThat(result).isEqualTo(new StorefrontDiscoveryView(List.of(), List.of(), List.of()));
+            verify(mockProducts, never()).findListedCardsByIds(anyCollection());
+            verify(mockMerchants, never()).summariesOf(anyCollection());
+            verify(mockDiscounts, never()).activeDiscountsOf(anyCollection());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void listRunsMerchantAndDiscountEnrichmentConcurrentlyAndShortCircuitsEmptyPage() {
+        Product product = seed(1L, "在售商品", null, 1L, ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(product.id(), "限时折扣", new BigDecimal("0.80"), NOW.minusSeconds(60), null));
+
+        var sequential = storefront.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20));
+
+        CountDownLatch barrier = new CountDownLatch(2);
+        Set<String> threads = ConcurrentHashMap.newKeySet();
+        MerchantDirectory realMerchants = merchants.directory();
+        ProductDiscountService realDiscounts = discounts.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        MerchantDirectory concurrentMerchants = mock(MerchantDirectory.class);
+        when(concurrentMerchants.summariesOf(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(barrier, threads);
+            return realMerchants.summariesOf(inv.getArgument(0));
+        });
+
+        ProductDiscountService concurrentDiscounts = mock(ProductDiscountService.class);
+        when(concurrentDiscounts.activeDiscountsOf(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(barrier, threads);
+            return realDiscounts.activeDiscountsOf(inv.getArgument(0));
+        });
+
+        ExecutorService executor = new StorefrontReadExecutorConfig().storefrontReadExecutor(6, 16);
+        try {
+            StorefrontService parallel = new StorefrontService(
+                    products, categories, concurrentMerchants, settings, concurrentDiscounts, executor);
+            var parallelPage = parallel.list(null, null, StorefrontSort.LATEST, new PageWindow(0, 20));
+
+            assertThat(parallelPage).isEqualTo(sequential);
+            assertThat(threads).hasSize(2).allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+
+            MerchantDirectory emptyPageMerchants = mock(MerchantDirectory.class);
+            ProductDiscountService emptyPageDiscounts = mock(ProductDiscountService.class);
+            StorefrontService emptyCheckService = new StorefrontService(
+                    products, categories, emptyPageMerchants, settings, emptyPageDiscounts, executor);
+            var emptyPage = emptyCheckService.list(null, "不存在的关键词", StorefrontSort.LATEST, new PageWindow(0, 20));
+
+            assertThat(emptyPage.content()).isEmpty();
+            verify(emptyPageMerchants, never()).summariesOf(anyCollection());
+            verify(emptyPageDiscounts, never()).activeDiscountsOf(anyCollection());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void getRunsMerchantCheckAndDiscountReadConcurrentlyAndPropagatesBusinessException() {
+        Product product = seed(1L, "详情商品", null, 1L, ProductStatus.LISTED);
+        discounts.save(new ProductDiscount(product.id(), "立减", new BigDecimal("0.75"), NOW.minusSeconds(60), null));
+
+        StorefrontProductView sequential = storefront.get(product.id());
+
+        CountDownLatch barrier = new CountDownLatch(2);
+        Set<String> threads = ConcurrentHashMap.newKeySet();
+        MerchantDirectory realMerchants = merchants.directory();
+        ProductDiscountService realDiscounts = discounts.service(products, merchants, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        MerchantDirectory concurrentMerchants = mock(MerchantDirectory.class);
+        when(concurrentMerchants.requireActive(anyLong())).thenAnswer(inv -> {
+            awaitBarrier(barrier, threads);
+            return realMerchants.requireActive(inv.getArgument(0));
+        });
+        when(concurrentMerchants.summaryOf(any())).thenAnswer(inv -> realMerchants.summaryOf(inv.getArgument(0)));
+
+        ProductDiscountService concurrentDiscounts = mock(ProductDiscountService.class);
+        when(concurrentDiscounts.activeDiscountsOf(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(barrier, threads);
+            return realDiscounts.activeDiscountsOf(inv.getArgument(0));
+        });
+
+        ExecutorService executor = new StorefrontReadExecutorConfig().storefrontReadExecutor(6, 16);
+        try {
+            StorefrontService parallel = new StorefrontService(
+                    products, categories, concurrentMerchants, settings, concurrentDiscounts, executor);
+            StorefrontProductView parallelView = parallel.get(product.id());
+
+            assertThat(parallelView).isEqualTo(sequential);
+            assertThat(threads).hasSize(2).allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+
+            merchants.withShop(MERCHANT, OWNER, MerchantStatus.SUSPENDED);
+            StorefrontService failingService = new StorefrontService(
+                    products, categories, merchants.directory(), settings, realDiscounts, executor);
+            assertThatThrownBy(() -> failingService.get(product.id()))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getStatus()).isEqualTo(404);
+                        assertThat(e.getMessageKey()).isEqualTo("commerce.merchant.not_found");
+                    });
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void springConfigBindsStorefrontReadExecutorPropertiesAndShutsDownOnClose() {
+        BoundedReadExecutors.BoundedReadExecutor[] captured = new BoundedReadExecutors.BoundedReadExecutor[1];
+        new ApplicationContextRunner()
+                .withUserConfiguration(StorefrontReadExecutorConfig.class)
+                .withPropertyValues(
+                        "app.storefront.read-pool.size=4",
+                        "app.storefront.read-pool.queue-capacity=8")
+                .run(context -> {
+                    assertThat(context).hasBean(StorefrontReadExecutorConfig.BEAN_NAME);
+                    ExecutorService bean = context.getBean(StorefrontReadExecutorConfig.BEAN_NAME, ExecutorService.class);
+                    assertThat(bean).isInstanceOf(BoundedReadExecutors.BoundedReadExecutor.class);
+                    BoundedReadExecutors.BoundedReadExecutor pool = (BoundedReadExecutors.BoundedReadExecutor) bean;
+                    captured[0] = pool;
+                    assertThat(pool.getCorePoolSize()).isEqualTo(4);
+                    assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
+                    assertThat(pool.getQueueCapacity()).isEqualTo(8);
+                    assertThat(pool.getThreadNamePrefix()).isEqualTo("storefront-read-");
+                    assertThat(pool.getRejectedExecutionHandler())
+                            .isInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class);
+                });
+        assertThat(captured[0]).isNotNull();
+        assertThat(captured[0].isShutdown()).isTrue();
+    }
+
+    @Test
+    void parallelStorefrontMethodsHaveNoOuterTransactionalAnnotation() throws NoSuchMethodException {
+        assertThat(StorefrontService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        Method discovery = StorefrontService.class.getMethod("discovery");
+        Method get = StorefrontService.class.getMethod("get", long.class);
+        Method list4 = StorefrontService.class.getMethod("list", Long.class, String.class, StorefrontSort.class, PageWindow.class);
+        Method list5 = StorefrontService.class.getMethod("list", Long.class, Long.class, String.class, StorefrontSort.class, PageWindow.class);
+        Method list6 = StorefrontService.class.getMethod("list", Long.class, Long.class, String.class,
+                StorefrontSort.class, StorefrontFilter.class, PageWindow.class);
+        assertThat(discovery.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(get.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(list4.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(list5.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(list6.isAnnotationPresent(Transactional.class)).isFalse();
+    }
+
+    private static void awaitBarrier(CountDownLatch barrier, Set<String> threads) {
+        threads.add(Thread.currentThread().getName());
+        barrier.countDown();
+        try {
+            if (!barrier.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Expected concurrent execution, but barrier timed out with remaining="
+                        + barrier.getCount());
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while awaiting barrier", ex);
+        }
     }
 }
