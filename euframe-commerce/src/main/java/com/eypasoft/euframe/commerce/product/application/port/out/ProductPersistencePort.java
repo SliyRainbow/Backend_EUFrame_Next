@@ -72,15 +72,6 @@ public interface ProductPersistencePort {
      */
     List<String> suggestListedTitles(String keyword, int limit);
 
-    /**
-     * 按 id 批量取在售商品（含规格）。
-     *
-     * <p>「我收藏的商品」这类先拿到一串 id 再取详情的场景用它——逐个 findById
-     * 在一页二十件时就是二十次往返。顺序由调用方负责：这里按 id 返回，
-     * 不保证与入参同序。</p>
-     */
-    List<Product> findListedByIds(Collection<Long> productIds);
-
     /** 最近上架且至少有一个可购买规格的商品 ID；供导购合并批量加载卡片。 */
     List<Long> findAvailableLatestIds(int limit);
 
@@ -117,7 +108,7 @@ public interface ProductPersistencePort {
      * 按 id 批量取商品标题与封面缩略图，<strong>不论状态</strong>。
      *
      * <p>商户与平台后台列评价时要显示「评的是哪件」，已下架的商品上的评价也照样要列出来，
-     * 所以这里不能复用只认在售商品的 {@link #findListedByIds}。只取标题与封面两列，
+     * 所以这里不能复用只认在售商品的 {@link #findListedCardsByIds}。只取标题与封面两列，
      * 不为摘要信息装配整个聚合。查不到的 id 不出现在结果里。</p>
      */
     Map<Long, ProductBrief> findBriefs(Collection<Long> productIds);

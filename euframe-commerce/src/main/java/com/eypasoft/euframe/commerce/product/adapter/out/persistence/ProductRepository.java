@@ -34,10 +34,6 @@ interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     @Query("SELECT COUNT(p) > 0 FROM ProductEntity p WHERE p.id = :id AND p.status = :status" + ACTIVE_SHOP)
     boolean existsByIdAndStatus(@Param("id") Long id, @Param("status") String status);
 
-    /** 按 id 批量取某状态的商品：「我收藏的商品」先拿到一串 id，再一次取回详情。 */
-    @Query("SELECT p FROM ProductEntity p WHERE p.id IN :ids AND p.status = :status" + ACTIVE_SHOP)
-    List<ProductEntity> findByIdInAndStatus(@Param("ids") Collection<Long> ids, @Param("status") String status);
-
     /**
      * 货架只摆营业中的店的商品：店铺被平台暂停或关闭，商品各自的状态不动（恢复营业就原样回来），
      * 但不再出现在货架与联想里。按店铺主键探测，每件商品一次索引查找。

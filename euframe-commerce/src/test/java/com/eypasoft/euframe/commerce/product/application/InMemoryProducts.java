@@ -235,16 +235,6 @@ public final class InMemoryProducts implements ProductPersistencePort {
         stored.remove(productId);
     }
 
-    @Override
-    public List<Product> findListedByIds(java.util.Collection<Long> productIds) {
-        if (productIds == null || productIds.isEmpty()) return List.of();
-        // 与真实适配器同约定：只返回在售的，且不保证与入参同序
-        return productIds.stream()
-                .map(stored::get)
-                .filter(product -> product != null && product.status() == ProductStatus.LISTED)
-                .toList();
-    }
-
     private List<Product> findAvailableLatest(int limit) {
         return stored.values().stream().filter(product -> product.status() == ProductStatus.LISTED)
                 .filter(product -> product.skus().stream().anyMatch(sku -> sku.isActive() && (sku.stockQuantity() == null || sku.stockQuantity() > 0)))
@@ -259,7 +249,13 @@ public final class InMemoryProducts implements ProductPersistencePort {
     @Override
     public List<ProductCard> findListedCardsByIds(java.util.Collection<Long> productIds) {
         listedCardsByIdsCalls++;
-        return findListedByIds(productIds).stream().map(InMemoryProducts::toCard).toList();
+        if (productIds == null || productIds.isEmpty()) return List.of();
+        // 与真实适配器同约定：只返回在售的，且不保证与入参同序
+        return productIds.stream()
+                .map(stored::get)
+                .filter(product -> product != null && product.status() == ProductStatus.LISTED)
+                .map(InMemoryProducts::toCard)
+                .toList();
     }
 
     public int listedCardsByIdsCalls() {
