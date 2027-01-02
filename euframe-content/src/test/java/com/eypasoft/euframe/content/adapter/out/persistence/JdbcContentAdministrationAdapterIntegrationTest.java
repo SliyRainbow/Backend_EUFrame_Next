@@ -180,6 +180,88 @@ class JdbcContentAdministrationAdapterIntegrationTest {
     }
 
     @Test
+    void findReturnsZeroChapterCountForLiteratureWithoutChaptersAndShortCircuitsPartialFirstPage() {
+        OffsetDateTime t1 = OffsetDateTime.parse("2026-08-04T10:00:00Z");
+        long emptyLit = insertArticle(21, "LITERATURE", "DRAFT", "ZeroChapter Novel", t1, t1);
+        insertLiterature(emptyLit, 0, 0);
+
+        PageResult<ContentAdministrationView.Item> page =
+                adapter.find(ArticleType.LITERATURE, ArticleStatus.DRAFT, "ZeroChapter", new PageWindow(0, 10));
+
+        assertEquals(1L, page.totalElements());
+        assertEquals(1, page.content().size());
+        assertEquals(emptyLit, page.content().getFirst().id());
+        assertEquals(0, page.content().getFirst().chapterCount());
+        assertEquals(0, page.content().getFirst().wordCount());
+
+        PageResult<ContentAdministrationView.Item> emptyPage =
+                adapter.find(ArticleType.LITERATURE, ArticleStatus.DRAFT, "NoSuchTitleXYZ", new PageWindow(0, 10));
+        assertEquals(0L, emptyPage.totalElements());
+        assertTrue(emptyPage.content().isEmpty());
+    }
+
+    @Test
+    void findReviewQueueTypeFilteredFullPageCombinesSubmissionAndRevisionCountsAndZeroChapterFallback() {
+        OffsetDateTime t1 = OffsetDateTime.parse("2020-01-02T00:01:00Z");
+        OffsetDateTime t2 = OffsetDateTime.parse("2020-01-02T00:02:00Z");
+        OffsetDateTime t3 = OffsetDateTime.parse("2020-01-02T00:03:00Z");
+
+        long subLitZeroChapters = insertArticle(31, "LITERATURE", "IN_REVIEW", "Zero Chapter Lit Sub", t1, t1);
+        long revLit = insertArticle(32, "LITERATURE", "PUBLISHED", "Lit With Revision", t1, t1);
+        long subLitTwoChapters = insertArticle(33, "LITERATURE", "IN_REVIEW", "Two Chapter Lit Sub", t1, t3);
+        long otherTypeSub = insertArticle(34, "VIDEO", "IN_REVIEW", "Other Video Sub", t1, t1);
+
+        insertLiterature(subLitZeroChapters, 0, 0);
+        insertLiterature(revLit, 900, 3);
+        insertLiterature(subLitTwoChapters, 1800, 2);
+        insertRevision(revLit, "IN_REVIEW", "{\"title\":\"Rev Lit Title\"}", t2);
+
+        long expectedLitQueueCount = jdbc.queryForObject("""
+                SELECT (SELECT COUNT(*) FROM content.article a
+                        WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL AND a.article_type = 'LITERATURE')
+                     + (SELECT COUNT(*) FROM content.article_revision r
+                        JOIN content.article a ON a.id = r.article_id
+                        WHERE r.status = 'IN_REVIEW' AND a.deleted_at IS NULL AND a.article_type = 'LITERATURE')
+                """, Long.class);
+
+        PageResult<ContentAdministrationView.QueueItem> fullFirstPage =
+                adapter.findReviewQueue(ArticleType.LITERATURE, null, new PageWindow(0, 2));
+
+        assertEquals(expectedLitQueueCount, fullFirstPage.totalElements());
+        assertEquals(2, fullFirstPage.content().size());
+        assertEquals(subLitZeroChapters, fullFirstPage.content().getFirst().id());
+        assertEquals(0, fullFirstPage.content().getFirst().chapterCount());
+        assertEquals(revLit, fullFirstPage.content().get(1).id());
+        assertEquals(3, fullFirstPage.content().get(1).chapterCount());
+
+        PageResult<ContentAdministrationView.QueueItem> partialVideoPage =
+                adapter.findReviewQueue(ArticleType.VIDEO, ContentAdministrationView.ReviewSubject.SUBMISSION,
+                        new PageWindow(0, 50));
+        assertTrue(partialVideoPage.content().stream().anyMatch(i -> i.id() == otherTypeSub));
+        assertEquals(partialVideoPage.content().size(), partialVideoPage.totalElements());
+    }
+
+    @Test
+    void findReviewRecordCountsAuthorSubmissionsAndRejectionsExcludingDeleted() {
+        OffsetDateTime t1 = OffsetDateTime.parse("2026-08-05T10:00:00Z");
+        long inReview = insertArticle(41, "VIDEO", "IN_REVIEW", "Target Review Article", t1, t1);
+        insertArticle(42, "VIDEO", "PUBLISHED", "Published Article", t1, t1);
+        insertArticle(43, "GAME", "REJECTED", "Rejected Article One", t1, t1);
+        insertArticle(44, "MUSIC", "REJECTED", "Rejected Article Two", t1, t1);
+        long deletedRejected = insertArticle(45, "VIDEO", "REJECTED", "Deleted Rejected Article", t1, t1);
+        jdbc.update("UPDATE content.article SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", deletedRejected);
+
+        var record = adapter.findReviewRecord(inReview).orElseThrow();
+        assertEquals(inReview, record.id());
+        assertEquals(AUTHOR_ID, record.author().id());
+        assertEquals("admin-content-it-user", record.author().username());
+        assertEquals(4L, record.author().submissionCount());
+        assertEquals(2L, record.author().rejectedCount());
+
+        assertTrue(adapter.findReviewRecord(deletedRejected).isEmpty());
+    }
+
+    @Test
     void v194AdminTitleAndInReviewPartialIndexesExist() {
         List<String> indexes = jdbc.queryForList("""
                 SELECT indexname
