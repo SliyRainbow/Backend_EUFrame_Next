@@ -247,6 +247,132 @@ class ReportServiceTest {
     }
 
     @Test
+    void listMineSkipsCountOnPartialFirstPage() {
+        when(reports.pageByReporter(REPORTER, "OPEN", 0L, 20))
+                .thenReturn(List.of(record(1L, "TOPIC", 42L, "OPEN")));
+        ReportService service = service(topicResolver(Map.of()));
+
+        var page = service.listMine(REPORTER, "OPEN", 1, 20);
+
+        assertEquals(1L, page.totalElements());
+        assertEquals(1, page.content().size());
+        verify(reports, never()).countByReporter(anyLong(), any());
+    }
+
+    @Test
+    void listMineCountsOnFullFirstPageAndLaterPages() {
+        when(reports.pageByReporter(REPORTER, "OPEN", 0L, 2))
+                .thenReturn(List.of(record(2L, "TOPIC", 42L, "OPEN"), record(1L, "TOPIC", 43L, "OPEN")));
+        when(reports.countByReporter(REPORTER, "OPEN")).thenReturn(5L);
+        when(reports.pageByReporter(REPORTER, "OPEN", 2L, 2))
+                .thenReturn(List.of(record(3L, "TOPIC", 44L, "OPEN")));
+        ReportService service = service(topicResolver(Map.of()));
+
+        var firstPage = service.listMine(REPORTER, "OPEN", 1, 2);
+        var secondPage = service.listMine(REPORTER, "OPEN", 2, 2);
+
+        assertEquals(5L, firstPage.totalElements());
+        assertEquals(5L, secondPage.totalElements());
+        verify(reports).pageByReporter(REPORTER, "OPEN", 0L, 2);
+        verify(reports).pageByReporter(REPORTER, "OPEN", 2L, 2);
+    }
+
+    @Test
+    void listMineSkipsCountAndTargetResolutionOnEmptyFirstPage() {
+        ReportTargetRegistry targetsMock = mock(ReportTargetRegistry.class);
+        when(reports.pageByReporter(REPORTER, null, 0L, 20)).thenReturn(List.of());
+        ReportService service = new ReportService(reports, targetsMock, accounts, noSanctions(), notifications);
+
+        var page = service.listMine(REPORTER, null, 1, 20);
+
+        assertTrue(page.content().isEmpty());
+        assertEquals(0L, page.totalElements());
+        verify(reports, never()).countByReporter(anyLong(), any());
+        verify(targetsMock, never()).resolveAll(any());
+    }
+
+    @Test
+    void listMineCountsButSkipsTargetResolutionOnEmptyLaterPage() {
+        ReportTargetRegistry targetsMock = mock(ReportTargetRegistry.class);
+        when(reports.pageByReporter(REPORTER, "OPEN", 20L, 20)).thenReturn(List.of());
+        when(reports.countByReporter(REPORTER, "OPEN")).thenReturn(7L);
+        ReportService service = new ReportService(reports, targetsMock, accounts, noSanctions(), notifications);
+
+        var page = service.listMine(REPORTER, "OPEN", 2, 20);
+
+        assertTrue(page.content().isEmpty());
+        assertEquals(7L, page.totalElements());
+        verify(reports).countByReporter(REPORTER, "OPEN");
+        verify(targetsMock, never()).resolveAll(any());
+    }
+
+    @Test
+    void listSkipsCountOnPartialFirstPage() {
+        when(reports.page("OPEN", "TOPIC", 0L, 20))
+                .thenReturn(List.of(record(1L, "TOPIC", 42L, "OPEN")));
+        ReportService service = service(topicResolver(Map.of()));
+
+        var page = service.list("OPEN", "TOPIC", 1, 20);
+
+        assertEquals(1L, page.totalElements());
+        assertEquals(1, page.content().size());
+        verify(reports, never()).count(any(), any());
+    }
+
+    @Test
+    void listCountsOnFullFirstPageAndLaterPages() {
+        when(reports.page("OPEN", null, 0L, 2))
+                .thenReturn(List.of(record(2L, "TOPIC", 42L, "OPEN"), record(1L, "TOPIC", 43L, "OPEN")));
+        when(reports.count("OPEN", null)).thenReturn(9L);
+        when(reports.page("OPEN", null, 2L, 2))
+                .thenReturn(List.of(record(3L, "TOPIC", 44L, "OPEN")));
+        ReportService service = service(topicResolver(Map.of()));
+
+        var firstPage = service.list("OPEN", null, 1, 2);
+        var secondPage = service.list("OPEN", null, 2, 2);
+
+        assertEquals(9L, firstPage.totalElements());
+        assertEquals(9L, secondPage.totalElements());
+        verify(reports).page("OPEN", null, 0L, 2);
+        verify(reports).page("OPEN", null, 2L, 2);
+    }
+
+    @Test
+    void listSkipsCountAndDownstreamEnrichmentOnEmptyFirstPage() {
+        ReportTargetRegistry targetsMock = mock(ReportTargetRegistry.class);
+        UserSanctionQuery sanctionsMock = mock(UserSanctionQuery.class);
+        when(reports.page("OPEN", "TOPIC", 0L, 20)).thenReturn(List.of());
+        ReportService service = new ReportService(reports, targetsMock, accounts, sanctionsMock, notifications);
+
+        var page = service.list("OPEN", "TOPIC", 1, 20);
+
+        assertTrue(page.content().isEmpty());
+        assertEquals(0L, page.totalElements());
+        verify(reports, never()).count(any(), any());
+        verify(targetsMock, never()).resolveAll(any());
+        verify(accounts, never()).findByIds(any());
+        verify(sanctionsMock, never()).findMutedUserIds(any());
+    }
+
+    @Test
+    void listCountsButSkipsDownstreamEnrichmentOnEmptyLaterPage() {
+        ReportTargetRegistry targetsMock = mock(ReportTargetRegistry.class);
+        UserSanctionQuery sanctionsMock = mock(UserSanctionQuery.class);
+        when(reports.page("OPEN", null, 20L, 20)).thenReturn(List.of());
+        when(reports.count("OPEN", null)).thenReturn(12L);
+        ReportService service = new ReportService(reports, targetsMock, accounts, sanctionsMock, notifications);
+
+        var page = service.list("OPEN", null, 2, 20);
+
+        assertTrue(page.content().isEmpty());
+        assertEquals(12L, page.totalElements());
+        verify(reports).count("OPEN", null);
+        verify(targetsMock, never()).resolveAll(any());
+        verify(accounts, never()).findByIds(any());
+        verify(sanctionsMock, never()).findMutedUserIds(any());
+    }
+
+    @Test
     void refusesToHandleAnAlreadyClosedReport() {
         when(reports.findById(5L)).thenReturn(Optional.of(record(5L, "TOPIC", 42L, "RESOLVED")));
         ReportService service = service(topicResolver(Map.of()));

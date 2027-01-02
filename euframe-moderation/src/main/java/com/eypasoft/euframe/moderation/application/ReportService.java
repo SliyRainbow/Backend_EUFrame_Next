@@ -85,8 +85,14 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         int pageSize = PageSizePolicy.PUBLIC.resolve(size);
         int pageIndex = Math.max(0, page - 1);
 
-        long total = reports.countByReporter(reporterId, normalizedStatus);
         List<ReportRecord> rows = reports.pageByReporter(reporterId, normalizedStatus, (long) pageIndex * pageSize, pageSize);
+        long total = (pageIndex == 0 && rows.size() < pageSize)
+                ? rows.size()
+                : reports.countByReporter(reporterId, normalizedStatus);
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+        }
+
         Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
 
         List<ReportView.MyItem> items = rows.stream()
@@ -105,8 +111,13 @@ public class ReportService implements SubmitReportUseCase, ManageReportsUseCase,
         int pageSize = PageSizePolicy.BACKOFFICE.resolve(size);
         int pageIndex = Math.max(0, page - 1);
 
-        long total = reports.count(normalizedStatus, normalizedType);
         List<ReportRecord> rows = reports.page(normalizedStatus, normalizedType, (long) pageIndex * pageSize, pageSize);
+        long total = (pageIndex == 0 && rows.size() < pageSize)
+                ? rows.size()
+                : reports.count(normalizedStatus, normalizedType);
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+        }
 
         Map<ReportTargetType, Map<Long, ReportTarget>> resolved = targets.resolveAll(groupTargetIds(rows));
         // 被举报内容的作者也要进人名表（列表要显示"谁发的"并支持一键禁言）
