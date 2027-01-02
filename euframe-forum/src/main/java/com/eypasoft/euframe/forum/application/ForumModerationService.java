@@ -182,9 +182,14 @@ public class ForumModerationService implements ManageForumUseCase {
         int pageSize = clampSize(size);
         int pageIndex = Math.max(0, page - 1);
 
-        long total = topics.countForAdmin(normalizedStatus, boardId, normalizedKeyword);
         List<TopicRecord> rows = topics.pageForAdmin(normalizedStatus, boardId, normalizedKeyword,
                 pageIndex * pageSize, pageSize);
+        long total = (pageIndex == 0 && rows.size() < pageSize)
+                ? rows.size()
+                : topics.countForAdmin(normalizedStatus, boardId, normalizedKeyword);
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+        }
         Map<Long, AuthorSummary> authorMap = authors.findByIds(
                 rows.stream().map(TopicRecord::authorId).collect(Collectors.toSet()));
         List<ForumAdministrationView.TopicItem> items = rows.stream()
@@ -377,9 +382,14 @@ public class ForumModerationService implements ManageForumUseCase {
         int pageSize = clampSize(size);
         int pageIndex = Math.max(0, page - 1);
 
-        long total = replies.countForAdmin(normalizedStatus, topicId, authorId, normalizedKeyword);
         List<AdminReplyRecord> rows = replies.pageForAdmin(
                 normalizedStatus, topicId, authorId, normalizedKeyword, pageIndex * pageSize, pageSize);
+        long total = (pageIndex == 0 && rows.size() < pageSize)
+                ? rows.size()
+                : replies.countForAdmin(normalizedStatus, topicId, authorId, normalizedKeyword);
+        if (rows.isEmpty()) {
+            return PageResult.of(List.of(), new PageWindow(pageIndex, pageSize), total);
+        }
 
         Map<Long, AuthorSummary> authorMap = replyAuthors(rows);
         List<ForumAdministrationView.ReplyItem> items = rows.stream()

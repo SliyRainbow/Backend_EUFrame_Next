@@ -4,6 +4,7 @@ import com.eypasoft.euframe.content.application.query.ContentAccessPolicy;
 
 import com.eypasoft.euframe.content.api.query.ContentScope;
 import com.eypasoft.euframe.common.service.BusinessClock;
+import com.eypasoft.euframe.common.utils.SplitMix64;
 import com.eypasoft.euframe.content.application.port.out.ContentRecommendationReader;
 import com.eypasoft.euframe.content.api.query.ContentFeatures;
 import com.eypasoft.euframe.content.api.query.ScoredContent;
@@ -310,17 +311,11 @@ public class JdbcContentRecommendationReader implements ContentRecommendationRea
         long range = span + 1L;
         Set<Long> pivots = new LinkedHashSet<>(DISCOVERY_PIVOTS);
         for (int i = 0; i < DISCOVERY_PIVOTS; i++) {
-            long mixed = splitMix64(seed + i * 0x9E3779B97F4A7C15L);
+            long mixed = SplitMix64.mix(seed + i * SplitMix64.GOLDEN_GAMMA);
             long offset = range == 0L ? mixed : Long.remainderUnsigned(mixed, range);
             pivots.add(minId + offset);
         }
         return new ArrayList<>(pivots);
-    }
-
-    private static long splitMix64(long z) {
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        return z ^ (z >>> 31);
     }
 
     @Override

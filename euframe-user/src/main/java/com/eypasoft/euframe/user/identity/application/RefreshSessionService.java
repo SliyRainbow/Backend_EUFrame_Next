@@ -3,6 +3,7 @@ package com.eypasoft.euframe.user.identity.application;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.user.identity.application.port.in.RefreshSessionUseCase;
 import com.eypasoft.euframe.user.identity.application.port.out.IdentityAccountPersistencePort;
 import com.eypasoft.euframe.user.identity.application.port.out.RefreshSessionPersistencePort;
@@ -16,12 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -326,7 +325,7 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         session.setApplicationId(applicationId);
         session.setClientChannel(channel);
         session.setRefreshSelector(selector);
-        session.setRefreshVerifierHash(sha256Hex(verifier));
+        session.setRefreshVerifierHash(Sha256.hex(verifier, StandardCharsets.US_ASCII));
         session.setTokenVersion(tokenVersion);
         session.setIssuedAt(now);
         session.setExpiresAt(expiresAt);
@@ -352,7 +351,7 @@ public class RefreshSessionService implements RefreshSessionUseCase {
     }
 
     private static boolean matchesVerifier(String verifier, RefreshSession session) {
-        return MessageDigest.isEqual(sha256Hex(verifier).getBytes(StandardCharsets.US_ASCII),
+        return MessageDigest.isEqual(Sha256.hex(verifier, StandardCharsets.US_ASCII).getBytes(StandardCharsets.US_ASCII),
                 session.getRefreshVerifierHash().getBytes(StandardCharsets.US_ASCII));
     }
 
@@ -360,14 +359,5 @@ public class RefreshSessionService implements RefreshSessionUseCase {
         byte[] buffer = new byte[bytes];
         RANDOM.nextBytes(buffer);
         return URL_ENCODER.encodeToString(buffer);
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.US_ASCII)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
     }
 }

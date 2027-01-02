@@ -1,13 +1,11 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.BrowserSession;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -53,12 +51,7 @@ public class MediaDownloadTickets {
     }
 
     private static String binding(long assetId, BrowserSession session) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(session.value().getBytes(StandardCharsets.UTF_8));
-            return assetId + ":" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+        return assetId + ":" + Sha256.base64Url(session.value());
     }
 
     public record Grant(String ticket, Instant expiresAt) {}

@@ -25,16 +25,15 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
     private static final String SHOP_KEYWORD_PREDICATE = """
             (
                 LOWER(o.order_no) LIKE :pattern ESCAPE '\\'
-                OR EXISTS (
-                    SELECT 1 FROM commerce.order_line l
-                    WHERE l.order_id = o.id
-                      AND (LOWER(l.product_title) LIKE :pattern ESCAPE '\\' OR LOWER(l.sku_name) LIKE :pattern ESCAPE '\\')
-                )
-                OR EXISTS (
-                    SELECT 1 FROM commerce.merchant m
-                    WHERE m.id = o.merchant_id
-                      AND LOWER(m.display_name) LIKE :pattern ESCAPE '\\'
-                )
+                OR o.id = ANY(ARRAY(
+                    SELECT l.order_id FROM commerce.order_line l
+                    WHERE LOWER(l.product_title) LIKE :pattern ESCAPE '\\'
+                       OR LOWER(l.sku_name) LIKE :pattern ESCAPE '\\'
+                ))
+                OR o.merchant_id = ANY(ARRAY(
+                    SELECT m.id FROM commerce.merchant m
+                    WHERE LOWER(m.display_name) LIKE :pattern ESCAPE '\\'
+                ))
             )""";
     private static final String PASS_KEYWORD_FILTER = """
              AND (
@@ -148,12 +147,17 @@ public class JdbcAccountRecordsReader implements AccountRecordsReader {
                     LIMIT :limit OFFSET :offset
                 )
                 SELECT s.id, s.kind, s.created_at, e.amount, e.balance_after, e.description,
-                       r.pay_no, r.status, r.channel, r.amount AS recharge_amount
+                       COALESCE(r_direct.pay_no, r_linked.pay_no) AS pay_no,
+                       COALESCE(r_direct.status, r_linked.status) AS status,
+                       COALESCE(r_direct.channel, r_linked.channel) AS channel,
+                       COALESCE(r_direct.amount, r_linked.amount) AS recharge_amount
                 FROM selected s
                 LEFT JOIN ledger.wallet_entry e ON s.kind = 'ENTRY' AND e.id = s.id AND e.user_id = :user AND e.asset_type = :asset
-                LEFT JOIN commerce.wallet_recharge r ON r.user_id = :user AND :asset = 'BALANCE'
-                  AND ((s.kind = 'RECHARGE' AND r.id = s.id)
-                    OR (s.kind = 'ENTRY' AND e.business_type = 'WALLET_RECHARGE' AND r.pay_no = e.business_key))
+                LEFT JOIN commerce.wallet_recharge r_direct
+                  ON :asset = 'BALANCE' AND s.kind = 'RECHARGE' AND r_direct.id = s.id AND r_direct.user_id = :user
+                LEFT JOIN commerce.wallet_recharge r_linked
+                  ON :asset = 'BALANCE' AND s.kind = 'ENTRY' AND e.business_type = 'WALLET_RECHARGE'
+                 AND r_linked.pay_no = e.business_key AND r_linked.user_id = :user
                 ORDER BY s.created_at DESC, s.kind, s.id DESC
                 """.formatted(combined), parameters, (rs, index) -> {
             String payNo = rs.getString("pay_no");
