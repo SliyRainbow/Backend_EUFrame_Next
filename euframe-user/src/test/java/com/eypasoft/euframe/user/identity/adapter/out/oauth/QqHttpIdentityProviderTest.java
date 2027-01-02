@@ -3,7 +3,6 @@ package com.eypasoft.euframe.user.identity.adapter.out.oauth;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.QqOAuthSettings;
 import tools.jackson.databind.json.JsonMapper;
-import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
@@ -13,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,8 +29,9 @@ class QqHttpIdentityProviderTest {
     void setUp() throws Exception {
         server = new MockWebServer();
         server.start();
-        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/"),
-                new OkHttpClient.Builder().callTimeout(2, TimeUnit.SECONDS).build());
+        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/").uri(),
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NEVER).build(),
+                Duration.ofSeconds(2));
     }
 
     @AfterEach
@@ -104,8 +106,9 @@ class QqHttpIdentityProviderTest {
 
     @Test
     void unresponsiveProviderIsBoundedByCallTimeout() {
-        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/"),
-                new OkHttpClient.Builder().callTimeout(150, TimeUnit.MILLISECONDS).build());
+        provider = new QqHttpIdentityProvider(JsonMapper.builder().build(), server.url("/").uri(),
+                HttpClient.newBuilder().connectTimeout(Duration.ofMillis(150)).followRedirects(HttpClient.Redirect.NEVER).build(),
+                Duration.ofMillis(150));
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
         expectFailure();
     }
