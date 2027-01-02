@@ -13,6 +13,10 @@ import java.util.Optional;
 /** Message facts and read transitions participate in the caller's database transaction. */
 public interface ChatMessagePersistencePort {
     List<ChatMessageView> recentConversations(long userId, PageWindow page);
+    default List<ChatMessageView> recentConversations(long userId, String keyword, Collection<Long> matchingPeerIds,
+                                                      boolean unreadOnly, PageWindow page) {
+        return recentConversations(userId, page);
+    }
     Map<Long, Long> unreadBySender(long userId, Collection<Long> senderIds);
     long unreadTotal(long userId);
     PageResult<ChatMessageView> history(long userId, long otherUserId, Long beforeId, PageWindow page);

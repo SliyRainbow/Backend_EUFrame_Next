@@ -8,11 +8,17 @@ import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /** Both HTTP contracts submit the same pricing and stock reservation command. */
 public record CheckoutRequest(@Size(max = CheckoutService.MAX_LINES_PER_CHECKOUT) List<@NotNull @Valid Item> items,
                               @Size(max = CheckoutService.MAX_LINES_PER_CHECKOUT) List<@NotNull Long> cartItemIds, Long addressId,
-                              @Size(max = CheckoutService.MAX_LINES_PER_CHECKOUT) List<@NotNull @Valid ConfirmedTotal> confirmedTotals) {
+                              @Size(max = CheckoutService.MAX_LINES_PER_CHECKOUT) List<@NotNull @Valid ConfirmedTotal> confirmedTotals,
+                              @Size(max = CheckoutService.MAX_LINES_PER_CHECKOUT) Map<@NotNull Long, String> buyerNotes) {
+    public CheckoutRequest(List<Item> items, List<Long> cartItemIds, Long addressId, List<ConfirmedTotal> confirmedTotals) {
+        this(items, cartItemIds, addressId, confirmedTotals, null);
+    }
+
     public record Item(@NotNull Long skuId, @Min(1) int quantity) { }
     public record ConfirmedTotal(@NotNull Long merchantId, @NotNull BigDecimal totalAmount, long totalPoints) { }
 

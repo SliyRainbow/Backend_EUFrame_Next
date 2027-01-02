@@ -258,14 +258,14 @@ class JpaOrderStorageAdapterTest {
                         OrderLine.of(11L, 102L, "Keychain", "Mini", null,
                                 new BigDecimal("19.90"), 200L, 1)),
                 "idem-batch-1", FIXED_NOW, OrderShipment.of(consignee),
-                new OrderCharges(new BigDecimal("8.00"), 80L, new BigDecimal("5.00")));
+                new OrderCharges(new BigDecimal("8.00"), 80L, new BigDecimal("5.00")), "请加固包装");
         ShopOrder second = ShopOrder.create(
                 "ORD-502", BUYER_ID, MERCHANT_ID + 1,
                 List.of(OrderLine.of(20L, 201L, "Badge", "Gold", null, null, 500L, 3)),
                 "idem-batch-1", FIXED_NOW, OrderShipment.of(consignee), OrderCharges.NONE);
 
         when(orders.insertBatch(any(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(501L, 502L));
         when(lines.insertBatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(9001L, 9002L, 9003L));
@@ -283,20 +283,24 @@ class JpaOrderStorageAdapterTest {
         assertThat(saved.get(0).lines()).extracting(OrderLine::productTitle)
                 .containsExactly("Acrylic Stand", "Keychain");
         assertThat(saved.get(0).shipment().consignee()).isEqualTo(consignee);
+        assertThat(saved.get(0).buyerNote()).isEqualTo("请加固包装");
 
         assertThat(saved.get(1).orderNo()).isEqualTo("ORD-502");
         assertThat(saved.get(1).totalAmount()).isEqualByComparingTo("0");
         assertThat(saved.get(1).totalPoints()).isEqualTo(1500L);
         assertThat(saved.get(1).lines()).extracting(OrderLine::id).containsExactly(9003L);
         assertThat(saved.get(1).shipment().consignee()).isEqualTo(consignee);
+        assertThat(saved.get(1).buyerNote()).isNull();
 
         ArgumentCaptor<String[]> orderNosCaptor = ArgumentCaptor.forClass(String[].class);
+        ArgumentCaptor<String[]> buyerNotesCaptor = ArgumentCaptor.forClass(String[].class);
         ArgumentCaptor<OffsetDateTime[]> createdAtsCaptor = ArgumentCaptor.forClass(OffsetDateTime[].class);
         verify(orders).insertBatch(
                 orderNosCaptor.capture(), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any(), createdAtsCaptor.capture(),
-                org.mockito.ArgumentMatchers.eq(FIXED_NOW));
+                any(), any(), any(), any(), any(), buyerNotesCaptor.capture(), any(), any(),
+                createdAtsCaptor.capture(), org.mockito.ArgumentMatchers.eq(FIXED_NOW));
         assertThat(orderNosCaptor.getValue()).containsExactly("ORD-501", "ORD-502");
+        assertThat(buyerNotesCaptor.getValue()).containsExactly("请加固包装", null);
         assertThat(createdAtsCaptor.getValue()).containsExactly(
                 FIXED_NOW.atOffset(ZoneOffset.UTC), FIXED_NOW.atOffset(ZoneOffset.UTC));
 

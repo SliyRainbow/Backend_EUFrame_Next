@@ -2,6 +2,7 @@ package com.eypasoft.euframe.message.chat.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import com.eypasoft.euframe.message.chat.application.port.out.ChatMessagePersistencePort;
 import com.eypasoft.euframe.message.chat.application.query.ChatMessageView;
 import org.springframework.stereotype.Repository;
@@ -27,6 +28,26 @@ public class JpaChatMessagePersistenceAdapter implements ChatMessagePersistenceP
     @Override
     public List<ChatMessageView> recentConversations(long userId, PageWindow page) {
         return messages.findRecentConversations(userId, page.offset(), page.size()).stream().map(this::view).toList();
+    }
+
+    @Override
+    public List<ChatMessageView> recentConversations(long userId, String keyword, Collection<Long> matchingPeerIds,
+                                                     boolean unreadOnly, PageWindow page) {
+        String trimmed = keyword == null ? null : keyword.trim();
+        String keywordPattern = (trimmed == null || trimmed.isEmpty())
+                ? null
+                : "%" + SqlLikePatterns.escape(trimmed) + "%";
+        if (!unreadOnly && keywordPattern == null) {
+            return recentConversations(userId, page);
+        }
+        Long[] peerIds = matchingPeerIds == null || matchingPeerIds.isEmpty()
+                ? new Long[0]
+                : matchingPeerIds.toArray(Long[]::new);
+        return messages.findRecentConversationsFiltered(
+                        userId, unreadOnly, keywordPattern, peerIds.length > 0, peerIds, page.offset(), page.size())
+                .stream()
+                .map(this::view)
+                .toList();
     }
 
     @Override

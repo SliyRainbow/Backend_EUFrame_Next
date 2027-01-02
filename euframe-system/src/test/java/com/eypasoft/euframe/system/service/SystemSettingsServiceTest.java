@@ -219,6 +219,16 @@ class SystemSettingsServiceTest {
                 .containsEntry("dailyPostLimit", 10)
                 .containsEntry("minLevelToPost", 2);
         assertThat(modules).containsEntry("market", false);
+        assertThat(published).containsEntry("allowPointsPayment", true);
+    }
+
+    @Test
+    void publishesMallAllowPointsPaymentFlag() {
+        when(configs.getConfig("mall_policy")).thenReturn(Map.of("allowPointsPayment", false));
+        var runtime = new RuntimeSettingsProviderImpl(configs, mock(SystemConfigurationSecrets.class));
+
+        assertThat(new SystemSettingsService(configs, runtime).getPublicSettings())
+                .containsEntry("allowPointsPayment", false);
     }
 
     @SuppressWarnings("unchecked")

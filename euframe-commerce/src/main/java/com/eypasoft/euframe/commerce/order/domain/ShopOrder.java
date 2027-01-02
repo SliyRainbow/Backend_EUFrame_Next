@@ -23,11 +23,15 @@ public final class ShopOrder {
     /** 未落库的新订单用它占位。 */
     public static final long UNSAVED_ID = 0L;
 
+    /** 买家订单备注最大长度，与 {@link OrderShipment#NOTE_MAX_LENGTH} 及取消理由保持一致。 */
+    public static final int BUYER_NOTE_MAX_LENGTH = 300;
+
     private final long id;
     private final String orderNo;
     private final long buyerUserId;
     private final long merchantId;
     private final String idempotencyKey;
+    private final String buyerNote;
     private final List<OrderLine> lines;
     private final OrderCharges charges;
     private final BigDecimal totalAmount;
@@ -48,7 +52,7 @@ public final class ShopOrder {
                       String idempotencyKey, List<OrderLine> lines,
                       OrderStatus status, PaymentMethod paymentMethod, Instant paidAt,
                       Instant cancelledAt, String cancelReason, Instant createdAt, OrderShipment shipment,
-                      Instant settledAt, OrderCharges charges) {
+                      Instant settledAt, OrderCharges charges, String buyerNote) {
         if (lines == null || lines.isEmpty()) {
             throw new IllegalArgumentException("order needs at least one line");
         }
@@ -71,6 +75,7 @@ public final class ShopOrder {
         this.buyerUserId = buyerUserId;
         this.merchantId = merchantId;
         this.idempotencyKey = idempotencyKey;
+        this.buyerNote = buyerNote;
         this.lines = List.copyOf(lines);
         this.charges = charges;
         this.totalAmount = goods.payableAmount(charges);
@@ -94,6 +99,12 @@ public final class ShopOrder {
     public static ShopOrder create(String orderNo, long buyerUserId, long merchantId,
                                    List<OrderLine> lines, String idempotencyKey, Instant now,
                                    OrderShipment shipment, OrderCharges charges) {
+        return create(orderNo, buyerUserId, merchantId, lines, idempotencyKey, now, shipment, charges, null);
+    }
+
+    public static ShopOrder create(String orderNo, long buyerUserId, long merchantId,
+                                   List<OrderLine> lines, String idempotencyKey, Instant now,
+                                   OrderShipment shipment, OrderCharges charges, String buyerNote) {
         if (buyerUserId <= 0) throw new IllegalArgumentException("buyerUserId must be positive");
         if (merchantId <= 0) throw new IllegalArgumentException("merchantId must be positive");
         if (shipment == null) {
@@ -101,7 +112,19 @@ public final class ShopOrder {
         }
         return new ShopOrder(UNSAVED_ID, orderNo, buyerUserId, merchantId,
                 normalizeKey(idempotencyKey), lines, OrderStatus.PENDING_PAYMENT, null, null, null, null,
-                now, shipment, null, charges);
+                now, shipment, null, charges, normalizeBuyerNote(buyerNote));
+    }
+
+    /** 规范化买家备注：裁剪空白、空串转 null、超过 {@link #BUYER_NOTE_MAX_LENGTH} 字符拒绝。 */
+    public static String normalizeBuyerNote(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.strip();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > BUYER_NOTE_MAX_LENGTH) {
+            throw new BusinessException(400, "commerce.order.buyer_note_too_long",
+                    "订单备注不能超过 " + BUYER_NOTE_MAX_LENGTH + " 个字符");
+        }
+        return trimmed;
     }
 
     /**
@@ -116,9 +139,9 @@ public final class ShopOrder {
                                       OrderStatus status, PaymentMethod paymentMethod, Instant paidAt,
                                       Instant cancelledAt, String cancelReason, Instant createdAt,
                                       OrderShipment shipment, Instant settledAt, OrderCharges charges) {
-        if (id <= 0) throw new IllegalArgumentException("rehydrated order needs a persisted id");
-        return new ShopOrder(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines,
-                status, paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges);
+        return rehydrate(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines,
+                status, paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges,
+                true, null);
     }
 
     /** 已在外部结算体系处理的订单仍是普通订单，但不能再次向本平台商户钱包结算。 */
@@ -128,8 +151,21 @@ public final class ShopOrder {
                                       Instant cancelledAt, String cancelReason, Instant createdAt,
                                       OrderShipment shipment, Instant settledAt, OrderCharges charges,
                                       boolean automaticSettlement) {
-        ShopOrder order = rehydrate(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines, status,
-                paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges);
+        return rehydrate(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines, status,
+                paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges,
+                automaticSettlement, null);
+    }
+
+    public static ShopOrder rehydrate(long id, String orderNo, long buyerUserId, long merchantId,
+                                      String idempotencyKey, List<OrderLine> lines,
+                                      OrderStatus status, PaymentMethod paymentMethod, Instant paidAt,
+                                      Instant cancelledAt, String cancelReason, Instant createdAt,
+                                      OrderShipment shipment, Instant settledAt, OrderCharges charges,
+                                      boolean automaticSettlement, String buyerNote) {
+        if (id <= 0) throw new IllegalArgumentException("rehydrated order needs a persisted id");
+        ShopOrder order = new ShopOrder(id, orderNo, buyerUserId, merchantId, idempotencyKey, lines,
+                status, paymentMethod, paidAt, cancelledAt, cancelReason, createdAt, shipment, settledAt, charges,
+                buyerNote);
         order.automaticSettlement = automaticSettlement;
         return order;
     }
@@ -347,6 +383,11 @@ public final class ShopOrder {
 
     public String cancelReason() {
         return cancelReason;
+    }
+
+    /** 买家在结算时为该商户填写的可选备注；未填写时为 null。 */
+    public String buyerNote() {
+        return buyerNote;
     }
 
     /** 只读视图：行的增删在结算时就定了，订单生命周期内不再变。 */

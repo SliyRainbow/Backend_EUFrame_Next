@@ -12,6 +12,7 @@ import com.eypasoft.euframe.common.model.PageResult;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
@@ -44,9 +45,12 @@ public class MessageController {
     public ApiData<List<ConversationDTO>> getConversations(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size) {
+            @RequestParam(defaultValue = "100") @Min(1) @Max(100) int size,
+            @RequestParam(required = false) @Size(max = 64) String keyword,
+            @RequestParam(defaultValue = "false") boolean unreadOnly) {
         long viewerId = AuthenticatedPrincipals.requireUserId(user, "未登录或 Token 无效");
-        return new ApiData<>(messageService.listConversations(viewerId, page, size).stream().map(ConversationDTO::from).toList());
+        return new ApiData<>(messageService.listConversations(viewerId, page, size, keyword, unreadOnly)
+                .stream().map(ConversationDTO::from).toList());
     }
 
     @GetMapping(value = "/unread", produces = "application/json")

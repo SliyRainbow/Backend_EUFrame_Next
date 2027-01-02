@@ -85,6 +85,7 @@ class CheckoutServiceTest {
         addresses.save(ShippingAddress.create(BUYER, OrderTestFixtures.consignee(), true));
         settings = mock(RuntimeSettingsProvider.class);
         when(settings.mallEnabled()).thenReturn(true);
+        when(settings.allowPointsPayment()).thenReturn(true);
         service = serviceFor(new MerchantStorageStub(MERCHANT_A, SHOPKEEPER_A).withShop(MERCHANT_B, SHOPKEEPER_B));
     }
 
@@ -877,5 +878,154 @@ class CheckoutServiceTest {
                 .containsExactlyElementsOf(orderA.lines().stream().map(line -> line.id()).toList());
         assertThat(replayed.get(1).lines()).extracting(line -> line.id())
                 .containsExactlyElementsOf(orderB.lines().stream().map(line -> line.id()).toList());
+    }
+
+    // ------------------------------------------------------------------
+    // 积分支付策略（mall_policy.allowPointsPayment）
+    // ------------------------------------------------------------------
+
+    @Test
+    void quoteSuppressesPointsPayabilityTotalsAndShippingWhenPointsPaymentIsDisabled() {
+        when(settings.allowPointsPayment()).thenReturn(false);
+        shippingPolicies.save(MERCHANT_A, new ShippingPolicy(new BigDecimal("10.00"), 100L, new BigDecimal("99.00"), 1000L));
+        shippingPolicies.save(MERCHANT_B, new ShippingPolicy(new BigDecimal("12.00"), 120L, null, 800L));
+        long dualSku = listedSku(MERCHANT_A, "双价立牌", "39.90", 500L, 100);
+        long pointsOnlySku = listedSku(MERCHANT_B, "纯积分徽章", null, 300L, 100);
+
+        List<CheckoutService.OrderQuote> quotes = service.quote(BUYER,
+                List.of(new CheckoutService.Item(dualSku, 1), new CheckoutService.Item(pointsOnlySku, 1)), null);
+
+        assertThat(quotes).hasSize(2);
+        CheckoutService.OrderQuote dualQuote = quotes.get(0);
+        assertThat(dualQuote.cashPayable()).isTrue();
+        assertThat(dualQuote.pointsPayable()).isFalse();
+        assertThat(dualQuote.goodsPoints()).isZero();
+        assertThat(dualQuote.shippingPoints()).isZero();
+        assertThat(dualQuote.totalPoints()).isZero();
+        assertThat(dualQuote.freeShippingOverPoints()).isNull();
+        assertThat(dualQuote.totalAmount()).isEqualByComparingTo("49.90");
+
+        CheckoutService.OrderQuote pointsOnlyQuote = quotes.get(1);
+        assertThat(pointsOnlyQuote.cashPayable()).isFalse();
+        assertThat(pointsOnlyQuote.pointsPayable()).isFalse();
+        assertThat(pointsOnlyQuote.goodsPoints()).isZero();
+        assertThat(pointsOnlyQuote.shippingPoints()).isZero();
+        assertThat(pointsOnlyQuote.totalPoints()).isZero();
+        assertThat(pointsOnlyQuote.freeShippingOverPoints()).isNull();
+    }
+
+    @Test
+    void checkoutRejectsPointsOnlyGroupWith403WithoutDeductingStockOrDeletingCartWhenPointsPaymentDisabled() {
+        when(settings.allowPointsPayment()).thenReturn(false);
+        long cashSku = listedSku(MERCHANT_A, "现金商品", "29.90", null, 10);
+        long pointsOnlySku = listedSku(MERCHANT_B, "积分限定", null, 500L, 10);
+        CartItem cartA = carts.save(CartItem.create(BUYER, cashSku, 1));
+        CartItem cartB = carts.save(CartItem.create(BUYER, pointsOnlySku, 1));
+
+        assertThatThrownBy(() -> service.checkout(BUYER, null, List.of(cartA.id(), cartB.id()),
+                null, "key-points-disabled", null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getStatus()).isEqualTo(403);
+                    assertThat(business.getMessageKey()).isEqualTo("commerce.order.points_payment_disabled");
+                });
+
+        assertThat(stock.stockOf(cashSku)).isEqualTo(10);
+        assertThat(stock.stockOf(pointsOnlySku)).isEqualTo(10);
+        assertThat(orders.findByBuyer(BUYER, null, null, new PageWindow(0, 20)).content()).isEmpty();
+        assertThat(carts.findByUserAndIds(BUYER, List.of(cartA.id(), cartB.id()))).hasSize(2);
+    }
+
+    @Test
+    void checkoutAllowsDualPricedItemUsingQuoteTotalsWhenPointsPaymentDisabled() {
+        when(settings.allowPointsPayment()).thenReturn(false);
+        long dualSku = listedSku(MERCHANT_A, "双价挂件", "45.00", 500L, 20);
+        List<CheckoutService.OrderQuote> quotes = service.quote(BUYER,
+                List.of(new CheckoutService.Item(dualSku, 1)), null);
+        List<CheckoutService.ConfirmedTotal> confirmed = quotes.stream()
+                .map(q -> new CheckoutService.ConfirmedTotal(q.merchantId(), q.totalAmount(), q.totalPoints()))
+                .toList();
+
+        List<ShopOrder> created = service.checkout(BUYER,
+                List.of(new CheckoutService.Item(dualSku, 1)), null, null, "key-dual-cash", confirmed);
+
+        assertThat(created).singleElement().satisfies(order -> {
+            assertThat(order.totalAmount()).isEqualByComparingTo("45.00");
+            assertThat(order.shippingPoints()).isZero();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // 按商户买家备注
+    // ------------------------------------------------------------------
+
+    @Test
+    void checkoutPersistsNormalizedPerMerchantBuyerNotesAndIgnoresUnknownMerchants() {
+        long skuA = listedSku(MERCHANT_A, "立牌", "39.90", null, 50);
+        long skuB = listedSku(MERCHANT_B, "徽章", "19.90", null, 50);
+        java.util.Map<Long, String> notes = java.util.Map.of(
+                MERCHANT_A, "  请加厚泡沫包装  ",
+                MERCHANT_B, "   ",
+                9999L, "未知商户备注");
+
+        List<ShopOrder> created = service.checkout(BUYER,
+                List.of(new CheckoutService.Item(skuA, 1), new CheckoutService.Item(skuB, 1)),
+                null, null, "key-notes-1", null, notes);
+
+        assertThat(created).hasSize(2);
+        assertThat(created.get(0).merchantId()).isEqualTo(MERCHANT_A);
+        assertThat(created.get(0).buyerNote()).isEqualTo("请加厚泡沫包装");
+        assertThat(created.get(1).merchantId()).isEqualTo(MERCHANT_B);
+        assertThat(created.get(1).buyerNote()).isNull();
+    }
+
+    @Test
+    void checkoutRejectsBuyerNoteLongerThan300CharactersAndTooManyNoteEntries() {
+        long skuA = listedSku(MERCHANT_A, "立牌", "39.90", null, 50);
+        String tooLong = "a".repeat(ShopOrder.BUYER_NOTE_MAX_LENGTH + 1);
+
+        assertThatThrownBy(() -> service.checkout(BUYER, List.of(new CheckoutService.Item(skuA, 1)),
+                null, null, "key-note-long", null, java.util.Map.of(MERCHANT_A, tooLong)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getStatus()).isEqualTo(400);
+                    assertThat(business.getMessageKey()).isEqualTo("commerce.order.buyer_note_too_long");
+                });
+
+        java.util.Map<Long, String> tooMany = new java.util.LinkedHashMap<>();
+        for (long i = 1; i <= CheckoutService.MAX_LINES_PER_CHECKOUT + 1; i++) {
+            tooMany.put(i, "note-" + i);
+        }
+        assertThatThrownBy(() -> service.checkout(BUYER, List.of(new CheckoutService.Item(skuA, 1)),
+                null, null, "key-note-many", null, tooMany))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getStatus()).isEqualTo(400);
+                    assertThat(business.getMessageKey()).isEqualTo("commerce.order.too_many_buyer_notes");
+                });
+    }
+
+    @Test
+    void checkoutIdempotencyIncludesNormalizedBuyerNotesInFingerprint() {
+        long skuA = listedSku(MERCHANT_A, "立牌", "39.90", null, 50);
+        List<CheckoutService.Item> items = List.of(new CheckoutService.Item(skuA, 1));
+
+        List<ShopOrder> first = service.checkout(BUYER, items, null, null, "key-note-idem", null,
+                java.util.Map.of(MERCHANT_A, "  周末配送  "));
+        List<ShopOrder> replay = service.checkout(BUYER, items, null, null, "key-note-idem", null,
+                java.util.Map.of(MERCHANT_A, "周末配送"));
+        assertThat(replay).extracting(ShopOrder::id).containsExactlyElementsOf(first.stream().map(ShopOrder::id).toList());
+
+        assertThatThrownBy(() -> service.checkout(BUYER, items, null, null, "key-note-idem", null,
+                java.util.Map.of(MERCHANT_A, "工作日配送")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException business = (BusinessException) ex;
+                    assertThat(business.getStatus()).isEqualTo(409);
+                    assertThat(business.getMessageKey()).isEqualTo("commerce.order.idempotency_conflict");
+                });
     }
 }

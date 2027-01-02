@@ -107,4 +107,80 @@ class ChatHistoryPersistenceIntegrationTest {
                 VALUES (?,?,'history probe',1,1,now()) RETURNING id
                 """, Long.class, from, to);
     }
+
+    @Test
+    void recentConversationsFiltersByUnreadOnlyKeywordWildcardsAndExcludesRecalledContent() {
+        var source = PostgresIntegrationDatabase.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var factory = new LocalContainerEntityManagerFactoryBean();
+        factory.setDataSource(source);
+        factory.setPackagesToScan(ChatMessage.class.getPackageName());
+        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.setJpaPropertyMap(java.util.Map.of("hibernate.physical_naming_strategy",
+                "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
+        factory.afterPropertiesSet();
+        long viewer = 9860830;
+        long peerUnread = 9860831;
+        long peerRead = 9860832;
+        long peerWildcard = 9860833;
+        long peerRecalled = 9860834;
+        long[] users = {viewer, peerUnread, peerRead, peerWildcard, peerRecalled};
+        try {
+            var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory.getObject()))
+                    .getRepository(ChatMessageRepository.class);
+            var adapter = new JpaChatMessagePersistenceAdapter(repository, null);
+            for (long user : users) {
+                jdbc.update("""
+                        INSERT INTO identity.user_account(id,username,password,role,status,created_at,updated_at,version,token_version)
+                        VALUES (?,?,'x','USER',1,now(),now(),0,0)
+                        """, user, "conv-filter-probe-" + user);
+            }
+            jdbc.update("""
+                    INSERT INTO message.chat_message(sender_id,receiver_id,content,type,status,created_at)
+                    VALUES (?,?,'Shipping ETA for order',1,1,now())
+                    """, peerUnread, viewer);
+            jdbc.update("""
+                    INSERT INTO message.chat_message(sender_id,receiver_id,content,type,status,created_at)
+                    VALUES (?,?,'Already read hello',1,2,now())
+                    """, peerRead, viewer);
+            jdbc.update("""
+                    INSERT INTO message.chat_message(sender_id,receiver_id,content,type,status,created_at)
+                    VALUES (?,?,'Discount 50%_off\\deal',1,1,now())
+                    """, peerWildcard, viewer);
+            jdbc.update("""
+                    INSERT INTO message.chat_message(sender_id,receiver_id,content,type,status,created_at,recalled_at)
+                    VALUES (?,?,'secret recalled keyword',1,1,now(),now())
+                    """, peerRecalled, viewer);
+
+            var unreadOnly = adapter.recentConversations(viewer, null, java.util.List.of(), true, new PageWindow(0, 20));
+            assertThat(unreadOnly).extracting(ChatMessageView::senderId)
+                    .containsExactlyInAnyOrder(peerUnread, peerWildcard, peerRecalled)
+                    .doesNotContain(peerRead);
+
+            var byContent = adapter.recentConversations(viewer, "shipping", java.util.List.of(), false, new PageWindow(0, 20));
+            assertThat(byContent).extracting(ChatMessageView::senderId).containsExactly(peerUnread);
+
+            var byPeerId = adapter.recentConversations(viewer, "nomatch", java.util.List.of(peerRead), false, new PageWindow(0, 20));
+            assertThat(byPeerId).extracting(ChatMessageView::senderId).containsExactly(peerRead);
+
+            var combined = adapter.recentConversations(viewer, "nomatch", java.util.List.of(peerRead, peerUnread), true,
+                    new PageWindow(0, 20));
+            assertThat(combined).extracting(ChatMessageView::senderId).containsExactly(peerUnread);
+
+            var wildcardLiteral = adapter.recentConversations(viewer, "50%_off\\", java.util.List.of(), false,
+                    new PageWindow(0, 20));
+            assertThat(wildcardLiteral).extracting(ChatMessageView::senderId).containsExactly(peerWildcard);
+
+            var recalledExcluded = adapter.recentConversations(viewer, "recalled", java.util.List.of(), false,
+                    new PageWindow(0, 20));
+            assertThat(recalledExcluded).isEmpty();
+        } finally {
+            jdbc.update("DELETE FROM message.chat_message WHERE sender_id IN (?,?,?,?,?) OR receiver_id IN (?,?,?,?,?)",
+                    viewer, peerUnread, peerRead, peerWildcard, peerRecalled,
+                    viewer, peerUnread, peerRead, peerWildcard, peerRecalled);
+            jdbc.update("DELETE FROM identity.user_account WHERE id IN (?,?,?,?,?)",
+                    viewer, peerUnread, peerRead, peerWildcard, peerRecalled);
+            factory.destroy();
+        }
+    }
 }

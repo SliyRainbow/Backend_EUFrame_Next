@@ -72,6 +72,41 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
                                             @Param("offset") long offset, @Param("limit") int limit);
 
     /**
+     * 带筛选条件的会话分页：支持按未读 incoming 消息（status < 2）与关键词（匹配对方 ID 集合或未撤回最新消息内容）过滤。
+     */
+    @Query(value = """
+        SELECT m.*
+        FROM message.chat_conversation_summary s
+        INNER JOIN message.chat_message m ON m.id = s.last_message_id
+        WHERE s.user_id = :userId
+          AND s.hidden_at IS NULL
+          AND (
+              NOT :unreadOnly
+              OR EXISTS (
+                  SELECT 1
+                  FROM message.chat_message u
+                  WHERE u.receiver_id = :userId
+                    AND u.sender_id = s.peer_id
+                    AND u.status < 2
+              )
+          )
+          AND (
+              CAST(:keywordPattern AS varchar) IS NULL
+              OR (:hasMatchingPeers AND s.peer_id = ANY(CAST(:matchingPeerIds AS bigint[])))
+              OR (m.recalled_at IS NULL AND m.content ILIKE CAST(:keywordPattern AS varchar) ESCAPE '\\')
+          )
+        ORDER BY s.last_message_id DESC
+        LIMIT :limit OFFSET :offset
+        """, nativeQuery = true)
+    List<ChatMessage> findRecentConversationsFiltered(@Param("userId") Long userId,
+                                                      @Param("unreadOnly") boolean unreadOnly,
+                                                      @Param("keywordPattern") String keywordPattern,
+                                                      @Param("hasMatchingPeers") boolean hasMatchingPeers,
+                                                      @Param("matchingPeerIds") Long[] matchingPeerIds,
+                                                      @Param("offset") long offset,
+                                                      @Param("limit") int limit);
+
+    /**
      * 一次性把当前用户与多个对方的未读数全部拿回（聚合）。
      * 返回 Object[]: [otherUserId(Long), unreadCount(Long)]
      */

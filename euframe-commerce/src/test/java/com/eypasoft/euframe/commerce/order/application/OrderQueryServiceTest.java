@@ -62,4 +62,40 @@ class OrderQueryServiceTest {
         service.listMine(BUYER_ID, OrderStatus.PENDING_PAYMENT, "", window);
         verify(orders).findByBuyer(eq(BUYER_ID), eq(OrderStatus.PENDING_PAYMENT), isNull(), eq(window));
     }
+
+    @Test
+    void listAndGetMineRespectAllowPointsPaymentPolicyAndReturnBuyerNote() {
+        OrderPersistencePort orders = mock(OrderPersistencePort.class);
+        MerchantDirectory merchants = mock(MerchantDirectory.class);
+        com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings =
+                mock(com.eypasoft.euframe.common.service.RuntimeSettingsProvider.class);
+        when(runtimeSettings.allowPointsPayment()).thenReturn(false);
+
+        ShopOrder dualOrder = ShopOrder.rehydrate(1L, "ORD-2026-02", BUYER_ID, MERCHANT_ID, null,
+                List.of(new OrderLine(11L, 1L, 2L, "Dual Stand", "Standard", null, new BigDecimal("39.00"), 500L, 1)),
+                OrderStatus.PENDING_PAYMENT, null, null, null, null, NOW, null, null,
+                OrderTestFixtures.pendingOrder("ORD-2026-02", BUYER_ID, MERCHANT_ID,
+                        List.of(OrderLine.of(1L, 2L, "Dual Stand", "Standard", new BigDecimal("39.00"), 500L, 1)),
+                        null, NOW).charges(),
+                true, "请尽快发货");
+        PageWindow window = new PageWindow(0, 20);
+        when(orders.findByBuyer(BUYER_ID, null, null, window)).thenReturn(PageResult.of(List.of(dualOrder), window, 1));
+        when(orders.findById(1L)).thenReturn(java.util.Optional.of(dualOrder));
+        when(orders.findEvents(1L)).thenReturn(List.of());
+        when(merchants.summariesOf(List.of(MERCHANT_ID))).thenReturn(Map.of());
+        when(merchants.summaryOf(MERCHANT_ID)).thenReturn(java.util.Optional.empty());
+
+        OrderQueryService service = new OrderQueryService(orders, merchants, runtimeSettings);
+
+        assertThat(service.listMine(BUYER_ID, null, null, window).content()).singleElement().satisfies(view -> {
+            assertThat(view.cashPayable()).isTrue();
+            assertThat(view.pointsPayable()).isFalse();
+            assertThat(view.buyerNote()).isEqualTo("请尽快发货");
+        });
+        assertThat(service.getMine(BUYER_ID, 1L).order()).satisfies(view -> {
+            assertThat(view.cashPayable()).isTrue();
+            assertThat(view.pointsPayable()).isFalse();
+            assertThat(view.buyerNote()).isEqualTo("请尽快发货");
+        });
+    }
 }

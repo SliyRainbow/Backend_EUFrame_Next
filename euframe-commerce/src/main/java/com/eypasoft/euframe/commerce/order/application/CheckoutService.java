@@ -122,11 +122,20 @@ public class CheckoutService {
     @Transactional
     public List<ShopOrder> checkout(long buyerId, List<Item> items, List<Long> cartItemIds,
                                     Long addressId, String idempotencyKey, List<ConfirmedTotal> confirmedTotals) {
+        return checkout(buyerId, items, cartItemIds, addressId, idempotencyKey, confirmedTotals, null);
+    }
+
+    @Transactional
+    public List<ShopOrder> checkout(long buyerId, List<Item> items, List<Long> cartItemIds,
+                                    Long addressId, String idempotencyKey, List<ConfirmedTotal> confirmedTotals,
+                                    Map<Long, String> buyerNotes) {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
         validateSource(items, cartItemIds);
+        Map<Long, String> normalizedBuyerNotes = normalizeBuyerNotes(buyerNotes);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             idempotencyKey = idempotencyKey.strip();
-            if (!orders.reserveCheckout(buyerId, idempotencyKey, CheckoutFingerprint.of(items, cartItemIds, addressId, confirmedTotals))) {
+            if (!orders.reserveCheckout(buyerId, idempotencyKey,
+                    CheckoutFingerprint.of(items, cartItemIds, addressId, confirmedTotals, normalizedBuyerNotes))) {
                 throw new BusinessException(409, "commerce.order.idempotency_conflict", "同一幂等键不能用于不同的结算请求");
             }
             // 幂等回放：带着同一个键重试，返回已建的那一整批单而不是再建一批
@@ -144,9 +153,11 @@ public class CheckoutService {
         // 收货地址和确认金额在扣减库存前校验，缩短热门规格的持锁时间。
         Consignee consignee = resolveConsignee(buyerId, addressId);
 
-        // 4) 定价，并与买家确认过的金额核对——同样要在扣库存之前
+        // 4) 定价，并在扣库存前校验每张商户单至少有一种已启用的支付方式，再与买家确认过的金额核对
         Instant now = clock.instant();
-        List<PricedOrder> priced = price(resolved, now);
+        boolean allowPointsPayment = runtimeSettings.allowPointsPayment();
+        List<PricedOrder> priced = price(resolved, now, allowPointsPayment);
+        requirePayable(priced, allowPointsPayment);
         requireConfirmed(priced, confirmedTotals);
 
         // 5) 与取消/退款回补按相同 SKU 顺序加锁，避免反向购物车互相等待；报价及订单行顺序不变。
@@ -165,7 +176,7 @@ public class CheckoutService {
                     "「" + missing.get().product().title() + "」库存不足");
         }
 
-        // 6) 按商户分组拆单，每张单带上按店铺设置算好的满减与运费
+        // 6) 按商户分组拆单，每张单带上按店铺设置算好的满减、运费与该商户买家备注
         List<ShopOrder> toCreate = new ArrayList<>(priced.size());
         Set<String> batchOrderNos = new HashSet<>(priced.size());
         for (PricedOrder group : priced) {
@@ -173,7 +184,8 @@ public class CheckoutService {
             String orderNo = generateOrderNo(batchOrderNos);
             batchOrderNos.add(orderNo);
             toCreate.add(ShopOrder.create(orderNo, buyerId, group.merchantId(),
-                    group.lines(), idempotencyKey, now, OrderShipment.of(consignee), group.charges()));
+                    group.lines(), idempotencyKey, now, OrderShipment.of(consignee), group.charges(),
+                    normalizedBuyerNotes.get(group.merchantId())));
         }
         List<ShopOrder> created = orders.saveAllNew(toCreate);
         List<OrderPersistencePort.NewOrderEvent> newEvents = created.stream()
@@ -201,7 +213,43 @@ public class CheckoutService {
         validateSource(items, cartItemIds);
         List<ResolvedItem> resolved = resolve(buyerId, items, cartItemIds);
         requireCanBuy(buyerId, resolved);
-        return price(resolved, clock.instant()).stream().map(PricedOrder::toQuote).toList();
+        boolean allowPointsPayment = runtimeSettings.allowPointsPayment();
+        return price(resolved, clock.instant(), allowPointsPayment).stream().map(PricedOrder::toQuote).toList();
+    }
+
+    /** 每张商户单至少有一种已启用的支付方式；仅依赖已关闭积分支付的组直接返回 403。 */
+    private static void requirePayable(List<PricedOrder> priced, boolean allowPointsPayment) {
+        for (PricedOrder group : priced) {
+            if (group.cashPayable() || group.pointsPayable()) {
+                continue;
+            }
+            if (!allowPointsPayment && group.goods().pointsPayable()) {
+                throw new BusinessException(403, "commerce.order.points_payment_disabled", "积分支付暂未开放");
+            }
+            throw new BusinessException(400, "commerce.order.no_payment_method", "该店铺结算商品没有可用的共同支付方式");
+        }
+    }
+
+    private static Map<Long, String> normalizeBuyerNotes(Map<Long, String> buyerNotes) {
+        if (buyerNotes == null || buyerNotes.isEmpty()) {
+            return Map.of();
+        }
+        if (buyerNotes.size() > MAX_LINES_PER_CHECKOUT) {
+            throw new BusinessException(400, "commerce.order.too_many_buyer_notes",
+                    "一次最多提交 " + MAX_LINES_PER_CHECKOUT + " 条商户备注");
+        }
+        Map<Long, String> normalized = new LinkedHashMap<>();
+        for (Map.Entry<Long, String> entry : buyerNotes.entrySet()) {
+            Long merchantId = entry.getKey();
+            if (merchantId == null || merchantId <= 0) {
+                throw new BusinessException(400, "commerce.order.invalid_buyer_note_merchant", "商户备注对应的商户 ID 无效");
+            }
+            String note = ShopOrder.normalizeBuyerNote(entry.getValue());
+            if (note != null) {
+                normalized.put(merchantId, note);
+            }
+        }
+        return normalized;
     }
 
     /** 每张单的应付都与买家确认过的一致：张数相同、按店一一对上、现金与积分都相等。 */
@@ -232,7 +280,7 @@ public class CheckoutService {
      * 定价，下单与报价都走这里：单价按此刻生效的限时折扣算（行快照的就是折后单价），按商户分组（一组就是一张单），
      * 再按各店的设置算满减（只减现金）与运费（包邮门槛按减过之后的商品金额判断）。
      */
-    private List<PricedOrder> price(List<ResolvedItem> resolved, Instant now) {
+    private List<PricedOrder> price(List<ResolvedItem> resolved, Instant now, boolean allowPointsPayment) {
         Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(
                 resolved.stream().map(item -> item.product().productId()).distinct().toList());
         Map<Long, List<OrderLine>> byMerchant = new LinkedHashMap<>();
@@ -244,7 +292,7 @@ public class CheckoutService {
         Map<Long, SpendDiscount> discounts = spendDiscounts.discountsOf(byMerchant.keySet());
         List<PricedOrder> priced = new ArrayList<>();
         byMerchant.forEach((merchantId, lines) -> priced.add(PricedOrder.of(merchantId, lines,
-                policies.get(merchantId), discounts.get(merchantId), now)));
+                policies.get(merchantId), discounts.get(merchantId), now, allowPointsPayment)));
         return priced;
     }
 
@@ -381,16 +429,21 @@ public class CheckoutService {
 
     /** 定好价的一组：一张单的行（已按限时折扣定价）、商品小计、这家店的运费设置，与算出的满减和运费。 */
     private record PricedOrder(long merchantId, List<OrderLine> lines, OrderGoods goods, ShippingPolicy policy,
-                               OrderCharges charges) {
+                               OrderCharges charges, boolean pointsPayable) {
         static PricedOrder of(long merchantId, List<OrderLine> lines, ShippingPolicy policy, SpendDiscount discount,
-                              Instant now) {
+                              Instant now, boolean allowPointsPayment) {
             OrderGoods goods = OrderGoods.of(lines);
+            boolean pointsPayable = allowPointsPayment && goods.pointsPayable();
             // 满减只减现金：这张单收得了现金才减
             BigDecimal off = goods.cashPayable() && discount != null
                     ? discount.discountFor(goods.amount(), now) : BigDecimal.ZERO;
-            ShippingCharge shipping = policy.chargeFor(goods.amount().subtract(off), goods.points(),
-                    goods.cashPayable(), goods.pointsPayable());
-            return new PricedOrder(merchantId, lines, goods, policy, OrderCharges.of(shipping, off));
+            ShippingCharge shipping = policy.chargeFor(goods.amount().subtract(off),
+                    pointsPayable ? goods.points() : 0L, goods.cashPayable(), pointsPayable);
+            return new PricedOrder(merchantId, lines, goods, policy, OrderCharges.of(shipping, off), pointsPayable);
+        }
+
+        boolean cashPayable() {
+            return goods.cashPayable();
         }
 
         BigDecimal totalAmount() {
@@ -398,14 +451,15 @@ public class CheckoutService {
         }
 
         long totalPoints() {
-            return goods.payablePoints(charges);
+            return pointsPayable ? goods.payablePoints(charges) : 0L;
         }
 
         OrderQuote toQuote() {
-            return new OrderQuote(merchantId, goods.cashPayable(), goods.pointsPayable(), goods.amount(),
-                    goods.points(), charges.discountAmount(), charges.shippingAmount(), charges.shippingPoints(),
-                    totalAmount(), totalPoints(), policy.freeOverAmount(),
-                    policy.freeOverPoints(), lines.stream().map(line -> new QuoteLine(line.skuId(),
+            return new OrderQuote(merchantId, goods.cashPayable(), pointsPayable, goods.amount(),
+                    pointsPayable ? goods.points() : 0L, charges.discountAmount(), charges.shippingAmount(),
+                    pointsPayable ? charges.shippingPoints() : 0L, totalAmount(), totalPoints(),
+                    policy.freeOverAmount(), pointsPayable ? policy.freeOverPoints() : null,
+                    lines.stream().map(line -> new QuoteLine(line.skuId(),
                             line.unitPriceAmount(), line.unitPricePoints(), line.quantity())).toList());
         }
     }
