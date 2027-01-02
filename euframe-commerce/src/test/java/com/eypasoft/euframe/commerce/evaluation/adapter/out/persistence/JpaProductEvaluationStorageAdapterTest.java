@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.evaluation.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.application.port.in.ModerateEvaluationUseCase;
 import com.eypasoft.euframe.commerce.domain.EvaluationVisibility;
+import com.eypasoft.euframe.commerce.evaluation.domain.EvaluationSummary;
 import com.eypasoft.euframe.common.model.PageWindow;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -18,12 +19,15 @@ import org.springframework.data.jpa.domain.Specification;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class JpaProductEvaluationStorageAdapterTest {
@@ -133,5 +137,80 @@ class JpaProductEvaluationStorageAdapterTest {
         assertThat(result).isSameAs(combined);
         verify(cb, never()).or(any(Predicate.class), any(Predicate.class));
         verify(cb).and(new Predicate[]{productMatch});
+    }
+
+    @Test
+    void summarizesScoreCountsSystemDefaultsAndWithImagesInSingleRepositoryCall() {
+        ProductEvaluationRepository evaluations = mock(ProductEvaluationRepository.class);
+        ProductEvaluationImageRepository images = mock(ProductEvaluationImageRepository.class);
+        when(evaluations.countVisibleByScore(99L)).thenReturn(List.of(
+                scoreCount((short) 5, 4L, 2L, 1L),
+                scoreCount((short) 3, 2L, 0L, 2L),
+                scoreCount((short) 1, 1L, null, null)
+        ));
+
+        JpaProductEvaluationStorageAdapter adapter = new JpaProductEvaluationStorageAdapter(evaluations, images, FIXED_CLOCK);
+        EvaluationSummary summary = adapter.summarizeVisible(99L);
+
+        assertThat(summary.countByScore())
+                .containsEntry(5, 4L)
+                .containsEntry(4, 0L)
+                .containsEntry(3, 2L)
+                .containsEntry(2, 0L)
+                .containsEntry(1, 1L);
+        assertThat(summary.total()).isEqualTo(7L);
+        assertThat(summary.systemDefaults()).isEqualTo(2L);
+        assertThat(summary.withImages()).isEqualTo(3L);
+        verify(evaluations).countVisibleByScore(99L);
+        verifyNoMoreInteractions(evaluations);
+        verifyNoInteractions(images);
+    }
+
+    @Test
+    void summarizesEmptyProductInSingleRepositoryCall() {
+        ProductEvaluationRepository evaluations = mock(ProductEvaluationRepository.class);
+        ProductEvaluationImageRepository images = mock(ProductEvaluationImageRepository.class);
+        when(evaluations.countVisibleByScore(100L)).thenReturn(List.of());
+
+        JpaProductEvaluationStorageAdapter adapter = new JpaProductEvaluationStorageAdapter(evaluations, images, FIXED_CLOCK);
+        EvaluationSummary summary = adapter.summarizeVisible(100L);
+
+        assertThat(summary).isEqualTo(EvaluationSummary.empty());
+        assertThat(summary.countByScore())
+                .containsEntry(5, 0L)
+                .containsEntry(4, 0L)
+                .containsEntry(3, 0L)
+                .containsEntry(2, 0L)
+                .containsEntry(1, 0L);
+        assertThat(summary.systemDefaults()).isZero();
+        assertThat(summary.withImages()).isZero();
+        verify(evaluations).countVisibleByScore(100L);
+        verifyNoMoreInteractions(evaluations);
+        verifyNoInteractions(images);
+    }
+
+    private static ProductEvaluationRepository.ScoreCount scoreCount(short score, long total,
+                                                                     Long systemDefaults, Long withImages) {
+        return new ProductEvaluationRepository.ScoreCount() {
+            @Override
+            public Short getScore() {
+                return score;
+            }
+
+            @Override
+            public Long getTotal() {
+                return total;
+            }
+
+            @Override
+            public Long getSystemDefaults() {
+                return systemDefaults;
+            }
+
+            @Override
+            public Long getWithImages() {
+                return withImages;
+            }
+        };
     }
 }
