@@ -19,23 +19,29 @@ import java.util.Optional;
 class JpaProductCategoryStorageAdapter implements ProductCategoryPersistencePort {
 
     private final ProductCategoryRepository categories;
+    private final ProductCategoryCache cache;
     private final Clock clock;
 
     @Autowired
-    JpaProductCategoryStorageAdapter(ProductCategoryRepository categories) {
+    JpaProductCategoryStorageAdapter(ProductCategoryRepository categories, ProductCategoryCache cache) {
         // 仓库不注册 Clock bean：生产走系统时钟，测试用另一个构造器注入固定时钟。
-        this(categories, Clock.systemUTC());
+        this(categories, cache, Clock.systemUTC());
     }
 
     JpaProductCategoryStorageAdapter(ProductCategoryRepository categories, Clock clock) {
+        this(categories, new ProductCategoryCache(categories), clock);
+    }
+
+    JpaProductCategoryStorageAdapter(ProductCategoryRepository categories, ProductCategoryCache cache, Clock clock) {
         this.categories = categories;
+        this.cache = cache;
         this.clock = clock;
     }
 
     @Override
     public List<ProductCategory> findActive() {
-        return categories.findByActiveTrueOrderByPositionAscIdAsc().stream()
-                .map(JpaProductCategoryStorageAdapter::toDomain)
+        return cache.loadActive().items().stream()
+                .map(ProductCategoryCache.Entry::toDomain)
                 .toList();
     }
 
@@ -63,12 +69,15 @@ class JpaProductCategoryStorageAdapter implements ProductCategoryPersistencePort
                 : loadForUpdate(category.id());
         applyMutableState(entity, category);
         entity.setUpdatedAt(clock.instant());
-        return toDomain(categories.save(entity));
+        ProductCategory saved = toDomain(categories.save(entity));
+        cache.evict();
+        return saved;
     }
 
     @Override
     public void deleteById(long id) {
         categories.deleteById(id);
+        cache.evict();
     }
 
     private ProductCategoryEntity loadForUpdate(long id) {
