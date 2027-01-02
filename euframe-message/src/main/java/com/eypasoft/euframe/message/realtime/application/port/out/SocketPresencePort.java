@@ -15,7 +15,7 @@ public interface SocketPresencePort {
 
     Set<String> disconnect(String sessionId, Collection<Subscription> known);
 
-    /** Returns memberships explicitly removed by a disconnect or purge. Missing cache data is rebuilt. */
+    /** Returns memberships explicitly removed by a leave or disconnect. Missing cache data is rebuilt. */
     Collection<Subscription> renew(Collection<Subscription> subscriptions);
 
     int count(String room);
@@ -27,6 +27,4 @@ public interface SocketPresencePort {
         }
         return counts;
     }
-
-    void purge(String room);
 }

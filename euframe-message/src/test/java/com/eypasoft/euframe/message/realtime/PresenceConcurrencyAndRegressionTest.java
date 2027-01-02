@@ -85,10 +85,6 @@ class PresenceConcurrencyAndRegressionTest {
                 }
                 return counts;
             }
-
-            @Override
-            public void purge(String room) {
-            }
         };
 
         SocketStatsService stats = new SocketStatsService(stub, sid -> true);

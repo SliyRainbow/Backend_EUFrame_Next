@@ -98,11 +98,6 @@ public class RedisSocketPresenceStore implements SocketPresencePort {
         return counts;
     }
 
-    @Override
-    public void purge(String room) {
-        execute("purge", List.of(encode(room)));
-    }
-
     private List<?> execute(String action, List<String> fields) {
         var arguments = new ArrayList<String>();
         arguments.add(action);
