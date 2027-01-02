@@ -37,8 +37,13 @@ jobs:
 
       # maven-checkstyle-plugin 绑定在 validate 阶段，-DskipTests install 会对全量 26 个模块执行
       # Checkstyle 检查、主代码/测试代码编译与打包，并将 com.eypasoft 产物安装到本地仓库供后续分片复用。
+      # 跳过 spring-boot:repackage 并清理 euframe-server 产物，避免每轮上传约 107 MB 的 fat JAR 到 reactor 缓存。
       - name: Compile, check style, and install reactor artifacts
-        run: mvn -B --no-transfer-progress -T 1C -DskipTests install
+        run: mvn -B --no-transfer-progress -T 1C -DskipTests -Dspring-boot.repackage.skip=true install
+
+      - name: Remove euframe-server from reactor cache directory
+        shell: bash
+        run: rm -rf "$HOME/.m2/repository/com/eypasoft/euframe-server"
 
       - name: Save Maven reactor artifacts
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -68,24 +73,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: core-infra-light
+          - shard: core-infra-content
             modules: >-
-              euframe-core,euframe-testkit,euframe-storage-contract,euframe-user-contract,euframe-content-contract,euframe-forum-contract,euframe-engagement-contract,euframe-recommendation-contract,euframe-moderation-contract,euframe-commerce-contract,euframe-system-contract,euframe-security,euframe-system,euframe-admin,euframe-moderation,euframe-discovery,euframe-search-meili,euframe-storage-adapter
+              euframe-core,euframe-testkit,euframe-storage-contract,euframe-user-contract,euframe-content-contract,euframe-forum-contract,euframe-engagement-contract,euframe-recommendation-contract,euframe-moderation-contract,euframe-commerce-contract,euframe-system-contract,euframe-security,euframe-system,euframe-admin,euframe-moderation,euframe-discovery,euframe-search-meili,euframe-storage-adapter,euframe-content
             test_filter: ''
             needs_minio: true
             run_osv_audit: false
-          - shard: content
-            modules: euframe-content
-            test_filter: ''
-            needs_minio: false
-            run_osv_audit: false
-          - shard: commerce-user
-            modules: euframe-commerce,euframe-user
-            test_filter: ''
-            needs_minio: false
-            run_osv_audit: false
-          - shard: social-modules
-            modules: euframe-forum,euframe-message,euframe-recommendation,euframe-engagement
+          - shard: commerce-user-social
+            modules: euframe-commerce,euframe-user,euframe-forum,euframe-message,euframe-recommendation,euframe-engagement
             test_filter: ''
             needs_minio: false
             run_osv_audit: false
@@ -185,7 +180,7 @@ jobs:
           set -euo pipefail
           if [ "${REACTOR_CACHE_HIT}" != "true" ]; then
             echo "Maven reactor cache miss; installing upstream modules for ${SHARD_MODULES}."
-            mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
+            mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true install -pl "$SHARD_MODULES" -am
           fi
           args=( -B --no-transfer-progress -Dcheckstyle.skip=true verify -pl "$SHARD_MODULES" )
           if [ -n "$SHARD_TEST_FILTER" ]; then
