@@ -21,6 +21,10 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -260,5 +264,61 @@ class NotificationServiceTest {
 
         verify(persistence, times(criticalTypes.size())).insertIfAbsent(any(NewNotification.class));
         verify(persistence, never()).findPreferences(USER_ID);
+    }
+
+    @Test
+    void recordBatchExecutesSingleBlockPreferenceInsertAndActorQueriesWhilePreservingSuppressionAndDedupe() {
+        var persistence = mock(NotificationPersistencePort.class);
+        var events = mock(NotificationEventPort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var userBlocks = mock(UserBlockDirectory.class);
+        var service = new NotificationService(persistence, events, accounts, userBlocks);
+
+        long blockedRecipient = 101L;
+        long mutedRecipient = 102L;
+        long dedupedRecipient = 103L;
+        long deliveredA = 104L;
+        long deliveredB = 105L;
+
+        List<NewNotification> batch = List.of(
+                new NewNotification(blockedRecipient, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42", Map.of(), "k:101"),
+                new NewNotification(mutedRecipient, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42", Map.of(), "k:102"),
+                new NewNotification(dedupedRecipient, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42", Map.of(), "k:103"),
+                new NewNotification(deliveredA, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42", Map.of(), "k:104"),
+                new NewNotification(deliveredB, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42", Map.of(), "k:105")
+        );
+
+        when(userBlocks.blockerIdsOf(
+                Set.of(blockedRecipient, mutedRecipient, dedupedRecipient, deliveredA, deliveredB), ACTOR_ID))
+                .thenReturn(Set.of(blockedRecipient));
+        when(persistence.findPreferencesByUserIds(Set.of(mutedRecipient, dedupedRecipient, deliveredA, deliveredB)))
+                .thenReturn(Map.of(
+                        mutedRecipient, new NotificationPreferences(false, true, false, false),
+                        deliveredA, NotificationPreferences.DEFAULT
+                ));
+        when(persistence.insertAllIfAbsent(List.of(batch.get(2), batch.get(3), batch.get(4))))
+                .thenReturn(List.of(
+                        new NotificationRecord(10L, deliveredA, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42",
+                                Map.of(), false, Instant.now()),
+                        new NotificationRecord(11L, deliveredB, "FORUM_MENTION", ACTOR_ID, "TOPIC", "42",
+                                Map.of(), false, Instant.now())
+                ));
+        when(accounts.findByIds(Set.of(ACTOR_ID))).thenReturn(Map.of(
+                ACTOR_ID, new IdentityAccountView(ACTOR_ID, "alice", "Alice", "/a.png", "", "USER", 1, 0L, 1)));
+
+        service.recordBatch(batch);
+
+        verify(userBlocks, times(1)).blockerIdsOf(anyCollection(), eq(ACTOR_ID));
+        verify(userBlocks, never()).isBlocked(anyLong(), anyLong());
+        verify(persistence, times(1)).findPreferencesByUserIds(anyCollection());
+        verify(persistence, never()).findPreferences(anyLong());
+        verify(persistence, times(1)).insertAllIfAbsent(anyList());
+        verify(persistence, never()).insertIfAbsent(any());
+        verify(accounts, times(1)).findByIds(Set.of(ACTOR_ID));
+        verify(events, times(1)).enqueueCreated(eq(deliveredA), any());
+        verify(events, times(1)).enqueueCreated(eq(deliveredB), any());
+        verify(events, never()).enqueueCreated(eq(blockedRecipient), any());
+        verify(events, never()).enqueueCreated(eq(mutedRecipient), any());
+        verify(events, never()).enqueueCreated(eq(dedupedRecipient), any());
     }
 }

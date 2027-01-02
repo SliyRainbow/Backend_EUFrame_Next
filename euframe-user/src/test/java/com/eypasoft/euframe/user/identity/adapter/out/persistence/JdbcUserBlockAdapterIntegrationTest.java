@@ -52,10 +52,20 @@ class JdbcUserBlockAdapterIntegrationTest {
         assertThat(blocks.existsBetween(USER_B, USER_C)).isFalse();
         assertThat(blocks.findBlockedUserIds(USER_A, 100)).containsExactlyInAnyOrder(USER_B, USER_C);
         assertThat(blocks.findBlockedUserIds(USER_A, 1)).hasSize(1);
+        assertThat(blocks.findBlockerIdsForBlocked(List.of(USER_A, USER_B, USER_C), USER_B))
+                .containsExactly(USER_A);
+        assertThat(blocks.findBlockerIdsForBlocked(List.of(USER_B, USER_C), USER_A)).isEmpty();
+        assertThat(blocks.findBlockerIdsForBlocked(List.of(), USER_B)).isEmpty();
+
+        blocks.insert(USER_C, USER_B);
+        assertThat(blocks.findBlockerIdsForBlocked(List.of(USER_A, USER_B, USER_C), USER_B))
+                .containsExactlyInAnyOrder(USER_A, USER_C);
 
         blocks.delete(USER_A, USER_B);
         assertThat(blocks.existsBetween(USER_A, USER_B)).isFalse();
         assertThat(blocks.findBlockedUserIds(USER_A, 100)).containsExactly(USER_C);
+        assertThat(blocks.findBlockerIdsForBlocked(List.of(USER_A, USER_C), USER_B))
+                .containsExactly(USER_C);
     }
 
     @Test

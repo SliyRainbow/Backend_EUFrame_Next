@@ -125,15 +125,16 @@ class ArticleCommentMentionTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void notifiesEveryMentionedUserOnceWithAStableDedupeKey() {
         stubDirectory(1L, 3L, ACTOR);
         stubCreate(List.of(1L, 3L));
         service.createComment(ARTICLE_ID, ACTOR, new CreateComment("hi @用户1", null, null, List.of(1L, 3L)));
 
-        ArgumentCaptor<CommentNotification> captor = ArgumentCaptor.forClass(CommentNotification.class);
-        verify(notifications, Mockito.times(2)).publish(captor.capture());
+        ArgumentCaptor<List<CommentNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications, Mockito.times(1)).publishAll(captor.capture());
 
-        List<CommentNotification> sent = captor.getAllValues();
+        List<CommentNotification> sent = captor.getValue();
         assertEquals(List.of(1L, 3L), sent.stream().map(CommentNotification::recipientId).toList());
         for (CommentNotification notification : sent) {
             assertEquals("ARTICLE_COMMENT_MENTION", notification.type());

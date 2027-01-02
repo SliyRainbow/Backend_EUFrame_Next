@@ -352,6 +352,7 @@ class ForumReplyServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void mentionsInAReplyNotifyPeopleTheReplyRulesMissed() {
         stubTopic("PUBLISHED");
         long mentioned = 33L;
@@ -363,12 +364,15 @@ class ForumReplyServiceTest {
         service.createReply(TOPIC_ID, REPLIER,
                 new CreateReply("<p>问问 <span data-mention=\"33\">@某人</span></p>", null, null));
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications, org.mockito.Mockito.times(2)).publish(captor.capture());
-        // 第一条给楼主（回帖通知），第二条给被 @ 的人
-        assertEquals(List.of(TOPIC_AUTHOR, mentioned),
-                captor.getAllValues().stream().map(ForumNotification::recipientId).toList());
-        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getAllValues().getLast().type());
+        ArgumentCaptor<ForumNotification> replyCaptor = ArgumentCaptor.forClass(ForumNotification.class);
+        verify(notifications, org.mockito.Mockito.times(1)).publish(replyCaptor.capture());
+        assertEquals(TOPIC_AUTHOR, replyCaptor.getValue().recipientId());
+
+        ArgumentCaptor<List<ForumNotification>> mentionCaptor = ArgumentCaptor.forClass(List.class);
+        verify(notifications, org.mockito.Mockito.times(1)).publishAll(mentionCaptor.capture());
+        assertEquals(List.of(mentioned),
+                mentionCaptor.getValue().stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, mentionCaptor.getValue().getFirst().type());
     }
 
     @Test
@@ -383,6 +387,7 @@ class ForumReplyServiceTest {
                 new CreateReply("<p><span data-mention=\"7\">@楼主</span> 你看</p>", null, null));
 
         verify(notifications, org.mockito.Mockito.times(1)).publish(any());
+        verify(notifications, org.mockito.Mockito.never()).publishAll(any());
     }
 
     // ---------- 封禁作者的楼层 ----------

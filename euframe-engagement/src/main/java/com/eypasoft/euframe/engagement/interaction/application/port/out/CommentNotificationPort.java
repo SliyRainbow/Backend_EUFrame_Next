@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.engagement.interaction.application.port.out;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -11,6 +12,18 @@ import java.util.Map;
 public interface CommentNotificationPort {
     /** 通知投递失败不得影响评论主流程，实现方自行吞异常。 */
     void publish(CommentNotification notification);
+
+    /** 批量投递同一评论触发的多条通知，避免 N 次独立事务与查询。 */
+    default void publishAll(List<CommentNotification> notifications) {
+        if (notifications == null || notifications.isEmpty()) {
+            return;
+        }
+        for (CommentNotification notification : notifications) {
+            if (notification != null) {
+                publish(notification);
+            }
+        }
+    }
 
     /**
      * @param recipientId 收件人

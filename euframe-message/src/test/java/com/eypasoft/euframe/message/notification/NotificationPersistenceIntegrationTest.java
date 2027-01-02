@@ -5,6 +5,7 @@ import com.eypasoft.euframe.message.notification.adapter.out.realtime.Notificati
 import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
 import com.eypasoft.euframe.message.notification.application.port.out.NotificationEventPort;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
 import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
@@ -325,6 +326,42 @@ class NotificationPersistenceIntegrationTest {
         assertThat(service.unreadCounts(RECIPIENT).total()).isEqualTo(3);
         assertThat(service.unreadCounts(RECIPIENT).systemUnreadCount()).isEqualTo(2);
         assertThat(service.unreadCounts(RECIPIENT).mentionsUnreadCount()).isEqualTo(1);
+    }
+
+    @Test void recordBatchPersistsDeduplicatesRespectsPreferencesAndEnqueuesOutboxInSinglePass() {
+        service.updatePreferences(OTHER, false, true, false, false);
+        assertThat(persistence.findPreferencesByUserIds(List.of(RECIPIENT, OTHER)))
+                .containsOnlyKeys(OTHER)
+                .extractingByKey(OTHER)
+                .extracting(pref -> pref.muteMentions())
+                .isEqualTo(true);
+
+        String dedupeKey = "batch-mention:" + UUID.randomUUID();
+        List<NewNotification> batch = List.of(
+                new NewNotification(RECIPIENT, "FORUM_MENTION", ACTOR, "TOPIC", "42",
+                        Map.of("title", "Batch 1"), dedupeKey),
+                // Duplicate dedupeKey within the same batch must be ignored by ON CONFLICT DO NOTHING.
+                new NewNotification(RECIPIENT, "FORUM_MENTION", ACTOR, "TOPIC", "42",
+                        Map.of("title", "Batch 1 dup"), dedupeKey),
+                // Muted mention preference for OTHER must be suppressed.
+                new NewNotification(OTHER, "FORUM_MENTION", ACTOR, "TOPIC", "42",
+                        Map.of("title", "Muted"), "batch-muted:" + UUID.randomUUID()),
+                // Non-muted reply with null dedupeKey and null actorId must insert cleanly.
+                new NewNotification(OTHER, "MODERATION_REPORT_RESOLVED", null, "REPORT", "7",
+                        Map.of("title", "Critical"), null)
+        );
+
+        clearInvocations(accounts);
+        service.recordBatch(batch);
+
+        assertThat(notificationCount()).isEqualTo(2);
+        assertThat(outboxCount()).isEqualTo(2);
+        verify(accounts, times(1)).findByIds(java.util.Set.of(ACTOR));
+
+        // Re-running with the same dedupeKey does not create duplicate notification or outbox rows.
+        service.recordBatch(List.of(batch.getFirst()));
+        assertThat(notificationCount()).isEqualTo(2);
+        assertThat(outboxCount()).isEqualTo(2);
     }
 
     @Test void coveringAndCategoryIndexesServeUnreadCountsAndCategoryCursorPagination() throws Exception {
