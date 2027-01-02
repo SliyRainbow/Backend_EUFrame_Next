@@ -34,8 +34,9 @@ class StorageLocationAdminServiceTest {
     private final ConfigurationSecretCipher cipher = new ConfigurationSecretCipher(
             "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", new MockEnvironment(), JsonMapper.builder().build());
     private final RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+    private final StorageLocationCatalog catalog = mock(StorageLocationCatalog.class);
     private final StorageLocationAdminService service = new StorageLocationAdminService(repository, cipher,
-            TestStorageAdapters.registry(), mock(StorageLocationCatalog.class), List.of(), settings);
+            TestStorageAdapters.registry(), catalog, List.of(), settings);
 
     StorageLocationAdminServiceTest() {
         when(settings.siteUrl()).thenReturn("https://example.test");
@@ -206,6 +207,16 @@ class StorageLocationAdminServiceTest {
                 Map.of(WorkerGatewaySettings.TOKEN_SECRET, "c2VjcmV0"))))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("位置代码格式无效");
+    }
+
+    @Test
+    void savingLocationEvictsCatalogCacheOnlyWhenPersisted() {
+        assertThatThrownBy(() -> service.save(gateway(true, "https://file.example.test")))
+                .isInstanceOf(BusinessException.class);
+        verify(catalog, never()).evictAll();
+
+        service.save(gateway(false, "https://file.example.test"));
+        verify(catalog).evictAll();
     }
 
     private static SaveLocation gateway(boolean defaultUpload, String deliveryBaseUrl) {

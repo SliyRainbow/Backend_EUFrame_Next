@@ -181,10 +181,10 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
     @Override
     public Optional<AccessGrant> directRead(MediaAsset asset, Disposition disposition) {
         if (asset.isExternalLink()) return Optional.of(externalGrant(asset));
-        if (deliversThroughGateway(asset)) return Optional.empty();
+        if (location(asset).deliveryMode() == DeliveryMode.WORKER_GATEWAY) return Optional.empty();
         ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
         if (provider.describe().supports(StorageCapability.LOCAL_BYTES)) return Optional.empty();
-        return Optional.of(providerReadGrant(asset, disposition));
+        return Optional.of(providerReadGrant(asset, disposition, provider));
     }
 
     private AccessGrant externalGrant(MediaAsset asset) {
@@ -201,8 +201,7 @@ public class ConfiguredMediaDeliveryAdapter implements MediaDeliveryPort {
                 new IllegalStateException("Storage location is unavailable: " + asset.storageLocationCode()));
     }
 
-    private AccessGrant providerReadGrant(MediaAsset asset, Disposition disposition) {
-        ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
+    private AccessGrant providerReadGrant(MediaAsset asset, Disposition disposition, ObjectStorageProvider provider) {
         if (!provider.describe().supports(StorageCapability.TEMPORARY_READ_URL)) {
             throw new IllegalStateException("Storage provider does not support temporary media access: "
                     + provider.describe().locationCode());

@@ -769,6 +769,43 @@ class MediaAssetContentControllerTest {
         verify(visibility, org.mockito.Mockito.times(1)).readableReferences(eq(asset.id()), any(), eq(memberId));
     }
 
+    @Test
+    void gatewayContentRequestEvaluatesGatewayDeliveryAndCookieDomainOncePerRequest() {
+        MediaAsset asset = gatewayAsset();
+        readable(asset);
+        when(delivery.deliversThroughGateway(asset)).thenReturn(true);
+        when(delivery.sessionCookieDomain()).thenReturn(Optional.of("eqmemory.cn"));
+        when(delivery.gatewayLink(eq(asset), eq(MediaDeliveryPort.Disposition.INLINE), any(), any()))
+                .thenReturn(new MediaDeliveryPort.AccessGrant("https://file.eqmemory.cn/v2/o/abc?e=1", Instant.parse("2026-07-19T01:00:00Z")));
+        MockHttpServletRequest request = request("same-origin", "image", "no-cors");
+        request.setCookies(new Cookie("euframe_media", SESSION));
+
+        var response = controller.content(55, "inline", null, null, request, new MockHttpServletResponse());
+
+        assertEquals(HttpStatus.TEMPORARY_REDIRECT, response.getStatusCode());
+        verify(delivery, org.mockito.Mockito.times(1)).deliversThroughGateway(asset);
+        verify(delivery, org.mockito.Mockito.times(1)).sessionCookieDomain();
+    }
+
+    @Test
+    void nativeTicketLocalContentResolvesStorageProviderOncePerRequest() throws Exception {
+        MediaAsset asset = asset();
+        ObjectStorageProvider provider = streamingProvider(asset, "0123456789");
+        readable(asset);
+        when(providers.require("local")).thenReturn(provider);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(com.eypasoft.euframe.common.security.MediaTicketContext.REQUEST_ATTRIBUTE,
+                new com.eypasoft.euframe.common.security.MediaTicketContext(55L, "inline", null));
+
+        var response = controller.content(55, "inline", null, null, request, new MockHttpServletResponse());
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        response.getBody().writeTo(output);
+        assertEquals("0123456789", output.toString(java.nio.charset.StandardCharsets.US_ASCII));
+        verify(providers, org.mockito.Mockito.times(1)).require("local");
+    }
+
     private MediaAsset publicGatewayAsset() {
         Instant now = Instant.parse("2026-07-19T00:00:00Z");
         return new MediaAsset(

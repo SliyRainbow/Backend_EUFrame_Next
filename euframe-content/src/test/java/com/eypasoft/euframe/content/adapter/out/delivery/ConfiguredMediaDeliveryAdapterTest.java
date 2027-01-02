@@ -52,9 +52,12 @@ class ConfiguredMediaDeliveryAdapterTest {
         when(provider.createReadGrant(org.mockito.ArgumentMatchers.any())).thenReturn(
                 new ReadGrant("https://s3.example.test/signed", NOW.plusSeconds(600)));
 
-        var grant = adapter(providers, locations(DeliveryMode.PROVIDER_PRESIGN, "")).directRead(asset, MediaDeliveryPort.Disposition.INLINE).orElseThrow();
+        StorageLocationCatalog catalog = locations(DeliveryMode.PROVIDER_PRESIGN, "");
+        var grant = adapter(providers, catalog).directRead(asset, MediaDeliveryPort.Disposition.INLINE).orElseThrow();
 
         assertEquals("https://s3.example.test/signed", grant.url());
+        verify(catalog, org.mockito.Mockito.times(1)).findAny("s3");
+        verify(providers, org.mockito.Mockito.times(1)).require("s3");
         ArgumentCaptor<ReadGrantCommand> command = ArgumentCaptor.forClass(ReadGrantCommand.class);
         verify(provider).createReadGrant(command.capture());
         assertEquals(ReadGrantCommand.Disposition.INLINE, command.getValue().disposition());

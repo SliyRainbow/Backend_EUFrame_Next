@@ -21,4 +21,8 @@ public interface StorageLocationCatalog {
     }
     /** Codes only: includes disabled locations and does not decrypt/initialize other locations. */
     List<String> allLocationCodes();
+
+    /** Evict any in-memory cached storage location definitions after administrative changes. */
+    default void evictAll() {
+    }
 }
