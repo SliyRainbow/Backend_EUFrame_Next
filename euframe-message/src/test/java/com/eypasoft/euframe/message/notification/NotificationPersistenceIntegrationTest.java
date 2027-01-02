@@ -9,6 +9,7 @@ import com.eypasoft.euframe.message.realtime.RealtimeOutboxService;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -16,12 +17,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -319,6 +325,150 @@ class NotificationPersistenceIntegrationTest {
         assertThat(service.unreadCounts(RECIPIENT).total()).isEqualTo(3);
         assertThat(service.unreadCounts(RECIPIENT).systemUnreadCount()).isEqualTo(2);
         assertThat(service.unreadCounts(RECIPIENT).mentionsUnreadCount()).isEqualTo(1);
+    }
+
+    @Test void coveringAndCategoryIndexesServeUnreadCountsAndCategoryCursorPagination() throws Exception {
+        // Seed mixed read/unread system and interaction notifications for RECIPIENT.
+        recordSystem(service, RECIPIENT, "plan-sys-read-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_REPLY", ACTOR, "plan-reply-read-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_MENTION", ACTOR, "plan-mention-read-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_LIKE", ACTOR, "plan-like-read-1:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "plan-sys-read-2:" + UUID.randomUUID());
+        assertThat(service.markAllRead(RECIPIENT, NotificationCategory.ALL)).isEqualTo(5);
+
+        recordSystem(service, RECIPIENT, "plan-sys-unread-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_REPLY", ACTOR, "plan-reply-unread-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "FORUM_MENTION", ACTOR, "plan-mention-unread-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_LIKE", ACTOR, "plan-like-unread-1:" + UUID.randomUUID());
+        recordType(service, RECIPIENT, "ARTICLE_COMMENT_REPLY", ACTOR, "plan-reply-unread-2:" + UUID.randomUUID());
+        recordSystem(service, RECIPIENT, "plan-sys-unread-2:" + UUID.randomUUID());
+
+        // Seed realistic background volume for OTHER so table density spans multiple heap pages.
+        jdbc.update("""
+                INSERT INTO message.notification (user_id, type, actor_id, target_type, target_id, payload, read_at)
+                SELECT
+                    ?,
+                    CASE
+                        WHEN g % 4 = 0 THEN 'SYSTEM_ALERT'
+                        WHEN g % 4 = 1 THEN 'FORUM_REPLY'
+                        WHEN g % 4 = 2 THEN 'FORUM_MENTION'
+                        ELSE 'ARTICLE_LIKE'
+                    END,
+                    CASE WHEN g % 4 = 0 THEN NULL ELSE ? END,
+                    'TOPIC',
+                    g::text,
+                    '{"title":"bg"}'::jsonb,
+                    CASE WHEN g % 3 = 0 THEN NULL ELSE now() END
+                FROM generate_series(1, 500) AS g
+                """, OTHER, ACTOR);
+        jdbc.execute("VACUUM ANALYZE message.notification");
+
+        var counts = persistence.unreadCounts(RECIPIENT);
+        assertThat(counts.total()).isEqualTo(6);
+        assertThat(counts.systemUnreadCount()).isEqualTo(2);
+        assertThat(counts.interactionsUnreadCount()).isEqualTo(4);
+        assertThat(counts.repliesUnreadCount()).isEqualTo(2);
+        assertThat(counts.mentionsUnreadCount()).isEqualTo(1);
+        assertThat(counts.likesUnreadCount()).isEqualTo(1);
+
+        var systemFirst = persistence.findBefore(RECIPIENT, null, 2, NotificationCategory.SYSTEM);
+        assertThat(systemFirst).hasSize(2).allMatch(row -> row.actorId() == null);
+        assertThat(systemFirst.get(0).id()).isGreaterThan(systemFirst.get(1).id());
+        var systemSecond = persistence.findBefore(
+                RECIPIENT, systemFirst.getLast().id(), 5, NotificationCategory.SYSTEM);
+        assertThat(systemSecond).hasSize(2)
+                .allMatch(row -> row.actorId() == null && row.id() < systemFirst.getLast().id());
+        assertThat(systemSecond.get(0).id()).isGreaterThan(systemSecond.get(1).id());
+
+        var interactionsFirst = persistence.findBefore(RECIPIENT, null, 3, NotificationCategory.INTERACTIONS);
+        assertThat(interactionsFirst).hasSize(3).allMatch(row -> Long.valueOf(ACTOR).equals(row.actorId()));
+        var interactionsSecond = persistence.findBefore(
+                RECIPIENT, interactionsFirst.getLast().id(), 10, NotificationCategory.INTERACTIONS);
+        assertThat(interactionsSecond).hasSize(4)
+                .allMatch(row -> Long.valueOf(ACTOR).equals(row.actorId())
+                        && row.id() < interactionsFirst.getLast().id());
+
+        var capturingJdbc = new CapturingNamedParameterJdbcTemplate(PostgresIntegrationDatabase.dataSource());
+        var capturingPersistence = new JdbcNotificationPersistenceAdapter(capturingJdbc, mapper);
+
+        capturingPersistence.unreadCounts(RECIPIENT);
+        List<JsonNode> unreadNodes = explainPlanNodes(capturingJdbc);
+        assertThat(unreadNodes)
+                .as("unreadCounts EXPLAIN (FORMAT JSON) should use Index Only Scan on idx_message_notification_unread_covering:\n%s",
+                        capturingJdbc.lastPlanJson)
+                .anyMatch(node -> "Index Only Scan".equals(node.path("Node Type").asText())
+                        && "idx_message_notification_unread_covering".equals(node.path("Index Name").asText()));
+
+        capturingPersistence.findBefore(RECIPIENT, systemFirst.getFirst().id(), 20, NotificationCategory.SYSTEM);
+        List<JsonNode> systemNodes = explainPlanNodes(capturingJdbc);
+        assertThat(systemNodes)
+                .as("SYSTEM findBefore EXPLAIN (FORMAT JSON) should use idx_message_notification_user_system:\n%s",
+                        capturingJdbc.lastPlanJson)
+                .anyMatch(node -> "idx_message_notification_user_system".equals(node.path("Index Name").asText()));
+        assertThat(systemNodes)
+                .as("SYSTEM findBefore should not require an explicit Sort:\n%s", capturingJdbc.lastPlanJson)
+                .noneMatch(node -> "Sort".equals(node.path("Node Type").asText()));
+
+        capturingPersistence.findBefore(
+                RECIPIENT, interactionsFirst.getFirst().id(), 20, NotificationCategory.INTERACTIONS);
+        List<JsonNode> interactionsNodes = explainPlanNodes(capturingJdbc);
+        assertThat(interactionsNodes)
+                .as("INTERACTIONS findBefore EXPLAIN (FORMAT JSON) should use idx_message_notification_user_interactions:\n%s",
+                        capturingJdbc.lastPlanJson)
+                .anyMatch(node -> "idx_message_notification_user_interactions".equals(node.path("Index Name").asText()));
+        assertThat(interactionsNodes)
+                .as("INTERACTIONS findBefore should not require an explicit Sort:\n%s", capturingJdbc.lastPlanJson)
+                .noneMatch(node -> "Sort".equals(node.path("Node Type").asText()));
+    }
+
+    private List<JsonNode> explainPlanNodes(CapturingNamedParameterJdbcTemplate capturingJdbc) throws Exception {
+        String planJson = capturingJdbc.explainLastQueryJson();
+        JsonNode root = mapper.readTree(planJson);
+        List<JsonNode> nodes = new ArrayList<>();
+        collectPlanNodes(root.get(0).path("Plan"), nodes);
+        return nodes;
+    }
+
+    private static void collectPlanNodes(JsonNode node, List<JsonNode> out) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return;
+        }
+        out.add(node);
+        JsonNode children = node.path("Plans");
+        if (children.isArray()) {
+            for (JsonNode child : children) {
+                collectPlanNodes(child, out);
+            }
+        }
+    }
+
+    private static final class CapturingNamedParameterJdbcTemplate extends NamedParameterJdbcTemplate {
+        private String lastSql;
+        private SqlParameterSource lastParams;
+        private String lastPlanJson;
+
+        CapturingNamedParameterJdbcTemplate(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            lastSql = sql;
+            lastParams = paramSource;
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            lastSql = sql;
+            lastParams = paramSource;
+            return super.queryForObject(sql, paramSource, rowMapper);
+        }
+
+        String explainLastQueryJson() {
+            lastPlanJson = super.queryForObject("EXPLAIN (FORMAT JSON) " + lastSql, lastParams, String.class);
+            return lastPlanJson;
+        }
     }
 
     private void record(NotificationService target, long recipient, String key) {
