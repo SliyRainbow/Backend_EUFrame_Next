@@ -1,0 +1,93 @@
+# Fail a PR when it adds a Flyway version that already exists on the base branch
+# (under any filename) or that is duplicated among the files added in the same PR.
+# Uses the GitHub API only so this check never executes pull-request code.
+name: flyway-version-guard
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  flyway-version-guard:
+    name: flyway-version-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check added Flyway versions against the base branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          migration_dir='euframe-server/src/main/resources/db/migration'
+
+          # Added / renamed / copied files are the ones that can introduce a new versioned path.
+          mapfile -t added_paths < <(
+            gh api --paginate --jq '.[] | select(.status == "added" or .status == "renamed" or .status == "copied") | .filename' \
+              "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files"
+          )
+
+          declare -A pr_versions=()
+          added_versions=()
+          saw_migration=false
+
+          for path in "${added_paths[@]+"${added_paths[@]}"}"; do
+            [ -n "${path}" ] || continue
+            case "${path}" in
+              "${migration_dir}"/*) ;;
+              *) continue ;;
+            esac
+            filename="${path##*/}"
+            # Flyway files are V<version>__description.sql in the migration directory.
+            if [[ ! "${filename}" =~ ^V(.+)__.+\.sql$ ]]; then
+              continue
+            fi
+            saw_migration=true
+            version="${BASH_REMATCH[1]}"
+            if [ -n "${pr_versions[${version}]+x}" ]; then
+              echo "::error::PR adds Flyway version ${version} more than once (${pr_versions[${version}]} and ${filename})."
+              exit 1
+            fi
+            pr_versions["${version}"]="${filename}"
+            added_versions+=("${version}")
+          done
+
+          if [ "${saw_migration}" != "true" ]; then
+            echo "No Flyway migrations added; flyway-version-guard passes."
+            exit 0
+          fi
+
+          # Compare against every migration filename currently on the PR base commit.
+          declare -A base_versions=()
+          if base_listing="$(
+            gh api --jq 'if type == "array" then .[].name else empty end' \
+              "repos/${GITHUB_REPOSITORY}/contents/${migration_dir}?ref=${BASE_SHA}"
+          )"; then
+            while IFS= read -r base_name; do
+              [ -n "${base_name}" ] || continue
+              if [[ "${base_name}" =~ ^V(.+)__.+\.sql$ ]]; then
+                base_versions["${BASH_REMATCH[1]}"]="${base_name}"
+              fi
+            done <<< "${base_listing}"
+          else
+            echo "Base branch has no ${migration_dir} directory; treating existing versions as empty."
+          fi
+
+          conflict=false
+          for version in "${added_versions[@]}"; do
+            if [ -n "${base_versions[${version}]+x}" ]; then
+              echo "::error::Flyway version ${version} already exists on the base branch as ${base_versions[${version}]}; PR adds ${pr_versions[${version}]}."
+              conflict=true
+            fi
+          done
+
+          if [ "${conflict}" = "true" ]; then
+            exit 1
+          fi
+
+          echo "Added Flyway versions are unique in this PR and unused on the base branch: ${added_versions[*]}"
