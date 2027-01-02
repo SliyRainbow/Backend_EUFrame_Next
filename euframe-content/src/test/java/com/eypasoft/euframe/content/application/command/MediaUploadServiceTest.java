@@ -6,6 +6,7 @@ import com.eypasoft.euframe.common.model.UploadPolicy;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.application.port.in.MediaUploadUseCase;
 import com.eypasoft.euframe.content.application.port.out.MediaUploadSessionPort;
+import com.eypasoft.euframe.content.application.port.out.MediaUploadWorkPort;
 import com.eypasoft.euframe.content.api.model.MediaKind;
 import com.eypasoft.euframe.content.domain.model.MediaUploadStatus;
 import com.eypasoft.euframe.content.domain.model.UploadPurpose;
@@ -18,6 +19,7 @@ import com.eypasoft.euframe.objectstorage.ProviderDescriptor;
 import com.eypasoft.euframe.objectstorage.StorageCapability;
 import com.eypasoft.euframe.objectstorage.StorageConstraints;
 import com.eypasoft.euframe.objectstorage.StorageObjectRef;
+import com.eypasoft.euframe.objectstorage.StoredPart;
 import com.eypasoft.euframe.objectstorage.UploadStrategy;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -304,6 +306,62 @@ class MediaUploadServiceTest {
         org.mockito.Mockito.verifyNoInteractions(worker, providers);
     }
 
+    @Test
+    void listPartsSkipsReplacePartsWhenProviderDoesNotSupportListParts() {
+        UUID id = UUID.randomUUID();
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        MediaUploadSessionPort.SessionView session = uploading(id, UploadStrategy.PROXY_MULTIPART);
+        when(sessions.get(id, 9)).thenReturn(session);
+        List<StoredPart> recorded = List.of(new StoredPart(1, MP4.length, "etag-1", NOW));
+        when(sessions.listRecordedParts(id, 9)).thenReturn(recorded);
+
+        ObjectStorageProvider storage = mockStorage(UploadStrategy.PROXY_MULTIPART, Set.of(StorageCapability.LOCAL_BYTES));
+        MediaUploadWorkPort work = mock(MediaUploadWorkPort.class);
+        MediaUploadWorkPort.PartLease operation = new MediaUploadWorkPort.PartLease(id, 9, "list", UUID.randomUUID());
+        when(work.beginPart(id, 9, "list")).thenReturn(operation);
+        when(work.renewPart(eq(operation), any())).thenReturn(true);
+
+        MediaUploadService service = serviceWithWork(sessions, registry(storage), work);
+
+        List<MediaUploadUseCase.UploadedPart> result = service.listParts(id, 9);
+
+        assertEquals(1, result.size());
+        assertEquals(1, result.getFirst().partNumber());
+        assertEquals("etag-1", result.getFirst().etag());
+        verify(sessions).listRecordedParts(id, 9);
+        verify(storage, org.mockito.Mockito.never()).listParts(any());
+        verify(work, org.mockito.Mockito.never()).replaceParts(any(), any());
+        verify(work).endPart(operation);
+    }
+
+    @Test
+    void listPartsReplacesRecordedPartsWhenProviderSupportsListParts() {
+        UUID id = UUID.randomUUID();
+        MediaUploadSessionPort sessions = mock(MediaUploadSessionPort.class);
+        MediaUploadSessionPort.SessionView session = uploading(id, UploadStrategy.DIRECT_MULTIPART);
+        when(sessions.get(id, 9)).thenReturn(session);
+
+        ObjectStorageProvider storage = mockStorage(UploadStrategy.DIRECT_MULTIPART);
+        List<StoredPart> remoteParts = List.of(new StoredPart(1, MP4.length, "etag-remote", NOW));
+        when(storage.listParts(session.uploadContext())).thenReturn(remoteParts);
+
+        MediaUploadWorkPort work = mock(MediaUploadWorkPort.class);
+        MediaUploadWorkPort.PartLease operation = new MediaUploadWorkPort.PartLease(id, 9, "list", UUID.randomUUID());
+        when(work.beginPart(id, 9, "list")).thenReturn(operation);
+        when(work.renewPart(eq(operation), any())).thenReturn(true);
+
+        MediaUploadService service = serviceWithWork(sessions, registry(storage), work);
+
+        List<MediaUploadUseCase.UploadedPart> result = service.listParts(id, 9);
+
+        assertEquals(1, result.size());
+        assertEquals("etag-remote", result.getFirst().etag());
+        verify(storage).listParts(session.uploadContext());
+        verify(sessions, org.mockito.Mockito.never()).listRecordedParts(id, 9);
+        verify(work).replaceParts(operation, remoteParts);
+        verify(work).endPart(operation);
+    }
+
     private MediaUploadService service(
             MediaUploadSessionPort sessions,
             ObjectStorageProviderRegistry storageProviders
@@ -343,12 +401,39 @@ class MediaUploadServiceTest {
         );
     }
 
+    private MediaUploadService serviceWithWork(
+            MediaUploadSessionPort sessions,
+            ObjectStorageProviderRegistry storageProviders,
+            MediaUploadWorkPort work
+    ) {
+        RuntimeSettingsProvider settings = mock(RuntimeSettingsProvider.class);
+        when(settings.uploadPolicy()).thenReturn(UploadPolicy.defaults());
+        var uploadPolicy = new MediaUploadPolicyValidator(settings);
+        var leases = new MediaUploadLeaseGuard(work);
+        var worker = new MediaUploadWorker(sessions, work, storageProviders, leases,
+                new UploadedMediaInspector(), uploadPolicy);
+        return new MediaUploadService(
+                sessions,
+                storageProviders,
+                work, worker, leases,
+                uploadPolicy,
+                Duration.ofMinutes(30),
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                3,
+                20L * 1024 * 1024 * 1024
+        );
+    }
+
     private ObjectStorageProvider mockStorage(UploadStrategy strategy) {
-        ObjectStorageProvider storage = mock(ObjectStorageProvider.class);
-        when(storage.headObject(any())).thenReturn(Optional.of(new ObjectStat(MP4.length, "video/mp4", "etag", NOW)));
         Set<StorageCapability> capabilities = strategy == UploadStrategy.DIRECT_MULTIPART
                 ? Set.of(StorageCapability.BROWSER_DIRECT_UPLOAD, StorageCapability.BOUNDED_PREFIX_READ, StorageCapability.LIST_PARTS)
                 : Set.of(StorageCapability.LOCAL_BYTES, StorageCapability.LIST_PARTS);
+        return mockStorage(strategy, capabilities);
+    }
+
+    private ObjectStorageProvider mockStorage(UploadStrategy strategy, Set<StorageCapability> capabilities) {
+        ObjectStorageProvider storage = mock(ObjectStorageProvider.class);
+        when(storage.headObject(any())).thenReturn(Optional.of(new ObjectStat(MP4.length, "video/mp4", "etag", NOW)));
         when(storage.describe()).thenReturn(new ProviderDescriptor(
                 strategy == UploadStrategy.DIRECT_MULTIPART ? "s3" : "local",
                 strategy == UploadStrategy.DIRECT_MULTIPART ? "bucket" : "",

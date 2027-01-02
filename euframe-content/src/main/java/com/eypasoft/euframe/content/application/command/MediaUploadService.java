@@ -165,11 +165,14 @@ public class MediaUploadService implements MediaUploadUseCase {
         try (var lease = leases.watch(operation)) {
         MediaUploadSessionPort.SessionView session = requireUploadable(sessionId, actorId);
         ObjectStorageProvider provider = storageProviders.require(session.storageLocationCode());
-        List<StoredPart> parts = provider.describe().supports(StorageCapability.LIST_PARTS)
+        boolean providerListsParts = provider.describe().supports(StorageCapability.LIST_PARTS);
+        List<StoredPart> parts = providerListsParts
                 ? provider.listParts(session.uploadContext())
                 : sessions.listRecordedParts(sessionId, actorId);
         lease.check();
-        work.replaceParts(operation, parts);
+        if (providerListsParts) {
+            work.replaceParts(operation, parts);
+        }
         return parts.stream().map(MediaUploadService::partView).toList();
         } finally { work.endPart(operation); }
     }
