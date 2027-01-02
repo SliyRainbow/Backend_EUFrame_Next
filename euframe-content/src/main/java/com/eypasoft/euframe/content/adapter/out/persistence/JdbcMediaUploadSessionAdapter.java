@@ -176,7 +176,9 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         }
         jdbc.update("DELETE FROM content.media_upload_part WHERE session_id = :sessionId",
                 Map.of("sessionId", sessionId));
-        for (StoredPart part : parts) upsertPart(sessionId, part);
+        if (!parts.isEmpty()) {
+            upsertPartsBatch(sessionId, parts);
+        }
         touch(sessionId, ownerId);
     }
 
@@ -330,6 +332,39 @@ public class JdbcMediaUploadSessionAdapter implements MediaUploadSessionPort {
         jdbc.update("""
                 INSERT INTO content.media_upload_part (session_id, part_number, byte_size, etag, uploaded_at)
                 VALUES (:sessionId, :partNumber, :byteSize, :etag, COALESCE(:uploadedAt, CURRENT_TIMESTAMP))
+                ON CONFLICT (session_id, part_number) DO UPDATE
+                SET byte_size = EXCLUDED.byte_size, etag = EXCLUDED.etag, uploaded_at = EXCLUDED.uploaded_at
+                """, parameters);
+    }
+
+    private void upsertPartsBatch(UUID sessionId, List<StoredPart> parts) {
+        int size = parts.size();
+        Integer[] partNumbers = new Integer[size];
+        Long[] byteSizes = new Long[size];
+        String[] etags = new String[size];
+        String[] uploadedAts = new String[size];
+        for (int i = 0; i < size; i++) {
+            StoredPart part = parts.get(i);
+            partNumbers[i] = part.partNumber();
+            byteSizes[i] = part.byteSize();
+            etags[i] = part.etag();
+            uploadedAts[i] = part.uploadedAt() == null ? null : part.uploadedAt().toString();
+        }
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("sessionId", sessionId)
+                .addValue("partNumbers", partNumbers)
+                .addValue("byteSizes", JdbcSqlArrays.bigintArray(byteSizes))
+                .addValue("etags", etags)
+                .addValue("uploadedAts", uploadedAts);
+        jdbc.update("""
+                INSERT INTO content.media_upload_part (session_id, part_number, byte_size, etag, uploaded_at)
+                SELECT :sessionId, p.part_number, p.byte_size, p.etag, COALESCE(p.uploaded_at, CURRENT_TIMESTAMP)
+                FROM unnest(
+                    CAST(:partNumbers AS integer[]),
+                    CAST(:byteSizes AS bigint[]),
+                    CAST(:etags AS text[]),
+                    CAST(:uploadedAts AS timestamptz[])
+                ) AS p(part_number, byte_size, etag, uploaded_at)
                 ON CONFLICT (session_id, part_number) DO UPDATE
                 SET byte_size = EXCLUDED.byte_size, etag = EXCLUDED.etag, uploaded_at = EXCLUDED.uploaded_at
                 """, parameters);
