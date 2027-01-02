@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -46,6 +47,8 @@ class ModerationNotificationAdapterTest {
         assertEquals("MUTE", mutePayload.getValue().get("sanctionType"));
         assertEquals("刷屏", mutePayload.getValue().get("reason"));
         assertEquals(expiresAt.toString(), mutePayload.getValue().get("expiresAt"));
+        assertTrue(mutePayload.getValue().get("summary").contains("2027-01-10 00:00 UTC"));
+        assertFalse(mutePayload.getValue().get("summary").contains(expiresAt.toString()));
 
         adapter.publishSanctionUnmuted(new SanctionUnmutedNotice(12L, 202L, "MUTE", "刷屏"));
         ArgumentCaptor<Map<String, String>> unmutePayload = ArgumentCaptor.forClass(Map.class);

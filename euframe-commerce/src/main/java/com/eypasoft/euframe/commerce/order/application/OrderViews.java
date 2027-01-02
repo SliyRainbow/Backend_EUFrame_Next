@@ -24,11 +24,25 @@ public final class OrderViews {
 
     /** 时间来自订单事实，查询与支付返回同一份创建时间。店铺查不到（{@code seller} 为 null）时名与头像都留空。 */
     public static OrderView of(ShopOrder order, MerchantSummary seller) {
-        return of(order, seller, null, null);
+        return of(order, seller, true);
+    }
+
+    /** 带站点积分支付策略的订单视图：当积分支付关闭时 {@code pointsPayable} 返回 false。 */
+    public static OrderView of(ShopOrder order, MerchantSummary seller, boolean allowPointsPayment) {
+        return of(order, seller, null, null, allowPointsPayment);
     }
 
     /** 平台后台订单投影：同时附带批量解析好的店铺名片与买家昵称头像。 */
     public static OrderView of(ShopOrder order, MerchantSummary seller, String buyerName, String buyerAvatarUrl) {
+        return of(order, seller, buyerName, buyerAvatarUrl, true);
+    }
+
+    /** 平台后台订单投影（含站点积分支付策略）：同时附带店铺名片与买家昵称头像。 */
+    public static OrderView of(ShopOrder order, MerchantSummary seller, String buyerName, String buyerAvatarUrl,
+                               boolean allowPointsPayment) {
+        List<OrderLine> lines = order.lines();
+        boolean cashPayable = !lines.isEmpty() && lines.stream().allMatch(OrderLine::payableByCash);
+        boolean pointsPayable = allowPointsPayment && !lines.isEmpty() && lines.stream().allMatch(OrderLine::payableByPoints);
         return new OrderView(
                 order.id(),
                 order.orderNo(),
@@ -49,8 +63,11 @@ public final class OrderViews {
                 order.cancelledAt(),
                 order.cancelReason(),
                 order.createdAt(),
-                order.lines().stream().map(OrderViews::of).toList(),
-                of(order.shipment()));
+                lines.stream().map(OrderViews::of).toList(),
+                of(order.shipment()),
+                cashPayable,
+                pointsPayable,
+                order.buyerNote());
     }
 
     /** 发货信息；只有 V57 之前的旧单没有，返回 null。 */

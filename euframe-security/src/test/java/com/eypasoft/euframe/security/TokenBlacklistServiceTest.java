@@ -2,13 +2,16 @@ package com.eypasoft.euframe.security;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -104,5 +107,42 @@ class TokenBlacklistServiceTest {
         assertThat(service.isTokenRevoked(null, null, 0L)).isFalse();
         assertThat(service.isTokenRevoked(" ", 42L, -1L)).isFalse();
         verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
+    void revokeStoresJtiWithPositiveDuration() {
+        long expirationMs = System.currentTimeMillis() + 60_000L;
+
+        service.revoke("jti-1", expirationMs);
+
+        ArgumentCaptor<Duration> ttlCaptor = ArgumentCaptor.forClass(Duration.class);
+        verify(valueOps).set(eq("jwt:blacklist:jti-1"), eq("1"), ttlCaptor.capture());
+        assertThat(ttlCaptor.getValue())
+                .isGreaterThan(Duration.ZERO)
+                .isLessThanOrEqualTo(Duration.ofMillis(60_000L));
+    }
+
+    @Test
+    void revokeSkipsBlankJtiAndExpiredToken() {
+        service.revoke(null, System.currentTimeMillis() + 60_000L);
+        service.revoke("   ", System.currentTimeMillis() + 60_000L);
+        service.revoke("jti-expired", System.currentTimeMillis() - 1_000L);
+
+        verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
+    void revokeUserBeforeStoresCutoffWithBoundedDuration() {
+        service.revokeUserBefore(null, 120_000L);
+        verifyNoInteractions(redisTemplate);
+
+        long beforeCall = System.currentTimeMillis();
+        service.revokeUserBefore(42L, 10_000L);
+        long afterCall = System.currentTimeMillis();
+
+        ArgumentCaptor<String> cutoffCaptor = ArgumentCaptor.forClass(String.class);
+        verify(valueOps).set(eq("jwt:user-cutoff:42"), cutoffCaptor.capture(), eq(Duration.ofMillis(60_000L)));
+        long recordedCutoff = Long.parseLong(cutoffCaptor.getValue());
+        assertThat(recordedCutoff).isBetween(beforeCall, afterCall);
     }
 }

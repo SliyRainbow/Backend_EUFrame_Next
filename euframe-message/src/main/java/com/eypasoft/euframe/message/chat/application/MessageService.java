@@ -24,6 +24,7 @@ import com.eypasoft.euframe.message.chat.application.query.ConversationView;
 import com.eypasoft.euframe.moderation.application.port.in.SpeechGuard;
 import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,8 @@ public class MessageService implements ChatMessageUseCase {
     private static final int DEFAULT_HISTORY_PAGE_SIZE = 30;
     private static final int MAX_HISTORY_PAGE_SIZE = 100;
     private static final int MAX_MESSAGE_LENGTH = 2000;
+    private static final int MAX_CONVERSATION_KEYWORD_LENGTH = 64;
+    private static final int MAX_MATCHING_PEER_IDS = 100;
     private static final int MESSAGE_TYPE_TEXT = 1;
     private static final int MESSAGE_TYPE_IMAGE = 2;
     private static final Duration RECALL_WINDOW = Duration.ofSeconds(120);
@@ -104,10 +107,35 @@ public class MessageService implements ChatMessageUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<ConversationView> listConversations(Long currentUserId, int page, int size) {
+        return listConversations(currentUserId, page, size, null, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ConversationView> listConversations(Long currentUserId, int page, int size,
+                                                    String keyword, boolean unreadOnly) {
         requireMessagesEnabled();
         AuthenticatedPrincipals.requireActorId(currentUserId, "api.authentication_required", "请先登录");
-        List<ChatMessageView> latest = messages.recentConversations(currentUserId,
-                new PageWindow(Math.max(0, page), Math.clamp(size, 1, 100)));
+        String normalizedKeyword = normalizeConversationKeyword(keyword);
+        PageWindow window = new PageWindow(Math.max(0, page), Math.clamp(size, 1, 100));
+        List<ChatMessageView> latest;
+        if (normalizedKeyword == null && !unreadOnly) {
+            latest = messages.recentConversations(currentUserId, window);
+        } else {
+            List<Long> matchingPeerIds = List.of();
+            if (normalizedKeyword != null) {
+                PageResult<IdentityAccountView> matched = accounts.searchPublic(
+                        normalizedKeyword, 0, MAX_MATCHING_PEER_IDS);
+                if (matched != null && matched.content() != null && !matched.content().isEmpty()) {
+                    matchingPeerIds = matched.content().stream()
+                            .map(IdentityAccountView::id)
+                            .filter(Objects::nonNull)
+                            .distinct()
+                            .toList();
+                }
+            }
+            latest = messages.recentConversations(currentUserId, normalizedKeyword, matchingPeerIds, unreadOnly, window);
+        }
         if (latest.isEmpty()) return List.of();
         Set<Long> otherIds = new LinkedHashSet<>();
         for (ChatMessageView message : latest) {
@@ -319,6 +347,17 @@ public class MessageService implements ChatMessageUseCase {
         if (!RuntimeSettingsProvider.FeatureModules.of(runtimeSettings).messages()) {
             throw new BusinessException(FailureReason.MODULE_DISABLED, "message.module_disabled", "站内私信功能暂未开放");
         }
+    }
+
+    private static String normalizeConversationKeyword(String keyword) {
+        if (keyword == null) return null;
+        String trimmed = keyword.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > MAX_CONVERSATION_KEYWORD_LENGTH) {
+            throw new BusinessException(400, "api.invalid_request",
+                    "搜索关键词不能超过 " + MAX_CONVERSATION_KEYWORD_LENGTH + " 个字符");
+        }
+        return trimmed;
     }
 
     private static void requireTarget(Long id) {

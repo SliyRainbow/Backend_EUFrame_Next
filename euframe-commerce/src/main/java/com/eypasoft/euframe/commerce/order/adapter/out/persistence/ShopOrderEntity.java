@@ -69,6 +69,9 @@ public class ShopOrderEntity {
     @Column(name = "cancel_reason", length = 300)
     private String cancelReason;
 
+    @Column(name = "buyer_note", updatable = false, length = 300)
+    private String buyerNote;
+
     @Column(name = "settled_at")
     private Instant settledAt;
 
@@ -91,11 +94,17 @@ public class ShopOrderEntity {
     }
 
     ShopOrderEntity(String orderNo, Long buyerUserId, Long merchantId, String idempotencyKey, Instant createdAt) {
+        this(orderNo, buyerUserId, merchantId, idempotencyKey, createdAt, null);
+    }
+
+    ShopOrderEntity(String orderNo, Long buyerUserId, Long merchantId, String idempotencyKey, Instant createdAt,
+                    String buyerNote) {
         this.orderNo = orderNo;
         this.buyerUserId = buyerUserId;
         this.merchantId = merchantId;
         this.idempotencyKey = idempotencyKey;
         this.createdAt = createdAt;
+        this.buyerNote = buyerNote;
     }
 
     Long getId() {
@@ -182,6 +191,10 @@ public class ShopOrderEntity {
 
     void setCancelReason(String cancelReason) {
         this.cancelReason = cancelReason;
+    }
+
+    String getBuyerNote() {
+        return buyerNote;
     }
 
     Instant getSettledAt() {

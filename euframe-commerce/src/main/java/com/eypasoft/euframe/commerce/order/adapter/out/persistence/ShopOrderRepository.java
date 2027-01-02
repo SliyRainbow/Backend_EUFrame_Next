@@ -44,14 +44,14 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                 total_amount, total_points,
                 shipping_amount, shipping_points, discount_amount,
                 idempotency_key, payment_method, paid_at,
-                cancelled_at, cancel_reason, settled_at,
+                cancelled_at, cancel_reason, buyer_note, settled_at,
                 settlement_mode, created_at, updated_at, version
             )
             SELECT u.order_no, u.buyer_user_id, u.merchant_id, u.status,
                    u.total_amount, u.total_points,
                    u.shipping_amount, u.shipping_points, u.discount_amount,
                    u.idempotency_key, u.payment_method, u.paid_at,
-                   u.cancelled_at, u.cancel_reason, u.settled_at,
+                   u.cancelled_at, u.cancel_reason, u.buyer_note, u.settled_at,
                    u.settlement_mode, u.created_at, :updatedAt, 0
             FROM UNNEST(
                 CAST(:orderNos AS varchar[]),
@@ -68,6 +68,7 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                 CAST(:paidAts AS timestamptz[]),
                 CAST(:cancelledAts AS timestamptz[]),
                 CAST(:cancelReasons AS varchar[]),
+                CAST(:buyerNotes AS varchar[]),
                 CAST(:settledAts AS timestamptz[]),
                 CAST(:settlementModes AS varchar[]),
                 CAST(:createdAts AS timestamptz[])
@@ -76,7 +77,7 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                 total_amount, total_points,
                 shipping_amount, shipping_points, discount_amount,
                 idempotency_key, payment_method, paid_at,
-                cancelled_at, cancel_reason, settled_at,
+                cancelled_at, cancel_reason, buyer_note, settled_at,
                 settlement_mode, created_at, ord
             )
             ORDER BY u.ord
@@ -96,6 +97,7 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                            @Param("paidAts") OffsetDateTime[] paidAts,
                            @Param("cancelledAts") OffsetDateTime[] cancelledAts,
                            @Param("cancelReasons") String[] cancelReasons,
+                           @Param("buyerNotes") String[] buyerNotes,
                            @Param("settledAts") OffsetDateTime[] settledAts,
                            @Param("settlementModes") String[] settlementModes,
                            @Param("createdAts") OffsetDateTime[] createdAts,

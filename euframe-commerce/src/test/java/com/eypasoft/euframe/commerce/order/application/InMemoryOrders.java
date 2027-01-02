@@ -73,7 +73,7 @@ public final class InMemoryOrders implements OrderPersistencePort {
         ShopOrder saved = ShopOrder.rehydrate(id, order.orderNo(), order.buyerUserId(), order.merchantId(),
                 order.idempotencyKey(), lines, order.status(), order.paymentMethod(), order.paidAt(),
                 order.cancelledAt(), order.cancelReason(), order.createdAt(), order.shipment(), order.settledAt(),
-                order.charges(), order.automaticSettlement());
+                order.charges(), order.automaticSettlement(), order.buyerNote());
         stored.put(id, saved);
         if (isNew) createdAtById.put(id, order.createdAt());
         return saved;
@@ -114,7 +114,7 @@ public final class InMemoryOrders implements OrderPersistencePort {
                     existing.idempotencyKey(), existing.lines(), OrderStatus.PAID, paymentMethod, paidAt,
                     existing.cancelledAt(), existing.cancelReason(), existing.createdAt(),
                     existing.shipment(), existing.settledAt(), existing.charges(),
-                    existing.automaticSettlement()));
+                    existing.automaticSettlement(), existing.buyerNote()));
         }
     }
 

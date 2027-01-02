@@ -97,4 +97,23 @@ class OrderViewsTest {
         assertThat(OrderViews.buyerAvatarUrl(buyer(21L, "阿绫", "  /api/v1/media/88/content  ")))
                 .isEqualTo("/api/v1/media/88/content");
     }
+
+    @Test
+    void orderViewsExposePolicyAwarePayabilityAndBuyerNote() {
+        OrderLine dualLine = OrderLine.of(100L, 1L, "双价立牌", "标准款", new BigDecimal("39.90"), 500L, 1);
+        ShopOrder dualOrder = ShopOrder.create("EU20260924000099", 21L, 11L, List.of(dualLine), "key-note", NOW,
+                OrderTestFixtures.pendingOrder("EU20260924000098", 21L, 11L, List.of(dualLine), null, NOW).shipment(),
+                OrderTestFixtures.pendingOrder("EU20260924000098", 21L, 11L, List.of(dualLine), null, NOW).charges(),
+                "  请发顺丰  ");
+
+        OrderView allowed = OrderViews.of(dualOrder, null, true);
+        assertThat(allowed.cashPayable()).isTrue();
+        assertThat(allowed.pointsPayable()).isTrue();
+        assertThat(allowed.buyerNote()).isEqualTo("请发顺丰");
+
+        OrderView disabled = OrderViews.of(dualOrder, null, false);
+        assertThat(disabled.cashPayable()).isTrue();
+        assertThat(disabled.pointsPayable()).isFalse();
+        assertThat(disabled.buyerNote()).isEqualTo("请发顺丰");
+    }
 }

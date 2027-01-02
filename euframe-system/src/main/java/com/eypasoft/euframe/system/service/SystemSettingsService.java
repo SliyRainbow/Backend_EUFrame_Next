@@ -45,6 +45,7 @@ public class SystemSettingsService {
         out.put("announcement", buildAnnouncement());
         out.put("upload", buildUpload());
         out.put("payments", Map.of("formOrigins", runtimeSettings.epayFormOrigins()));
+        out.put("allowPointsPayment", runtimeSettings.allowPointsPayment());
         out.put("recharge", RechargeDisplaySettings.read(sysConfigService.getConfig("mall_payment")));
         Map<String, Object> oauthConfig = sysConfigService.getConfig("oauth_config");
         out.put("oauth", Map.of("qqEnabled", ConfigMapValues.booleanValue(oauthConfig, "qqEnabled", false)));

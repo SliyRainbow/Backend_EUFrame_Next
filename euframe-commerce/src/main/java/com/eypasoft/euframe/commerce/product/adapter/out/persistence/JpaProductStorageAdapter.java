@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
@@ -27,6 +28,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -82,7 +84,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
                 : loadForUpdate(product.id());
         applyMutableState(entity, product);
         entity.setUpdatedAt(clock.instant());
-        ProductEntity saved = products.save(entity);
+        ProductEntity saved = products.saveAndFlush(entity);
         ProductMedia media = replaceMedia(saved.getId(), product.media());
         return toDomain(saved, syncSkus(saved.getId(), product.skus()), media);
     }
@@ -360,8 +362,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
 
     @Override
     public void deleteById(long productId) {
-        images.deleteByProductId(productId);
-        attributes.deleteByProductId(productId);
+        deleteMediaRows(productId);
         skus.deleteByProductId(productId);
         products.deleteById(productId);
     }
@@ -484,20 +485,48 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
      *
      * <p>返回聚合归一后的 media（顺序即写入顺序），让调用方拿到的和落库的是同一份。</p>
      */
+    private void deleteMediaRows(long productId) {
+        Map<String, Object> params = Map.of("productId", productId);
+        purchaseJdbc.update("DELETE FROM commerce.product_image WHERE product_id = :productId", params);
+        purchaseJdbc.update("DELETE FROM commerce.product_attribute WHERE product_id = :productId", params);
+    }
+
     private ProductMedia replaceMedia(Long productId, ProductMedia media) {
-        images.deleteByProductId(productId);
-        attributes.deleteByProductId(productId);
-        // 同一事务里先删后插：不 flush 的话 Hibernate 可能把 INSERT 排在 DELETE 之前，
-        // 撞上 uk_product_image_order。
-        images.flush();
-        attributes.flush();
+        deleteMediaRows(productId);
         List<String> urls = media.imageUrls();
-        for (int i = 0; i < urls.size(); i++) {
-            images.save(new ProductImageEntity(productId, i, urls.get(i)));
-        }
         List<ProductMedia.ProductAttribute> rows = media.attributes();
-        for (int i = 0; i < rows.size(); i++) {
-            attributes.save(new ProductAttributeEntity(productId, i, rows.get(i).name(), rows.get(i).value()));
+        if (urls.isEmpty() && rows.isEmpty()) {
+            return media;
+        }
+        OffsetDateTime createdAt = JdbcValues.utcOffset(clock.instant());
+        if (!urls.isEmpty()) {
+            purchaseJdbc.update("""
+                    INSERT INTO commerce.product_image (product_id, sort_order, image_url, created_at)
+                    SELECT :productId, CAST(ord - 1 AS integer), url, :createdAt
+                    FROM unnest(CAST(:urls AS text[])) WITH ORDINALITY AS t(url, ord)
+                    """, new MapSqlParameterSource()
+                    .addValue("productId", productId)
+                    .addValue("createdAt", createdAt)
+                    .addValue("urls", urls.toArray(String[]::new)));
+        }
+        if (!rows.isEmpty()) {
+            String[] names = new String[rows.size()];
+            String[] values = new String[rows.size()];
+            for (int i = 0; i < rows.size(); i++) {
+                ProductMedia.ProductAttribute attribute = rows.get(i);
+                names[i] = attribute.name();
+                values[i] = attribute.value();
+            }
+            purchaseJdbc.update("""
+                    INSERT INTO commerce.product_attribute (product_id, sort_order, name, value, created_at)
+                    SELECT :productId, CAST(ord - 1 AS integer), attr_name, attr_value, :createdAt
+                    FROM unnest(CAST(:names AS text[]), CAST(:values AS text[]))
+                        WITH ORDINALITY AS t(attr_name, attr_value, ord)
+                    """, new MapSqlParameterSource()
+                    .addValue("productId", productId)
+                    .addValue("createdAt", createdAt)
+                    .addValue("names", names)
+                    .addValue("values", values));
         }
         return media;
     }

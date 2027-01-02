@@ -91,7 +91,7 @@ public class MeilisearchClient implements AutoCloseable {
         if (!config.isConfigured()) return false;
         try {
             JsonNode node = sendJson("GET", "/health", null, config.readTimeout(), false);
-            boolean healthy = "available".equals(node.path("status").asText());
+            boolean healthy = "available".equals(node.path("status").asString());
             if (healthy) resetCircuit();
             return healthy;
         } catch (MeilisearchException exception) {
@@ -107,7 +107,7 @@ public class MeilisearchClient implements AutoCloseable {
     public long ensureIndex(String indexUid, String primaryKey) {
         try {
             JsonNode index = sendJson("GET", "/indexes/" + encodeSegment(indexUid), null, config.readTimeout(), true);
-            if (!primaryKey.equals(index.path("primaryKey").asText())) {
+            if (!primaryKey.equals(index.path("primaryKey").asString())) {
                 throw new MeilisearchException("Unexpected primary key for index " + indexUid, 409);
             }
             return -1L;
@@ -166,11 +166,11 @@ public class MeilisearchClient implements AutoCloseable {
         String path = "/tasks/" + taskUid;
         while (System.nanoTime() - startNanos < effectiveNanos) {
             JsonNode task = sendJson("GET", path, null, config.writeTimeout(), false);
-            String status = task.path("status").asText("");
+            String status = task.path("status").asString("");
             if ("succeeded".equals(status)) return true;
             if ("failed".equals(status) || "canceled".equals(status)) {
                 log.warn("Meilisearch task {} ended with status={} error={}",
-                        taskUid, status, task.path("error").path("message").asText("unknown"));
+                        taskUid, status, task.path("error").path("message").asString("unknown"));
                 return false;
             }
             try {

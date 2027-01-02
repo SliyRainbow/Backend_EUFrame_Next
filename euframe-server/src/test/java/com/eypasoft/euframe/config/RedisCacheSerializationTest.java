@@ -280,6 +280,7 @@ class RedisCacheSerializationTest {
         assertThat(manager.getCache("content-taxonomy")).isNotNull();
         assertThat(manager.getCache("search-trending")).isNotNull();
         assertThat(manager.getCache("growth-rules")).isNotNull();
+        assertThat(manager.getCache("commerce-product-category")).isNotNull();
     }
 
     private Object roundTrip(Object value) {
