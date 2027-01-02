@@ -173,11 +173,13 @@ public class NotificationService {
             return;
         }
 
-        // 4. Single actor lookup and per-row outbox enqueue.
+        // 4. Single actor lookup and batch outbox enqueue.
         Map<Long, IdentityAccountView> actors = resolveActors(inserted);
+        List<NotificationEventPort.CreatedNotification> createdEvents = new ArrayList<>(inserted.size());
         for (NotificationRecord row : inserted) {
-            events.enqueueCreated(row.userId(), toView(row, actors));
+            createdEvents.add(new NotificationEventPort.CreatedNotification(row.userId(), toView(row, actors)));
         }
+        events.enqueueCreatedBatch(createdEvents);
     }
 
     private boolean isBlockCheckRequired(long recipientId, String type, Long actorId) {
