@@ -1,15 +1,14 @@
 package com.eypasoft.euframe.content.adapter.in.web;
 
+import com.eypasoft.euframe.common.utils.RandomTokens;
 import com.eypasoft.euframe.common.utils.Sha256;
 import com.eypasoft.euframe.content.application.port.out.MediaDeliveryPort.BrowserSession;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 
 /** Local-storage downloads also require one authorization; a public content URL is never a download grant. */
@@ -17,7 +16,6 @@ import java.util.List;
 public class MediaDownloadTickets {
     private static final Duration LIFETIME = Duration.ofMinutes(5);
     private static final String PREFIX = "media:download:ticket:";
-    private static final SecureRandom RANDOM = new SecureRandom();
     private static final DefaultRedisScript<Long> CONSUME = new DefaultRedisScript<>("""
             if redis.call('GET', KEYS[1]) == ARGV[1] then
                 return redis.call('DEL', KEYS[1])
@@ -29,9 +27,7 @@ public class MediaDownloadTickets {
     public MediaDownloadTickets(StringRedisTemplate redis) { this.redis = redis; }
 
     public Grant issue(long assetId, BrowserSession session) {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String ticket = RandomTokens.base64Url(32);
         redis.opsForValue().set(PREFIX + ticket, binding(assetId, session), LIFETIME);
         return new Grant(ticket, Instant.now().plus(LIFETIME));
     }

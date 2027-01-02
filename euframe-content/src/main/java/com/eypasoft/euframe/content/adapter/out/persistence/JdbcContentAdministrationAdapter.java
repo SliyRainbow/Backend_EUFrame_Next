@@ -96,7 +96,7 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                        COALESCE(s.like_count, 0) AS like_count,
                        a.created_at, a.updated_at, a.rejection_reason, revision.status AS revision_status,
                        CASE WHEN a.article_type = 'LITERATURE'
-                            THEN (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                            THEN COALESCE(lcc.chapter_count, 0)
                        END AS chapter_count,
                        la.word_count AS word_count
                 FROM page
@@ -105,12 +105,24 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 LEFT JOIN content.article_stat s ON s.article_id = a.id
                 LEFT JOIN content.article_revision revision ON revision.article_id = a.id
                 LEFT JOIN content.literature_article la ON la.article_id = a.id
+                LEFT JOIN (
+                    SELECT lc.article_id, COUNT(*)::integer AS chapter_count
+                    FROM content.literature_chapter lc
+                    WHERE lc.article_id IN (SELECT id FROM page)
+                    GROUP BY lc.article_id
+                ) lcc ON lcc.article_id = a.id
                 ORDER BY a.created_at DESC, a.id DESC
                 """,
                 parameters, this::mapItem);
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a" + predicate,
-                parameters, Long.class);
-        return PageResult.of(items, pageable, total == null ? 0L : total);
+        long total;
+        if (pageable.offset() == 0 && items.size() < pageable.size()) {
+            total = items.size();
+        } else {
+            Long count = jdbc.queryForObject("SELECT COUNT(*) FROM content.article a" + predicate,
+                    parameters, Long.class);
+            total = count == null ? 0L : count;
+        }
+        return PageResult.of(items, pageable, total);
     }
 
     /**
@@ -174,7 +186,7 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                            CASE WHEN page.subject = 'REVISION'
                                      AND jsonb_typeof(revision.content#>'{content,chapters}') = 'array'
                                 THEN jsonb_array_length(revision.content#>'{content,chapters}')
-                                ELSE (SELECT COUNT(*)::integer FROM content.literature_chapter lc WHERE lc.article_id = a.id)
+                                ELSE COALESCE(lcc.chapter_count, 0)
                            END
                        END AS chapter_count,
                        la.word_count AS word_count
@@ -184,6 +196,12 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 LEFT JOIN content.article_revision revision
                        ON page.subject = 'REVISION' AND revision.article_id = page.id
                 LEFT JOIN content.literature_article la ON la.article_id = a.id
+                LEFT JOIN (
+                    SELECT lc.article_id, COUNT(*)::integer AS chapter_count
+                    FROM content.literature_chapter lc
+                    WHERE lc.article_id IN (SELECT id FROM page)
+                    GROUP BY lc.article_id
+                ) lcc ON lcc.article_id = a.id
                 ORDER BY page.submitted_at, page.id
                 """, params, (rs, rowNumber) ->
                 new ContentAdministrationView.QueueItem(
@@ -195,26 +213,33 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
                 ));
 
         long total;
-        if (type == null && subject == null) {
+        if (pageable.offset() == 0 && items.size() < pageable.size()) {
+            total = items.size();
+        } else if (type == null && subject == null) {
             total = countReviewQueue();
+        } else if (subject == null) {
+            Long count = jdbc.queryForObject("""
+                    SELECT (SELECT COUNT(*) FROM content.article a
+                            WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause + """
+                           )
+                         + (SELECT COUNT(*) FROM content.article_revision revision
+                            JOIN content.article a ON a.id = revision.article_id
+                            WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause + """
+                           )
+                    """, params, Long.class);
+            total = count == null ? 0L : count;
+        } else if (subject == ContentAdministrationView.ReviewSubject.SUBMISSION) {
+            Long count = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM content.article a WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL" + typeClause,
+                    params, Long.class);
+            total = count == null ? 0L : count;
         } else {
-            long submissionTotal = 0L;
-            long revisionTotal = 0L;
-            if (subject == null || subject == ContentAdministrationView.ReviewSubject.SUBMISSION) {
-                Long c = jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM content.article a WHERE a.status = 'IN_REVIEW' AND a.deleted_at IS NULL" + typeClause,
-                        params, Long.class);
-                submissionTotal = c == null ? 0L : c;
-            }
-            if (subject == null || subject == ContentAdministrationView.ReviewSubject.REVISION) {
-                Long c = jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM content.article_revision revision
-                        JOIN content.article a ON a.id = revision.article_id
-                        WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause,
-                        params, Long.class);
-                revisionTotal = c == null ? 0L : c;
-            }
-            total = submissionTotal + revisionTotal;
+            Long count = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM content.article_revision revision
+                    JOIN content.article a ON a.id = revision.article_id
+                    WHERE revision.status = 'IN_REVIEW' AND a.deleted_at IS NULL""" + typeClause,
+                    params, Long.class);
+            total = count == null ? 0L : count;
         }
         return PageResult.of(items, pageable, total);
     }
@@ -250,10 +275,17 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
         List<ReviewRecord> rows = jdbc.query("""
                 SELECT a.id, a.author_id, u.username, u.nickname, a.article_type, a.status, a.version,
                        a.created_at, a.updated_at, a.published_at, a.rejection_reason,
-                       (SELECT COUNT(*) FROM content.article x WHERE x.author_id=a.author_id AND x.deleted_at IS NULL) submission_count,
-                       (SELECT COUNT(*) FROM content.article x WHERE x.author_id=a.author_id AND x.status='REJECTED' AND x.deleted_at IS NULL) rejected_count
-                FROM content.article a JOIN identity.user_account u ON u.id=a.author_id
-                WHERE a.id=:articleId AND a.deleted_at IS NULL
+                       author_stats.submission_count,
+                       author_stats.rejected_count
+                FROM content.article a
+                JOIN identity.user_account u ON u.id = a.author_id
+                LEFT JOIN LATERAL (
+                    SELECT COUNT(*) AS submission_count,
+                           COUNT(*) FILTER (WHERE x.status = 'REJECTED') AS rejected_count
+                    FROM content.article x
+                    WHERE x.author_id = a.author_id AND x.deleted_at IS NULL
+                ) author_stats ON TRUE
+                WHERE a.id = :articleId AND a.deleted_at IS NULL
                 """, Map.of("articleId", articleId), (rs, n) -> new ReviewRecord(
                 rs.getLong("id"), ArticleType.valueOf(rs.getString("article_type")),
                 ArticleStatus.valueOf(rs.getString("status")), rs.getLong("version"), JdbcValues.offsetInstant(rs, "created_at"),
