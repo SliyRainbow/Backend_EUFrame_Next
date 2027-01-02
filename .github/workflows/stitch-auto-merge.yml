@@ -1,10 +1,11 @@
 # Enable GitHub native auto-merge for Google Stitch bot PRs, then re-run main CI
-# after those merges. pull_request_target uses this default-branch workflow and a
-# write token, so this file must never check out or execute pull-request code.
+# after those merges. Stitch PRs come from branches in this repository, so the
+# pull_request trigger still receives a write-capable GITHUB_TOKEN. This file
+# must never check out or execute pull-request code.
 name: stitch-auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
 # Least privilege at workflow level; jobs that merge or dispatch request more.
