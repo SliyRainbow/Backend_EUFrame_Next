@@ -10,9 +10,13 @@ import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 订单进展该告诉谁：付了款、完成了、有人申请售后或寄回退货告诉店主；发货、超时取消、系统代为确认、
@@ -35,6 +39,40 @@ public class OrderNotifier {
     /** 订单付清了（积分、余额或现金）：店主该发货了。 */
     public void paid(ShopOrder order) {
         toShopkeeper(order, Event.MERCHANT_ORDER_PAID);
+    }
+
+    /** 合并支付一次结清多张订单：按店铺去重批量查店主，并一次性批量投递通知。 */
+    public void paidAll(Collection<ShopOrder> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        List<ShopOrder> targets = new ArrayList<>(orders.size());
+        Set<Long> merchantIds = new LinkedHashSet<>();
+        for (ShopOrder order : orders) {
+            if (order == null) {
+                continue;
+            }
+            targets.add(order);
+            merchantIds.add(order.merchantId());
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        Map<Long, Long> shopkeepersByMerchantId = new LinkedHashMap<>();
+        for (Merchant merchant : merchants.findAllByIds(merchantIds)) {
+            shopkeepersByMerchantId.putIfAbsent(merchant.id(), merchant.ownerUserId());
+        }
+        List<OrderNotice> notices = new ArrayList<>(targets.size());
+        for (ShopOrder order : targets) {
+            Long shopkeeper = shopkeepersByMerchantId.get(order.merchantId());
+            if (shopkeeper != null) {
+                notices.add(new OrderNotice(shopkeeper, order.id(), order.orderNo(),
+                        Event.MERCHANT_ORDER_PAID, Map.of(), dedupeKey(order, Event.MERCHANT_ORDER_PAID)));
+            }
+        }
+        if (!notices.isEmpty()) {
+            notifications.publishAll(notices);
+        }
     }
 
     /** 发货了：告诉买家承运商与运单号。 */
@@ -68,6 +106,26 @@ public class OrderNotifier {
         notifications.publish(new OrderNotice(order.buyerUserId(), order.id(), order.orderNo(),
                 Event.ORDER_PAYMENT_UNAPPLIED, Map.of("amount", amount.toPlainString(), "tradeNo", tradeNo),
                 dedupeKey(order, Event.ORDER_PAYMENT_UNAPPLIED) + ":" + tradeNo));
+    }
+
+    /** 合并支付未能入账时批量通知所有涉及订单的买家。 */
+    public void paymentUnappliedAll(Collection<ShopOrder> orders, BigDecimal amount, String tradeNo) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        Map<String, String> details = Map.of("amount", amount.toPlainString(), "tradeNo", tradeNo);
+        List<OrderNotice> notices = new ArrayList<>(orders.size());
+        for (ShopOrder order : orders) {
+            if (order == null) {
+                continue;
+            }
+            notices.add(new OrderNotice(order.buyerUserId(), order.id(), order.orderNo(),
+                    Event.ORDER_PAYMENT_UNAPPLIED, details,
+                    dedupeKey(order, Event.ORDER_PAYMENT_UNAPPLIED) + ":" + tradeNo));
+        }
+        if (!notices.isEmpty()) {
+            notifications.publishAll(notices);
+        }
     }
 
     /** 没能入账的那笔付款已退回（按退款单号各通知一次）。 */

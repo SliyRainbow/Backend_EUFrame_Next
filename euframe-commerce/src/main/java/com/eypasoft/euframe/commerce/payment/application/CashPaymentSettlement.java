@@ -309,9 +309,7 @@ class CashPaymentSettlement implements CashPaymentPort {
                 orders.markAllPaid(memberOrderIds, PaymentMethod.CASH, now);
                 paymentGroups.cancelOpenByOrderIds(memberOrderIds, group.id(), now);
                 orders.appendEvents(settledEvents);
-                for (ShopOrder order : settledOrders) {
-                    notifier.paid(order);
-                }
+                notifier.paidAll(settledOrders);
                 return;
             }
             group.recordUnapplied(tradeNo, raw, now);
@@ -326,9 +324,7 @@ class CashPaymentSettlement implements CashPaymentPort {
                         order.id(), order.status(), order.status(), OrderActor.SYSTEM, null, unappliedNote));
             }
             orders.appendEvents(unappliedEvents);
-            for (ShopOrder order : lockedOrders.values()) {
-                notifier.paymentUnapplied(order, group.totalAmount(), tradeNo);
-            }
+            notifier.paymentUnappliedAll(lockedOrders.values(), group.totalAmount(), tradeNo);
         });
     }
 
