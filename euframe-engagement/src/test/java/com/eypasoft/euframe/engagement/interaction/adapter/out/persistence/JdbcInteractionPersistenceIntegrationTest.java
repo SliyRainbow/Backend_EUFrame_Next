@@ -370,6 +370,34 @@ class JdbcInteractionPersistenceIntegrationTest {
     }
 
     @Test
+    void deletesOwnPinnedRootCommentClearingPinRemovingRepliesAndDecrementingOnlyVisibleCount() {
+        var root = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Pinned root", "<p>Pinned root</p>", List.of());
+        var visibleReply = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root.id(), USER_ID, "Visible reply", "", List.of());
+        var hiddenReply = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root.id(), USER_ID, "Hidden reply", "", List.of());
+        persistence.pinComment(ARTICLE_ID, root.id(), USER_ID).orElseThrow();
+        jdbc.update("UPDATE interaction.comment SET status = 'HIDDEN' WHERE id = ?", hiddenReply.id());
+        jdbc.update("UPDATE content.article_stat SET comment_count = 2 WHERE article_id = ?", ARTICLE_ID);
+
+        int visibleRemoved = persistence.deleteOwnComment(ARTICLE_ID, root.id(), USER_ID);
+
+        assertEquals(2, visibleRemoved);
+        assertEquals(0L, count("comment_count"));
+        assertEquals(List.of("DELETED", "DELETED", "DELETED"), jdbc.queryForList(
+                "SELECT status FROM interaction.comment WHERE id IN (?, ?, ?)",
+                String.class, root.id(), visibleReply.id(), hiddenReply.id()));
+        assertFalse(jdbc.queryForObject("SELECT pinned FROM interaction.comment WHERE id = ?", Boolean.class, root.id()));
+        assertNull(jdbc.queryForObject("SELECT pinned_at FROM interaction.comment WHERE id = ?", Object.class, root.id()));
+        assertEquals("作者自行删除", jdbc.queryForObject(
+                "SELECT delete_reason FROM interaction.comment WHERE id = ?", String.class, root.id()));
+        assertEquals(USER_ID, jdbc.queryForObject(
+                "SELECT deleted_by FROM interaction.comment WHERE id = ?", Long.class, visibleReply.id()));
+
+        // Re-deleting an already deleted comment is a no-op
+        assertEquals(0, persistence.deleteOwnComment(ARTICLE_ID, root.id(), USER_ID));
+        assertEquals(0L, count("comment_count"));
+    }
+
+    @Test
     void usesPinnedRootListingIndexesInExplainAnalyzePlans() {
         for (long extraArticleId = ARTICLE_ID + 1; extraArticleId <= MAX_SEEDED_ARTICLE_ID; extraArticleId++) {
             jdbc.update("""

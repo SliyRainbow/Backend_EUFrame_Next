@@ -172,35 +172,8 @@ public class JdbcCommentModerationAdapter implements CommentModerationPort {
     @Override
     @Transactional
     public DeletedThread deleteThread(long commentId, long moderatorId, String reason) {
-        CommentThreadLocks.lockRootOf(jdbc, commentId);
-        return jdbc.queryForObject("""
-                WITH doomed AS (
-                    SELECT c.id, c.article_id, c.status
-                    FROM interaction.comment c
-                    WHERE (c.id = :commentId OR c.parent_id = :commentId) AND c.status <> 'DELETED'
-                    FOR UPDATE
-                ), removed AS (
-                    UPDATE interaction.comment c
-                    SET status = 'DELETED', deleted_by = :moderatorId, deleted_at = CURRENT_TIMESTAMP,
-                        delete_reason = :reason, updated_at = CURRENT_TIMESTAMP, version = c.version + 1
-                    FROM doomed d
-                    WHERE c.id = d.id
-                    RETURNING d.article_id, d.status AS previous_status
-                ), visible AS (
-                    SELECT article_id, count(*) AS n FROM removed WHERE previous_status = 'VISIBLE' GROUP BY article_id
-                ), counted AS (
-                    UPDATE content.article_stat s
-                    SET comment_count = GREATEST(0, s.comment_count - v.n), updated_at = CURRENT_TIMESTAMP
-                    FROM visible v
-                    WHERE s.article_id = v.article_id
-                    RETURNING s.article_id
-                )
-                SELECT (SELECT count(*) FROM removed) AS deleted,
-                       (SELECT COALESCE(sum(n), 0) FROM visible) AS visible
-                """, new MapSqlParameterSource()
-                .addValue("commentId", commentId)
-                .addValue("moderatorId", moderatorId)
-                .addValue("reason", reason), (rs, rowNumber) -> new DeletedThread(rs.getInt("deleted"), rs.getInt("visible")));
+        var result = CommentThreadLocks.softDeleteThread(jdbc, null, commentId, moderatorId, reason, false);
+        return new DeletedThread(result.deleted(), result.visible());
     }
 
     private static Filter filter(ModerateCommentsUseCase.Query query) {
