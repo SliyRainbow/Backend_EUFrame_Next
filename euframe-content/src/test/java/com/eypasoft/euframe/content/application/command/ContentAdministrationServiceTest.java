@@ -39,11 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -237,16 +239,16 @@ class ContentAdministrationServiceTest {
     @Test
     void rejectsCoverThatDoesNotBelongToSubmission() {
         reviewTarget(2L);
-        when(content.isUsableReviewImage(11L, 23L, 7L)).thenReturn(false);
+        when(content.findUsableReviewImageIds(11L, Set.of(23L), 7L)).thenReturn(Set.of());
         assertThrows(BusinessException.class, () -> service.revise(11L,
                 revision(2L, 23L, "note"), 7L));
-        verifyNoInteractions(sanitizer);
+        verify(content, never()).updateReviewRevision(anyLong(), any(), any(), any(), any(), any(), anyLong());
     }
 
     @Test
     void sanitizesAndAuditsSuccessfulRevision() {
         reviewTarget(2L);
-        when(content.isUsableReviewImage(11L, 23L, 7L)).thenReturn(true);
+        when(content.findUsableReviewImageIds(11L, Set.of(23L), 7L)).thenReturn(Set.of(23L));
         when(sanitizer.sanitize("<script>x</script><p>body</p>")).thenReturn("<p>body</p>");
         when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", 23L, ContentRating.TEEN, 2L)).thenReturn(1);
 
@@ -269,8 +271,7 @@ class ContentAdministrationServiceTest {
         when(sanitizer.sanitize(any())).thenReturn("<p>body</p>");
         when(sanitizer.embeddedImages("<p>body</p>")).thenReturn(
                 new RichTextSanitizerPort.EmbeddedImages(3, List.of(51L, 52L)));
-        when(content.isUsableReviewImage(11L, 51L, 7L)).thenReturn(true);
-        when(content.isUsableReviewImage(11L, 52L, 7L)).thenReturn(true);
+        when(content.findUsableReviewImageIds(11L, Set.of(51L, 52L), 7L)).thenReturn(Set.of(51L, 52L));
         when(content.updateReviewRevision(11L, "title", "summary", "<p>body</p>", null, null, 2L)).thenReturn(1);
 
         service.revise(11L, revision(2L, null, "note"), 7L);
@@ -284,7 +285,7 @@ class ContentAdministrationServiceTest {
         when(sanitizer.sanitize(any())).thenReturn("<p>body</p>");
         when(sanitizer.embeddedImages("<p>body</p>")).thenReturn(
                 new RichTextSanitizerPort.EmbeddedImages(1, List.of(51L)));
-        when(content.isUsableReviewImage(11L, 51L, 7L)).thenReturn(false);
+        when(content.findUsableReviewImageIds(11L, Set.of(51L), 7L)).thenReturn(Set.of());
 
         assertThrows(BusinessException.class, () -> service.revise(11L, revision(2L, null, "note"), 7L));
 
@@ -524,7 +525,7 @@ class ContentAdministrationServiceTest {
                         "修订后的第一章正文",
                         new RichTextSanitizerPort.EmbeddedImages(1, List.of(88L))
                 ));
-        when(content.isUsableReviewImage(11L, 88L, 7L)).thenReturn(true);
+        when(content.findUsableReviewImageIds(11L, Set.of(88L), 7L)).thenReturn(Set.of(88L));
         when(content.updateReviewRevision(11L, "小说", "简介", "<p>intro</p>", null, null, 2L)).thenReturn(1);
 
         ManageContentUseCase.ReviewRevision revision = new ManageContentUseCase.ReviewRevision(
@@ -540,6 +541,111 @@ class ContentAdministrationServiceTest {
                         101L, "第一章 序幕", "<p>修订后的第一章正文</p>", "修订后的第一章正文", 9, List.of(88L)
                 )
         ));
+    }
+
+    @Test
+    void batchesCoverBodyAndChapterImageValidationIntoSingleQueryAndRejectsInvalidAssets() {
+        reviewTarget(2L);
+        when(sanitizer.sanitize("<p>intro</p>")).thenReturn("<p>intro</p>");
+        when(sanitizer.embeddedImages("<p>intro</p>")).thenReturn(
+                new RichTextSanitizerPort.EmbeddedImages(2, List.of(51L, 52L)));
+        when(sanitizer.sanitizeBody("<p>ch1</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>ch1</p>", "ch1", new RichTextSanitizerPort.EmbeddedImages(2, List.of(88L, 52L))));
+        when(sanitizer.sanitizeBody("<p>ch2</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>ch2</p>", "ch2", new RichTextSanitizerPort.EmbeddedImages(2, List.of(89L, 90L))));
+        when(content.updateReviewRevision(11L, "小说", "简介", "<p>intro</p>", 23L, null, 2L)).thenReturn(1);
+
+        Set<Long> allCandidates = Set.of(23L, 51L, 52L, 88L, 89L, 90L);
+        when(content.findUsableReviewImageIds(11L, allCandidates, 7L)).thenReturn(allCandidates);
+
+        ManageContentUseCase.ReviewRevision multiImageRevision = new ManageContentUseCase.ReviewRevision(
+                "小说", "简介", "<p>intro</p>", 23L, List.of(),
+                List.of(
+                        new ManageContentUseCase.ChapterRevision(101L, "第一章", "<p>ch1</p>"),
+                        new ManageContentUseCase.ChapterRevision(102L, "第二章", "<p>ch2</p>")
+                ),
+                null, "批量校验封面、正文和章节插图", 2L
+        );
+
+        assertEquals(3L, service.revise(11L, multiImageRevision, 7L));
+        verify(content, times(1)).findUsableReviewImageIds(11L, allCandidates, 7L);
+        verify(content, never()).isUsableReviewImage(anyLong(), anyLong(), anyLong());
+
+        // Reject unauthorized or non-ready asset (90L missing from usable set) with a single bulk query
+        when(content.findUsableReviewImageIds(11L, allCandidates, 7L)).thenReturn(Set.of(23L, 51L, 52L, 88L, 89L));
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> service.revise(11L, multiImageRevision, 7L));
+        assertTrue(rejected.getMessage().contains("章节插图"));
+        verify(content, times(2)).findUsableReviewImageIds(eq(11L), anyCollection(), eq(7L));
+        verify(content, times(1)).updateReviewRevision(anyLong(), any(), any(), any(), any(), any(), anyLong());
+        verify(content, times(1)).updateReviewLiteratureChapters(anyLong(), any());
+    }
+
+    @Test
+    void batchesPendingRevisionImagesExcludingStoredRevisionAssetsIntoSingleQuery() {
+        when(content.findReviewTarget(11L)).thenReturn(Optional.of(
+                target(ArticleStatus.PUBLISHED, 4L, ArticleRevisionStatus.IN_REVIEW)));
+        CreateContentArticleCommand storedCommand = new CreateContentArticleCommand(
+                ArticleType.LITERATURE,
+                null,
+                ArticleVisibility.PUBLIC,
+                "旧修订标题",
+                "旧修订简介",
+                "<p>旧导读</p>",
+                20L,
+                ContentRating.GENERAL,
+                List.of(),
+                List.of(),
+                new CreateContentArticleCommand.LiteratureCommand(List.of(
+                        new CreateContentArticleCommand.LiteratureChapterCommand(101L, "第一章", "<p>旧第一章</p>"),
+                        new CreateContentArticleCommand.LiteratureChapterCommand(102L, "第二章", "<p>旧第二章</p>")
+                )),
+                null
+        );
+        when(revisions.find(11L)).thenReturn(Optional.of(new ArticleRevisionPort.StoredRevision(
+                ArticleRevisionStatus.IN_REVIEW, storedCommand, null,
+                Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-01T00:00:00Z")
+        )));
+        when(sanitizer.embeddedImages("<p>旧导读</p>")).thenReturn(
+                new RichTextSanitizerPort.EmbeddedImages(1, List.of(50L)));
+        when(sanitizer.embeddedImages("<p>旧第一章</p>")).thenReturn(
+                new RichTextSanitizerPort.EmbeddedImages(1, List.of(80L)));
+        when(sanitizer.embeddedImages("<p>旧第二章</p>")).thenReturn(RichTextSanitizerPort.EmbeddedImages.NONE);
+        when(sanitizer.sanitize("<p>新导读</p>")).thenReturn("<p>新导读</p>");
+        when(sanitizer.embeddedImages("<p>新导读</p>")).thenReturn(
+                new RichTextSanitizerPort.EmbeddedImages(2, List.of(50L, 51L)));
+        when(sanitizer.sanitizeBody("<p>新第一章</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>新第一章</p>", "新第一章", new RichTextSanitizerPort.EmbeddedImages(2, List.of(80L, 81L))));
+        when(sanitizer.sanitizeBody("<p>新第二章</p>")).thenReturn(new RichTextSanitizerPort.SanitizedBody(
+                "<p>新第二章</p>", "新第二章", new RichTextSanitizerPort.EmbeddedImages(1, List.of(82L))));
+        when(revisions.updateInReview(eq(11L), eq(4L), any())).thenReturn(OptionalLong.of(5L));
+
+        // 20L (cover), 50L (body), 80L (chapter) are already in storedRevisionAssets; only 51L, 81L, 82L should be queried
+        Set<Long> newCandidates = Set.of(51L, 81L, 82L);
+        when(content.findUsableReviewImageIds(11L, newCandidates, 7L)).thenReturn(newCandidates);
+
+        ManageContentUseCase.ReviewRevision pendingEdit = new ManageContentUseCase.ReviewRevision(
+                "新修订标题", "新修订简介", "<p>新导读</p>", 20L, ContentRating.TEEN, ArticleVisibility.PUBLIC,
+                List.of(), null,
+                List.of(
+                        new ManageContentUseCase.ChapterRevision(101L, "第一章", "<p>新第一章</p>"),
+                        new ManageContentUseCase.ChapterRevision(102L, "第二章", "<p>新第二章</p>")
+                ),
+                List.of(), List.of(),
+                null, null, null, null, null, null, null, null, null,
+                "修订待审稿插图", 4L
+        );
+
+        assertEquals(5L, service.revise(11L, pendingEdit, 7L));
+        verify(content, times(1)).findUsableReviewImageIds(11L, newCandidates, 7L);
+        verify(content, never()).isUsableReviewImage(anyLong(), anyLong(), anyLong());
+
+        // Reject when 82L is unauthorized / not ready
+        when(content.findUsableReviewImageIds(11L, newCandidates, 7L)).thenReturn(Set.of(51L, 81L));
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> service.revise(11L, pendingEdit, 7L));
+        assertTrue(rejected.getMessage().contains("章节插图"));
+        verify(revisions, times(1)).updateInReview(eq(11L), eq(4L), any());
     }
 
     @Test
