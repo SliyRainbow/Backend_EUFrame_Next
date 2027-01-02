@@ -187,6 +187,27 @@ class StorageLocationAdminServiceTest {
                 .isInstanceOf(BusinessException.class).hasMessageContaining("不能修改");
     }
 
+    @Test
+    void savingNormalizesLocationCodeAndRejectsBlankOrNullCodes() {
+        var view = service.save(new SaveLocation("  R2-Legacy  ", "旧站上传", "gateway-only", true, false, "worker-gateway",
+                "https://file.example.test", Map.of("bucket", "media", WorkerGatewaySettings.AUDIENCE, "file.example.test"),
+                Map.of(WorkerGatewaySettings.TOKEN_SECRET, "c2VjcmV0")));
+
+        assertThat(view.locationCode()).isEqualTo("r2-legacy");
+        verify(repository).findByLocationCode("r2-legacy");
+
+        assertThatThrownBy(() -> service.save(new SaveLocation(null, "旧站上传", "gateway-only", true, false, "worker-gateway",
+                "https://file.example.test", Map.of("bucket", "media", WorkerGatewaySettings.AUDIENCE, "file.example.test"),
+                Map.of(WorkerGatewaySettings.TOKEN_SECRET, "c2VjcmV0"))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("位置代码格式无效");
+        assertThatThrownBy(() -> service.save(new SaveLocation("   ", "旧站上传", "gateway-only", true, false, "worker-gateway",
+                "https://file.example.test", Map.of("bucket", "media", WorkerGatewaySettings.AUDIENCE, "file.example.test"),
+                Map.of(WorkerGatewaySettings.TOKEN_SECRET, "c2VjcmV0"))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("位置代码格式无效");
+    }
+
     private static SaveLocation gateway(boolean defaultUpload, String deliveryBaseUrl) {
         return new SaveLocation("r2-legacy", "旧站上传", "gateway-only", true, defaultUpload, "worker-gateway",
                 deliveryBaseUrl, Map.of("bucket", "media", WorkerGatewaySettings.AUDIENCE, "file.example.test"),
