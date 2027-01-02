@@ -29,6 +29,7 @@ import java.util.Set;
 public class JdbcInteractionPersistenceAdapter implements InteractionPersistencePort {
     /** 评论者没被封禁（判定归用户模块）；刚发出的评论不用查——评论者刚通过登录校验 */
     private static final String COMMENTER_IN_GOOD_STANDING = AccountStandingSql.inGoodStanding("c.user_id");
+    private static final int CHILD_PREVIEW_LIMIT = 3;
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -166,14 +167,13 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                        ) AS liked,
                        %s AS author_in_good_standing,
                        c.guest_author_name, c.guest_reply_to_name, c.pinned, c.edited_at
-                FROM interaction.comment root
+                FROM unnest(CAST(ARRAY[:rootIds] AS bigint[])) AS root(id)
                 CROSS JOIN LATERAL (
                     SELECT child.* FROM interaction.comment child
                     WHERE child.parent_id = root.id AND child.status = 'VISIBLE'
                     %s
                     ORDER BY child.id LIMIT 3
                 ) c
-                WHERE root.id IN (:rootIds) AND root.status = 'VISIBLE'
                 ORDER BY c.parent_id, c.id ASC
                 """.formatted(COMMENTER_IN_GOOD_STANDING, childFilterClause), childParams, rs -> {
             while (rs.next()) {
@@ -184,18 +184,29 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
         });
 
         Map<Long, Long> childCounts = new LinkedHashMap<>();
-        String countFilterClause = filterBlocked
-                ? " AND (guest_author_name IS NOT NULL OR user_id NOT IN (:excludedAuthorIds)) "
-                : "";
-        MapSqlParameterSource countParams = new MapSqlParameterSource("rootIds", rootIds);
-        if (filterBlocked) countParams.addValue("excludedAuthorIds", excludedAuthorIds);
-        jdbc.query("""
-                SELECT parent_id, count(*) AS total FROM interaction.comment
-                WHERE parent_id IN (:rootIds) AND status = 'VISIBLE' %s GROUP BY parent_id
-                """.formatted(countFilterClause), countParams, rs -> {
-            while (rs.next()) childCounts.put(rs.getLong("parent_id"), rs.getLong("total"));
-            return null;
-        });
+        List<Long> overflowRootIds = new ArrayList<>();
+        for (Long id : rootIds) {
+            int previewCount = childrenByRoot.getOrDefault(id, List.of()).size();
+            if (previewCount < CHILD_PREVIEW_LIMIT) {
+                childCounts.put(id, (long) previewCount);
+            } else {
+                overflowRootIds.add(id);
+            }
+        }
+        if (!overflowRootIds.isEmpty()) {
+            String countFilterClause = filterBlocked
+                    ? " AND (guest_author_name IS NOT NULL OR user_id NOT IN (:excludedAuthorIds)) "
+                    : "";
+            MapSqlParameterSource countParams = new MapSqlParameterSource("overflowRootIds", overflowRootIds);
+            if (filterBlocked) countParams.addValue("excludedAuthorIds", excludedAuthorIds);
+            jdbc.query("""
+                    SELECT parent_id, count(*) AS total FROM interaction.comment
+                    WHERE parent_id IN (:overflowRootIds) AND status = 'VISIBLE' %s GROUP BY parent_id
+                    """.formatted(countFilterClause), countParams, rs -> {
+                while (rs.next()) childCounts.put(rs.getLong("parent_id"), rs.getLong("total"));
+                return null;
+            });
+        }
         List<CommentRecord> assembled = roots.stream().map(root -> new CommentRecord(
                 root.id(), root.userId(), root.replyToUserId(), root.content(), root.contentHtml(), root.createdAt(),
                 root.likeCount(), root.liked(), root.mentionUserIds(),
