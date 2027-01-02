@@ -314,6 +314,7 @@ class ContentTagAliasIntegrationTest {
             conn.setAutoCommit(false);
             try (var stmt = conn.createStatement()) {
                 stmt.execute("SET LOCAL enable_seqscan = off");
+                stmt.execute("SET LOCAL enable_sort = off");
                 try (var rs = stmt.executeQuery("""
                         EXPLAIN (FORMAT TEXT)
                         SELECT t.id, t.name, t.usage_count,
@@ -344,6 +345,7 @@ class ContentTagAliasIntegrationTest {
                     conn.setAutoCommit(false);
                     try (var stmt = conn.createStatement()) {
                         stmt.execute("SET LOCAL enable_seqscan = off");
+                        stmt.execute("SET LOCAL enable_sort = off");
                         try (var rs = stmt.executeQuery("""
                                 EXPLAIN (FORMAT TEXT)
                                 SELECT t.id, t.name, t.usage_count, t.alias_count
