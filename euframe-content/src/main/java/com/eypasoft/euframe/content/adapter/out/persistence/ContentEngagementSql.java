@@ -20,16 +20,6 @@ final class ContentEngagementSql {
     /** 每秒的衰减率 ln2 / 半衰期，绑定为 {@code :decayPerSecond}。 */
     static final double DECAY_PER_SECOND = Math.log(2) / (HALF_LIFE_DAYS * 86_400.0);
 
-    /**
-     * 与时间无关的热度排序键：ln(1 + 互动分) + ln2 × 发布时刻 / 半衰期。
-     *
-     * <p>按「互动分 × 0.5^(年龄 / 半衰期)」排序，等价于把所有作品同乘一个随时间变化的公共因子，
-     * 所以可以改写成只和作品自身有关的形式：排序键不随时间漂移、只在互动数变化时变化，
-     * keyset 翻页与第一页缓存因此成立。全程 float8：游标里存的是 Java double，两边必须是同一个精确值。</p>
-     */
-    static final String TRENDING_KEY = "(ln((1 + " + ENGAGEMENT + ")::float8)"
-            + " + :decayPerSecond * extract(epoch FROM a.published_at)::float8)";
-
     /** 物化表别名 {@code ts} 的近期热度列（有近期浏览时使用）。 */
     static final String RECENT_SCORE_COLUMN = "ts.recent_trending_score";
 

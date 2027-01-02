@@ -98,10 +98,6 @@ public record ContentSearchCriteria(
         }
     }
 
-    public boolean hasKeyword() {
-        return !keyword.isBlank();
-    }
-
     public boolean isEmpty() {
         return keyword.isBlank() && tags.isEmpty();
     }
