@@ -282,25 +282,29 @@ public class ForumReplyService implements ForumReplyUseCase {
         String excerpt = sanitizer.toExcerpt(sanitizer.stripHiddenBlocks(contentHtml), NOTIFY_EXCERPT_LENGTH);
         Map<String, String> payload = Map.of("topicTitle", topic.title(), "excerpt", excerpt);
         Set<Long> notified = new LinkedHashSet<>();
+        List<ForumNotification> batch = new ArrayList<>();
         if (parent == null) {
             if (topic.authorId() != created.authorId() && notified.add(topic.authorId())) {
-                notifications.publish(new ForumNotification(
+                batch.add(new ForumNotification(
                         topic.authorId(), ForumNotificationPort.TYPE_REPLY, created.authorId(), topic.id(), payload));
             }
         } else {
             if (parent.authorId() != created.authorId() && notified.add(parent.authorId())) {
-                notifications.publish(new ForumNotification(
+                batch.add(new ForumNotification(
                         parent.authorId(), ForumNotificationPort.TYPE_REPLY_CHILD,
                         created.authorId(), topic.id(), payload));
             }
             Long replyTo = created.replyToUserId();
             if (replyTo != null && replyTo != created.authorId() && notified.add(replyTo)) {
-                notifications.publish(new ForumNotification(
+                batch.add(new ForumNotification(
                         replyTo, ForumNotificationPort.TYPE_REPLY_CHILD, created.authorId(), topic.id(), payload));
             }
         }
-        mentions.notifyMentions(contentHtml, created.authorId(), topic.id(),
-                "REPLY:" + created.id(), payload, notified);
+        batch.addAll(mentions.buildMentionNotifications(contentHtml, created.authorId(), topic.id(),
+                "REPLY:" + created.id(), payload, notified));
+        if (!batch.isEmpty()) {
+            notifications.publishAll(batch);
+        }
     }
 
     private ReplyRecord requireParent(long topicId, long parentReplyId) {

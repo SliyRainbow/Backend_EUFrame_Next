@@ -110,6 +110,29 @@ class ForumMentionNotifierTest {
         verifyNoInteractions(authors, notifications);
     }
 
+    @Test
+    void buildMentionNotificationsReturnsDeduplicatedListWithoutPublishing() {
+        stubExisting(ACTOR, 11L, 12L);
+
+        List<ForumNotification> pending = notifier.buildMentionNotifications(
+                mention((int) ACTOR) + mention(11) + mention(12) + mention(12) + mention(99),
+                ACTOR, TOPIC_ID, "REPLY:9", PAYLOAD, Set.of(11L));
+
+        assertEquals(List.of(12L), pending.stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, pending.getFirst().type());
+        assertEquals(ForumNotificationPort.TYPE_MENTION + ":REPLY:9:12", pending.getFirst().dedupeKey());
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
+    void buildMentionNotificationsReturnsEmptyListWhenNoMentions() {
+        List<ForumNotification> pending = notifier.buildMentionNotifications(
+                "<p>没有提及</p>", ACTOR, TOPIC_ID, "REPLY:9", PAYLOAD, Set.of());
+
+        assertEquals(List.of(), pending);
+        verifyNoInteractions(authors, notifications);
+    }
+
     private void stubExisting(Long... ids) {
         Map<Long, AuthorSummary> map = new java.util.LinkedHashMap<>();
         for (Long id : ids) map.put(id, new AuthorSummary(id, "用户" + id, ""));
