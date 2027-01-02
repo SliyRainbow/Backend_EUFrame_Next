@@ -8,20 +8,25 @@ import com.eypasoft.euframe.commerce.order.application.port.out.CartPersistenceP
 import com.eypasoft.euframe.commerce.order.domain.CartItem;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.product.application.ProductDiscountService;
+import com.eypasoft.euframe.commerce.product.application.StorefrontReadExecutorConfig;
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.ProductDiscount;
 import com.eypasoft.euframe.commerce.product.application.port.out.PurchaseSku;
 import com.eypasoft.euframe.commerce.product.domain.ProductSku;
 import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Executor;
 
 /**
  * 购物车用例编排。
@@ -37,39 +42,61 @@ public class CartService {
     private final MerchantSalePolicy salePolicy;
     private final ProductDiscountService discounts;
     private final RuntimeSettingsProvider runtimeSettings;
+    private final Executor readExecutor;
 
     public CartService(CartPersistencePort carts, ProductPersistencePort products,
                        MerchantDirectory merchants, MerchantSalePolicy salePolicy, ProductDiscountService discounts) {
-        this(carts, products, merchants, salePolicy, discounts, RuntimeSettingsProvider.DEFAULTS);
+        this(carts, products, merchants, salePolicy, discounts, RuntimeSettingsProvider.DEFAULTS, Runnable::run);
+    }
+
+    public CartService(CartPersistencePort carts, ProductPersistencePort products,
+                       MerchantDirectory merchants, MerchantSalePolicy salePolicy,
+                       ProductDiscountService discounts, RuntimeSettingsProvider runtimeSettings) {
+        this(carts, products, merchants, salePolicy, discounts, runtimeSettings, Runnable::run);
     }
 
     @Autowired
     public CartService(CartPersistencePort carts, ProductPersistencePort products,
                        MerchantDirectory merchants, MerchantSalePolicy salePolicy,
-                       ProductDiscountService discounts, RuntimeSettingsProvider runtimeSettings) {
+                       ProductDiscountService discounts, RuntimeSettingsProvider runtimeSettings,
+                       @Qualifier(StorefrontReadExecutorConfig.BEAN_NAME) Executor readExecutor) {
         this.carts = carts;
         this.products = products;
         this.merchants = merchants;
         this.salePolicy = salePolicy;
         this.discounts = discounts;
         this.runtimeSettings = runtimeSettings == null ? RuntimeSettingsProvider.DEFAULTS : runtimeSettings;
+        this.readExecutor = Objects.requireNonNull(readExecutor, "readExecutor");
     }
 
     /** 我的购物车：每条联出商品/规格/商户的展示信息与可用性；单价是此刻的有效价（含限时折扣）。 */
-    @Transactional(readOnly = true)
     public List<CartItemView> list(long buyerId) {
         MallAvailabilityGuard.requireEnabled(runtimeSettings);
         List<CartItem> items = carts.findByUser(buyerId);
-        // 一次取齐涉及的店铺名片，而不是每条查一次
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        // 一次取齐涉及的店铺名片与有效折扣，并行执行而不是串行等待
         Map<Long, PurchaseSku> purchaseSkus = products.findPurchaseSkus(items.stream().map(CartItem::skuId).toList());
         List<PurchaseSku> resolved = items.stream()
                 .map(item -> purchaseSkus.get(item.skuId()))
                 .toList();
-        List<Long> merchantIds = resolved.stream().filter(java.util.Objects::nonNull)
+        List<Long> merchantIds = resolved.stream().filter(Objects::nonNull)
                 .map(PurchaseSku::merchantId).distinct().toList();
-        Map<Long, MerchantSummary> sellers = merchants.summariesOf(merchantIds);
-        Map<Long, ProductDiscount> sales = discounts.activeDiscountsOf(resolved.stream().filter(java.util.Objects::nonNull)
-                .map(PurchaseSku::productId).distinct().toList());
+        List<Long> productIds = resolved.stream().filter(Objects::nonNull)
+                .map(PurchaseSku::productId).distinct().toList();
+        Map<Long, MerchantSummary> sellers;
+        Map<Long, ProductDiscount> sales;
+        if (merchantIds.isEmpty() && productIds.isEmpty()) {
+            sellers = Map.of();
+            sales = Map.of();
+        } else {
+            var sellersFuture = ParallelReads.supply(() -> merchants.summariesOf(merchantIds), readExecutor);
+            var salesFuture = ParallelReads.supply(() -> discounts.activeDiscountsOf(productIds), readExecutor);
+            ParallelReads.awaitAll(sellersFuture, salesFuture);
+            sellers = sellersFuture.join();
+            sales = salesFuture.join();
+        }
 
         List<CartItemView> views = new java.util.ArrayList<>();
         for (int i = 0; i < items.size(); i++) {

@@ -63,7 +63,6 @@ public class MerchantEvaluationService {
         this.clock = clock;
     }
 
-    @Transactional(readOnly = true)
     public PageResult<EvaluationView> list(long userId, ReplyFilter filter, PageWindow window) {
         PageResult<ProductEvaluation> page =
                 evaluations.findVisibleByMerchant(workspace.requireMerchant(userId).id(), filter, window);

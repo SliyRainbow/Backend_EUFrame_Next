@@ -12,7 +12,10 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantStorageStub;
 import com.eypasoft.euframe.commerce.merchant.application.MerchantWorkspaceService;
 import com.eypasoft.euframe.commerce.domain.MerchantStatus;
 import com.eypasoft.euframe.commerce.order.application.InMemoryOrders;
+import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.product.application.InMemoryProducts;
+import com.eypasoft.euframe.commerce.product.application.StorefrontReadExecutorConfig;
+import com.eypasoft.euframe.commerce.product.application.port.out.ProductPersistencePort;
 import com.eypasoft.euframe.commerce.product.domain.Product;
 import com.eypasoft.euframe.commerce.product.domain.ProductListing;
 import com.eypasoft.euframe.commerce.product.domain.ProductMedia;
@@ -25,6 +28,8 @@ import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -33,11 +38,19 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -437,5 +450,180 @@ class EvaluationServicesTest {
         assertThatThrownBy(() -> moderation().hide(404L, ADMIN, "理由"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(error -> ((BusinessException) error).getStatus()).isEqualTo(404);
+    }
+
+    // ------------------------------------------------------------------
+    // 并发只读扇出、空页短路与事务写路径串行回退
+    // ------------------------------------------------------------------
+
+    @Test
+    void assemblerRunsLookupsConcurrentlyOutsideTransactionAndMatchesSequentialOutput() {
+        product(1L, MERCHANT, ProductStatus.LISTED);
+        ProductEvaluation evaluated = evaluation(1L, 5, false, List.of());
+
+        List<EvaluationView> sequentialMerchant = views.forMerchant(List.of(evaluated));
+        List<EvaluationView> sequentialStorefront = views.forStorefront(List.of(evaluated));
+
+        CountDownLatch threeWayBarrier = new CountDownLatch(3);
+        Set<String> threeWayThreads = ConcurrentHashMap.newKeySet();
+
+        OrderPersistencePort concurrentOrders = mock(OrderPersistencePort.class);
+        when(concurrentOrders.findSkuNamesByLineIds(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(threeWayBarrier, threeWayThreads);
+            return Map.of(evaluated.orderLineId(), "标准款");
+        });
+
+        IdentityAccountDirectory concurrentAccounts = mock(IdentityAccountDirectory.class);
+        when(concurrentAccounts.findByIds(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(threeWayBarrier, threeWayThreads);
+            return accounts.findByIds(inv.getArgument(0));
+        });
+
+        ProductPersistencePort concurrentProducts = mock(ProductPersistencePort.class);
+        when(concurrentProducts.findBriefs(anyCollection())).thenAnswer(inv -> {
+            awaitBarrier(threeWayBarrier, threeWayThreads);
+            return products.findBriefs(inv.getArgument(0));
+        });
+
+        ExecutorService executor = new StorefrontReadExecutorConfig().storefrontReadExecutor(6, 16);
+        try {
+            EvaluationViewAssembler parallelMerchantAssembler = new EvaluationViewAssembler(
+                    concurrentOrders, concurrentProducts, concurrentAccounts, executor);
+            List<EvaluationView> parallelMerchant = parallelMerchantAssembler.forMerchant(List.of(evaluated));
+
+            assertThat(parallelMerchant).hasSize(1);
+            assertThat(parallelMerchant.getFirst().skuName()).isEqualTo("标准款");
+            assertThat(parallelMerchant.getFirst().author()).isEqualTo(sequentialMerchant.getFirst().author());
+            assertThat(parallelMerchant.getFirst().productTitle()).isEqualTo(sequentialMerchant.getFirst().productTitle());
+            assertThat(threeWayThreads).hasSize(3)
+                    .allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+
+            CountDownLatch twoWayBarrier = new CountDownLatch(2);
+            Set<String> twoWayThreads = ConcurrentHashMap.newKeySet();
+
+            OrderPersistencePort storefrontOrders = mock(OrderPersistencePort.class);
+            when(storefrontOrders.findSkuNamesByLineIds(anyCollection())).thenAnswer(inv -> {
+                awaitBarrier(twoWayBarrier, twoWayThreads);
+                return Map.of();
+            });
+            IdentityAccountDirectory storefrontAccounts = mock(IdentityAccountDirectory.class);
+            when(storefrontAccounts.findByIds(anyCollection())).thenAnswer(inv -> {
+                awaitBarrier(twoWayBarrier, twoWayThreads);
+                return accounts.findByIds(inv.getArgument(0));
+            });
+            ProductPersistencePort storefrontProducts = mock(ProductPersistencePort.class);
+
+            EvaluationViewAssembler parallelStorefrontAssembler = new EvaluationViewAssembler(
+                    storefrontOrders, storefrontProducts, storefrontAccounts, executor);
+            List<EvaluationView> parallelStorefront = parallelStorefrontAssembler.forStorefront(List.of(evaluated));
+
+            assertThat(parallelStorefront).isEqualTo(sequentialStorefront);
+            assertThat(twoWayThreads).hasSize(2)
+                    .allSatisfy(name -> assertThat(name).startsWith("storefront-read-"));
+            verify(storefrontProducts, never()).findBriefs(anyCollection());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    void assemblerShortCircuitsEmptyPageWithoutSchedulingWorkerTasks() {
+        OrderPersistencePort mockOrders = mock(OrderPersistencePort.class);
+        ProductPersistencePort mockProducts = mock(ProductPersistencePort.class);
+        IdentityAccountDirectory mockAccounts = mock(IdentityAccountDirectory.class);
+        Executor rejectingExecutor = command -> {
+            throw new AssertionError("Empty evaluation page must not schedule worker tasks");
+        };
+
+        EvaluationViewAssembler assembler = new EvaluationViewAssembler(
+                mockOrders, mockProducts, mockAccounts, rejectingExecutor);
+
+        assertThat(assembler.forStorefront(List.of())).isEmpty();
+        assertThat(assembler.forMerchant(List.of())).isEmpty();
+        assertThat(assembler.forModeration(List.of())).isEmpty();
+        verify(mockOrders, never()).findSkuNamesByLineIds(anyCollection());
+        verify(mockAccounts, never()).findByIds(anyCollection());
+        verify(mockProducts, never()).findBriefs(anyCollection());
+    }
+
+    @Test
+    void transactionalWriteFlowsRunAssemblerSequentiallyOnCallingThread() {
+        product(1L, MERCHANT, ProductStatus.LISTED);
+        ProductEvaluation evaluated = evaluation(1L, 2, false, List.of());
+
+        Executor rejectingExecutor = command -> {
+            throw new AssertionError("Transactional write flow must not dispatch assembler reads to worker threads");
+        };
+        EvaluationViewAssembler singleThreadedInTx = new EvaluationViewAssembler(
+                new InMemoryOrders(clock), products, accounts, rejectingExecutor);
+
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, SHOPKEEPER);
+        MerchantEvaluationService merchantService = new MerchantEvaluationService(
+                evaluations, products, new MerchantWorkspaceService(merchants, merchants.directory()),
+                singleThreadedInTx, clock);
+        EvaluationModerationService moderationService = new EvaluationModerationService(
+                evaluations, singleThreadedInTx, clock);
+
+        boolean previousTxState = TransactionSynchronizationManager.isActualTransactionActive();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            EvaluationView replied = merchantService.reply(SHOPKEEPER, evaluated.id(), "已补发配件");
+            assertThat(replied.evaluation().reply().content()).isEqualTo("已补发配件");
+            assertThat(replied.author().displayName()).isEqualTo("小皮");
+
+            EvaluationModerationView hidden = moderationService.hide(evaluated.id(), ADMIN, "广告引流");
+            assertThat(hidden.hidden()).isTrue();
+            assertThat(hidden.hiddenByName()).isEqualTo("总编管理");
+
+            EvaluationModerationView unhidden = moderationService.unhide(evaluated.id());
+            assertThat(unhidden.hidden()).isFalse();
+            assertThat(unhidden.hiddenByName()).isNull();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(previousTxState);
+        }
+    }
+
+    @Test
+    void evaluationListMethodsHaveNoOuterTransactionalAnnotationWhileWriteMethodsRemainTransactional()
+            throws NoSuchMethodException {
+        assertThat(StorefrontEvaluationService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(StorefrontEvaluationService.class
+                .getMethod("list", long.class, EvaluationFilter.class, PageWindow.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(StorefrontEvaluationService.class.getMethod("summary", long.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+
+        assertThat(MerchantEvaluationService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(MerchantEvaluationService.class
+                .getMethod("list", long.class, ReplyFilter.class, PageWindow.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(MerchantEvaluationService.class.getMethod("reply", long.class, long.class, String.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+
+        assertThat(EvaluationModerationService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(EvaluationModerationService.class
+                .getMethod("list", EvaluationVisibility.class, PageWindow.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(EvaluationModerationService.class
+                .getMethod("list", ModerateEvaluationUseCase.Query.class, PageWindow.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(EvaluationModerationService.class.getMethod("hide", long.class, long.class, String.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+        assertThat(EvaluationModerationService.class.getMethod("unhide", long.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+    }
+
+    private static void awaitBarrier(CountDownLatch barrier, Set<String> threads) {
+        threads.add(Thread.currentThread().getName());
+        barrier.countDown();
+        try {
+            if (!barrier.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("Expected concurrent execution, but barrier timed out with remaining="
+                        + barrier.getCount());
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while awaiting barrier", ex);
+        }
     }
 }

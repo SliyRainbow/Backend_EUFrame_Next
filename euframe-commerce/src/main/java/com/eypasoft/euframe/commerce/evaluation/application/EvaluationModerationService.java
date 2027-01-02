@@ -42,7 +42,6 @@ public class EvaluationModerationService implements ModerateEvaluationUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public PageResult<EvaluationModerationView> list(EvaluationVisibility visibility, PageWindow window) {
         PageResult<ProductEvaluation> page = evaluations.findForModeration(visibility, window);
         List<EvaluationModerationView> content = views.forModeration(page.content()).stream()
@@ -52,7 +51,6 @@ public class EvaluationModerationService implements ModerateEvaluationUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public PageResult<EvaluationModerationView> list(Query query, PageWindow window) {
         Query effective = query == null
                 ? new Query(EvaluationVisibility.ALL, ModerationFocus.ALL, null, null, null)
