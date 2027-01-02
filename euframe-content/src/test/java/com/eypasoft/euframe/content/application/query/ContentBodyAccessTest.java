@@ -13,17 +13,25 @@ import com.eypasoft.euframe.content.application.port.out.ArticleAuthorPort;
 import com.eypasoft.euframe.content.application.port.out.MediaAssetVisibilityPort;
 import com.eypasoft.euframe.content.application.port.out.ViewerAccessPassPort;
 import com.eypasoft.euframe.content.api.model.ContentRating;
+import com.eypasoft.euframe.content.api.model.DownloadPolicy;
+import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
+import com.eypasoft.euframe.content.application.port.out.ContentDownloadReader;
 import com.eypasoft.euframe.content.domain.model.LiteratureExportFormat;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -116,5 +124,105 @@ class ContentBodyAccessTest {
             assertThatThrownBy(() -> export.export(1, 10L, ContentRating.GENERAL, format)).isInstanceOf(BusinessException.class);
         }
         verifyNoInteractions(writer);
+    }
+
+    @Test
+    void sharedGrantResolverChecksPassAndCommentAtMostOnceAcrossBodyAndDownloads() {
+        when(comments.hasVisibleComment(1, 10)).thenReturn(true);
+        when(passes.activePassRating(10)).thenReturn(Optional.of(ContentRating.ADULT));
+
+        var view = new ContentArticleDetailView.DownloadsView(
+                List.of(
+                        new ContentArticleDetailView.DownloadResourceView(
+                                "42", "bonus.zip", "ARCHIVE", 128L, DownloadPolicy.REPLY, false),
+                        new ContentArticleDetailView.DownloadResourceView(
+                                "43", "pass.zip", "ARCHIVE", 256L, DownloadPolicy.PASS, false)),
+                DownloadPolicy.PASS,
+                false);
+
+        ContentBodyAccessService.GrantResolver resolver = access.resolver(10L);
+        String renderedBody = resolver.readable(1, 9, BODY);
+        ContentArticleDetailView.DownloadsView renderedDownloads = resolver.downloads(1, 9, view);
+
+        assertThat(renderedBody).contains("Comment secret", "Pass secret");
+        assertThat(renderedDownloads.ebookAllowed()).isTrue();
+        assertThat(renderedDownloads.resources()).allSatisfy(resource -> assertThat(resource.allowed()).isTrue());
+        verify(comments, times(1)).hasVisibleComment(1, 10);
+        verify(passes, times(1)).activePassRating(10);
+    }
+
+    @Test
+    void grantResolverWithPrefetchedCommentIdsSkipsParticipationQueries() {
+        when(passes.activePassRating(10)).thenReturn(Optional.of(ContentRating.ADULT));
+
+        ContentBodyAccessService.GrantResolver resolver = access.resolver(10L, Set.of(1L));
+        assertThat(resolver.grants(1L, 9L, Set.of("reply", "pass"))).containsExactlyInAnyOrder("signin", "reply", "pass");
+        assertThat(resolver.grants(2L, 9L, Set.of("reply", "pass"))).containsExactlyInAnyOrder("signin", "pass");
+
+        verifyNoInteractions(comments);
+        verify(passes, times(1)).activePassRating(10);
+    }
+
+    @Test
+    void evaluateReadAccessAndFallbackDownloadAccessBatchCommentsAndMemoizePassAcrossMultipleReferences() {
+        String gatedImage = "<div data-hide='reply'><div data-hide='pass'><img src='/api/v1/media/42/content'></div></div>";
+        MediaAssetVisibilityPort references = (id, rating) -> List.of(
+                new MediaAssetVisibilityPort.Reference(1, 9, false, gatedImage),
+                new MediaAssetVisibilityPort.Reference(2, 9, false, gatedImage),
+                new MediaAssetVisibilityPort.Reference(3, 9, false, gatedImage));
+        when(downloads.readableReferences(42, ContentRating.ADULT, null, 10L)).thenReturn(List.of(
+                new ContentDownloadReader.Permission(1, 9, DownloadPolicy.REPLY),
+                new ContentDownloadReader.Permission(2, 9, DownloadPolicy.PASS),
+                new ContentDownloadReader.Permission(3, 9, DownloadPolicy.REPLY)));
+        when(comments.commentedArticleIds(anyCollection(), eq(10L))).thenReturn(Set.of(3L));
+        when(passes.activePassRating(10L)).thenReturn(Optional.empty());
+
+        var media = new MediaAssetAccessService(references, policy, access, downloads,
+                ContentPolicyTestFixture.allowingReads());
+
+        var decision = media.evaluateReadAccess(42, ContentRating.ADULT, 10L, ContentRating.GENERAL);
+
+        assertThat(decision.readable()).isTrue();
+        assertThat(decision.publiclyReadable()).isFalse();
+        verify(passes, times(1)).activePassRating(10L);
+        verify(comments, times(1)).commentedArticleIds(anyCollection(), eq(10L));
+        verify(comments, never()).hasVisibleComment(anyLong(), anyLong());
+    }
+
+    @Test
+    void isReadableByAndIsDownloadableByBatchCommentsAndMemoizePassAcrossThreeGatedReferences() {
+        String gatedImage = "<div data-hide='reply'><div data-hide='pass'><img src='/api/v1/media/42/content'></div></div>";
+        MediaAssetVisibilityPort references = (id, rating) -> List.of(
+                new MediaAssetVisibilityPort.Reference(1, 9, false, gatedImage),
+                new MediaAssetVisibilityPort.Reference(2, 9, false, gatedImage),
+                new MediaAssetVisibilityPort.Reference(3, 9, false, gatedImage));
+        when(comments.commentedArticleIds(anyCollection(), eq(10L))).thenReturn(Set.of(3L));
+        when(passes.activePassRating(10L)).thenReturn(Optional.of(ContentRating.ADULT));
+
+        var media = new MediaAssetAccessService(references, policy, access, downloads,
+                ContentPolicyTestFixture.allowingReads());
+
+        assertThat(media.isReadableBy(42, ContentRating.ADULT, 10L)).isTrue();
+        verify(passes, times(1)).activePassRating(10L);
+        verify(comments, times(1)).commentedArticleIds(anyCollection(), eq(10L));
+        verify(comments, never()).hasVisibleComment(anyLong(), anyLong());
+    }
+
+    @Test
+    void isDownloadableByBatchesCommentsAndMemoizesPassAcrossThreeGatedReferences() {
+        when(downloads.readableReferences(42, ContentRating.GENERAL, null, 10L)).thenReturn(List.of(
+                new ContentDownloadReader.Permission(1, 9, DownloadPolicy.REPLY),
+                new ContentDownloadReader.Permission(2, 9, DownloadPolicy.PASS),
+                new ContentDownloadReader.Permission(3, 9, DownloadPolicy.REPLY)));
+        when(comments.commentedArticleIds(anyCollection(), eq(10L))).thenReturn(Set.of(3L));
+        when(passes.activePassRating(10L)).thenReturn(Optional.empty());
+
+        var media = new MediaAssetAccessService((id, rating) -> List.of(), policy, access, downloads,
+                ContentPolicyTestFixture.allowingReads());
+
+        assertThat(media.isDownloadableBy(42, ContentRating.GENERAL, 10L)).isTrue();
+        verify(passes, times(1)).activePassRating(10L);
+        verify(comments, times(1)).commentedArticleIds(anyCollection(), eq(10L));
+        verify(comments, never()).hasVisibleComment(anyLong(), anyLong());
     }
 }
