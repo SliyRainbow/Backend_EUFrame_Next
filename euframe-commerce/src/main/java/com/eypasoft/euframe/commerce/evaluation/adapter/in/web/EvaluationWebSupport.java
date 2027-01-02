@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.commerce.evaluation.adapter.in.web;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
 import com.eypasoft.euframe.common.utils.EnumQueryParams;
 
@@ -11,10 +11,7 @@ final class EvaluationWebSupport {
     }
 
     static long requireLogin(AuthenticatedUser user) {
-        if (user == null || user.getId() == null) {
-            throw new BusinessException(401, "commerce.evaluation.login_required", "请先登录");
-        }
-        return user.getId();
+        return AuthenticatedPrincipals.requireUserId(user, "commerce.evaluation.login_required", "请先登录");
     }
 
     /** 查询参数按小写传（with_images），枚举是大写：统一在这里转换，非法值是 400 而不是 500。 */
