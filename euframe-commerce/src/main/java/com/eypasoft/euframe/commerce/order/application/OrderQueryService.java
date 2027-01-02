@@ -10,7 +10,9 @@ import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.utils.SearchKeywords;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,10 +29,18 @@ public class OrderQueryService implements BuyerOrderQuery {
 
     private final OrderPersistencePort orders;
     private final MerchantDirectory merchants;
+    private final RuntimeSettingsProvider runtimeSettings;
 
-    public OrderQueryService(OrderPersistencePort orders, MerchantDirectory merchants) {
+    @Autowired
+    public OrderQueryService(OrderPersistencePort orders, MerchantDirectory merchants,
+                             RuntimeSettingsProvider runtimeSettings) {
         this.orders = orders;
         this.merchants = merchants;
+        this.runtimeSettings = runtimeSettings;
+    }
+
+    public OrderQueryService(OrderPersistencePort orders, MerchantDirectory merchants) {
+        this(orders, merchants, RuntimeSettingsProvider.DEFAULTS);
     }
 
     /** 我的订单列表，新单在前；支持按订单号、商品标题、规格名与店铺名模糊搜索。 */
@@ -41,7 +51,8 @@ public class OrderQueryService implements BuyerOrderQuery {
         // 一次取齐本页涉及的店铺名片，而不是每张订单查一次
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ShopOrder::merchantId).distinct().toList());
-        return page.map(order -> OrderViews.of(order, sellers.get(order.merchantId())));
+        boolean allowPointsPayment = runtimeSettings.allowPointsPayment();
+        return page.map(order -> OrderViews.of(order, sellers.get(order.merchantId()), allowPointsPayment));
     }
 
     @Override
@@ -52,7 +63,8 @@ public class OrderQueryService implements BuyerOrderQuery {
         List<ShopOrder> selected = orders.findAllByIds(orderIds).stream()
                 .filter(order -> order.buyerUserId() == buyerId).toList();
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(selected.stream().map(ShopOrder::merchantId).distinct().toList());
-        return selected.stream().map(order -> OrderViews.of(order, sellers.get(order.merchantId()))).toList();
+        boolean allowPointsPayment = runtimeSettings.allowPointsPayment();
+        return selected.stream().map(order -> OrderViews.of(order, sellers.get(order.merchantId()), allowPointsPayment)).toList();
     }
 
     /** 我的订单详情，带状态迁移事件。 */
@@ -63,7 +75,8 @@ public class OrderQueryService implements BuyerOrderQuery {
         if (order.buyerUserId() != buyerId) {
             throw new BusinessException(404, "commerce.order.not_found", "订单不存在");
         }
-        return new OrderDetail(OrderViews.of(order, merchants.summaryOf(order.merchantId()).orElse(null)),
+        return new OrderDetail(
+                OrderViews.of(order, merchants.summaryOf(order.merchantId()).orElse(null), runtimeSettings.allowPointsPayment()),
                 orders.findEvents(orderId));
     }
 

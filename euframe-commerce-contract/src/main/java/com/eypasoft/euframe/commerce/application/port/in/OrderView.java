@@ -44,10 +44,51 @@ public record OrderView(
         Instant createdAt,
         List<OrderLineView> lines,
         /** 发货信息。每张订单开单时都带收货快照；只有收货功能上线（V57）之前的旧单为 null。 */
-        OrderShipmentView shipment
+        OrderShipmentView shipment,
+        /** 当前订单是否支持现金（余额或在线）支付。 */
+        boolean cashPayable,
+        /** 当前订单是否支持积分支付（已结合站点 mall_policy.allowPointsPayment 策略）。 */
+        boolean pointsPayable,
+        /** 买家在结算时为该商户订单填写的可选备注；未填写时为 null。 */
+        String buyerNote
 ) {
     public OrderView {
         lines = List.copyOf(lines == null ? List.of() : lines);
+    }
+
+    public OrderView(
+            long id,
+            String orderNo,
+            long buyerUserId,
+            String buyerName,
+            String buyerAvatarUrl,
+            long merchantId,
+            String merchantName,
+            String merchantAvatarUrl,
+            OrderStatus status,
+            PaymentMethod paymentMethod,
+            BigDecimal totalAmount,
+            long totalPoints,
+            BigDecimal shippingAmount,
+            long shippingPoints,
+            BigDecimal discountAmount,
+            Instant paidAt,
+            Instant cancelledAt,
+            String cancelReason,
+            Instant createdAt,
+            List<OrderLineView> lines,
+            OrderShipmentView shipment
+    ) {
+        this(
+                id, orderNo, buyerUserId, buyerName, buyerAvatarUrl,
+                merchantId, merchantName, merchantAvatarUrl,
+                status, paymentMethod, totalAmount, totalPoints,
+                shippingAmount, shippingPoints, discountAmount,
+                paidAt, cancelledAt, cancelReason, createdAt, lines, shipment,
+                lines != null && !lines.isEmpty() && lines.stream().allMatch(line -> line.unitPriceAmount() != null),
+                lines != null && !lines.isEmpty() && lines.stream().allMatch(line -> line.unitPricePoints() != null),
+                null
+        );
     }
 
     public OrderView(
@@ -76,7 +117,10 @@ public record OrderView(
                 merchantId, merchantName, merchantAvatarUrl,
                 status, paymentMethod, totalAmount, totalPoints,
                 shippingAmount, shippingPoints, discountAmount,
-                paidAt, cancelledAt, cancelReason, createdAt, lines, shipment
+                paidAt, cancelledAt, cancelReason, createdAt, lines, shipment,
+                lines != null && !lines.isEmpty() && lines.stream().allMatch(line -> line.unitPriceAmount() != null),
+                lines != null && !lines.isEmpty() && lines.stream().allMatch(line -> line.unitPricePoints() != null),
+                null
         );
     }
 }

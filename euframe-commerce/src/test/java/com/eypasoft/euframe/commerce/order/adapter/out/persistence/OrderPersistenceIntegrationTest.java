@@ -909,6 +909,35 @@ class OrderPersistenceIntegrationTest {
         assertThat(paid.paymentMethod()).isEqualTo(PaymentMethod.CASH);
     }
 
+    @Test
+    void buyerNoteRoundTripsThroughSaveAndBatchInsert() {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID, "备注测试二号店");
+        ShopOrder singleSaved = orders.save(ShopOrder.create(
+                "202610260001", BUYER_ID, merchantId,
+                List.of(line(null, null, "亚克力立牌", "标准款", "39.90", null, 1)),
+                "key-note-single", FIXED_NOW, OrderShipment.of(OrderTestFixtures.consignee()),
+                OrderCharges.NONE, "请加固包装"));
+        assertThat(singleSaved.buyerNote()).isEqualTo("请加固包装");
+        assertThat(orders.findById(singleSaved.id()).orElseThrow().buyerNote()).isEqualTo("请加固包装");
+
+        ShopOrder batchOne = ShopOrder.create(
+                "202610260002", BUYER_ID, merchantId,
+                List.of(line(null, null, "金属徽章", "标准款", "15.00", null, 1)),
+                "key-note-batch", FIXED_NOW, OrderShipment.of(OrderTestFixtures.consignee()),
+                OrderCharges.NONE, "周末配送");
+        ShopOrder batchTwo = ShopOrder.create(
+                "202610260003", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "帆布包", "标准款", "49.00", null, 1)),
+                "key-note-batch", FIXED_NOW.plusSeconds(1), OrderShipment.of(OrderTestFixtures.consignee()),
+                OrderCharges.NONE, null);
+        List<ShopOrder> batchSaved = new TransactionTemplate(transactions)
+                .execute(status -> orders.saveAllNew(List.of(batchOne, batchTwo)));
+
+        assertThat(batchSaved).extracting(ShopOrder::buyerNote).containsExactly("周末配送", null);
+        List<ShopOrder> reloaded = orders.findByBuyerAndIdempotencyKey(BUYER_ID, "key-note-batch");
+        assertThat(reloaded).extracting(ShopOrder::buyerNote).containsExactly("周末配送", null);
+    }
+
     private List<String> queryIndexNames(String schema) {
         var names = new java.util.ArrayList<String>();
         try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();

@@ -158,6 +158,48 @@ class MessageServiceTest {
         verifyNoInteractions(persistence, accounts, events);
     }
 
+    @Test
+    void listConversationsForwardsKeywordPeerMatchesAndUnreadOnlyFilter() {
+        var persistence = mock(ChatMessagePersistencePort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var events = mock(ChatMessageEventPort.class);
+        var service = new MessageService(persistence, accounts, events);
+
+        Instant t1 = Instant.parse("2026-12-30T10:00:00Z");
+        var matchedMessage = new ChatMessageView(21L, PEER_TEXT, CURRENT_USER, "order #100%", 1, 1, t1, null, null, null);
+        when(accounts.searchPublic("Alice", 0, 100)).thenReturn(
+                com.eypasoft.euframe.common.model.PageResult.of(List.of(account(PEER_TEXT, "Alice")), new PageWindow(0, 100), 1));
+        when(persistence.recentConversations(CURRENT_USER, "Alice", List.of(PEER_TEXT), true, new PageWindow(0, 20)))
+                .thenReturn(List.of(matchedMessage));
+        when(accounts.findByIds(Set.of(PEER_TEXT))).thenReturn(Map.of(PEER_TEXT, account(PEER_TEXT, "Alice")));
+        when(persistence.unreadBySender(CURRENT_USER, Set.of(PEER_TEXT))).thenReturn(Map.of(PEER_TEXT, 1L));
+
+        List<ConversationView> filtered = service.listConversations(CURRENT_USER, 0, 20, "  Alice  ", true);
+
+        assertThat(filtered).singleElement().satisfies(view -> {
+            assertThat(view.otherUserId()).isEqualTo(PEER_TEXT);
+            assertThat(view.otherUserName()).isEqualTo("Alice");
+            assertThat(view.unreadCount()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void listConversationsRejectsKeywordLongerThan64CharactersAndNormalizesBlankKeyword() {
+        var persistence = mock(ChatMessagePersistencePort.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var events = mock(ChatMessageEventPort.class);
+        var service = new MessageService(persistence, accounts, events);
+
+        assertThatThrownBy(() -> service.listConversations(CURRENT_USER, 0, 20, "k".repeat(65), false))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStatus()).isEqualTo(400));
+
+        when(persistence.recentConversations(CURRENT_USER, null, List.of(), true, new PageWindow(0, 20)))
+                .thenReturn(List.of());
+        assertThat(service.listConversations(CURRENT_USER, 0, 20, "   ", true)).isEmpty();
+        verifyNoInteractions(accounts);
+    }
+
     private static void assertModuleDisabled(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
         assertThatThrownBy(action)
                 .isInstanceOf(BusinessException.class)

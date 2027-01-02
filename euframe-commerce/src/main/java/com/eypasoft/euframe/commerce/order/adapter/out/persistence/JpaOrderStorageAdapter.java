@@ -70,7 +70,7 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
         boolean creating = order.id() == ShopOrder.UNSAVED_ID;
         ShopOrderEntity entity = creating
                 ? new ShopOrderEntity(order.orderNo(), order.buyerUserId(), order.merchantId(),
-                        order.idempotencyKey(), order.createdAt())
+                        order.idempotencyKey(), order.createdAt(), order.buyerNote())
                 : loadForUpdate(order.id());
         applyMutableState(entity, order);
         entity.setUpdatedAt(clock.instant());
@@ -145,7 +145,8 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                     source.shipment(),
                     source.settledAt(),
                     source.charges(),
-                    source.automaticSettlement()));
+                    source.automaticSettlement(),
+                    source.buyerNote()));
         }
         return persisted;
     }
@@ -418,6 +419,7 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
         OffsetDateTime[] paidAts = new OffsetDateTime[size];
         OffsetDateTime[] cancelledAts = new OffsetDateTime[size];
         String[] cancelReasons = new String[size];
+        String[] buyerNotes = new String[size];
         OffsetDateTime[] settledAts = new OffsetDateTime[size];
         String[] settlementModes = new String[size];
         OffsetDateTime[] createdAts = new OffsetDateTime[size];
@@ -437,6 +439,7 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
             paidAts[i] = toUtcOffset(order.paidAt());
             cancelledAts[i] = toUtcOffset(order.cancelledAt());
             cancelReasons[i] = order.cancelReason();
+            buyerNotes[i] = order.buyerNote();
             settledAts[i] = toUtcOffset(order.settledAt());
             settlementModes[i] = order.automaticSettlement() ? "AUTOMATIC" : "EXTERNAL";
             createdAts[i] = toUtcOffset(order.createdAt());
@@ -446,7 +449,7 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                 totalAmounts, totalPoints,
                 shippingAmounts, shippingPoints, discountAmounts,
                 idempotencyKeys, paymentMethods, paidAts,
-                cancelledAts, cancelReasons, settledAts,
+                cancelledAts, cancelReasons, buyerNotes, settledAts,
                 settlementModes, createdAts, now);
     }
 
@@ -562,7 +565,8 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
                 entity.getCancelledAt(),
                 entity.getCancelReason(), entity.getCreatedAt(), shipment, entity.getSettledAt(),
                 new OrderCharges(entity.getShippingAmount(), entity.getShippingPoints(), entity.getDiscountAmount()),
-                entity.automaticSettlement());
+                entity.automaticSettlement(),
+                entity.getBuyerNote());
     }
 
     private static OrderShipment toDomainShipment(OrderShipmentEntity entity) {

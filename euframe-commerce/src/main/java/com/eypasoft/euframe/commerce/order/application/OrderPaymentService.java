@@ -117,6 +117,7 @@ public class OrderPaymentService {
                 OrderActor.BUYER, buyerId, null);
         cashPayments.closeOpenPayments(saved.id());
         notifier.paid(saved);
-        return OrderViews.of(saved, merchants.summaryOf(saved.merchantId()).orElse(null));
+        return OrderViews.of(saved, merchants.summaryOf(saved.merchantId()).orElse(null),
+                runtimeSettings.allowPointsPayment());
     }
 }

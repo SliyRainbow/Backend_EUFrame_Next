@@ -12815,6 +12815,23 @@
             "maximum" : 100,
             "minimum" : 1
           }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          }
+        }, {
+          "name" : "unreadOnly",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          }
         } ],
         "responses" : {
           "200" : {
@@ -17064,7 +17081,8 @@
             "type" : "array",
             "items" : {
               "type" : "integer",
-              "format" : "int64"
+              "format" : "int64",
+              "exclusiveMinimum" : 0
             },
             "maxItems" : 50,
             "minItems" : 0
@@ -17143,11 +17161,13 @@
         "properties" : {
           "id" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "expectedVersion" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "minimum" : 0
           }
         },
         "required" : [ "expectedVersion", "id" ]
@@ -17439,6 +17459,12 @@
             },
             "maxItems" : 50,
             "minItems" : 0
+          },
+          "buyerNotes" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
           }
         }
       },
@@ -17987,7 +18013,8 @@
           },
           "coverAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "rating" : {
             "type" : "string",
@@ -18007,7 +18034,8 @@
             "type" : "array",
             "items" : {
               "type" : "integer",
-              "format" : "int64"
+              "format" : "int64",
+              "exclusiveMinimum" : 0
             },
             "maxItems" : 64,
             "minItems" : 0
@@ -18072,7 +18100,8 @@
           },
           "byteSize" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "purpose" : {
             "type" : "string",
@@ -18091,11 +18120,13 @@
           },
           "parentReplyId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "replyToUserId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           }
         },
         "required" : [ "content" ]
@@ -18184,6 +18215,10 @@
             "type" : "integer",
             "format" : "int32"
           },
+          "isCycleEnd" : {
+            "type" : "boolean",
+            "writeOnly" : true
+          },
           "cycleEnd" : {
             "type" : "boolean"
           }
@@ -18240,7 +18275,8 @@
             "type" : "array",
             "items" : {
               "type" : "integer",
-              "format" : "int64"
+              "format" : "int64",
+              "exclusiveMinimum" : 0
             },
             "maxItems" : 60,
             "minItems" : 0
@@ -18364,7 +18400,8 @@
         "properties" : {
           "assetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "policy" : {
             "type" : "string",
@@ -18474,7 +18511,8 @@
         "properties" : {
           "itemId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           }
         },
         "required" : [ "itemId" ]
@@ -18579,7 +18617,8 @@
             "type" : "array",
             "items" : {
               "type" : "integer",
-              "format" : "int64"
+              "format" : "int64",
+              "exclusiveMinimum" : 0
             },
             "maxItems" : 50,
             "minItems" : 1
@@ -18704,16 +18743,19 @@
         "properties" : {
           "imageId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "imageAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           },
           "title" : {
             "type" : "string",
@@ -18833,7 +18875,8 @@
         "properties" : {
           "linkId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "label" : {
             "type" : "string",
@@ -18861,7 +18904,8 @@
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           }
         },
         "required" : [ "label", "url" ]
@@ -18903,12 +18947,14 @@
         "properties" : {
           "assetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           },
           "label" : {
             "type" : "string",
@@ -18937,11 +18983,13 @@
         "properties" : {
           "packageId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "assetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "label" : {
             "type" : "string",
@@ -18959,7 +19007,8 @@
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           }
         }
       },
@@ -19059,7 +19108,8 @@
         "properties" : {
           "releaseId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "versionName" : {
             "type" : "string",
@@ -19078,7 +19128,8 @@
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           },
           "packages" : {
             "type" : "array",
@@ -19359,7 +19410,8 @@
         "properties" : {
           "chapterId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "title" : {
             "type" : "string",
@@ -19737,7 +19789,8 @@
         "properties" : {
           "lyricsId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "languageTag" : {
             "type" : "string",
@@ -19755,7 +19808,8 @@
           },
           "sourceAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "offsetMs" : {
             "type" : "integer",
@@ -19849,7 +19903,8 @@
         "properties" : {
           "trackId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "title" : {
             "type" : "string",
@@ -19864,25 +19919,30 @@
           "discNumber" : {
             "type" : "integer",
             "format" : "int32",
+            "exclusiveMinimum" : 0,
             "maximum" : 1000
           },
           "trackNumber" : {
             "type" : "integer",
             "format" : "int32",
+            "exclusiveMinimum" : 0,
             "maximum" : 1000
           },
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           },
           "audioAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "coverAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "lyrics" : {
             "type" : "array",
@@ -20551,6 +20611,15 @@
           },
           "shipment" : {
             "$ref" : "#/components/schemas/OrderShipmentView"
+          },
+          "cashPayable" : {
+            "type" : "boolean"
+          },
+          "pointsPayable" : {
+            "type" : "boolean"
+          },
+          "buyerNote" : {
+            "type" : "string"
           }
         }
       },
@@ -22340,7 +22409,8 @@
         "properties" : {
           "planId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "paymentMethod" : {
             "type" : "string",
@@ -22837,7 +22907,8 @@
           },
           "articleId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           }
         },
         "required" : [ "purpose" ]
@@ -23484,11 +23555,13 @@
           },
           "stockQuantity" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int32",
+            "minimum" : 0
           },
           "position" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int32",
+            "minimum" : 0
           },
           "imageUrl" : {
             "type" : "string",
@@ -23774,7 +23847,8 @@
           },
           "targetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "reason" : {
             "type" : "string",
@@ -23902,6 +23976,10 @@
           "totalCount" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "isFinished" : {
+            "type" : "boolean",
+            "writeOnly" : true
           },
           "finished" : {
             "type" : "boolean"
@@ -24392,7 +24470,8 @@
           },
           "coverAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "rating" : {
             "type" : "string",
@@ -24412,7 +24491,8 @@
             "type" : "array",
             "items" : {
               "type" : "integer",
-              "format" : "int64"
+              "format" : "int64",
+              "exclusiveMinimum" : 0
             },
             "maxItems" : 64,
             "minItems" : 0
@@ -24437,7 +24517,8 @@
           },
           "expectedVersion" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "minimum" : 0
           }
         },
         "required" : [ "title", "type" ]
@@ -24653,7 +24734,8 @@
         "properties" : {
           "chapterId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "scrollRatio" : {
             "type" : "number",
@@ -25128,7 +25210,8 @@
         "properties" : {
           "episodeId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "title" : {
             "type" : "string",
@@ -25138,15 +25221,18 @@
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 1000000
+            "maximum" : 1000000,
+            "minimum" : 0
           },
           "videoAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "posterAssetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "subtitles" : {
             "type" : "array",
@@ -25220,11 +25306,13 @@
         "properties" : {
           "subtitleId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "assetId" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "exclusiveMinimum" : 0
           },
           "languageTag" : {
             "type" : "string",
@@ -25246,7 +25334,8 @@
           "position" : {
             "type" : "integer",
             "format" : "int32",
-            "maximum" : 32767
+            "maximum" : 32767,
+            "minimum" : 0
           }
         },
         "required" : [ "format", "languageTag" ]
@@ -25487,7 +25576,8 @@
           },
           "stockQuantity" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int32",
+            "minimum" : 0
           },
           "imageUrl" : {
             "type" : "string",
