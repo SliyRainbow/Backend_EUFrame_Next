@@ -21,10 +21,10 @@ final class ForumTopicNormalizer {
     /** 话题至多一个、标签至多五个；名称去空白、去重、限长 24。 */
     static List<Long> resolveLabels(ForumTagPersistencePort tags, long actorId,
                                     String topicName, List<String> tagNames) {
-        List<Long> ids = new ArrayList<>();
+        List<ForumTagPersistencePort.LabelInput> labels = new ArrayList<>();
         String topic = normalizeLabelName(topicName);
         if (topic != null) {
-            ids.add(tags.upsert("TOPIC", topic, actorId));
+            labels.add(new ForumTagPersistencePort.LabelInput("TOPIC", topic));
         }
         Set<String> uniqueTags = new LinkedHashSet<>();
         if (tagNames != null) {
@@ -37,9 +37,12 @@ final class ForumTopicNormalizer {
             throw new BusinessException(400, "标签最多 " + MAX_TAGS + " 个");
         }
         for (String name : uniqueTags) {
-            ids.add(tags.upsert("TAG", name, actorId));
+            labels.add(new ForumTagPersistencePort.LabelInput("TAG", name));
         }
-        return ids;
+        if (labels.isEmpty()) {
+            return List.of();
+        }
+        return tags.upsertBatch(labels, actorId);
     }
 
     static String normalizeLabelName(String name) {

@@ -5,6 +5,7 @@ import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,6 +46,42 @@ public class JdbcForumTagAdapter implements ForumTagPersistencePort {
                 RETURNING id
                 """, Map.of("kind", kind, "name", name, "createdBy", createdBy), Long.class);
         return id == null ? 0 : id;
+    }
+
+    @Override
+    @Transactional
+    public List<Long> upsertBatch(List<LabelInput> labels, long createdBy) {
+        if (labels == null || labels.isEmpty()) return List.of();
+        List<LabelInput> unique = new ArrayList<>(new LinkedHashSet<>(labels));
+        Object[] kinds = new Object[unique.size()];
+        Object[] names = new Object[unique.size()];
+        for (int i = 0; i < unique.size(); i++) {
+            kinds[i] = unique.get(i).kind();
+            names[i] = unique.get(i).name();
+        }
+        Map<LabelInput, Long> idsByLabel = new HashMap<>(unique.size());
+        // 按 (kind, name) 排序加锁避免并发批量 upsert 死锁，并按调用方去重顺序回填 id
+        jdbc.query("""
+                INSERT INTO forum.tag (kind, name, created_by)
+                SELECT u.kind, u.name, :createdBy
+                FROM unnest(:kinds, :names) AS u(kind, name)
+                ORDER BY u.kind, u.name
+                ON CONFLICT (kind, name) DO UPDATE SET kind = EXCLUDED.kind
+                RETURNING id, kind, name
+                """, new MapSqlParameterSource()
+                .addValue("kinds", new SqlArrayValue("text", kinds))
+                .addValue("names", new SqlArrayValue("text", names))
+                .addValue("createdBy", createdBy), rs -> {
+            idsByLabel.put(new LabelInput(rs.getString("kind"), rs.getString("name")), rs.getLong("id"));
+        });
+        List<Long> orderedIds = new ArrayList<>(unique.size());
+        for (LabelInput label : unique) {
+            Long id = idsByLabel.get(label);
+            if (id != null) {
+                orderedIds.add(id);
+            }
+        }
+        return orderedIds;
     }
 
     @Override

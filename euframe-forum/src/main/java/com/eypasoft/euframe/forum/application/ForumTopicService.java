@@ -187,9 +187,8 @@ public class ForumTopicService implements ForumTopicUseCase {
         boolean moderator = access.canModerate(topic, safeViewer);
         requireVisible(topic, safeViewer, moderator);
         if ("PUBLISHED".equals(topic.status()) && access.canAccessBoard(topic, safeViewer, moderator)
-                && viewKey != null && !viewKey.isBlank()
-                && topics.tryMarkViewed(topicId, viewKey, clock.today())) {
-            topics.increaseViewCount(topicId);
+                && viewKey != null && !viewKey.isBlank()) {
+            topics.recordUniqueView(topicId, viewKey, clock.today());
         }
         boolean favorited = safeViewer.present() && topics.hasFavorite(topicId, safeViewer.id());
         int myScore = safeViewer.present() ? scores.findUserScore(topicId, safeViewer.id()) : 0;

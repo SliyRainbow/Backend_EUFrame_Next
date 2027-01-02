@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.forum.application.port.out.ForumPollPersistencePort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -72,10 +73,14 @@ public class JdbcForumPollAdapter implements ForumPollPersistencePort {
                 .addValue("topicId", topicId)
                 .addValue("kind", kind)
                 .addValue("endAt", endAt == null ? null : Timestamp.from(endAt)), Long.class);
-        for (int i = 0; i < optionLabels.size(); i++) {
+        if (pollId != null && optionLabels != null && !optionLabels.isEmpty()) {
             jdbc.update("""
-                    INSERT INTO forum.poll_option (poll_id, label, sort) VALUES (:pollId, :label, :sort)
-                    """, Map.of("pollId", pollId, "label", optionLabels.get(i), "sort", i));
+                    INSERT INTO forum.poll_option (poll_id, label, sort)
+                    SELECT :pollId, opt.label, (opt.ord - 1)::integer
+                    FROM unnest(:labels) WITH ORDINALITY AS opt(label, ord)
+                    """, new MapSqlParameterSource()
+                    .addValue("pollId", pollId)
+                    .addValue("labels", new SqlArrayValue("text", optionLabels.toArray())));
         }
         return pollId == null ? 0 : pollId;
     }

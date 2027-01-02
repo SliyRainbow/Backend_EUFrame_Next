@@ -70,6 +70,19 @@ public interface ForumTopicPersistencePort {
     /** (viewer, 天) 去重标记；首次标记返回 true。 */
     boolean tryMarkViewed(long topicId, String viewerKey, LocalDate day);
     void increaseViewCount(long topicId);
+
+    /**
+     * 原子记录 (viewer, 天) 浏览去重标记并在首次命中时递增已发布帖子的浏览量。
+     * 首次记录并递增返回 true；同日重复浏览或帖子非 PUBLISHED 返回 false。
+     */
+    default boolean recordUniqueView(long topicId, String viewerKey, LocalDate day) {
+        if (!tryMarkViewed(topicId, viewerKey, day)) {
+            return false;
+        }
+        increaseViewCount(topicId);
+        return true;
+    }
+
     int purgeViewMarksBefore(LocalDate day);
     boolean hasFavorite(long topicId, long userId);
     /** 这些帖子里被该用户收藏的那几条（走 topic_favorite 主键）。 */

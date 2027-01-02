@@ -730,6 +730,21 @@ public class JdbcForumTopicAdapter implements ForumTopicPersistencePort {
     }
 
     @Override
+    public boolean recordUniqueView(long topicId, String viewerKey, java.time.LocalDate day) {
+        return jdbc.update("""
+                WITH marked AS (
+                    INSERT INTO forum.topic_view_dedup (topic_id, viewer_key, viewed_on)
+                    VALUES (:topicId, :viewerKey, :day)
+                    ON CONFLICT DO NOTHING
+                    RETURNING 1
+                )
+                UPDATE forum.topic
+                SET view_count = view_count + 1
+                WHERE id = :topicId AND status = 'PUBLISHED' AND EXISTS (SELECT 1 FROM marked)
+                """, Map.of("topicId", topicId, "viewerKey", viewerKey, "day", day)) > 0;
+    }
+
+    @Override
     public boolean hasFavorite(long topicId, long userId) {
         return exists("forum.topic_favorite", topicId, userId);
     }

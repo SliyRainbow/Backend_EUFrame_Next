@@ -88,7 +88,7 @@ class ForumTopicServiceTest {
     }
 
     /** 固定的业务「今天」：浏览去重日期不应随运行机器的时区或当天日期漂移。 */
-    private static final java.time.LocalDate BUSINESS_TODAY = java.time.LocalDate.of(2026, 3, 1);
+    private static final LocalDate BUSINESS_TODAY = LocalDate.of(2026, 3, 1);
 
     private static BusinessClock businessClock() {
         BusinessClock clock = mock(BusinessClock.class);
@@ -441,14 +441,16 @@ class ForumTopicServiceTest {
     @Test
     void countsAViewOnlyOnTheFirstHitPerViewerPerDay() {
         stubTopic(topic("PUBLISHED"));
-        when(topics.tryMarkViewed(eq(TOPIC_ID), eq("u7"), any(LocalDate.class))).thenReturn(true, false);
+        when(topics.recordUniqueView(TOPIC_ID, "u7", BUSINESS_TODAY)).thenReturn(true, false);
         ForumTopicService service = service(false);
         Viewer viewer = new Viewer(AUTHOR_ID, false, false);
 
         service.getTopic(TOPIC_ID, viewer, "u7");
         service.getTopic(TOPIC_ID, viewer, "u7");
 
-        verify(topics, org.mockito.Mockito.times(1)).increaseViewCount(TOPIC_ID);
+        verify(topics, times(2)).recordUniqueView(TOPIC_ID, "u7", BUSINESS_TODAY);
+        verify(topics, never()).tryMarkViewed(anyLong(), any(), any());
+        verify(topics, never()).increaseViewCount(anyLong());
     }
 
     @Test
@@ -457,6 +459,7 @@ class ForumTopicServiceTest {
 
         service(false).getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), "u7");
 
+        verify(topics, never()).recordUniqueView(anyLong(), any(), any());
         verify(topics, never()).increaseViewCount(anyLong());
     }
 
@@ -763,7 +766,7 @@ class ForumTopicServiceTest {
         long viewerId = AUTHOR_ID + 11;
         when(moderators.isModerator(3L, viewerId)).thenReturn(false);
         stubTopic(topic("PUBLISHED"));
-        when(topics.tryMarkViewed(TOPIC_ID, "u18", BUSINESS_TODAY)).thenReturn(true);
+        when(topics.recordUniqueView(TOPIC_ID, "u18", BUSINESS_TODAY)).thenReturn(true);
 
         var service = service(false, moderators);
         var detail = service.getTopic(TOPIC_ID, new Viewer(viewerId, false, false), "u18");
@@ -771,7 +774,7 @@ class ForumTopicServiceTest {
         assertEquals("PUBLISHED", detail.status());
         assertTrue(detail.accessible());
         assertEquals("<p>正文</p>", detail.contentHtml());
-        verify(topics, times(1)).increaseViewCount(TOPIC_ID);
+        verify(topics, times(1)).recordUniqueView(TOPIC_ID, "u18", BUSINESS_TODAY);
         verify(moderators, times(1)).isModerator(3L, viewerId);
 
         ForumModeratorPersistencePort bannedModerators = mock(ForumModeratorPersistencePort.class);
@@ -811,5 +814,42 @@ class ForumTopicServiceTest {
         UpdateTopic titleOnlyPatch = new UpdateTopic(null, "只改标题不丢标签", null, null, null, null, null, null, null);
         service.updateTopic(new Viewer(AUTHOR_ID, false, false), TOPIC_ID, titleOnlyPatch);
         verify(tags, never()).unbindAllFromTopic(TOPIC_ID);
+    }
+
+    @Test
+    void createAndUpdateTopicBatchLabelUpsertsInOneCall() {
+        stubBoard();
+        stubInsertReturning("PUBLISHED");
+        List<ForumTagPersistencePort.LabelInput> createdLabels = List.of(
+                new ForumTagPersistencePort.LabelInput("TOPIC", "攻略"),
+                new ForumTagPersistencePort.LabelInput("TAG", "新人"),
+                new ForumTagPersistencePort.LabelInput("TAG", "进阶")
+        );
+        when(tags.upsertBatch(createdLabels, AUTHOR_ID)).thenReturn(List.of(101L, 102L, 103L));
+
+        ForumTopicService service = service(false);
+        Viewer actor = new Viewer(AUTHOR_ID, false, false);
+        CreateTopic create = new CreateTopic("chat", "多标签帖子", "<p>正文内容</p>",
+                TopicType.DISCUSSION, null, "#攻略", List.of("新人", "#进阶", "新人"), null, null, false);
+        service.createTopic(actor, create);
+
+        verify(tags, times(1)).upsertBatch(createdLabels, AUTHOR_ID);
+        verify(tags, never()).upsert(any(), any(), anyLong());
+        verify(tags).bindToTopic(TOPIC_ID, List.of(101L, 102L, 103L));
+
+        stubTopic(topic("PUBLISHED"));
+        when(topics.updateContent(eq(TOPIC_ID), any())).thenReturn(true);
+        List<ForumTagPersistencePort.LabelInput> updatedLabels = List.of(
+                new ForumTagPersistencePort.LabelInput("TOPIC", "复盘"),
+                new ForumTagPersistencePort.LabelInput("TAG", "精华")
+        );
+        when(tags.upsertBatch(updatedLabels, AUTHOR_ID)).thenReturn(List.of(201L, 202L));
+
+        UpdateTopic update = new UpdateTopic(null, "更新标题", null, null, null, "复盘", List.of("精华"), null, null);
+        service.updateTopic(actor, TOPIC_ID, update);
+
+        verify(tags, times(1)).upsertBatch(updatedLabels, AUTHOR_ID);
+        verify(tags).unbindAllFromTopic(TOPIC_ID);
+        verify(tags).bindToTopic(TOPIC_ID, List.of(201L, 202L));
     }
 }
