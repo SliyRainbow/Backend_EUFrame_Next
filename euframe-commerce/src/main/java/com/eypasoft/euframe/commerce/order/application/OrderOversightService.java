@@ -42,7 +42,7 @@ public class OrderOversightService implements OverseeOrdersUseCase {
                 : orders.findByMerchant(merchantId, status, window);
         Map<Long, MerchantSummary> sellers = merchants.summariesOf(
                 page.content().stream().map(ShopOrder::merchantId).distinct().toList());
-        Map<Long, IdentityAccountView> buyers = resolveBuyers(page.content());
+        Map<Long, IdentityAccountView> buyers = OrderViews.resolveBuyers(page.content(), accounts);
         return page.map(order -> toView(order, sellers.get(order.merchantId()), buyers.get(order.buyerUserId())));
     }
 
@@ -74,23 +74,13 @@ public class OrderOversightService implements OverseeOrdersUseCase {
                 new BusinessException(404, "commerce.order.not_found", "订单不存在"));
     }
 
-    private Map<Long, IdentityAccountView> resolveBuyers(List<ShopOrder> items) {
-        List<Long> buyerIds = items.stream().map(ShopOrder::buyerUserId).distinct().toList();
-        if (buyerIds.isEmpty()) return Map.of();
-        return accounts.findByIds(buyerIds);
-    }
-
     private OrderView toSingleView(ShopOrder order) {
         MerchantSummary seller = merchants.summaryOf(order.merchantId()).orElse(null);
-        IdentityAccountView buyer = resolveBuyers(List.of(order)).get(order.buyerUserId());
+        IdentityAccountView buyer = OrderViews.resolveBuyers(List.of(order), accounts).get(order.buyerUserId());
         return toView(order, seller, buyer);
     }
 
     private static OrderView toView(ShopOrder order, MerchantSummary seller, IdentityAccountView buyer) {
-        String buyerName = buyer != null ? buyer.displayName() : null;
-        String buyerAvatarUrl = buyer != null && buyer.avatar() != null && !buyer.avatar().isBlank()
-                ? buyer.avatar().trim()
-                : null;
-        return OrderViews.of(order, seller, buyerName, buyerAvatarUrl);
+        return OrderViews.of(order, seller, OrderViews.buyerDisplayName(buyer), OrderViews.buyerAvatarUrl(buyer));
     }
 }

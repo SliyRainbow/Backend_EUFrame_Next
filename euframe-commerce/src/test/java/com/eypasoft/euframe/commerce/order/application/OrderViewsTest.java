@@ -5,13 +5,21 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderTestFixtures;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.user.api.IdentityAccountDirectory;
+import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 订单视图的店铺名片。
@@ -24,8 +32,16 @@ class OrderViewsTest {
     private static final Instant NOW = Instant.parse("2026-09-24T08:00:00Z");
 
     private static ShopOrder order() {
+        return order("EU20260924000001", 21L, "key-1");
+    }
+
+    private static ShopOrder order(String orderNo, long buyerUserId, String key) {
         OrderLine line = OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("39.90"), null, 1);
-        return OrderTestFixtures.pendingOrder("EU20260924000001", 21L, 11L, List.of(line), "key-1", NOW);
+        return OrderTestFixtures.pendingOrder(orderNo, buyerUserId, 11L, List.of(line), key, NOW);
+    }
+
+    private static IdentityAccountView buyer(long id, String displayName, String avatar) {
+        return new IdentityAccountView(id, "user-" + id, displayName, avatar, null, "USER", 1, 1L, 1);
     }
 
     @Test
@@ -42,5 +58,43 @@ class OrderViewsTest {
 
         assertThat(view.merchantName()).isNull();
         assertThat(view.merchantAvatarUrl()).isNull();
+    }
+
+    @Test
+    void resolveBuyersSkipsDirectoryLookupWhenOrderListIsEmpty() {
+        IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
+
+        assertThat(OrderViews.resolveBuyers(List.of(), accounts)).isEmpty();
+        verify(accounts, never()).findByIds(any());
+    }
+
+    @Test
+    void resolveBuyersDeduplicatesBuyerIdsBeforeQueryingDirectory() {
+        IdentityAccountDirectory accounts = mock(IdentityAccountDirectory.class);
+        IdentityAccountView buyer21 = buyer(21L, "阿绫", "/api/v1/media/88/content");
+        IdentityAccountView buyer22 = buyer(22L, "小皮", "/api/v1/media/99/content");
+        when(accounts.findByIds(List.of(21L, 22L))).thenReturn(Map.of(21L, buyer21, 22L, buyer22));
+
+        Map<Long, IdentityAccountView> resolved = OrderViews.resolveBuyers(
+                List.of(
+                        order("EU20260924000001", 21L, "key-1"),
+                        order("EU20260924000002", 21L, "key-2"),
+                        order("EU20260924000003", 22L, "key-3")),
+                accounts);
+
+        assertThat(resolved).containsExactlyInAnyOrderEntriesOf(Map.of(21L, buyer21, 22L, buyer22));
+        verify(accounts).findByIds(List.of(21L, 22L));
+    }
+
+    @Test
+    void buyerDisplayNameAndAvatarUrlNormalizeNullAndBlankValues() {
+        assertThat(OrderViews.buyerDisplayName(null)).isNull();
+        assertThat(OrderViews.buyerDisplayName(buyer(21L, "阿绫", null))).isEqualTo("阿绫");
+
+        assertThat(OrderViews.buyerAvatarUrl(null)).isNull();
+        assertThat(OrderViews.buyerAvatarUrl(buyer(21L, "阿绫", null))).isNull();
+        assertThat(OrderViews.buyerAvatarUrl(buyer(21L, "阿绫", "   "))).isNull();
+        assertThat(OrderViews.buyerAvatarUrl(buyer(21L, "阿绫", "  /api/v1/media/88/content  ")))
+                .isEqualTo("/api/v1/media/88/content");
     }
 }
