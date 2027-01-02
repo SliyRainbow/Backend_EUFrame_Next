@@ -38,63 +38,163 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             GROUP BY a.status, a.article_type
             """;
 
+    private static final String FALLBACK_COVERS_CTE_SQL = """
+            fallback_covers AS (
+                (
+                    SELECT DISTINCT ON (e.article_id) e.article_id, e.poster_asset_id AS cover_asset_id
+                    FROM content.video_episode e
+                    INNER JOIN missing_cover_articles m ON m.id = e.article_id AND m.article_type = 'VIDEO'
+                    ORDER BY e.article_id, e.position, e.id
+                )
+                UNION ALL
+                (
+                    SELECT DISTINCT ON (t.article_id) t.article_id, t.cover_asset_id AS cover_asset_id
+                    FROM content.music_track t
+                    INNER JOIN missing_cover_articles m ON m.id = t.article_id AND m.article_type = 'MUSIC'
+                    ORDER BY t.article_id, t.position, t.id
+                )
+                UNION ALL
+                (
+                    SELECT DISTINCT ON (i.article_id) i.article_id,
+                           COALESCE(i.thumbnail_asset_id, i.image_asset_id) AS cover_asset_id
+                    FROM content.gallery_image i
+                    INNER JOIN missing_cover_articles m ON m.id = i.article_id AND m.article_type = 'GALLERY'
+                    ORDER BY i.article_id, i.position, i.id
+                )
+            )""";
+
     private static final String DASHBOARD_ITEMS_SQL = """
-            SELECT a.section, a.id, a.article_type, a.status, a.title, a.summary,
-                   %s AS effective_cover_asset_id,
+            WITH published_articles AS MATERIALIZED (
+                SELECT a.id, a.updated_at
+                FROM content.article a
+                WHERE a.author_id = :ownerId
+                  AND a.status = 'PUBLISHED'
+                  AND a.deleted_at IS NULL
+            ),
+            author_revisions AS MATERIALIZED (
+                SELECT p.id AS article_id, r.status AS revision_status, p.updated_at
+                FROM published_articles p
+                INNER JOIN content.article_revision r ON r.article_id = p.id
+            ),
+            pending_candidates AS (
+                SELECT p.id, p.pending_priority
+                FROM (
+                    (
+                        SELECT a.id, 0 AS pending_priority, a.updated_at
+                        FROM content.article a
+                        WHERE a.author_id = :ownerId
+                          AND a.status = 'REJECTED'
+                          AND a.deleted_at IS NULL
+                        ORDER BY a.updated_at DESC, a.id DESC
+                        LIMIT :pendingLimit
+                    )
+                    UNION
+                    (
+                        SELECT a.id, 1 AS pending_priority, a.updated_at
+                        FROM content.article a
+                        WHERE a.author_id = :ownerId
+                          AND a.status = 'DRAFT'
+                          AND a.deleted_at IS NULL
+                        ORDER BY a.updated_at DESC, a.id DESC
+                        LIMIT :pendingLimit
+                    )
+                    UNION
+                    (
+                        SELECT a.id, 1 AS pending_priority, a.updated_at
+                        FROM content.article a
+                        WHERE a.author_id = :ownerId
+                          AND a.status = 'IN_REVIEW'
+                          AND a.deleted_at IS NULL
+                        ORDER BY a.updated_at DESC, a.id DESC
+                        LIMIT :pendingLimit
+                    )
+                    UNION
+                    (
+                        SELECT r.article_id AS id,
+                               CASE WHEN r.revision_status = 'REJECTED' THEN 0 ELSE 1 END AS pending_priority,
+                               r.updated_at
+                        FROM author_revisions r
+                    )
+                ) p
+                ORDER BY p.pending_priority ASC, p.updated_at DESC, p.id DESC
+                LIMIT :pendingLimit
+            ),
+            recent_candidates AS (
+                SELECT a.id
+                FROM content.article a
+                WHERE a.author_id = :ownerId
+                  AND a.deleted_at IS NULL
+                ORDER BY a.updated_at DESC, a.id DESC
+                LIMIT :recentLimit
+            ),
+            stat_targets AS (
+                SELECT all_ids.id, bool_or(all_ids.is_published) AS is_published
+                FROM (
+                    SELECT p.id, TRUE AS is_published FROM published_articles p
+                    UNION ALL
+                    SELECT p.id, FALSE AS is_published FROM pending_candidates p
+                    UNION ALL
+                    SELECT r.id, FALSE AS is_published FROM recent_candidates r
+                ) all_ids
+                GROUP BY all_ids.id
+            ),
+            article_stats AS MATERIALIZED (
+                SELECT t.id AS article_id,
+                       t.is_published,
+                       COALESCE(s.view_count, 0) AS view_count,
+                       COALESCE(s.like_count, 0) AS like_count,
+                       COALESCE(s.comment_count, 0) AS comment_count,
+                       COALESCE(s.favorite_count, 0) AS favorite_count
+                FROM stat_targets t
+                LEFT JOIN content.article_stat s ON s.article_id = t.id
+            ),
+            top_candidates AS (
+                SELECT s.article_id AS id
+                FROM article_stats s
+                WHERE s.is_published
+                ORDER BY s.view_count DESC, s.like_count DESC, s.article_id DESC
+                LIMIT :topLimit
+            ),
+            candidates AS MATERIALIZED (
+                SELECT 'PENDING' AS section, id, pending_priority FROM pending_candidates
+                UNION ALL
+                SELECT 'RECENT' AS section, id, 0 AS pending_priority FROM recent_candidates
+                UNION ALL
+                SELECT 'TOP' AS section, id, 0 AS pending_priority FROM top_candidates
+            ),
+            candidate_articles AS MATERIALIZED (
+                SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
+                       a.updated_at, a.created_at, a.version
+                FROM content.article a
+                WHERE a.id IN (SELECT DISTINCT c.id FROM candidates c)
+            ),
+            missing_cover_articles AS (
+                SELECT a.id, a.article_type
+                FROM candidate_articles a
+                WHERE a.cover_asset_id IS NULL
+                  AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
+            ),
+            %s
+            SELECT c.section, a.id, a.article_type, a.status, a.title, a.summary,
+                   COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
                    a.updated_at, a.created_at, a.version,
-                   revision.status AS revision_status,
+                   rev.revision_status,
                    COALESCE(s.view_count, 0) AS view_count,
                    COALESCE(s.like_count, 0) AS like_count,
                    COALESCE(s.comment_count, 0) AS comment_count,
                    COALESCE(s.favorite_count, 0) AS favorite_count
-            FROM (
-                (
-                    SELECT 'PENDING' AS section,
-                           a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           CASE WHEN a.status = 'REJECTED' OR revision.status = 'REJECTED' THEN 0 ELSE 1 END AS pending_priority
-                    FROM content.article a
-                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
-                    WHERE a.author_id = :ownerId
-                      AND (a.status IN ('REJECTED', 'DRAFT', 'IN_REVIEW') OR revision.status IS NOT NULL)
-                      AND a.deleted_at IS NULL
-                    ORDER BY CASE WHEN a.status = 'REJECTED' OR revision.status = 'REJECTED' THEN 0 ELSE 1 END,
-                             a.updated_at DESC, a.id DESC
-                    LIMIT :pendingLimit
-                )
-                UNION ALL
-                (
-                    SELECT 'RECENT' AS section,
-                           a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           0 AS pending_priority
-                    FROM content.article a
-                    WHERE a.author_id = :ownerId AND a.deleted_at IS NULL
-                    ORDER BY a.updated_at DESC, a.id DESC
-                    LIMIT :recentLimit
-                )
-                UNION ALL
-                (
-                    SELECT 'TOP' AS section,
-                           a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           0 AS pending_priority
-                    FROM content.article a
-                    LEFT JOIN content.article_stat s ON s.article_id = a.id
-                    WHERE a.author_id = :ownerId AND a.status = 'PUBLISHED' AND a.deleted_at IS NULL
-                    ORDER BY COALESCE(s.view_count, 0) DESC, COALESCE(s.like_count, 0) DESC, a.id DESC
-                    LIMIT :topLimit
-                )
-            ) a
-            LEFT JOIN content.article_stat s ON s.article_id = a.id
-            LEFT JOIN content.article_revision revision ON revision.article_id = a.id
-            ORDER BY CASE a.section WHEN 'PENDING' THEN 0 WHEN 'RECENT' THEN 1 ELSE 2 END,
-                     CASE WHEN a.section = 'PENDING' THEN a.pending_priority ELSE 0 END ASC,
-                     CASE WHEN a.section = 'TOP' THEN COALESCE(s.view_count, 0) ELSE 0 END DESC,
-                     CASE WHEN a.section = 'TOP' THEN COALESCE(s.like_count, 0) ELSE 0 END DESC,
-                     CASE WHEN a.section IN ('PENDING', 'RECENT') THEN a.updated_at END DESC,
+            FROM candidates c
+            INNER JOIN candidate_articles a ON a.id = c.id
+            LEFT JOIN article_stats s ON s.article_id = c.id
+            LEFT JOIN author_revisions rev ON rev.article_id = c.id
+            LEFT JOIN fallback_covers fc ON fc.article_id = c.id
+            ORDER BY CASE c.section WHEN 'PENDING' THEN 0 WHEN 'RECENT' THEN 1 ELSE 2 END,
+                     CASE WHEN c.section = 'PENDING' THEN c.pending_priority ELSE 0 END ASC,
+                     CASE WHEN c.section = 'TOP' THEN COALESCE(s.view_count, 0) ELSE 0 END DESC,
+                     CASE WHEN c.section = 'TOP' THEN COALESCE(s.like_count, 0) ELSE 0 END DESC,
+                     CASE WHEN c.section IN ('PENDING', 'RECENT') THEN a.updated_at END DESC,
                      a.id DESC
-            """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL);
+            """.formatted(FALLBACK_COVERS_CTE_SQL);
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -205,26 +305,35 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
         String sql;
         if (sort == WorkSort.UPDATED) {
             sql = """
-                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
-                           %s AS effective_cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           COALESCE(s.view_count, 0) AS view_count,
-                           COALESCE(s.like_count, 0) AS like_count,
-                           COALESCE(s.comment_count, 0) AS comment_count,
-                           COALESCE(s.favorite_count, 0) AS favorite_count
-                    FROM (
+                    WITH page_articles AS MATERIALIZED (
                         SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
                                a.updated_at, a.created_at, a.version
                         FROM content.article a
                         WHERE %s
                         ORDER BY a.updated_at DESC, a.id DESC
                         LIMIT :limit OFFSET :offset
-                    ) a
+                    ),
+                    missing_cover_articles AS (
+                        SELECT a.id, a.article_type
+                        FROM page_articles a
+                        WHERE a.cover_asset_id IS NULL
+                          AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
+                    ),
+                    %s
+                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
+                           COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
+                           a.updated_at, a.created_at, a.version,
+                           revision.status AS revision_status,
+                           COALESCE(s.view_count, 0) AS view_count,
+                           COALESCE(s.like_count, 0) AS like_count,
+                           COALESCE(s.comment_count, 0) AS comment_count,
+                           COALESCE(s.favorite_count, 0) AS favorite_count
+                    FROM page_articles a
                     LEFT JOIN content.article_stat s ON s.article_id = a.id
                     LEFT JOIN content.article_revision revision ON revision.article_id = a.id
+                    LEFT JOIN fallback_covers fc ON fc.article_id = a.id
                     ORDER BY a.updated_at DESC, a.id DESC
-                    """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL, whereClause);
+                    """.formatted(whereClause, FALLBACK_COVERS_CTE_SQL);
         } else {
             String innerOrder = sort == WorkSort.VIEWS
                     ? " COALESCE(s.view_count, 0) DESC, a.id DESC "
@@ -233,12 +342,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                     ? " a.view_count DESC, a.id DESC "
                     : " a.like_count DESC, a.id DESC ";
             sql = """
-                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
-                           %s AS effective_cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           a.view_count, a.like_count, a.comment_count, a.favorite_count
-                    FROM (
+                    WITH page_articles AS MATERIALIZED (
                         SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
                                a.updated_at, a.created_at, a.version,
                                COALESCE(s.view_count, 0) AS view_count,
@@ -250,10 +354,24 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                         WHERE %s
                         ORDER BY %s
                         LIMIT :limit OFFSET :offset
-                    ) a
+                    ),
+                    missing_cover_articles AS (
+                        SELECT a.id, a.article_type
+                        FROM page_articles a
+                        WHERE a.cover_asset_id IS NULL
+                          AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
+                    ),
+                    %s
+                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
+                           COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
+                           a.updated_at, a.created_at, a.version,
+                           revision.status AS revision_status,
+                           a.view_count, a.like_count, a.comment_count, a.favorite_count
+                    FROM page_articles a
                     LEFT JOIN content.article_revision revision ON revision.article_id = a.id
+                    LEFT JOIN fallback_covers fc ON fc.article_id = a.id
                     ORDER BY %s
-                    """.formatted(EffectiveCoverSql.EFFECTIVE_COVER_SQL, whereClause, innerOrder, outerOrder);
+                    """.formatted(whereClause, innerOrder, FALLBACK_COVERS_CTE_SQL, outerOrder);
         }
         return jdbc.query(sql, parameters, (rs, rowNumber) -> mapItem(rs));
     }
