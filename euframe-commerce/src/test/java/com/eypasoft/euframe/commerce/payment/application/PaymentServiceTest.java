@@ -748,8 +748,8 @@ class PaymentServiceTest {
     }
 
     @Test
-    void parallelSyncPropagatesAmountMismatch502AndCancelsSlowSiblingQueries() {
-        DelayedEpayClient delayedChannel = new DelayedEpayClient(3000L);
+    void parallelSyncPropagatesAmountMismatch502AfterCompletingSiblingQueries() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(150L);
         InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
         PaymentService parallelService = newParallelService(delayedChannel, groups);
         ShopOrder order = cashOrder();
@@ -760,23 +760,21 @@ class PaymentServiceTest {
         delayedChannel.delayFor(mismatch.payNo(), 20L);
         delayedChannel.paid(mismatch.payNo(), "0.01");
 
-        long startNanos = System.nanoTime();
         assertThatThrownBy(() -> parallelService.syncCashPayment(BUYER, order.id()))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
                     assertThat(ex.getStatus()).isEqualTo(502);
                     assertThat(ex.getMessageKey()).isEqualTo("commerce.payment.query_failed");
                 })
                 .hasMessageContaining("金额校验失败");
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
-        assertThat(elapsedMs).isLessThan(1000L);
+        assertThat(delayedChannel.queried()).hasSize(3);
         assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(attempt(mismatch.payNo()).isOpen()).isTrue();
     }
 
     @Test
-    void parallelInitiateCashPropagatesGatewayFailure502AndCancelsSlowSiblingQueries() {
-        DelayedEpayClient delayedChannel = new DelayedEpayClient(3000L);
+    void parallelInitiateCashPropagatesGatewayFailure502AfterCompletingSiblingQueries() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(150L);
         InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
         PaymentService parallelService = newParallelService(delayedChannel, groups);
         ShopOrder order = cashOrder();
@@ -788,18 +786,131 @@ class PaymentServiceTest {
         delayedChannel.failWith(failing.payNo(),
                 new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
 
-        long startNanos = System.nanoTime();
         assertThatThrownBy(() -> parallelService.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
                     assertThat(ex.getStatus()).isEqualTo(502);
                     assertThat(ex.getMessageKey()).isEqualTo("commerce.payment.query_failed");
                     assertThat(ex.getMessage()).isEqualTo("网关暂时不可用");
                 });
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
-        assertThat(elapsedMs).isLessThan(1000L);
+        assertThat(delayedChannel.queried()).hasSize(3);
         assertThat(attempts.ofOrder(order.id())).hasSize(3);
         assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void syncCashPaymentSettlesPaidAttemptEvenWhenSiblingQueryThrows() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(100L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        PaymentAttempt failing = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000a",
+                order.id(), new BigDecimal("39.90")));
+        PaymentAttempt paid = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000b",
+                order.id(), new BigDecimal("39.90")));
+        PaymentAttempt unpaid = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000c",
+                order.id(), new BigDecimal("39.90")));
+        delayedChannel.delayFor(failing.payNo(), 10L);
+        delayedChannel.failWith(failing.payNo(),
+                new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
+        delayedChannel.paid(paid.payNo(), "39.90");
+
+        OrderView synced = parallelService.syncCashPayment(BUYER, order.id());
+
+        assertThat(synced.status()).isEqualTo(OrderStatus.PAID);
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(paid.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
+        assertThat(attempt(failing.payNo()).status()).isEqualTo(PaymentAttemptStatus.CLOSED);
+        assertThat(attempt(unpaid.payNo()).status()).isEqualTo(PaymentAttemptStatus.CLOSED);
+        assertThat(delayedChannel.queried()).hasSize(3);
+    }
+
+    @Test
+    void syncCashPaymentSettlesPaidGroupEvenWhenSiblingAttemptQueryThrows() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(100L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609200401", BUYER, MERCHANT,
+                List.of(OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-pg1", NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609200402", BUYER, MERCHANT,
+                List.of(OrderLine.of(101L, 1L, "徽章套装", "标准款", new BigDecimal("40.00"), null, 1)),
+                "key-pg2", NOW));
+        PaymentAttempt failing = attempts.save(PaymentAttempt.create(first.orderNo() + "-0000000a",
+                first.id(), new BigDecimal("30.00")));
+        PaymentGroup paidGroup = groups.save(PaymentGroup.create("PG260920080009abcdef", BUYER, List.of(
+                new PaymentGroupOrder(first.id(), new BigDecimal("30.00")),
+                new PaymentGroupOrder(second.id(), new BigDecimal("40.00"))), NOW));
+        delayedChannel.delayFor(failing.payNo(), 10L);
+        delayedChannel.failWith(failing.payNo(),
+                new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
+        delayedChannel.paid(paidGroup.outTradeNo(), "70.00");
+
+        OrderView synced = parallelService.syncCashPayment(BUYER, first.id());
+
+        assertThat(synced.status()).isEqualTo(OrderStatus.PAID);
+        assertThat(orderOf(first).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(orderOf(second).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(delayedChannel.queried()).containsExactlyInAnyOrder(failing.payNo(), paidGroup.outTradeNo());
+    }
+
+    @Test
+    void initiateCashSettlesPaidSiblingAndThrows409WithoutOpeningNewLinkWhenAnotherQueryFails() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(100L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        PaymentAttempt failing = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000a",
+                order.id(), new BigDecimal("39.90")));
+        PaymentAttempt paid = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000b",
+                order.id(), new BigDecimal("39.90")));
+        delayedChannel.delayFor(failing.payNo(), 10L);
+        delayedChannel.failWith(failing.payNo(),
+                new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
+        delayedChannel.paid(paid.payNo(), "39.90");
+
+        assertThatThrownBy(() -> parallelService.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(409))
+                .hasMessageContaining("已支付");
+
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(paid.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
+        assertThat(attempts.ofOrder(order.id())).hasSize(2);
+    }
+
+    @Test
+    void initiateBatchCashSettlesConfirmedPaidSiblingAndPropagates502WithoutOpeningNewLink() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(100L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609200501", BUYER, MERCHANT,
+                List.of(OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-bi1", NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609200502", BUYER, MERCHANT,
+                List.of(OrderLine.of(101L, 1L, "徽章套装", "标准款", new BigDecimal("40.00"), null, 1)),
+                "key-bi2", NOW));
+        PaymentAttempt paidFirst = attempts.save(PaymentAttempt.create(first.orderNo() + "-0000000a",
+                first.id(), new BigDecimal("30.00")));
+        PaymentAttempt failingSecond = attempts.save(PaymentAttempt.create(second.orderNo() + "-0000000b",
+                second.id(), new BigDecimal("40.00")));
+        delayedChannel.paid(paidFirst.payNo(), "30.00");
+        delayedChannel.delayFor(failingSecond.payNo(), 10L);
+        delayedChannel.failWith(failingSecond.payNo(),
+                new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
+
+        assertThatThrownBy(() -> parallelService.initiateBatchCash(
+                BUYER, List.of(first.id(), second.id()), OnlinePaymentChannel.ALIPAY, null))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(502);
+                    assertThat(ex.getMessageKey()).isEqualTo("commerce.payment.query_failed");
+                    assertThat(ex.getMessage()).isEqualTo("网关暂时不可用");
+                });
+
+        assertThat(orderOf(first).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(paidFirst.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
+        assertThat(orderOf(second).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(groups.findOpenByOrderIds(List.of(first.id(), second.id()))).isEmpty();
+        assertThat(delayedChannel.queried()).containsExactlyInAnyOrder(paidFirst.payNo(), failingSecond.payNo());
     }
 
     @Test
