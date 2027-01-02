@@ -3,11 +3,10 @@ package com.eypasoft.euframe.commerce.settlement.adapter.out.persistence;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.commerce.settlement.domain.MerchantSettlement;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.data.domain.Limit;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -40,10 +39,9 @@ class JpaSettlementStorageAdapter implements SettlementPersistencePort {
 
     @Override
     public PageResult<MerchantSettlement> findByMerchant(long merchantId, PageWindow window) {
-        Page<MerchantSettlementEntity> page = settlements.findByMerchantIdOrderByIdDesc(merchantId,
-                PageRequest.of(window.number(), window.size()));
-        return PageResult.of(page.getContent().stream().map(JpaSettlementStorageAdapter::toDomain).toList(),
-                window, page.getTotalElements());
+        return JpaPages.toResult(
+                settlements.findByMerchantIdOrderByIdDesc(merchantId, JpaPages.request(window)),
+                window, JpaSettlementStorageAdapter::toDomain);
     }
 
     @Override

@@ -4,15 +4,13 @@ import com.eypasoft.euframe.commerce.domain.MerchantApplicationStatus;
 import com.eypasoft.euframe.commerce.merchant.application.port.out.MerchantApplicationPersistencePort;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantApplication;
 import com.eypasoft.euframe.commerce.merchant.domain.ShopProfile;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -67,12 +65,9 @@ class JpaMerchantApplicationStorageAdapter implements MerchantApplicationPersist
 
     @Override
     public PageResult<MerchantApplication> findByStatus(MerchantApplicationStatus status, PageWindow window) {
-        Page<MerchantApplicationEntity> page = repository.findByStatusOrderByCreatedAtAscIdAsc(
-                status.name(), PageRequest.of(window.number(), window.size()));
-        List<MerchantApplication> content = page.getContent().stream()
-                .map(JpaMerchantApplicationStorageAdapter::toDomain)
-                .toList();
-        return PageResult.of(content, window, page.getTotalElements());
+        return JpaPages.toResult(
+                repository.findByStatusOrderByCreatedAtAscIdAsc(status.name(), JpaPages.request(window)),
+                window, JpaMerchantApplicationStorageAdapter::toDomain);
     }
 
     @Override

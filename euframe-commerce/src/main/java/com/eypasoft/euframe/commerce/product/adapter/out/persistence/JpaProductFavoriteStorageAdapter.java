@@ -1,10 +1,9 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
 import com.eypasoft.euframe.commerce.product.application.port.out.ProductFavoritePersistencePort;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -38,9 +37,7 @@ class JpaProductFavoriteStorageAdapter implements ProductFavoritePersistencePort
 
     @Override
     public PageResult<Long> findProductIdsByUser(long userId, PageWindow window) {
-        Page<Long> page = favorites.findProductIdsByUser(
-                userId, PageRequest.of(window.number(), window.size()));
-        return PageResult.of(page.getContent(), window, page.getTotalElements());
+        return JpaPages.toResult(favorites.findProductIdsByUser(userId, JpaPages.request(window)), window);
     }
 
     @Override

@@ -9,6 +9,7 @@ import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
 import com.eypasoft.euframe.commerce.order.domain.OrderLine;
 import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
@@ -102,11 +103,11 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
     public PageResult<ShopOrder> findByBuyer(long buyerUserId, OrderStatus status, String keyword, PageWindow window) {
         String pattern = SqlLikePatterns.containsLower(keyword);
         if (pattern == null) {
-            PageRequest request = PageRequest.of(window.number(), window.size());
+            PageRequest request = JpaPages.request(window);
             Page<ShopOrderEntity> page = status == null
                     ? orders.findByBuyerUserIdOrderByIdDesc(buyerUserId, request)
                     : orders.findByBuyerUserIdAndStatusOrderByIdDesc(buyerUserId, status.name(), request);
-            return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+            return JpaPages.toBatchResult(page, window, this::toDomainBatch);
         }
         String statusName = status == null ? null : status.name();
         List<Long> orderedIds =
@@ -131,11 +132,11 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
 
     @Override
     public PageResult<ShopOrder> findByMerchant(long merchantId, OrderStatus status, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ShopOrderEntity> page = status == null
                 ? orders.findByMerchantIdOrderByIdDesc(merchantId, request)
                 : orders.findByMerchantIdAndStatusOrderByIdDesc(merchantId, status.name(), request);
-        return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override
@@ -146,11 +147,11 @@ class JpaOrderStorageAdapter implements OrderPersistencePort {
 
     @Override
     public PageResult<ShopOrder> findAll(OrderStatus status, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<ShopOrderEntity> page = status == null
                 ? orders.findAllByOrderByIdDesc(request)
                 : orders.findByStatusOrderByCreatedAtDescIdDesc(status.name(), request);
-        return PageResult.of(toDomainBatch(page.getContent()), window, page.getTotalElements());
+        return JpaPages.toBatchResult(page, window, this::toDomainBatch);
     }
 
     @Override

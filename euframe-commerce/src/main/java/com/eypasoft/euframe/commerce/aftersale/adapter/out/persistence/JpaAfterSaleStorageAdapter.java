@@ -6,12 +6,12 @@ import com.eypasoft.euframe.commerce.domain.AfterSaleStatus;
 import com.eypasoft.euframe.commerce.domain.AfterSaleType;
 import com.eypasoft.euframe.commerce.domain.RefundProgress;
 import com.eypasoft.euframe.commerce.order.domain.OrderActor;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -89,21 +89,23 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
 
     @Override
     public PageResult<AfterSale> findByBuyer(long buyerUserId, PageWindow window) {
-        return toPage(afterSales.findByBuyer(buyerUserId, request(window)), window);
+        return JpaPages.toResult(afterSales.findByBuyer(buyerUserId, JpaPages.request(window)),
+                window, JpaAfterSaleStorageAdapter::toDomain);
     }
 
     @Override
     public PageResult<AfterSale> findByMerchant(long merchantId, AfterSaleStatus status, PageWindow window) {
-        return toPage(afterSales.findByMerchant(merchantId, status == null ? null : status.name(), request(window)),
-                window);
+        return JpaPages.toResult(
+                afterSales.findByMerchant(merchantId, status == null ? null : status.name(), JpaPages.request(window)),
+                window, JpaAfterSaleStorageAdapter::toDomain);
     }
 
     @Override
     public PageResult<AfterSale> findByStatus(AfterSaleStatus status, PageWindow window) {
         Page<AfterSaleEntity> page = status == null
-                ? afterSales.findAllByOrderByIdDesc(request(window))
-                : afterSales.findByStatusOrderByIdDesc(status.name(), request(window));
-        return toPage(page, window);
+                ? afterSales.findAllByOrderByIdDesc(JpaPages.request(window))
+                : afterSales.findByStatusOrderByIdDesc(status.name(), JpaPages.request(window));
+        return JpaPages.toResult(page, window, JpaAfterSaleStorageAdapter::toDomain);
     }
 
     @Override
@@ -160,15 +162,6 @@ class JpaAfterSaleStorageAdapter implements AfterSalePersistencePort {
                         entity.getCreatedAt(),
                         evidenceByEvent.getOrDefault(entity.getId(), List.of())))
                 .toList();
-    }
-
-    private static PageRequest request(PageWindow window) {
-        return PageRequest.of(window.number(), window.size());
-    }
-
-    private static PageResult<AfterSale> toPage(Page<AfterSaleEntity> page, PageWindow window) {
-        return PageResult.of(page.getContent().stream().map(JpaAfterSaleStorageAdapter::toDomain).toList(),
-                window, page.getTotalElements());
     }
 
     private static AfterSale toDomain(AfterSaleEntity entity) {

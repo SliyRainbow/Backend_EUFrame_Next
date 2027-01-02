@@ -6,6 +6,7 @@ import com.eypasoft.euframe.commerce.merchant.domain.Merchant;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantEvent;
 import com.eypasoft.euframe.commerce.merchant.domain.MerchantTier;
 import com.eypasoft.euframe.commerce.merchant.domain.NewMerchant;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,12 +88,11 @@ class JpaMerchantStorageAdapter implements MerchantPersistencePort {
 
     @Override
     public PageResult<Merchant> findAll(MerchantStatus status, PageWindow window) {
-        PageRequest request = PageRequest.of(window.number(), window.size());
+        PageRequest request = JpaPages.request(window);
         Page<MerchantEntity> page = status == null
                 ? merchants.findAllByOrderByIdDesc(request)
                 : merchants.findByStatusOrderByIdDesc(status.name(), request);
-        return PageResult.of(page.getContent().stream().map(JpaMerchantStorageAdapter::toDomain).toList(),
-                window, page.getTotalElements());
+        return JpaPages.toResult(page, window, JpaMerchantStorageAdapter::toDomain);
     }
 
     @Override

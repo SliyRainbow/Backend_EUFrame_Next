@@ -3,14 +3,13 @@ package com.eypasoft.euframe.commerce.payment.adapter.out.persistence;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.data.domain.Limit;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -123,10 +122,9 @@ class JpaPaymentAttemptStorageAdapter implements PaymentAttemptPersistencePort {
 
     @Override
     public PageResult<PaymentAttempt> findByStatus(PaymentAttemptStatus status, PageWindow window) {
-        Page<PaymentAttemptEntity> page = attempts.findByStatusOrderByCreatedAtAscIdAsc(status.name(),
-                PageRequest.of(window.number(), window.size()));
-        return PageResult.of(page.getContent().stream().map(JpaPaymentAttemptStorageAdapter::toDomain).toList(),
-                window, page.getTotalElements());
+        return JpaPages.toResult(
+                attempts.findByStatusOrderByCreatedAtAscIdAsc(status.name(), JpaPages.request(window)),
+                window, JpaPaymentAttemptStorageAdapter::toDomain);
     }
 
     private List<PaymentAttempt> findByOrder(long orderId, List<String> statuses, Limit limit) {

@@ -4,11 +4,10 @@ import com.eypasoft.euframe.commerce.aftersale.application.port.out.RefundPersis
 import com.eypasoft.euframe.commerce.aftersale.domain.Refund;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.domain.RefundStatus;
+import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.springframework.data.domain.Limit;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -62,10 +61,9 @@ class JpaRefundStorageAdapter implements RefundPersistencePort {
 
     @Override
     public PageResult<Refund> findByStatus(RefundStatus status, PageWindow window) {
-        Page<RefundEntity> page = refunds.findByStatusOrderByIdAsc(status.name(),
-                PageRequest.of(window.number(), window.size()));
-        return PageResult.of(page.getContent().stream().map(JpaRefundStorageAdapter::toDomain).toList(),
-                window, page.getTotalElements());
+        return JpaPages.toResult(
+                refunds.findByStatusOrderByIdAsc(status.name(), JpaPages.request(window)),
+                window, JpaRefundStorageAdapter::toDomain);
     }
 
     @Override
