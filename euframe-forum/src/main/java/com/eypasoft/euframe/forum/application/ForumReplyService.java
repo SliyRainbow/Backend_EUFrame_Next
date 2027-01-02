@@ -3,6 +3,7 @@ package com.eypasoft.euframe.forum.application;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
+import com.eypasoft.euframe.common.utils.SensitiveWordMatcher;
 import com.eypasoft.euframe.forum.application.port.in.ForumReplyUseCase;
 import com.eypasoft.euframe.forum.application.port.out.ForumAuthorDirectoryPort;
 import com.eypasoft.euframe.common.model.AuthorSummary;
@@ -184,30 +185,16 @@ public class ForumReplyService implements ForumReplyUseCase {
         SpeechGuard.requireCanSpeak(sanctions, authorId);
         TopicRecord topic = requireTopic(topicId, true);
         access.requireReadable(topic, authorId);
-        if (topic.authorId() > 0 && topic.authorId() != authorId
-                && userBlocks.isBlocked(topic.authorId(), authorId)) {
-            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
-        }
-        String contentHtml = sanitizer.sanitize(command.content());
-        String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
-        if (plainText.isEmpty()) {
-            throw new BusinessException(400, "回复内容不能为空");
-        }
-        if (contentHtml.length() > 50_000) {
-            throw new BusinessException(400, "回复内容过长");
-        }
-        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
+        requireNotBlockedBy(topic.authorId(), authorId);
+        String contentHtml = sanitizeAndValidateContent(command.content());
 
         ReplyRecord parent = command.parentReplyId() == null ? null : requireParent(topicId, command.parentReplyId());
-        if (parent != null && parent.authorId() > 0 && parent.authorId() != authorId
-                && userBlocks.isBlocked(parent.authorId(), authorId)) {
-            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        if (parent != null) {
+            requireNotBlockedBy(parent.authorId(), authorId);
         }
         Long replyToUserId = command.replyToUserId();
-        if (replyToUserId != null && replyToUserId > 0 && replyToUserId != authorId
-                && (parent == null || replyToUserId != parent.authorId())
-                && userBlocks.isBlocked(replyToUserId, authorId)) {
-            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        if (replyToUserId != null && (parent == null || replyToUserId != parent.authorId())) {
+            requireNotBlockedBy(replyToUserId, authorId);
         }
         ReplyRecord created = parent == null
                 ? insertFloor(topicId, authorId, contentHtml)
@@ -255,15 +242,7 @@ public class ForumReplyService implements ForumReplyUseCase {
         if (!existing.authorInGoodStanding()) {
             throw new BusinessException(403, "账号已被封禁，无法编辑回复");
         }
-        String contentHtml = sanitizer.sanitize(content);
-        String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
-        if (plainText.isEmpty()) {
-            throw new BusinessException(400, "回复内容不能为空");
-        }
-        if (contentHtml.length() > 50_000) {
-            throw new BusinessException(400, "回复内容过长");
-        }
-        com.eypasoft.euframe.common.utils.SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
+        String contentHtml = sanitizeAndValidateContent(content);
         ReplyRecord updated = replies.updateContent(topicId, replyId, contentHtml)
                 .orElseThrow(() -> new BusinessException(404, "回复不存在"));
         Map<Long, AuthorSummary> authorMap = loadAuthors(List.of(updated), Map.of());
@@ -272,6 +251,26 @@ public class ForumReplyService implements ForumReplyUseCase {
                 ? replies.countChildren(List.of(updated.id())).getOrDefault(updated.id(), 0L)
                 : 0L;
         return toView(updated, List.of(), authorMap, topic.acceptedReplyId(), likedIds, childCount, false);
+    }
+
+    private String sanitizeAndValidateContent(String rawContent) {
+        String contentHtml = sanitizer.sanitize(rawContent);
+        String plainText = sanitizer.toExcerpt(contentHtml, Integer.MAX_VALUE);
+        if (plainText.isEmpty()) {
+            throw new BusinessException(400, "回复内容不能为空");
+        }
+        if (contentHtml.length() > 50_000) {
+            throw new BusinessException(400, "回复内容过长");
+        }
+        SensitiveWordMatcher.of(runtimeSettings).requireClean(plainText, "回复内容");
+        return contentHtml;
+    }
+
+    private void requireNotBlockedBy(Long targetUserId, long actorId) {
+        if (targetUserId != null && targetUserId > 0 && targetUserId != actorId
+                && userBlocks.isBlocked(targetUserId, actorId)) {
+            throw new BusinessException(403, "forum.blocked_by_author", "对方已将你拉黑，无法回复");
+        }
     }
 
     /**
