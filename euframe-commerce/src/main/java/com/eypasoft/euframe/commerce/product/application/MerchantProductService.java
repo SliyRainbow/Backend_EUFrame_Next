@@ -95,36 +95,18 @@ public class MerchantProductService {
     @Transactional
     public ProductView createDraft(long actorUserId, ProductListing listing, ProductMedia media) {
         Merchant merchant = workspace.requireActiveMerchant(actorUserId);
-        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
-        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
-        requireUsableCategory(normalizedListing.categoryId());
-        var prepared = descriptions.prepare(actorUserId, normalizedListing, null);
-        var preparedMedia = mediaAssets.prepare(actorUserId, prepared.listing(), normalizedMedia, List.of(), null);
-        Product saved = products.save(Product.draft(merchant.id(), prepared.listing(), normalizedMedia));
-        descriptions.sync(saved.id(), prepared);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        PreparedListing prepared = prepareListingAndMedia(actorUserId, listing, media, List.of(), null);
+        return saveAndSync(Product.draft(merchant.id(), prepared.listing(), prepared.media()), prepared);
     }
 
     /** 更新商品图文描述与图册参数；在售商品修改图文后按站点审核开关决定是否退回待审队列。 */
     @Transactional
     public ProductView editListing(long productId, long actorUserId, ProductListing listing, ProductMedia media) {
         Product product = loadForEdit(productId, actorUserId);
-        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
-        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
-        requireUsableCategory(normalizedListing.categoryId());
-        var prepared = descriptions.prepare(actorUserId, normalizedListing, product.listing());
-        var preparedMedia = mediaAssets.prepare(
-                actorUserId,
-                prepared.listing(),
-                normalizedMedia,
-                product.skus().stream().map(ProductSku::imageUrl).toList(),
-                product);
-        product.editByMerchant(prepared.listing(), normalizedMedia, runtimeSettings.requireProductReview());
-        Product saved = products.save(product);
-        descriptions.sync(saved.id(), prepared);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        PreparedListing prepared = prepareListingAndMedia(
+                actorUserId, listing, media, skuImageUrls(product), product);
+        product.editByMerchant(prepared.listing(), prepared.media(), runtimeSettings.requireProductReview());
+        return saveAndSync(product, prepared);
     }
 
     /**
@@ -137,26 +119,19 @@ public class MerchantProductService {
                                        List<WorkspaceSkuCommand> skus,
                                        boolean submit) {
         Merchant merchant = workspace.requireActiveMerchant(actorUserId);
-        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
-        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
-        requireUsableCategory(normalizedListing.categoryId());
         List<WorkspaceSkuCommand> desiredSkus = skus == null ? List.of() : skus;
-        var prepared = descriptions.prepare(actorUserId, normalizedListing, null);
-        var preparedMedia = mediaAssets.prepare(
+        PreparedListing prepared = prepareListingAndMedia(
                 actorUserId,
-                prepared.listing(),
-                normalizedMedia,
+                listing,
+                media,
                 desiredSkus.stream().map(WorkspaceSkuCommand::imageUrl).toList(),
                 null);
-        Product draft = Product.draft(merchant.id(), prepared.listing(), normalizedMedia);
+        Product draft = Product.draft(merchant.id(), prepared.listing(), prepared.media());
         draft.replaceSkus(toSpecifications(desiredSkus));
         if (submit) {
             draft.submitForListing(runtimeSettings.requireProductReview(), clock.instant());
         }
-        Product saved = products.save(draft);
-        descriptions.sync(saved.id(), prepared);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        return saveAndSync(draft, prepared);
     }
 
     /**
@@ -173,25 +148,21 @@ public class MerchantProductService {
                                        List<WorkspaceSkuCommand> skus,
                                        boolean submit) {
         Product product = loadForEdit(productId, actorUserId);
-        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
-        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
-        requireUsableCategory(normalizedListing.categoryId());
         List<WorkspaceSkuCommand> desiredSkus = skus == null ? List.of() : skus;
-        var prepared = descriptions.prepare(actorUserId, normalizedListing, product.listing());
-        var preparedMedia = mediaAssets.prepare(
+        PreparedListing prepared = prepareListingAndMedia(
                 actorUserId,
-                prepared.listing(),
-                normalizedMedia,
+                listing,
+                media,
                 desiredSkus.stream().map(WorkspaceSkuCommand::imageUrl).toList(),
                 product);
 
         List<SkuContentFingerprint> skuBefore = captureSkuContent(product);
         boolean contentChanged = !Objects.equals(prepared.listing(), product.listing())
-                || !Objects.equals(normalizedMedia, product.media());
+                || !Objects.equals(prepared.media(), product.media());
         product.replaceSkus(toSpecifications(desiredSkus));
         boolean skuContentChanged = !Objects.equals(skuBefore, captureSkuContent(product));
         if (contentChanged || product.status() != ProductStatus.LISTED) {
-            product.editByMerchant(prepared.listing(), normalizedMedia, runtimeSettings.requireProductReview());
+            product.editByMerchant(prepared.listing(), prepared.media(), runtimeSettings.requireProductReview());
         } else if (skuContentChanged) {
             product.requireReReviewIfListed(runtimeSettings.requireProductReview());
         }
@@ -199,10 +170,7 @@ public class MerchantProductService {
             product.submitForListing(runtimeSettings.requireProductReview(), clock.instant());
         }
 
-        Product saved = products.save(product);
-        descriptions.sync(saved.id(), prepared);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        return saveAndSync(product, prepared);
     }
 
     /** 发起商品上架；根据站点审核开关进入待审或直接在售状态。 */
@@ -241,10 +209,7 @@ public class MerchantProductService {
     @Transactional
     public ProductView saveSku(long productId, long actorUserId, SkuCommand command) {
         Product product = loadForEdit(productId, actorUserId);
-        Product snapshotBefore = Product.rehydrate(
-                product.id(), product.merchantId(), product.listing(), product.media(),
-                product.status(), product.reviewerUserId(), product.reviewNote(),
-                product.reviewedAt(), product.listedAt(), product.skus());
+        Product snapshotBefore = snapshot(product);
         List<SkuContentFingerprint> skuBefore = captureSkuContent(product);
         SkuPricing pricing = new SkuPricing(command.priceAmount(), command.pricePoints(), command.originalAmount());
         if (command.skuId() == null) {
@@ -260,15 +225,7 @@ public class MerchantProductService {
         if (!Objects.equals(skuBefore, captureSkuContent(product))) {
             product.requireReReviewIfListed(runtimeSettings.requireProductReview());
         }
-        var preparedMedia = mediaAssets.prepare(
-                actorUserId,
-                product.listing(),
-                product.media(),
-                product.skus().stream().map(ProductSku::imageUrl).toList(),
-                snapshotBefore);
-        Product saved = products.save(product);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        return saveAndSyncMedia(actorUserId, product, snapshotBefore);
     }
 
     /** 启用或停用单条规格。 */
@@ -283,20 +240,9 @@ public class MerchantProductService {
     @Transactional
     public ProductView removeSku(long productId, long actorUserId, long skuId) {
         Product product = loadForEdit(productId, actorUserId);
-        Product snapshotBefore = Product.rehydrate(
-                product.id(), product.merchantId(), product.listing(), product.media(),
-                product.status(), product.reviewerUserId(), product.reviewNote(),
-                product.reviewedAt(), product.listedAt(), product.skus());
+        Product snapshotBefore = snapshot(product);
         product.removeSku(skuId);
-        var preparedMedia = mediaAssets.prepare(
-                actorUserId,
-                product.listing(),
-                product.media(),
-                product.skus().stream().map(ProductSku::imageUrl).toList(),
-                snapshotBefore);
-        Product saved = products.save(product);
-        mediaAssets.sync(saved.id(), preparedMedia);
-        return ProductViews.of(saved);
+        return saveAndSyncMedia(actorUserId, product, snapshotBefore);
     }
 
     /** 分页查询当前商户的商品列表。 */
@@ -310,6 +256,51 @@ public class MerchantProductService {
     @Transactional(readOnly = true)
     public ProductView getMine(long productId, long actorUserId) {
         return ProductViews.of(loadOwned(productId, workspace.requireMerchant(actorUserId)));
+    }
+
+    private PreparedListing prepareListingAndMedia(long actorUserId,
+                                                   ProductListing listing,
+                                                   ProductMedia media,
+                                                   List<String> skuImageUrls,
+                                                   Product existing) {
+        ProductMedia normalizedMedia = media == null ? ProductMedia.empty() : media;
+        ProductListing normalizedListing = withFallbackCover(listing, normalizedMedia);
+        requireUsableCategory(normalizedListing.categoryId());
+        var preparedDescription = descriptions.prepare(
+                actorUserId, normalizedListing, existing == null ? null : existing.listing());
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId, preparedDescription.listing(), normalizedMedia, skuImageUrls, existing);
+        return new PreparedListing(preparedDescription, preparedMedia, normalizedMedia);
+    }
+
+    private ProductView saveAndSync(Product product, PreparedListing prepared) {
+        Product saved = products.save(product);
+        descriptions.sync(saved.id(), prepared.description());
+        mediaAssets.sync(saved.id(), prepared.mediaAssets());
+        return ProductViews.of(saved);
+    }
+
+    private ProductView saveAndSyncMedia(long actorUserId, Product product, Product snapshotBefore) {
+        var preparedMedia = mediaAssets.prepare(
+                actorUserId,
+                product.listing(),
+                product.media(),
+                skuImageUrls(product),
+                snapshotBefore);
+        Product saved = products.save(product);
+        mediaAssets.sync(saved.id(), preparedMedia);
+        return ProductViews.of(saved);
+    }
+
+    private static Product snapshot(Product product) {
+        return Product.rehydrate(
+                product.id(), product.merchantId(), product.listing(), product.media(),
+                product.status(), product.reviewerUserId(), product.reviewNote(),
+                product.reviewedAt(), product.listedAt(), product.skus());
+    }
+
+    private static List<String> skuImageUrls(Product product) {
+        return product.skus().stream().map(ProductSku::imageUrl).toList();
     }
 
     private Product loadForEdit(long productId, long actorUserId) {
@@ -359,6 +350,14 @@ public class MerchantProductService {
         return product.skus().stream()
                 .map(sku -> new SkuContentFingerprint(sku.id(), sku.skuCode(), sku.displayName(), sku.imageUrl()))
                 .toList();
+    }
+
+    private record PreparedListing(ProductDescriptionService.Prepared description,
+                                   ProductMediaAssetService.PreparedMedia mediaAssets,
+                                   ProductMedia media) {
+        ProductListing listing() {
+            return description.listing();
+        }
     }
 
     private record SkuContentFingerprint(long id, String skuCode, String displayName, String imageUrl) {
