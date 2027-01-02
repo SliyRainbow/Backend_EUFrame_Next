@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.recommendation.engine.domain;
 
+import com.eypasoft.euframe.common.utils.SplitMix64;
 import com.eypasoft.euframe.content.api.query.ContentFeatures;
 
 import java.util.ArrayList;
@@ -139,10 +140,7 @@ public final class CandidateRanker {
 
     /** (种子, 作品) → [0, 1) 的确定性均匀数（SplitMix64 的混合函数）。 */
     static double uniform(long seed, long articleId) {
-        long z = seed * 0x9E3779B97F4A7C15L + articleId;
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        z ^= z >>> 31;
+        long z = SplitMix64.mix(seed * SplitMix64.GOLDEN_GAMMA + articleId);
         return (z >>> 11) * 0x1.0p-53;
     }
 }
