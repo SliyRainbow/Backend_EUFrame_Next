@@ -2,6 +2,7 @@ package com.eypasoft.euframe.forum.application;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort;
+import com.eypasoft.euframe.forum.application.port.out.ForumTagPersistencePort.LabelInput;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -36,17 +37,25 @@ class ForumTopicNormalizerTest {
     @Test
     void resolveLabelsDeduplicatesTagsAndAllowsNullTagList() {
         ForumTagPersistencePort tags = mock(ForumTagPersistencePort.class);
-        when(tags.upsert("TOPIC", "主话题", 7L)).thenReturn(10L);
-        when(tags.upsert("TAG", "标签A", 7L)).thenReturn(11L);
-        when(tags.upsert("TAG", "标签B", 7L)).thenReturn(12L);
+        List<LabelInput> multiLabels = List.of(
+                new LabelInput("TOPIC", "主话题"),
+                new LabelInput("TAG", "标签A"),
+                new LabelInput("TAG", "标签B")
+        );
+        List<LabelInput> topicOnly = List.of(new LabelInput("TOPIC", "主话题"));
+        when(tags.upsertBatch(multiLabels, 7L)).thenReturn(List.of(10L, 11L, 12L));
+        when(tags.upsertBatch(topicOnly, 7L)).thenReturn(List.of(10L));
 
         assertThat(ForumTopicNormalizer.resolveLabels(tags, 7L, " #主话题 ", List.of("#标签A", "标签A", "  ", "标签B")))
                 .containsExactly(10L, 11L, 12L);
         assertThat(ForumTopicNormalizer.resolveLabels(tags, 7L, "主话题", null))
                 .containsExactly(10L);
+        assertThat(ForumTopicNormalizer.resolveLabels(tags, 7L, "  ", List.of(" ", "###")))
+                .isEmpty();
 
-        verify(tags).upsert("TAG", "标签A", 7L);
-        verify(tags).upsert("TAG", "标签B", 7L);
+        verify(tags).upsertBatch(multiLabels, 7L);
+        verify(tags).upsertBatch(topicOnly, 7L);
+        verifyNoMoreInteractions(tags);
     }
 
     @Test
