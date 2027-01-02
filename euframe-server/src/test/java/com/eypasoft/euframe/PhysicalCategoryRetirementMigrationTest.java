@@ -7,14 +7,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class PhysicalCategoryRetirementMigrationTest {
     @Test
     void removesOnlyTheUnusedSeedCategoryAndLeavesProductAssignmentsUnchanged() {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("126").load().migrate();
@@ -35,7 +35,7 @@ class PhysicalCategoryRetirementMigrationTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void preservesTheCategoryWhenItHasChildrenOrProducts(boolean hasChildren) {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("126").load().migrate();

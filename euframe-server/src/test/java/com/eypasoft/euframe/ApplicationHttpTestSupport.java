@@ -7,8 +7,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -31,12 +31,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 public abstract class ApplicationHttpTestSupport {
     @Container
-    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
+    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(PostgresTestImage.NAME);
     @Container
     private static final GenericContainer<?> REDIS = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
     @Container
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
-            .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
+            .withExposedPorts(5672, 15672, 61613);
 
     /** 每个用例使用独立限流窗口，实际限流规则仍由生产实现执行。 */
     @BeforeEach
@@ -51,6 +51,7 @@ public abstract class ApplicationHttpTestSupport {
         POSTGRES.start();
         REDIS.start();
         RABBIT.start();
+        enableRabbitStompPlugin();
         configureApplicationRedisAcl();
         properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         properties.add("spring.datasource.username", POSTGRES::getUsername);
@@ -67,6 +68,15 @@ public abstract class ApplicationHttpTestSupport {
         properties.add("stomp.relay.port", () -> RABBIT.getMappedPort(61613));
         properties.add("stomp.relay.login", RABBIT::getAdminUsername);
         properties.add("stomp.relay.passcode", RABBIT::getAdminPassword);
+    }
+
+    private static void enableRabbitStompPlugin() {
+        try {
+            var result = RABBIT.execInContainer("rabbitmq-plugins", "enable", "rabbitmq_stomp");
+            assertThat(result.getExitCode()).as("rabbitmq-plugins enable rabbitmq_stomp: %s", result.getStderr()).isZero();
+        } catch (Exception failure) {
+            throw new IllegalStateException("Could not enable rabbitmq_stomp on the disposable RabbitMQ container", failure);
+        }
     }
 
     private static void configureApplicationRedisAcl() {

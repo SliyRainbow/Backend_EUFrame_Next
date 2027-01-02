@@ -9,7 +9,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.images.builder.Transferable;
 
 import java.nio.file.Files;
@@ -44,7 +44,7 @@ class RetainedDatabaseUpgradeIT {
             Files.deleteIfExists(errors);
         }
         assertThat(dump.length).isGreaterThan(0);
-        try (var copy = new PostgreSQLContainer<>(PostgresTestImage.NAME)
+        try (var copy = new PostgreSQLContainer(PostgresTestImage.NAME)
                 .withDatabaseName("euframe_upgrade_rehearsal")
                 .withUsername("upgrade_rehearsal")
                 .withPassword(UUID.randomUUID().toString())

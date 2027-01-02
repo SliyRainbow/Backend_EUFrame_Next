@@ -1,6 +1,6 @@
 package com.eypasoft.euframe.testsupport;
 
-import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /** Shared disposable RabbitMQ broker used by integration tests. */

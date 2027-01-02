@@ -7,7 +7,7 @@ import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.List;
 
@@ -32,7 +32,7 @@ class LegacyGalleryBodyImageMigrationTest {
 
     @Test
     void movesBodyImagesIntoTheGalleryWithAuthorOwnedAssetsAndCleansTheDescription() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("76").load().migrate();
@@ -81,7 +81,7 @@ class LegacyGalleryBodyImageMigrationTest {
 
     @Test
     void rollsBackWhenTheAuthorCannotOwnAnAssetForAnImage() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("76").load().migrate();
@@ -103,7 +103,7 @@ class LegacyGalleryBodyImageMigrationTest {
 
     @Test
     void dropsBodyImagesAlreadyInTheGalleryAndAppendsTheOthersInBodyOrder() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("77").load().migrate();
@@ -149,7 +149,7 @@ class LegacyGalleryBodyImageMigrationTest {
 
     @Test
     void rollsBackTheDuplicateCleanupWhenAnExtraImageCannotBeOwnedByTheAuthor() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("77").load().migrate();

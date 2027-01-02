@@ -6,7 +6,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
 import java.sql.Timestamp;
@@ -39,7 +39,7 @@ class LegacyMediaGatewayMigrationTest {
 
     @Test
     void movesTheOldSiteUploadsBehindTheGatewayAndRewritesEveryReference() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             DataSource source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("94").load().migrate();
@@ -135,7 +135,7 @@ class LegacyMediaGatewayMigrationTest {
 
     @Test
     void keepsAGatewayLocationThatWasAlreadyConfigured() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             DataSource source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("94").load().migrate();

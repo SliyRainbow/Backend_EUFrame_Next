@@ -5,7 +5,7 @@ import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.io.IOException;
@@ -79,7 +79,7 @@ class IntegrationSchemaSnapshotTest {
 
     @Test
     void regenerateSnapshotFromMigrations() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(IMAGE)
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(IMAGE)
                 .withDatabaseName("euframe_snapshot")
                 .withUsername("euframe_snapshot")
                 .withPassword("euframe_snapshot")) {
@@ -113,7 +113,7 @@ class IntegrationSchemaSnapshotTest {
     }
 
     /** 空库迁移完还有行的表，就是迁移播下的种子——必须随结构一起进快照。 */
-    private static List<String> tablesWithRows(PostgreSQLContainer<?> postgres) throws Exception {
+    private static List<String> tablesWithRows(PostgreSQLContainer postgres) throws Exception {
         List<String> candidates = new ArrayList<>();
         try (Connection connection = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
@@ -139,13 +139,13 @@ class IntegrationSchemaSnapshotTest {
         }
     }
 
-    private static String dumpSchema(PostgreSQLContainer<?> postgres) throws Exception {
+    private static String dumpSchema(PostgreSQLContainer postgres) throws Exception {
         return runInContainer(postgres, "pg_dump", "--schema-only", "--no-owner", "--no-privileges",
                 "--exclude-table=public.flyway_schema_history",
                 "-U", postgres.getUsername(), "-d", postgres.getDatabaseName());
     }
 
-    private static String dumpSeedData(PostgreSQLContainer<?> postgres, List<String> seeded) throws Exception {
+    private static String dumpSeedData(PostgreSQLContainer postgres, List<String> seeded) throws Exception {
         List<String> command = new ArrayList<>(List.of("pg_dump", "--data-only", "--no-owner", "--no-privileges",
                 "--column-inserts", "-U", postgres.getUsername(), "-d", postgres.getDatabaseName()));
         seeded.forEach(table -> command.add("--table=" + table));
@@ -155,7 +155,7 @@ class IntegrationSchemaSnapshotTest {
                 + runInContainer(postgres, command.toArray(String[]::new));
     }
 
-    private static String runInContainer(PostgreSQLContainer<?> postgres, String... command) throws Exception {
+    private static String runInContainer(PostgreSQLContainer postgres, String... command) throws Exception {
         var result = postgres.execInContainer(command);
         if (result.getExitCode() != 0) {
             throw new IOException("pg_dump 失败（exit " + result.getExitCode() + "）：" + result.getStderr());

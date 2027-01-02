@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
 
 import java.nio.file.Path;
@@ -18,7 +18,7 @@ class PersistedApiMigrationAuditTest {
     @Test
     void storedApiAddressesAndDatabaseParsersUseTheCanonicalMediaContractAfterUpgrade() throws Exception {
         Path dump = Path.of(System.getProperty("euframe.audit.dump")).toAbsolutePath();
-        try (var database = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var database = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             database.start();
             database.copyFileToContainer(MountableFile.forHostPath(dump), "/tmp/audit.dump");
             var restore = database.execInContainer("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
