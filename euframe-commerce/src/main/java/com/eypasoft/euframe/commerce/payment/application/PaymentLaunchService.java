@@ -2,6 +2,7 @@ package com.eypasoft.euframe.commerce.payment.application;
 
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentLaunchTicketStore;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
+import com.eypasoft.euframe.common.utils.HtmlEscapeUtil;
 import com.eypasoft.euframe.common.utils.RandomTokens;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -165,22 +166,7 @@ public class PaymentLaunchService {
     }
 
     static String escapeHtml(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder(value.length() + 16);
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            switch (ch) {
-                case '&' -> out.append("&amp;");
-                case '<' -> out.append("&lt;");
-                case '>' -> out.append("&gt;");
-                case '"' -> out.append("&quot;");
-                case '\'' -> out.append("&#39;");
-                default -> out.append(ch);
-            }
-        }
-        return out.toString();
+        return value == null ? "" : HtmlEscapeUtil.escape(value);
     }
 
     private static String generateTicket() {
