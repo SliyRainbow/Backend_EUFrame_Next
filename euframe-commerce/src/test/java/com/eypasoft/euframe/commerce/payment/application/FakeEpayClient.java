@@ -5,10 +5,10 @@ import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 通道桩：查单与退款怎么回答由用例决定，并记下查过哪些单号、退过哪些流水。
@@ -25,14 +25,14 @@ public final class FakeEpayClient implements EpayClient {
     /** 收到的一次退款请求。 */
     public record RefundRequest(String tradeNo, BigDecimal money) { }
 
-    private final List<RefundRequest> refundRequests = new ArrayList<>();
-    private EpayRefundResult refundAnswer =
-            new EpayRefundResult(RefundOutcome.SUCCEEDED, "退款成功", Map.of("code", 0, "msg", "退款成功"));
+    private final List<RefundRequest> refundRequests = new CopyOnWriteArrayList<>();
+    private volatile EpayRefundResult refundAnswer =
+            new EpayRefundResult(RefundOutcome.SUCCEEDED, "退款成功", Map.of("msg", "退款成功", "code", 0));
 
-    private final Map<String, EpayOrderQueryResult> answers = new HashMap<>();
-    private EpayOrderQueryResult fallback = new EpayOrderQueryResult(false, null, Map.of());
-    private boolean unreachable;
-    private final List<String> queried = new ArrayList<>();
+    private final Map<String, EpayOrderQueryResult> answers = new ConcurrentHashMap<>();
+    private volatile EpayOrderQueryResult fallback = new EpayOrderQueryResult(false, null, Map.of());
+    private volatile boolean unreachable;
+    private final List<String> queried = new CopyOnWriteArrayList<>();
 
     @Override
     public EpayOrderQueryResult queryOrder(EpaySettings settings, String payNo) {

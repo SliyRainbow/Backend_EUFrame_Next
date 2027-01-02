@@ -9,6 +9,7 @@ import com.eypasoft.euframe.commerce.merchant.application.MerchantSummary;
 import com.eypasoft.euframe.commerce.order.application.OrderViews;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
+import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentAttemptPersistencePort;
 import com.eypasoft.euframe.commerce.payment.application.port.out.PaymentGroupPersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
@@ -16,6 +17,7 @@ import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupOrder;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupStatus;
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
@@ -42,6 +44,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 /**
  * 现金支付（易支付通道）编排：发起、异步通知、主动补单。
@@ -69,6 +77,9 @@ public class PaymentService {
 
     /** 单次合并支付最多包含的订单数。 */
     static final int MAX_GROUP_ORDERS = 50;
+
+    /** 单次通道核对扇出的最大并发查单数。 */
+    static final int MAX_CONCURRENT_CHANNEL_QUERIES = 5;
 
     private static final DateTimeFormatter GROUP_TRADE_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss");
 
@@ -134,12 +145,7 @@ public class PaymentService {
         }
         EpayPaymentForms.requireChannel(settings, channel);
         PaymentReturnTargets.normalizeMobileReturnTarget(returnTarget);
-        for (PaymentAttempt open : attempts.findOpenByOrder(orderId)) {
-            settlement.syncWithChannel(open);
-        }
-        for (PaymentGroup openGroup : paymentGroups.findOpenByOrder(orderId)) {
-            settlement.syncGroupWithChannel(openGroup);
-        }
+        syncWithChannel(attempts.findOpenByOrder(orderId), paymentGroups.findOpenByOrder(orderId));
 
         OpenedAttempt opened = Objects.requireNonNull(transactions.execute(status -> openAttempt(buyerId, orderId)));
         return new CashPaymentInitiation(toView(opened.order()),
@@ -180,12 +186,7 @@ public class PaymentService {
         for (PaymentGroup openGroup : paymentGroups.findOpenByOrderIds(validatedIds)) {
             openGroupsToCheck.putIfAbsent(openGroup.id(), openGroup);
         }
-        for (PaymentAttempt open : openAttemptsToCheck.values()) {
-            settlement.syncWithChannel(open);
-        }
-        for (PaymentGroup openGroup : openGroupsToCheck.values()) {
-            settlement.syncGroupWithChannel(openGroup);
-        }
+        syncWithChannel(List.copyOf(openAttemptsToCheck.values()), List.copyOf(openGroupsToCheck.values()));
 
         OpenedGroup opened = Objects.requireNonNull(
                 transactions.execute(status -> openPaymentGroup(buyerId, validatedIds)));
@@ -295,14 +296,104 @@ public class PaymentService {
      */
     public OrderView syncCashPayment(long buyerId, long orderId) {
         ShopOrder order = findOwned(buyerId, orderId);
-        boolean received = false;
-        for (PaymentAttempt attempt : attempts.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT)) {
-            received |= settlement.syncWithChannel(attempt);
-        }
-        for (PaymentGroup group : paymentGroups.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT)) {
-            received |= settlement.syncGroupWithChannel(group);
-        }
+        boolean received = syncWithChannel(
+                attempts.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT),
+                paymentGroups.findUnpaidByOrder(orderId, SYNC_SCAN_LIMIT));
         return toView(received ? orders.findById(orderId).orElseThrow() : order);
+    }
+
+    /**
+     * 核对一组待确认的支付尝试与合并支付单：仅 1 笔时直接在当前线程执行；2 笔及以上时并发扇出只读查单
+     * （并发上限 {@link #MAX_CONCURRENT_CHANNEL_QUERIES}），全部通过后再按确定顺序串行落账，保证数据库锁序。
+     */
+    private boolean syncWithChannel(List<PaymentAttempt> openAttempts, List<PaymentGroup> openGroups) {
+        int total = openAttempts.size() + openGroups.size();
+        if (total == 0) {
+            return false;
+        }
+        if (total == 1) {
+            if (!openAttempts.isEmpty()) {
+                return settlement.syncWithChannel(openAttempts.getFirst());
+            }
+            return settlement.syncGroupWithChannel(openGroups.getFirst());
+        }
+
+        List<CompletableFuture<EpayClient.EpayOrderQueryResult>> attemptFutures = new ArrayList<>(openAttempts.size());
+        List<CompletableFuture<EpayClient.EpayOrderQueryResult>> groupFutures = new ArrayList<>(openGroups.size());
+        Semaphore permits = new Semaphore(MAX_CONCURRENT_CHANNEL_QUERIES);
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                for (PaymentAttempt attempt : openAttempts) {
+                    attemptFutures.add(ParallelReads.supply(
+                            () -> runBoundedQuery(permits, () -> settlement.queryAttemptWithChannel(attempt)),
+                            executor));
+                }
+                for (PaymentGroup group : openGroups) {
+                    groupFutures.add(ParallelReads.supply(
+                            () -> runBoundedQuery(permits, () -> settlement.queryGroupWithChannel(group)),
+                            executor));
+                }
+                CompletableFuture<?>[] all = new CompletableFuture<?>[total];
+                int index = 0;
+                for (CompletableFuture<?> future : attemptFutures) {
+                    all[index++] = future;
+                }
+                for (CompletableFuture<?> future : groupFutures) {
+                    all[index++] = future;
+                }
+                ParallelReads.awaitAll(all);
+            } catch (RuntimeException | Error ex) {
+                cancelAll(attemptFutures, groupFutures);
+                executor.shutdownNow();
+                throw ex;
+            }
+        }
+
+        boolean received = false;
+        for (int i = 0; i < openAttempts.size(); i++) {
+            EpayClient.EpayOrderQueryResult result = attemptFutures.get(i).join();
+            if (result.paid()) {
+                settlement.recordReceived(openAttempts.get(i), result.tradeNo(), result.raw());
+                received = true;
+            }
+        }
+        for (int i = 0; i < openGroups.size(); i++) {
+            EpayClient.EpayOrderQueryResult result = groupFutures.get(i).join();
+            if (result.paid()) {
+                settlement.recordGroupReceived(openGroups.get(i), result.tradeNo(), result.raw());
+                received = true;
+            }
+        }
+        return received;
+    }
+
+    private static <T> T runBoundedQuery(Semaphore permits, Supplier<T> query) {
+        try {
+            permits.acquire();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Channel query cancelled while waiting for permit");
+        }
+        try {
+            return query.get();
+        } finally {
+            permits.release();
+        }
+    }
+
+    private static void cancelAll(List<CompletableFuture<EpayClient.EpayOrderQueryResult>> attemptFutures,
+                                  List<CompletableFuture<EpayClient.EpayOrderQueryResult>> groupFutures) {
+        for (CompletableFuture<?> future : attemptFutures) {
+            if (!future.isDone()) {
+                future.cancel(true);
+            }
+        }
+        for (CompletableFuture<?> future : groupFutures) {
+            if (!future.isDone()) {
+                future.cancel(true);
+            }
+        }
     }
 
     private String handleGroupNotify(PaymentGroup group, String tradeNo, Map<String, String> params) {

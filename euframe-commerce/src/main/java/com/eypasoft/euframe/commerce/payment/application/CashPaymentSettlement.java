@@ -121,19 +121,30 @@ class CashPaymentSettlement implements CashPaymentPort {
      * @throws BusinessException 502：查不到，或通道报的金额与账面不符——这两种都不能当成「没付」
      */
     boolean syncWithChannel(PaymentAttempt attempt) {
+        EpayClient.EpayOrderQueryResult result = queryAttemptWithChannel(attempt);
+        if (!result.paid()) return false;
+        recordReceived(attempt, result.tradeNo(), result.raw());
+        return true;
+    }
+
+    /**
+     * 只读查单并校验金额，不打开数据库事务、不落账。供并发扇出查单后按确定顺序串行落账。
+     *
+     * @throws BusinessException 409：通道不支持查单；503：未配置；502：查单失败或金额不符
+     */
+    EpayClient.EpayOrderQueryResult queryAttemptWithChannel(PaymentAttempt attempt) {
         requireSupportedChannel(attempt);
         EpaySettings settings = runtimeSettings.epay();
         if (!settings.configured()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
         }
         EpayClient.EpayOrderQueryResult result = epayClient.queryOrder(settings, attempt.payNo());
-        if (!result.paid()) return false;
-        if (!EpayPaymentForms.amountMatches(attempt.amount(), Objects.toString(result.raw().get("money"), null))) {
+        if (result.paid() && !EpayPaymentForms.amountMatches(
+                attempt.amount(), Objects.toString(result.raw().get("money"), null))) {
             log.warn("epay sync rejected payNo={} reason=amount_mismatch", attempt.payNo());
             throw new BusinessException(502, "commerce.payment.query_failed", "支付金额校验失败，请联系客服核实");
         }
-        recordReceived(attempt, result.tradeNo(), result.raw());
-        return true;
+        return result;
     }
 
     /**
@@ -216,19 +227,29 @@ class CashPaymentSettlement implements CashPaymentPort {
      * Must be invoked outside a database transaction.
      */
     boolean syncGroupWithChannel(PaymentGroup group) {
+        EpayClient.EpayOrderQueryResult result = queryGroupWithChannel(group);
+        if (!result.paid()) return false;
+        recordGroupReceived(group, result.tradeNo(), result.raw());
+        return true;
+    }
+
+    /**
+     * Queries the gateway for a combined payment group and validates the reported amount without opening a transaction.
+     * Intended for concurrent read-only fan-out followed by deterministic sequential settlement.
+     */
+    EpayClient.EpayOrderQueryResult queryGroupWithChannel(PaymentGroup group) {
         requireSupportedGroupChannel(group);
         EpaySettings settings = runtimeSettings.epay();
         if (!settings.configured()) {
             throw new BusinessException(503, "commerce.payment.not_configured", "现金支付暂未配置");
         }
         EpayClient.EpayOrderQueryResult result = epayClient.queryOrder(settings, group.outTradeNo());
-        if (!result.paid()) return false;
-        if (!EpayPaymentForms.amountMatches(group.totalAmount(), Objects.toString(result.raw().get("money"), null))) {
+        if (result.paid() && !EpayPaymentForms.amountMatches(
+                group.totalAmount(), Objects.toString(result.raw().get("money"), null))) {
             log.warn("epay group sync rejected outTradeNo={} reason=amount_mismatch", group.outTradeNo());
             throw new BusinessException(502, "commerce.payment.query_failed", "支付金额校验失败，请联系客服核实");
         }
-        recordGroupReceived(group, result.tradeNo(), result.raw());
-        return true;
+        return result;
     }
 
     /**

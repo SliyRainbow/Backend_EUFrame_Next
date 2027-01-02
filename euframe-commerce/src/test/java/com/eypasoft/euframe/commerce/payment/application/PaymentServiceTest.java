@@ -18,6 +18,8 @@ import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.domain.EpaySigner;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttempt;
 import com.eypasoft.euframe.commerce.payment.domain.PaymentAttemptStatus;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroup;
+import com.eypasoft.euframe.commerce.payment.domain.PaymentGroupOrder;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider.EpaySettings;
@@ -34,6 +36,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -634,5 +640,230 @@ class PaymentServiceTest {
 
         // 既不是订单尝试也不是充值单：这条通知不可信
         assertThat(answer).isEqualTo("fail");
+    }
+
+    // ------------------------------------------------------------------
+    // 并发查单：多笔待核对尝试与合并支付单扇出查单、串行落账与失败取消
+    // ------------------------------------------------------------------
+
+    @Test
+    void syncCashPaymentQueriesFiveAttemptsConcurrentlyAndSettlesPaidAttempt() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(150L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        List<PaymentAttempt> created = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            created.add(attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000" + i,
+                    order.id(), new BigDecimal("39.90"))));
+        }
+        PaymentAttempt paidAttempt = created.get(3);
+        delayedChannel.paid(paidAttempt.payNo(), "39.90");
+
+        long startNanos = System.nanoTime();
+        OrderView synced = parallelService.syncCashPayment(BUYER, order.id());
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertThat(synced.status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(paidAttempt.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
+        assertThat(delayedChannel.queried()).hasSize(5);
+        assertThat(delayedChannel.maxConcurrent()).isBetween(2, PaymentService.MAX_CONCURRENT_CHANNEL_QUERIES);
+        // 5 * 150ms = 750ms 串行耗时；并发上限 5 下单波约 150ms
+        assertThat(elapsedMs).isLessThan(550L);
+    }
+
+    @Test
+    void initiateBatchCashQueriesFiveAttemptsAndThreeGroupsConcurrentlyWithinBound() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(150L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder first = orders.save(OrderTestFixtures.pendingOrder("202609200101", BUYER, MERCHANT,
+                List.of(OrderLine.of(100L, 1L, "亚克力立牌", "标准款", new BigDecimal("30.00"), null, 1)),
+                "key-b1", NOW));
+        ShopOrder second = orders.save(OrderTestFixtures.pendingOrder("202609200102", BUYER, MERCHANT,
+                List.of(OrderLine.of(101L, 1L, "徽章套装", "标准款", new BigDecimal("40.00"), null, 1)),
+                "key-b2", NOW));
+        for (int i = 0; i < 3; i++) {
+            attempts.save(PaymentAttempt.create(first.orderNo() + "-0000000" + i, first.id(), new BigDecimal("30.00")));
+        }
+        for (int i = 0; i < 2; i++) {
+            attempts.save(PaymentAttempt.create(second.orderNo() + "-0000000" + i, second.id(), new BigDecimal("40.00")));
+        }
+        List<PaymentGroupOrder> shares = List.of(
+                new PaymentGroupOrder(first.id(), new BigDecimal("30.00")),
+                new PaymentGroupOrder(second.id(), new BigDecimal("40.00")));
+        for (int i = 0; i < 3; i++) {
+            groups.save(PaymentGroup.create("PG26092008000" + i + "abcdef", BUYER, shares, NOW));
+        }
+
+        long startNanos = System.nanoTime();
+        var initiation = parallelService.initiateBatchCash(
+                BUYER, List.of(first.id(), second.id()), OnlinePaymentChannel.ALIPAY, null);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertThat(initiation.totalAmount()).isEqualByComparingTo("70.00");
+        assertThat(delayedChannel.queried()).hasSize(8);
+        assertThat(delayedChannel.maxConcurrent()).isBetween(2, PaymentService.MAX_CONCURRENT_CHANNEL_QUERIES);
+        // 8 * 150ms = 1200ms 串行耗时；并发上限 5 下分两波约 300ms
+        assertThat(elapsedMs).isLessThan(850L);
+    }
+
+    @Test
+    void initiateCashQueriesOpenAttemptsConcurrentlyAndSettlesPaidAttemptWithoutOpeningNewLink() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(150L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        PaymentAttempt first = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000a",
+                order.id(), new BigDecimal("39.90")));
+        PaymentAttempt second = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000b",
+                order.id(), new BigDecimal("39.90")));
+        PaymentAttempt third = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000c",
+                order.id(), new BigDecimal("39.90")));
+        delayedChannel.paid(second.payNo(), "39.90");
+
+        long startNanos = System.nanoTime();
+        assertThatThrownBy(() -> parallelService.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(409))
+                .hasMessageContaining("已支付");
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(attempt(second.payNo()).status()).isEqualTo(PaymentAttemptStatus.PAID);
+        assertThat(attempt(first.payNo()).status()).isEqualTo(PaymentAttemptStatus.CLOSED);
+        assertThat(attempt(third.payNo()).status()).isEqualTo(PaymentAttemptStatus.CLOSED);
+        assertThat(attempts.ofOrder(order.id())).hasSize(3);
+        assertThat(delayedChannel.maxConcurrent()).isBetween(2, PaymentService.MAX_CONCURRENT_CHANNEL_QUERIES);
+        // 3 * 150ms = 450ms 串行耗时；并发约 150ms
+        assertThat(elapsedMs).isLessThan(380L);
+    }
+
+    @Test
+    void parallelSyncPropagatesAmountMismatch502AndCancelsSlowSiblingQueries() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(3000L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        PaymentAttempt mismatch = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000a",
+                order.id(), new BigDecimal("39.90")));
+        attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000b", order.id(), new BigDecimal("39.90")));
+        attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000c", order.id(), new BigDecimal("39.90")));
+        delayedChannel.delayFor(mismatch.payNo(), 20L);
+        delayedChannel.paid(mismatch.payNo(), "0.01");
+
+        long startNanos = System.nanoTime();
+        assertThatThrownBy(() -> parallelService.syncCashPayment(BUYER, order.id()))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(502);
+                    assertThat(ex.getMessageKey()).isEqualTo("commerce.payment.query_failed");
+                })
+                .hasMessageContaining("金额校验失败");
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertThat(elapsedMs).isLessThan(1000L);
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(attempt(mismatch.payNo()).isOpen()).isTrue();
+    }
+
+    @Test
+    void parallelInitiateCashPropagatesGatewayFailure502AndCancelsSlowSiblingQueries() {
+        DelayedEpayClient delayedChannel = new DelayedEpayClient(3000L);
+        InMemoryPaymentGroups groups = new InMemoryPaymentGroups();
+        PaymentService parallelService = newParallelService(delayedChannel, groups);
+        ShopOrder order = cashOrder();
+        PaymentAttempt failing = attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000a",
+                order.id(), new BigDecimal("39.90")));
+        attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000b", order.id(), new BigDecimal("39.90")));
+        attempts.save(PaymentAttempt.create(order.orderNo() + "-0000000c", order.id(), new BigDecimal("39.90")));
+        delayedChannel.delayFor(failing.payNo(), 20L);
+        delayedChannel.failWith(failing.payNo(),
+                new BusinessException(502, "commerce.payment.query_failed", "网关暂时不可用"));
+
+        long startNanos = System.nanoTime();
+        assertThatThrownBy(() -> parallelService.initiateCash(BUYER, order.id(), OnlinePaymentChannel.ALIPAY))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(502);
+                    assertThat(ex.getMessageKey()).isEqualTo("commerce.payment.query_failed");
+                    assertThat(ex.getMessage()).isEqualTo("网关暂时不可用");
+                });
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertThat(elapsedMs).isLessThan(1000L);
+        assertThat(attempts.ofOrder(order.id())).hasSize(3);
+        assertThat(orderOf(order).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    private PaymentService newParallelService(EpayClient epayClient, InMemoryPaymentGroups groups) {
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT, SHOP_OWNER);
+        CashPaymentSettlement parallelSettlement = new CashPaymentSettlement(
+                orders, attempts, groups, epayClient, settings,
+                notifications.notifier(merchants), TransactionOperations.withoutTransaction(), clock);
+        return new PaymentService(
+                orders, attempts, groups, parallelSettlement, settings, merchants.directory(),
+                rechargeService, TransactionOperations.withoutTransaction(), clock);
+    }
+
+    private static final class DelayedEpayClient implements EpayClient {
+        private final long defaultDelayMs;
+        private final Map<String, Long> delays = new ConcurrentHashMap<>();
+        private final Map<String, EpayOrderQueryResult> answers = new ConcurrentHashMap<>();
+        private final Map<String, RuntimeException> failures = new ConcurrentHashMap<>();
+        private final List<String> queried = new CopyOnWriteArrayList<>();
+        private final AtomicInteger inFlight = new AtomicInteger();
+        private final AtomicInteger maxConcurrent = new AtomicInteger();
+
+        private DelayedEpayClient(long defaultDelayMs) {
+            this.defaultDelayMs = defaultDelayMs;
+        }
+
+        void delayFor(String payNo, long delayMs) {
+            delays.put(payNo, delayMs);
+        }
+
+        void paid(String payNo, String money) {
+            answers.put(payNo, new EpayOrderQueryResult(true, TRADE_NO,
+                    Map.of("status", 1, "trade_no", TRADE_NO, "money", money)));
+        }
+
+        void failWith(String payNo, RuntimeException exception) {
+            failures.put(payNo, exception);
+        }
+
+        List<String> queried() {
+            return List.copyOf(queried);
+        }
+
+        int maxConcurrent() {
+            return maxConcurrent.get();
+        }
+
+        @Override
+        public EpayOrderQueryResult queryOrder(EpaySettings epaySettings, String payNo) {
+            int current = inFlight.incrementAndGet();
+            maxConcurrent.accumulateAndGet(current, Math::max);
+            queried.add(payNo);
+            try {
+                long delayMs = delays.getOrDefault(payNo, defaultDelayMs);
+                if (delayMs > 0) {
+                    Thread.sleep(delayMs);
+                }
+                RuntimeException failure = failures.get(payNo);
+                if (failure != null) {
+                    throw failure;
+                }
+                return answers.getOrDefault(payNo, new EpayOrderQueryResult(false, null, Map.of()));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(502, "commerce.payment.query_failed", "查询已取消");
+            } finally {
+                inFlight.decrementAndGet();
+            }
+        }
+
+        @Override
+        public EpayRefundResult refund(EpaySettings epaySettings, String tradeNo, BigDecimal money, String refundNo) {
+            throw new UnsupportedOperationException("refund not used in query tests");
+        }
     }
 }
