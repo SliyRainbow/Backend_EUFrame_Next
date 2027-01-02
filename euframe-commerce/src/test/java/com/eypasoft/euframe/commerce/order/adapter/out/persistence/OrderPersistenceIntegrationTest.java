@@ -319,6 +319,11 @@ class OrderPersistenceIntegrationTest {
                 ShopOrderRepository.class.getDeclaredMethod(
                         "searchByBuyerIds", Long.class, String.class, String.class, int.class, long.class)
                         .getAnnotation(Query.class).value(),
+                BUYER_ID, null, "%initplan%", 10, 0L);
+        String searchByStatusSql = bindBuyerSearchParams(
+                ShopOrderRepository.class.getDeclaredMethod(
+                        "searchByBuyerIds", Long.class, String.class, String.class, int.class, long.class)
+                        .getAnnotation(Query.class).value(),
                 BUYER_ID, "PAID", "%initplan%", 10, 0L);
         String countSql = bindBuyerSearchParams(
                 ShopOrderRepository.class.getDeclaredMethod(
@@ -332,14 +337,22 @@ class OrderPersistenceIntegrationTest {
                 BUYER_ID, "PAID", "%initplan%", 10, 0L);
 
         String searchPlan = explainAnalyze(searchSql);
+        String searchByStatusPlan = explainAnalyze(searchByStatusSql);
         String countPlan = explainAnalyze(countSql);
         String countByStatusPlan = explainAnalyze(countByStatusSql);
 
         assertThat(searchPlan)
-                .as("searchByBuyerIds EXPLAIN (ANALYZE, BUFFERS):\n%s", searchPlan)
+                .as("searchByBuyerIds (status=null) EXPLAIN (ANALYZE, BUFFERS):\n%s", searchPlan)
                 .contains("InitPlan")
                 .doesNotContain("SubPlan")
                 .contains("idx_shop_order_buyer")
+                .contains("idx_order_line_product_title_trgm")
+                .contains("idx_order_line_sku_name_trgm")
+                .contains("idx_merchant_display_name_trgm");
+        assertThat(searchByStatusPlan)
+                .as("searchByBuyerIds (status=PAID) EXPLAIN (ANALYZE, BUFFERS):\n%s", searchByStatusPlan)
+                .contains("InitPlan")
+                .doesNotContain("SubPlan")
                 .contains("idx_order_line_product_title_trgm")
                 .contains("idx_order_line_sku_name_trgm")
                 .contains("idx_merchant_display_name_trgm");
