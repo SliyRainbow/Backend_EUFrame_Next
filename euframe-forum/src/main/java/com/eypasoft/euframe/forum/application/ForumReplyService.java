@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.application;
 
+import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
 
 import com.eypasoft.euframe.common.exception.BusinessException;
@@ -19,16 +20,19 @@ import com.eypasoft.euframe.moderation.application.port.in.UserSanctionQuery;
 import com.eypasoft.euframe.forum.application.port.out.ForumTopicPersistencePort.TopicRecord;
 import com.eypasoft.euframe.user.api.UserBlockDirectory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 @Service
 public class ForumReplyService implements ForumReplyUseCase {
@@ -45,6 +49,7 @@ public class ForumReplyService implements ForumReplyUseCase {
     private final ForumDiscussionAccess access;
     private final com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings;
     private final UserBlockDirectory userBlocks;
+    private final Executor readExecutor;
 
     public ForumReplyService(ForumTopicPersistencePort topics,
                              ForumReplyPersistencePort replies,
@@ -55,7 +60,8 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumMentionNotifier mentions,
                              UserSanctionQuery sanctions, ForumDiscussionAccess access) {
         this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
-                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS, UserBlockDirectory.NONE);
+                com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS, UserBlockDirectory.NONE,
+                Runnable::run);
     }
 
     public ForumReplyService(ForumTopicPersistencePort topics,
@@ -69,7 +75,22 @@ public class ForumReplyService implements ForumReplyUseCase {
                              ForumDiscussionAccess access,
                              com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings) {
         this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
-                runtimeSettings, UserBlockDirectory.NONE);
+                runtimeSettings, UserBlockDirectory.NONE, Runnable::run);
+    }
+
+    public ForumReplyService(ForumTopicPersistencePort topics,
+                             ForumReplyPersistencePort replies,
+                             ForumAuthorDirectoryPort authors,
+                             ForumContentSanitizerPort sanitizer,
+                             ForumGrowthPort growth,
+                             ForumNotificationPort notifications,
+                             ForumMentionNotifier mentions,
+                             UserSanctionQuery sanctions,
+                             ForumDiscussionAccess access,
+                             com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings,
+                             UserBlockDirectory userBlocks) {
+        this(topics, replies, authors, sanitizer, growth, notifications, mentions, sanctions, access,
+                runtimeSettings, userBlocks, Runnable::run);
     }
 
     @Autowired
@@ -83,7 +104,8 @@ public class ForumReplyService implements ForumReplyUseCase {
                              UserSanctionQuery sanctions,
                              ForumDiscussionAccess access,
                              com.eypasoft.euframe.common.service.RuntimeSettingsProvider runtimeSettings,
-                             UserBlockDirectory userBlocks) {
+                             UserBlockDirectory userBlocks,
+                             @Qualifier(ForumReplyReadExecutorConfig.BEAN_NAME) Executor readExecutor) {
         this.topics = topics;
         this.replies = replies;
         this.authors = authors;
@@ -97,6 +119,7 @@ public class ForumReplyService implements ForumReplyUseCase {
                 ? com.eypasoft.euframe.common.service.RuntimeSettingsProvider.DEFAULTS
                 : runtimeSettings;
         this.userBlocks = userBlocks == null ? UserBlockDirectory.NONE : userBlocks;
+        this.readExecutor = readExecutor == null ? Runnable::run : readExecutor;
     }
 
     /** 帖子顶部"精彩回复"最多展示几条 */
@@ -105,7 +128,6 @@ public class ForumReplyService implements ForumReplyUseCase {
     private static final int CHILD_PREVIEW = 3;
 
     @Override
-    @Transactional(readOnly = true)
     public ReplyPage listReplies(long topicId, Long cursor, int size, ReplySort sort, boolean authorOnly, Long viewerId) {
         TopicRecord topic = requireTopic(topicId, false);
         boolean moderator = access.requireReadable(topic, viewerId).moderator();
@@ -114,28 +136,47 @@ public class ForumReplyService implements ForumReplyUseCase {
         Long authorFilter = authorOnly ? topic.authorId() : null;
         ReplySort sortMode = sort == null ? ReplySort.OLDEST : sort;
         Set<Long> excludedAuthorIds = userBlocks.blockedUserIdsForViewer(viewerId);
-        List<ReplyRecord> floors = excludedAuthorIds.isEmpty()
-                ? replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter)
-                : replies.listFloors(topicId, cursor, limit + 1, sortMode, authorFilter, excludedAuthorIds);
-        boolean hasMore = floors.size() > limit;
-        if (hasMore) floors = floors.subList(0, limit);
 
-        Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(floors, excludedAuthorIds);
-        List<ReplyRecord> highlights = cursor == null
-                ? (excludedAuthorIds.isEmpty()
-                        ? replies.listHighlighted(topicId, HIGHLIGHT_LIMIT)
-                        : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT, excludedAuthorIds))
-                : List.of();
-        Map<Long, ReplyRecord> displayed = new java.util.LinkedHashMap<>();
-        floors.forEach(reply -> displayed.put(reply.id(), reply));
+        // Phase 1: 首屏并行拉取主楼列表与精彩回复；翻页时仅查主楼
+        List<ReplyRecord> floors;
+        List<ReplyRecord> highlights;
+        if (cursor == null) {
+            var floorsFuture = ParallelReads.supply(
+                    () -> listFloors(topicId, null, limit + 1, sortMode, authorFilter, excludedAuthorIds),
+                    readExecutor);
+            var highlightsFuture = ParallelReads.supply(
+                    () -> listHighlighted(topicId, excludedAuthorIds),
+                    readExecutor);
+            ParallelReads.awaitAll(floorsFuture, highlightsFuture);
+            floors = floorsFuture.join();
+            highlights = highlightsFuture.join();
+        } else {
+            floors = listFloors(topicId, cursor, limit + 1, sortMode, authorFilter, excludedAuthorIds);
+            highlights = List.of();
+        }
+        boolean hasMore = floors.size() > limit;
+        List<ReplyRecord> page = hasMore ? floors.subList(0, limit) : floors;
+
+        // Phase 2: 批量加载本页主楼的楼中楼预览
+        Map<Long, List<ReplyRecord>> childrenByParent = loadChildren(page, excludedAuthorIds);
+
+        // Phase 3: 并行补齐作者信息、当前查看者点赞态与楼中楼总数
+        Map<Long, ReplyRecord> displayed = new LinkedHashMap<>();
+        page.forEach(reply -> displayed.put(reply.id(), reply));
         highlights.forEach(reply -> displayed.put(reply.id(), reply));
         List<ReplyRecord> displayedFloors = List.copyOf(displayed.values());
-        Map<Long, AuthorSummary> authorMap = loadAuthors(displayedFloors, childrenByParent);
         Long acceptedReplyId = topic.acceptedReplyId();
-        Set<Long> likedIds = loadLikedIds(viewerId, displayedFloors, childrenByParent);
 
-        final List<ReplyRecord> page = floors;
-        Map<Long, Long> childCounts = loadChildCounts(page, highlights, childrenByParent, excludedAuthorIds);
+        var authorsFuture = ParallelReads.supply(() -> loadAuthors(displayedFloors, childrenByParent), readExecutor);
+        var likedIdsFuture = ParallelReads.supply(() -> loadLikedIds(viewerId, displayedFloors, childrenByParent), readExecutor);
+        var childCountsFuture = ParallelReads.supply(
+                () -> loadChildCounts(page, highlights, childrenByParent, excludedAuthorIds),
+                readExecutor);
+        ParallelReads.awaitAll(authorsFuture, likedIdsFuture, childCountsFuture);
+        Map<Long, AuthorSummary> authorMap = authorsFuture.join();
+        Set<Long> likedIds = likedIdsFuture.join();
+        Map<Long, Long> childCounts = childCountsFuture.join();
+
         List<ReplyView> items = page.stream()
                 .map(floor -> toView(floor, childrenByParent.getOrDefault(floor.id(), List.of()),
                         authorMap, acceptedReplyId, likedIds, childCounts.getOrDefault(floor.id(), 0L), moderator))
@@ -151,7 +192,6 @@ public class ForumReplyService implements ForumReplyUseCase {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public ChildPage listChildren(long topicId, long parentReplyId, Long cursor, int size, Long viewerId) {
         boolean moderator = access.requireReadable(requireTopic(topicId, false), viewerId).moderator();
         ReplyRecord parent = replies.findPublishedById(parentReplyId)
@@ -170,13 +210,29 @@ public class ForumReplyService implements ForumReplyUseCase {
         boolean hasMore = rows.size() > limit;
         List<ReplyRecord> page = hasMore ? rows.subList(0, limit) : rows;
 
-        Map<Long, AuthorSummary> authorMap = loadAuthors(page, Map.of());
-        Set<Long> likedIds = loadLikedIds(viewerId, page, Map.of());
+        var authorsFuture = ParallelReads.supply(() -> loadAuthors(page, Map.of()), readExecutor);
+        var likedIdsFuture = ParallelReads.supply(() -> loadLikedIds(viewerId, page, Map.of()), readExecutor);
+        ParallelReads.awaitAll(authorsFuture, likedIdsFuture);
+        Map<Long, AuthorSummary> authorMap = authorsFuture.join();
+        Set<Long> likedIds = likedIdsFuture.join();
         List<ReplyView> items = page.stream()
                 .map(child -> toView(child, List.of(), authorMap, null, likedIds, 0L, moderator))
                 .toList();
         String nextCursor = hasMore && !page.isEmpty() ? String.valueOf(page.getLast().id()) : null;
         return new ChildPage(items, nextCursor, hasMore);
+    }
+
+    private List<ReplyRecord> listFloors(long topicId, Long cursor, int limit, ReplySort sortMode,
+                                         Long authorFilter, Set<Long> excludedAuthorIds) {
+        return excludedAuthorIds.isEmpty()
+                ? replies.listFloors(topicId, cursor, limit, sortMode, authorFilter)
+                : replies.listFloors(topicId, cursor, limit, sortMode, authorFilter, excludedAuthorIds);
+    }
+
+    private List<ReplyRecord> listHighlighted(long topicId, Set<Long> excludedAuthorIds) {
+        return excludedAuthorIds.isEmpty()
+                ? replies.listHighlighted(topicId, HIGHLIGHT_LIMIT)
+                : replies.listHighlighted(topicId, HIGHLIGHT_LIMIT, excludedAuthorIds);
     }
 
     @Override
