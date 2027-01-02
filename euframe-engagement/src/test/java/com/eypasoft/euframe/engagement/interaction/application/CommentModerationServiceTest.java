@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -129,6 +130,7 @@ class CommentModerationServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void approvesPendingCommentAndDispatchesDeferredMentionNotifications() {
         var signaled = new java.util.ArrayList<Long>();
         var moderationService = new CommentModerationService(comments, authors, notifications, signaled::add);
@@ -142,11 +144,68 @@ class CommentModerationServiceTest {
 
         assertEquals(new ModerateCommentsUseCase.Approval(11L, 55L), approval);
         assertEquals(List.of(9L), signaled);
-        var sent = ArgumentCaptor.forClass(CommentNotificationPort.CommentNotification.class);
-        verify(notifications).publish(sent.capture());
-        assertEquals(12L, sent.getValue().recipientId());
-        assertEquals("ARTICLE_COMMENT_MENTION", sent.getValue().type());
-        assertEquals("作者甲", sent.getValue().payload().get("actorName"));
+        ArgumentCaptor<List<CommentNotificationPort.CommentNotification>> sent = ArgumentCaptor.forClass(List.class);
+        verify(notifications, times(1)).publishAll(sent.capture());
+        verify(notifications, never()).publish(any());
+        assertEquals(1, sent.getValue().size());
+        var notification = sent.getValue().get(0);
+        assertEquals(12L, notification.recipientId());
+        assertEquals("ARTICLE_COMMENT_MENTION", notification.type());
+        assertEquals(9L, notification.actorId());
+        assertEquals(11L, notification.articleId());
+        assertEquals("作者甲", notification.payload().get("actorName"));
+        assertEquals("ARTICLE_COMMENT_MENTION:55:12", notification.dedupeKey());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void approvesPendingCommentBatchesAllRecipientsInDeduplicatedOrderThroughPublishAll() {
+        when(comments.approvePending(56L)).thenReturn(new CommentModerationPort.ApprovedComment(
+                56L, 11L, 40L, "小马的故事", "LITERATURE", 9L, 30L, 20L, false,
+                "@热心人乙 @未知用户 谢谢解答", List.of(9L, 12L, 999L, 12L)));
+        when(authors.findByIds(any())).thenReturn(Map.of(
+                9L, new AuthorSummary(9L, "作者甲", ""),
+                12L, new AuthorSummary(12L, "热心人乙", "")));
+
+        var approval = service.approve(56L, 7L);
+
+        assertEquals(new ModerateCommentsUseCase.Approval(11L, 56L), approval);
+        ArgumentCaptor<List<CommentNotificationPort.CommentNotification>> sent = ArgumentCaptor.forClass(List.class);
+        verify(notifications, times(1)).publishAll(sent.capture());
+        verify(notifications, never()).publish(any());
+
+        List<CommentNotificationPort.CommentNotification> batch = sent.getValue();
+        assertEquals(List.of(12L, 20L, 30L, 40L),
+                batch.stream().map(CommentNotificationPort.CommentNotification::recipientId).toList());
+        assertEquals(List.of("ARTICLE_COMMENT_MENTION", "ARTICLE_COMMENT_REPLY", "ARTICLE_COMMENT_REPLY", "ARTICLE_COMMENT"),
+                batch.stream().map(CommentNotificationPort.CommentNotification::type).toList());
+        assertEquals(List.of(
+                        "ARTICLE_COMMENT_MENTION:56:12",
+                        "ARTICLE_COMMENT_REPLY:56:20",
+                        "ARTICLE_COMMENT_REPLY:56:30",
+                        "ARTICLE_COMMENT:56:40"),
+                batch.stream().map(CommentNotificationPort.CommentNotification::dedupeKey).toList());
+        for (CommentNotificationPort.CommentNotification notification : batch) {
+            assertEquals(9L, notification.actorId());
+            assertEquals(11L, notification.articleId());
+            assertEquals("小马的故事", notification.payload().get("articleTitle"));
+            assertEquals("LITERATURE", notification.payload().get("articleType"));
+            assertEquals("56", notification.payload().get("commentId"));
+            assertEquals("作者甲", notification.payload().get("actorName"));
+        }
+    }
+
+    @Test
+    void skipsPublishAllWhenNoApprovalNotificationsQualify() {
+        when(comments.approvePending(57L)).thenReturn(new CommentModerationPort.ApprovedComment(
+                57L, 11L, 9L, "小马的故事", "LITERATURE", 9L, null, 20L, true,
+                "@未知用户 自言自语", List.of(9L, 999L)));
+        when(authors.findByIds(any())).thenReturn(Map.of(9L, new AuthorSummary(9L, "作者甲", "")));
+
+        service.approve(57L, 7L);
+
+        verify(notifications, never()).publishAll(any());
+        verify(notifications, never()).publish(any());
     }
 
     private static CommentRow row(long id, long userId, String guestName, Status status, String content) {

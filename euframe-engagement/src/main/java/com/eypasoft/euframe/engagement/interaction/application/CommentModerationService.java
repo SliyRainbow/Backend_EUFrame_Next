@@ -18,6 +18,7 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -111,34 +112,38 @@ public class CommentModerationService implements ModerateCommentsUseCase {
             );
             Set<Long> notified = new LinkedHashSet<>();
             notified.add(approved.userId());
+            List<CommentNotificationPort.CommentNotification> batch = new ArrayList<>();
             for (Long recipient : approved.mentionUserIds()) {
                 if (recipient == null || recipient <= 0 || !directory.containsKey(recipient)
                         || !notified.add(recipient)) {
                     continue;
                 }
-                notifications.publish(new CommentNotificationPort.CommentNotification(
+                batch.add(new CommentNotificationPort.CommentNotification(
                         recipient, COMMENT_MENTION_TYPE, approved.userId(), approved.articleId(), payload,
                         COMMENT_MENTION_TYPE + ":" + approved.id() + ":" + recipient
                 ));
             }
             if (approved.replyToUserId() != null && approved.replyToUserId() > 0
                     && !approved.replyTargetIsLegacyGuest() && notified.add(approved.replyToUserId())) {
-                notifications.publish(new CommentNotificationPort.CommentNotification(
+                batch.add(new CommentNotificationPort.CommentNotification(
                         approved.replyToUserId(), COMMENT_REPLY_TYPE, approved.userId(), approved.articleId(), payload,
                         COMMENT_REPLY_TYPE + ":" + approved.id() + ":" + approved.replyToUserId()
                 ));
             }
             if (approved.parentUserId() != null && approved.parentUserId() > 0 && notified.add(approved.parentUserId())) {
-                notifications.publish(new CommentNotificationPort.CommentNotification(
+                batch.add(new CommentNotificationPort.CommentNotification(
                         approved.parentUserId(), COMMENT_REPLY_TYPE, approved.userId(), approved.articleId(), payload,
                         COMMENT_REPLY_TYPE + ":" + approved.id() + ":" + approved.parentUserId()
                 ));
             }
             if (approved.articleAuthorId() > 0 && notified.add(approved.articleAuthorId())) {
-                notifications.publish(new CommentNotificationPort.CommentNotification(
+                batch.add(new CommentNotificationPort.CommentNotification(
                         approved.articleAuthorId(), COMMENT_TYPE, approved.userId(), approved.articleId(), payload,
                         COMMENT_TYPE + ":" + approved.id() + ":" + approved.articleAuthorId()
                 ));
+            }
+            if (!batch.isEmpty()) {
+                notifications.publishAll(batch);
             }
         }
         return new Approval(approved.articleId(), approved.id());
