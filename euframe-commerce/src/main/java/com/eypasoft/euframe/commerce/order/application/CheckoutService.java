@@ -40,6 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -165,17 +166,20 @@ public class CheckoutService {
         }
 
         // 6) 按商户分组拆单，每张单带上按店铺设置算好的满减与运费
-        List<ShopOrder> created = new ArrayList<>(priced.size());
-        List<OrderPersistencePort.NewOrderEvent> newEvents = new ArrayList<>(priced.size());
+        List<ShopOrder> toCreate = new ArrayList<>(priced.size());
+        Set<String> batchOrderNos = new HashSet<>(priced.size());
         for (PricedOrder group : priced) {
             // 这一批订单共用同一个幂等键：它标识的是这次结算，不是某一张单
-            ShopOrder order = ShopOrder.create(generateOrderNo(), buyerId, group.merchantId(),
-                    group.lines(), idempotencyKey, now, OrderShipment.of(consignee), group.charges());
-            ShopOrder saved = orders.save(order);
-            newEvents.add(new OrderPersistencePort.NewOrderEvent(
-                    saved.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, buyerId, null));
-            created.add(saved);
+            String orderNo = generateOrderNo(batchOrderNos);
+            batchOrderNos.add(orderNo);
+            toCreate.add(ShopOrder.create(orderNo, buyerId, group.merchantId(),
+                    group.lines(), idempotencyKey, now, OrderShipment.of(consignee), group.charges()));
         }
+        List<ShopOrder> created = orders.saveAllNew(toCreate);
+        List<OrderPersistencePort.NewOrderEvent> newEvents = created.stream()
+                .map(saved -> new OrderPersistencePort.NewOrderEvent(
+                        saved.id(), null, OrderStatus.PENDING_PAYMENT, OrderActor.BUYER, buyerId, null))
+                .toList();
         orders.appendEvents(newEvents);
 
         // 7) 购物车来源：成功后清掉已下单的条目
@@ -324,12 +328,15 @@ public class CheckoutService {
     }
 
     /** 单号：时间戳 + 随机段。撞 uk_shop_order_no 时重试，三次仍撞说明是程序缺陷。 */
-    private String generateOrderNo() {
+    private String generateOrderNo(Set<String> batchOrderNos) {
         for (int attempt = 0; ; attempt++) {
             String candidate = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(
                     java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
                     + String.format("%06d", ThreadLocalRandom.current().nextInt(1_000_000));
-            if (attempt >= ORDER_NO_MAX_ATTEMPTS - 1 || !orderNoExists(candidate)) return candidate;
+            if (attempt >= ORDER_NO_MAX_ATTEMPTS - 1
+                    || (!batchOrderNos.contains(candidate) && !orderNoExists(candidate))) {
+                return candidate;
+            }
         }
     }
 

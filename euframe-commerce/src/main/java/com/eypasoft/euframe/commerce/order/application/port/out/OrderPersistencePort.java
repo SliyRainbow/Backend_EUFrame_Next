@@ -27,6 +27,15 @@ public interface OrderPersistencePort {
     /** 新建或更新整个聚合，含快照行与发货记录。返回带已落库 id 的订单。 */
     ShopOrder save(ShopOrder order);
 
+    /**
+     * 批量新建多张订单（含快照行与发货记录），按输入顺序返回带已落库 id 的订单。
+     * 默认逐单委托给 {@link #save(ShopOrder)}，供内存替身等测试双实现复用。
+     */
+    default List<ShopOrder> saveAllNew(List<ShopOrder> newOrders) {
+        if (newOrders == null || newOrders.isEmpty()) return List.of();
+        return newOrders.stream().map(this::save).toList();
+    }
+
     /** 按 id 取，含全部快照行。 */
     Optional<ShopOrder> findById(long orderId);
 
