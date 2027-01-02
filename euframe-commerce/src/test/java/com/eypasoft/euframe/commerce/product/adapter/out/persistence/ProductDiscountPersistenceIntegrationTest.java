@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
 
@@ -164,6 +165,54 @@ class ProductDiscountPersistenceIntegrationTest {
     }
 
     @Test
+    void promotedProductsOrderByStartsAtDescThenProductIdDescAndUseCoveringIndexWithoutSort() {
+        List<Long> productIds = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            long id = insertProduct("活动商品-" + i);
+            productIds.add(id);
+            executeSql("INSERT INTO commerce.product_sku(product_id,display_name,price_points,stock_quantity)"
+                    + " VALUES (" + id + ",'默认',100,5)");
+            // 最后两件共享最新的 starts_at，以验证按 product_id DESC 决胜；其余按 starts_at 递增分布
+            Instant startsAt = i >= 198 ? NOW.minusSeconds(10) : NOW.minusSeconds(300L - i);
+            Instant endsAt = i % 2 == 0 ? NOW.plusSeconds(3600) : null;
+            sales.save(new ProductDiscount(id, "活动", RATE, startsAt, endsAt));
+        }
+
+        // 同 starts_at 按 product_id DESC 决胜，其次按 starts_at DESC
+        long tiedHigherId = productIds.get(199);
+        long tiedLowerId = productIds.get(198);
+        long thirdId = productIds.get(197);
+        assertThat(sales.findPromoted(NOW, 3))
+                .extracting(ProductDiscount::productId)
+                .containsExactly(tiedHigherId, tiedLowerId, thirdId);
+
+        executeSql("VACUUM ANALYZE commerce.product_discount");
+        executeSql("VACUUM ANALYZE commerce.product");
+        executeSql("VACUUM ANALYZE commerce.product_sku");
+        executeSql("VACUUM ANALYZE commerce.merchant");
+
+        String plan = explainSql("""
+                SELECT d.product_id, d.discount_rate, d.ends_at, d.name, d.starts_at, d.updated_at, d.version
+                FROM commerce.product_discount d
+                JOIN commerce.product p ON p.id = d.product_id
+                WHERE p.status = 'LISTED'
+                  AND d.starts_at <= TIMESTAMPTZ '2026-10-20T08:00:00Z'
+                  AND (d.ends_at IS NULL OR d.ends_at > TIMESTAMPTZ '2026-10-20T08:00:00Z')
+                  AND EXISTS (SELECT 1 FROM commerce.merchant m WHERE m.id = p.merchant_id AND m.status = 'ACTIVE')
+                  AND EXISTS (SELECT 1 FROM commerce.product_sku s WHERE s.product_id = p.id AND s.is_active = true
+                              AND (s.stock_quantity IS NULL OR s.stock_quantity > 0))
+                ORDER BY d.starts_at DESC, d.product_id DESC
+                FETCH FIRST 3 ROWS ONLY
+                """);
+
+        assertThat(plan)
+                .as("findPromoted EXPLAIN (ANALYZE, BUFFERS) should use idx_product_discount_active_window without Sort:\n%s",
+                        plan)
+                .contains("idx_product_discount_active_window")
+                .doesNotContain("Sort  ");
+    }
+
+    @Test
     void deletingTheProductTakesItsSaleWithIt() {
         long productId = insertProduct("亚克力立牌");
         sales.save(new ProductDiscount(productId, null, RATE, NOW, NOW.plusSeconds(60)));
@@ -187,6 +236,20 @@ class ProductDiscountPersistenceIntegrationTest {
                 rs.next();
                 return rs.getLong(1);
             }
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception.getMessage(), exception);
+        }
+    }
+
+    private static String explainSql(String sql) {
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("EXPLAIN (ANALYZE, BUFFERS) " + sql)) {
+            StringBuilder plan = new StringBuilder();
+            while (rs.next()) {
+                plan.append(rs.getString(1)).append('\n');
+            }
+            return plan.toString();
         } catch (SQLException exception) {
             throw new IllegalStateException(exception.getMessage(), exception);
         }
