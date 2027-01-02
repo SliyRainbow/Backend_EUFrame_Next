@@ -37,7 +37,8 @@ jobs:
 
       # maven-checkstyle-plugin 绑定在 validate 阶段，-DskipTests install 会对全量 26 个模块执行
       # Checkstyle 检查、主代码/测试代码编译与打包，并将 com.eypasoft 产物安装到本地仓库供后续分片复用。
-      # 跳过 spring-boot:repackage 并清理 euframe-server 产物，避免每轮上传约 107 MB 的 fat JAR 到 reactor 缓存。
+      # 跳过 spring-boot:repackage 并清理 ~/.m2 中的 euframe-server 产物，避免上传约 107 MB 的 fat JAR；
+      # 同时缓存轻量的 euframe-server/target/{classes,test-classes} 供 4 个 server 分片直接复用，避免重复编译。
       - name: Compile, check style, and install reactor artifacts
         run: mvn -B --no-transfer-progress -T 1C -DskipTests -Dspring-boot.repackage.skip=true install
 
@@ -48,7 +49,10 @@ jobs:
       - name: Save Maven reactor artifacts
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.m2/repository/com/eypasoft
+          path: |
+            ~/.m2/repository/com/eypasoft
+            euframe-server/target/classes
+            euframe-server/target/test-classes
           key: maven-reactor-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Set up Node.js for dependency exposure tests
@@ -122,8 +126,13 @@ jobs:
         id: maven-reactor-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.m2/repository/com/eypasoft
+          path: |
+            ~/.m2/repository/com/eypasoft
+            euframe-server/target/classes
+            euframe-server/target/test-classes
           key: maven-reactor-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            maven-reactor-${{ runner.os }}-${{ github.run_id }}-
 
       - name: Cache MinIO integration image
         id: minio-image-cache
@@ -155,14 +164,25 @@ jobs:
         env:
           SHARD_MODULES: ${{ matrix.modules }}
           SHARD_TEST_FILTER: ${{ matrix.test_filter }}
-          REACTOR_CACHE_HIT: ${{ steps.maven-reactor-cache.outputs.cache-hit }}
+          REACTOR_CACHE_RESTORED: ${{ steps.maven-reactor-cache.outputs.cache-matched-key != '' }}
         run: |
           set -euo pipefail
-          if [ "${REACTOR_CACHE_HIT}" != "true" ]; then
+          if [ "${REACTOR_CACHE_RESTORED}" != "true" ]; then
             echo "Maven reactor cache miss; installing upstream modules for ${SHARD_MODULES}."
             mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true -Dspring-boot.repackage.skip=true install -pl "$SHARD_MODULES" -am
           fi
-          args=( -B --no-transfer-progress -Dcheckstyle.skip=true test -pl "$SHARD_MODULES" )
+          args=( -B --no-transfer-progress -Dcheckstyle.skip=true )
+          if [ "${REACTOR_CACHE_RESTORED}" = "true" ] \
+            && [ "${SHARD_MODULES}" = "euframe-server" ] \
+            && [ -d "euframe-server/target/classes" ] \
+            && [ -d "euframe-server/target/test-classes" ] \
+            && [ -n "$(find euframe-server/target/classes -name '*.class' -print -quit)" ] \
+            && [ -n "$(find euframe-server/target/test-classes -name '*.class' -print -quit)" ]; then
+            echo "Using restored precompiled classes for euframe-server; invoking surefire:test directly."
+            args+=( surefire:test -pl "$SHARD_MODULES" )
+          else
+            args+=( test -pl "$SHARD_MODULES" )
+          fi
           if [ -n "$SHARD_TEST_FILTER" ]; then
             args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=true )
           fi
