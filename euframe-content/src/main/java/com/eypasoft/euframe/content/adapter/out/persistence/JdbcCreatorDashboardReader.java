@@ -38,6 +38,50 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             GROUP BY a.status, a.article_type
             """;
 
+    private static final String MISSING_COVER_ARTICLES_CTE_TEMPLATE = """
+            missing_cover_articles AS (
+                SELECT a.id, a.article_type
+                FROM %s a
+                WHERE a.cover_asset_id IS NULL
+                  AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
+            )""";
+
+    private static final String COALESCED_STAT_COLUMNS_SQL = """
+            COALESCE(s.view_count, 0) AS view_count,
+            COALESCE(s.like_count, 0) AS like_count,
+            COALESCE(s.comment_count, 0) AS comment_count,
+            COALESCE(s.favorite_count, 0) AS favorite_count""";
+
+    private static final String ARTICLE_STAT_JOIN_SQL =
+            "LEFT JOIN content.article_stat s ON s.article_id = a.id";
+
+    private static final String WORKS_PAGE_ARTICLES_CTE_TEMPLATE = """
+            page_articles AS MATERIALIZED (
+                SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
+                       a.updated_at, a.created_at, a.version%s
+                FROM content.article a
+                %s
+                WHERE %s
+                ORDER BY %s
+                LIMIT :limit OFFSET :offset
+            )""";
+
+    private static final String WORKS_PAGE_SQL_TEMPLATE = """
+            WITH %s,
+            %s,
+            %s
+            SELECT a.id, a.article_type, a.status, a.title, a.summary,
+                   COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
+                   a.updated_at, a.created_at, a.version,
+                   revision.status AS revision_status,
+                   %s
+            FROM page_articles a
+            %s
+            LEFT JOIN content.article_revision revision ON revision.article_id = a.id
+            LEFT JOIN fallback_covers fc ON fc.article_id = a.id
+            ORDER BY %s
+            """;
+
     private static final String FALLBACK_COVERS_CTE_SQL = """
             fallback_covers AS (
                 (
@@ -168,12 +212,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                 FROM content.article a
                 WHERE a.id IN (SELECT DISTINCT c.id FROM candidates c)
             ),
-            missing_cover_articles AS (
-                SELECT a.id, a.article_type
-                FROM candidate_articles a
-                WHERE a.cover_asset_id IS NULL
-                  AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
-            ),
+            %s,
             %s
             SELECT c.section, a.id, a.article_type, a.status, a.title, a.summary,
                    COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
@@ -194,7 +233,7 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
                      CASE WHEN c.section = 'TOP' THEN COALESCE(s.like_count, 0) ELSE 0 END DESC,
                      CASE WHEN c.section IN ('PENDING', 'RECENT') THEN a.updated_at END DESC,
                      a.id DESC
-            """.formatted(FALLBACK_COVERS_CTE_SQL);
+            """.formatted(missingCoverArticlesCte("candidate_articles"), FALLBACK_COVERS_CTE_SQL);
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -302,78 +341,45 @@ public class JdbcCreatorDashboardReader implements CreatorDashboardReader {
             WorkSort sort,
             MapSqlParameterSource parameters
     ) {
-        String sql;
+        String innerStatColumns;
+        String innerStatJoin;
+        String innerOrder;
+        String outerStatColumns;
+        String outerStatJoin;
+        String outerOrder;
         if (sort == WorkSort.UPDATED) {
-            sql = """
-                    WITH page_articles AS MATERIALIZED (
-                        SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
-                               a.updated_at, a.created_at, a.version
-                        FROM content.article a
-                        WHERE %s
-                        ORDER BY a.updated_at DESC, a.id DESC
-                        LIMIT :limit OFFSET :offset
-                    ),
-                    missing_cover_articles AS (
-                        SELECT a.id, a.article_type
-                        FROM page_articles a
-                        WHERE a.cover_asset_id IS NULL
-                          AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
-                    ),
-                    %s
-                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
-                           COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           COALESCE(s.view_count, 0) AS view_count,
-                           COALESCE(s.like_count, 0) AS like_count,
-                           COALESCE(s.comment_count, 0) AS comment_count,
-                           COALESCE(s.favorite_count, 0) AS favorite_count
-                    FROM page_articles a
-                    LEFT JOIN content.article_stat s ON s.article_id = a.id
-                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
-                    LEFT JOIN fallback_covers fc ON fc.article_id = a.id
-                    ORDER BY a.updated_at DESC, a.id DESC
-                    """.formatted(whereClause, FALLBACK_COVERS_CTE_SQL);
+            innerStatColumns = "";
+            innerStatJoin = "";
+            innerOrder = "a.updated_at DESC, a.id DESC";
+            outerStatColumns = COALESCED_STAT_COLUMNS_SQL;
+            outerStatJoin = ARTICLE_STAT_JOIN_SQL;
+            outerOrder = "a.updated_at DESC, a.id DESC";
         } else {
-            String innerOrder = sort == WorkSort.VIEWS
-                    ? " COALESCE(s.view_count, 0) DESC, a.id DESC "
-                    : " COALESCE(s.like_count, 0) DESC, a.id DESC ";
-            String outerOrder = sort == WorkSort.VIEWS
-                    ? " a.view_count DESC, a.id DESC "
-                    : " a.like_count DESC, a.id DESC ";
-            sql = """
-                    WITH page_articles AS MATERIALIZED (
-                        SELECT a.id, a.article_type, a.status, a.title, a.summary, a.cover_asset_id,
-                               a.updated_at, a.created_at, a.version,
-                               COALESCE(s.view_count, 0) AS view_count,
-                               COALESCE(s.like_count, 0) AS like_count,
-                               COALESCE(s.comment_count, 0) AS comment_count,
-                               COALESCE(s.favorite_count, 0) AS favorite_count
-                        FROM content.article a
-                        LEFT JOIN content.article_stat s ON s.article_id = a.id
-                        WHERE %s
-                        ORDER BY %s
-                        LIMIT :limit OFFSET :offset
-                    ),
-                    missing_cover_articles AS (
-                        SELECT a.id, a.article_type
-                        FROM page_articles a
-                        WHERE a.cover_asset_id IS NULL
-                          AND a.article_type IN ('VIDEO', 'MUSIC', 'GALLERY')
-                    ),
-                    %s
-                    SELECT a.id, a.article_type, a.status, a.title, a.summary,
-                           COALESCE(a.cover_asset_id, fc.cover_asset_id) AS effective_cover_asset_id,
-                           a.updated_at, a.created_at, a.version,
-                           revision.status AS revision_status,
-                           a.view_count, a.like_count, a.comment_count, a.favorite_count
-                    FROM page_articles a
-                    LEFT JOIN content.article_revision revision ON revision.article_id = a.id
-                    LEFT JOIN fallback_covers fc ON fc.article_id = a.id
-                    ORDER BY %s
-                    """.formatted(whereClause, innerOrder, FALLBACK_COVERS_CTE_SQL, outerOrder);
+            innerStatColumns = ",\n" + COALESCED_STAT_COLUMNS_SQL;
+            innerStatJoin = ARTICLE_STAT_JOIN_SQL;
+            innerOrder = sort == WorkSort.VIEWS
+                    ? "COALESCE(s.view_count, 0) DESC, a.id DESC"
+                    : "COALESCE(s.like_count, 0) DESC, a.id DESC";
+            outerStatColumns = "a.view_count, a.like_count, a.comment_count, a.favorite_count";
+            outerStatJoin = "";
+            outerOrder = sort == WorkSort.VIEWS
+                    ? "a.view_count DESC, a.id DESC"
+                    : "a.like_count DESC, a.id DESC";
         }
+        String pageArticlesCte = WORKS_PAGE_ARTICLES_CTE_TEMPLATE.formatted(
+                innerStatColumns, innerStatJoin, whereClause, innerOrder);
+        String sql = WORKS_PAGE_SQL_TEMPLATE.formatted(
+                pageArticlesCte,
+                missingCoverArticlesCte("page_articles"),
+                FALLBACK_COVERS_CTE_SQL,
+                outerStatColumns,
+                outerStatJoin,
+                outerOrder);
         return jdbc.query(sql, parameters, (rs, rowNumber) -> mapItem(rs));
+    }
+
+    private static String missingCoverArticlesCte(String sourceCte) {
+        return MISSING_COVER_ARTICLES_CTE_TEMPLATE.formatted(sourceCte);
     }
 
     private CreatorDashboardView.Item mapItem(ResultSet rs) throws SQLException {
