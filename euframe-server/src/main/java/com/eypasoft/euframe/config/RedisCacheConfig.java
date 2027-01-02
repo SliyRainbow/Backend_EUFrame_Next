@@ -58,6 +58,8 @@ public class RedisCacheConfig {
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("content-tag-statistics", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
+        custom.put("content-taxonomy", baseConfig()
+                .entryTtl(jitteredTtl(Duration.ofMinutes(5), Duration.ofMinutes(10))));
         custom.put("recommendation-related", baseConfig()
                 .entryTtl(jitteredTtl(Duration.ofMinutes(10), Duration.ofMinutes(20))));
         custom.put("search-trending", baseConfig()

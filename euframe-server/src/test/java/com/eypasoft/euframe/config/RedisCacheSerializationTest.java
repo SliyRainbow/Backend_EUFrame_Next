@@ -7,6 +7,7 @@ import com.eypasoft.euframe.content.api.model.ContentRating;
 import com.eypasoft.euframe.content.api.query.ContentArticleDetailView;
 import com.eypasoft.euframe.content.api.query.ContentCreatorView;
 import com.eypasoft.euframe.content.api.query.ContentFeedView;
+import com.eypasoft.euframe.content.api.query.ContentTaxonomyView;
 import com.eypasoft.euframe.content.api.query.TagStatistics;
 import com.eypasoft.euframe.discovery.search.dto.TrendingTermView;
 import com.eypasoft.euframe.recommendation.engine.application.query.RecommendationPage;
@@ -250,6 +251,22 @@ class RedisCacheSerializationTest {
     }
 
     @Test
+    void contentTaxonomyCatalogSurvivesTheRoundTrip() {
+        var empty = new ContentTaxonomyView.Catalog(List.of());
+        var populated = new ContentTaxonomyView.Catalog(List.of(
+                new ContentTaxonomyView.Term(
+                        11L, ArticleType.VIDEO, "anime", "动画", "Anime",
+                        "动画与二次元视频", "i-lucide-film", null, true, 10),
+                new ContentTaxonomyView.Term(
+                        5_000_000_012L, ArticleType.VIDEO, "mad", "MAD·AMV", "MAD/AMV",
+                        null, null, 11L, false, 20)
+        ));
+
+        assertThat(roundTrip(empty)).isEqualTo(empty);
+        assertThat(roundTrip(populated)).isEqualTo(populated);
+    }
+
+    @Test
     void cachePrefixUsesVersionTwoNamespace() {
         var manager = config.cacheManager(mock(RedisConnectionFactory.class));
         manager.afterPropertiesSet();
@@ -260,6 +277,7 @@ class RedisCacheSerializationTest {
         assertThat(redisCache.getCacheConfiguration().getKeyPrefixFor("content-article"))
                 .isEqualTo("euframe:cache:v2:content-article:");
         assertThat(manager.getCache("content-tag-statistics")).isNotNull();
+        assertThat(manager.getCache("content-taxonomy")).isNotNull();
         assertThat(manager.getCache("search-trending")).isNotNull();
         assertThat(manager.getCache("growth-rules")).isNotNull();
     }
