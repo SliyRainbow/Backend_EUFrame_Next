@@ -3,6 +3,7 @@ package com.eypasoft.euframe.commerce.payment.application;
 import com.eypasoft.euframe.common.model.OnlinePaymentChannel;
 import com.eypasoft.euframe.common.model.WalletRechargeAmount;
 
+import com.eypasoft.euframe.commerce.common.CommerceDocumentNumbers;
 import com.eypasoft.euframe.commerce.payment.application.port.out.EpayClient;
 import com.eypasoft.euframe.commerce.payment.application.port.out.WalletRechargePersistencePort;
 import com.eypasoft.euframe.commerce.payment.domain.WalletRecharge;
@@ -23,13 +24,9 @@ import org.slf4j.LoggerFactory;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * 余额充值编排：发起（易支付跳转）、异步通知入账、主动补单。
@@ -42,7 +39,6 @@ import java.util.UUID;
 public class WalletRechargeService {
 
     private static final Logger log = LoggerFactory.getLogger(WalletRechargeService.class);
-    private static final DateTimeFormatter PAY_NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     private final WalletRechargePersistencePort recharges;
     private final EpayClient epayClient;
@@ -200,8 +196,7 @@ public class WalletRechargeService {
      * PostgreSQL 在约束冲突之后整个事务都已作废。
      */
     private WalletRecharge createRecharge(long userId, BigDecimal amount) {
-        String payNo = "R" + PAY_NO_TIME.format(LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
-                + UUID.randomUUID().toString().substring(0, 8);
+        String payNo = CommerceDocumentNumbers.next("R", clock.instant());
         return recharges.save(WalletRecharge.create(payNo, userId, amount));
     }
 
