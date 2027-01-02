@@ -8,6 +8,8 @@ import com.eypasoft.euframe.user.api.IdentityAccountView;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
 import java.time.Duration;
 import java.util.List;
@@ -17,6 +19,50 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class StompOutboundSecurityTest {
+    @Test
+    void connectedFrameAdvertisesMessagesFeatureAvailability() {
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(RuntimeSettingsProvider.FeatureModules.ALL_ENABLED);
+        var security = new StompOutboundSecurity(
+                new RealtimeSessionRegistry(), mock(AccessSessionVerifier.class), Optional.empty(), Duration.ZERO, settings);
+
+        var enabledHeaders = StompHeaderAccessor.create(StompCommand.CONNECTED);
+        enabledHeaders.setNativeHeader("version", "1.2");
+        enabledHeaders.setNativeHeader("heart-beat", "10000,10000");
+        var enabledMsg = MessageBuilder.createMessage(new byte[0], enabledHeaders.getMessageHeaders());
+        var enabledOut = security.preSend(enabledMsg, null);
+        assertThat(enabledOut).isNotNull();
+        var enabledOutAccessor = StompHeaderAccessor.wrap(enabledOut);
+        assertThat(enabledOutAccessor.getCommand()).isEqualTo(StompCommand.CONNECTED);
+        assertThat(enabledOutAccessor.getFirstNativeHeader(StompOutboundSecurity.FEATURE_MESSAGES_HEADER)).isEqualTo("true");
+        assertThat(enabledOutAccessor.getFirstNativeHeader("version")).isEqualTo("1.2");
+        assertThat(enabledOutAccessor.getFirstNativeHeader("heart-beat")).isEqualTo("10000,10000");
+
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true, true, true, true, true, true, false));
+        var disabledHeaders = StompHeaderAccessor.create(StompCommand.CONNECTED);
+        disabledHeaders.setLeaveMutable(true);
+        disabledHeaders.setNativeHeader("version", "1.2");
+        var disabledMsg = MessageBuilder.createMessage(new byte[0], disabledHeaders.getMessageHeaders());
+        var disabledOut = security.preSend(disabledMsg, null);
+        assertThat(disabledOut).isSameAs(disabledMsg);
+        assertThat(StompHeaderAccessor.wrap(disabledOut)
+                .getFirstNativeHeader(StompOutboundSecurity.FEATURE_MESSAGES_HEADER)).isEqualTo("false");
+
+        when(settings.featureModules()).thenThrow(new RuntimeException("settings unavailable"));
+        var fallbackHeaders = SimpMessageHeaderAccessor.create(SimpMessageType.CONNECT_ACK);
+        var fallbackMsg = MessageBuilder.createMessage(new byte[0], fallbackHeaders.getMessageHeaders());
+        var fallbackOut = security.preSend(fallbackMsg, null);
+        assertThat(fallbackOut).isNotNull();
+        assertThat(StompHeaderAccessor.wrap(fallbackOut)
+                .getFirstNativeHeader(StompOutboundSecurity.FEATURE_MESSAGES_HEADER)).isEqualTo("false");
+
+        var receiptHeaders = StompHeaderAccessor.create(StompCommand.RECEIPT);
+        receiptHeaders.setReceiptId("ready-notifications");
+        var receiptMsg = MessageBuilder.createMessage(new byte[0], receiptHeaders.getMessageHeaders());
+        assertThat(security.preSend(receiptMsg, null)).isSameAs(receiptMsg);
+    }
+
     @Test
     void anExistingOperationsSubscriptionDoesNotReceiveNativeClientMessages() {
         var registry = new RealtimeSessionRegistry();

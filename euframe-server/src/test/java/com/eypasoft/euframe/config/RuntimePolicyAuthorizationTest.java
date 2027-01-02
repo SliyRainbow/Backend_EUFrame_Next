@@ -27,8 +27,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -37,8 +39,10 @@ import java.util.Optional;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -174,9 +178,28 @@ class RuntimePolicyAuthorizationTest {
         mvc.perform(as("USER", get("/api/v1/messages/conversations")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", post("/api/v1/messages/conversations/2/read")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", delete("/api/v1/messages/conversations/2")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", get("/api/v1/messages/history")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
+        mvc.perform(as("USER", post("/api/v1/messages/99/recall")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("system.module_disabled"));
 
-        // 站内通知接口不受私信模块关闭影响
+        // 站内通知接口（列表、系统/互动分类、未读数、已读标记与免打扰偏好）不受私信模块关闭影响
         mvc.perform(as("USER", get("/api/v1/messages/notifications"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/messages/notifications").param("category", "SYSTEM"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/messages/notifications").param("category", "INTERACTION"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/messages/notifications/unread"))).andExpect(status().isOk());
+        mvc.perform(as("USER", post("/api/v1/messages/notifications/10/read"))).andExpect(status().isOk());
+        mvc.perform(as("USER", post("/api/v1/messages/notifications/read"))).andExpect(status().isOk());
+        mvc.perform(as("USER", get("/api/v1/messages/notifications/preferences"))).andExpect(status().isOk());
+        mvc.perform(as("USER", put("/api/v1/messages/notifications/preferences"))).andExpect(status().isOk());
     }
 
     private static void resetDefaultStubs(RuntimeSettingsProvider settings) {
@@ -208,7 +231,16 @@ class RuntimePolicyAuthorizationTest {
         @GetMapping("/api/v1/search/overview") ApiData<String> search() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/messages/unread") ApiData<String> messagesUnread() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/messages/conversations") ApiData<String> messagesConversations() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/messages/conversations/2/read") ApiData<String> messagesConversationRead() { return new ApiData<>("ok"); }
+        @DeleteMapping("/api/v1/messages/conversations/2") ApiData<String> messagesConversationHide() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/history") ApiData<String> messagesHistory() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/messages/99/recall") ApiData<String> messagesRecall() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/messages/notifications") ApiData<String> messagesNotifications() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/notifications/unread") ApiData<String> messagesNotificationsUnread() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/messages/notifications/10/read") ApiData<String> messagesNotificationRead() { return new ApiData<>("ok"); }
+        @PostMapping("/api/v1/messages/notifications/read") ApiData<String> messagesNotificationsReadAll() { return new ApiData<>("ok"); }
+        @GetMapping("/api/v1/messages/notifications/preferences") ApiData<String> messagesNotificationsPreferences() { return new ApiData<>("ok"); }
+        @PutMapping("/api/v1/messages/notifications/preferences") ApiData<String> messagesNotificationsUpdatePreferences() { return new ApiData<>("ok"); }
         @GetMapping("/api/v1/me/profile") ApiData<String> me() { return new ApiData<>("ok"); }
         @PostMapping("/api/v1/auth/login") ApiData<String> login() { return new ApiData<>("ok"); }
         @PostMapping("/api/v1/auth/refresh") ApiData<String> refresh() { return new ApiData<>("ok"); }
