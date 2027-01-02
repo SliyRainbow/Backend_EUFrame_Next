@@ -14,6 +14,7 @@ import com.eypasoft.euframe.content.domain.model.GalleryLayout;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -60,6 +61,9 @@ public interface ContentAdministrationPort {
 
     /** 封面与正文插图共用：属于作者或当前审核员、已就绪的图片。 */
     boolean isUsableReviewImage(long articleId, long assetId, long reviewerId);
+
+    /** 批量校验封面、正文与章节插图：返回其中属于作者或当前审核员、已就绪的图片 ID 集合。 */
+    Set<Long> findUsableReviewImageIds(long articleId, Collection<Long> assetIds, long reviewerId);
 
     /** 下载权限目标校验：作品当前已引用的资产，或作者/当前审核员名下已就绪的资产。 */
     boolean isUsableReviewDownloadAsset(long articleId, long assetId, long reviewerId);

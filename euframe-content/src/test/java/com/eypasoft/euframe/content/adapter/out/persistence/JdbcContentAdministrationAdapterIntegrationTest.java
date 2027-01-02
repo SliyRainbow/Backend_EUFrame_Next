@@ -23,8 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcContentAdministrationAdapterIntegrationTest {
     private static final long AUTHOR_ID = 9_810_001L;
+    private static final long REVIEWER_ID = 9_810_002L;
+    private static final long INTRUDER_ID = 9_810_003L;
     private static final long ARTICLE_ID_BASE = 9_820_000L;
     private static final long CHAPTER_ID_BASE = 9_830_000L;
+    private static final long ASSET_ID_BASE = 9_840_000L;
 
     private JdbcTemplate jdbc;
     private JdbcContentAdministrationAdapter adapter;
@@ -275,6 +278,43 @@ class JdbcContentAdministrationAdapterIntegrationTest {
         )));
     }
 
+    @Test
+    void findUsableReviewImageIdsFiltersByOwnershipReadyStatusImageKindAndActiveArticle() {
+        jdbc.batchUpdate("""
+                INSERT INTO identity.user_account (
+                    id, username, nickname, password, status, role,
+                    created_at, updated_at, version, token_version
+                ) VALUES (?, ?, ?, 'integration-test', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)
+                """, List.of(
+                new Object[]{REVIEWER_ID, "admin-content-it-reviewer", "Reviewer", "EDITOR"},
+                new Object[]{INTRUDER_ID, "admin-content-it-intruder", "Intruder", "USER"}
+        ));
+
+        OffsetDateTime now = OffsetDateTime.parse("2026-08-06T10:00:00Z");
+        long activeArticle = insertArticle(51, "LITERATURE", "IN_REVIEW", "Bulk Image Validation Novel", now, now);
+        long deletedArticle = insertArticle(52, "LITERATURE", "IN_REVIEW", "Deleted Novel", now, now);
+        jdbc.update("UPDATE content.article SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", deletedArticle);
+
+        long authorReadyImage = insertMediaAsset(1, AUTHOR_ID, "IMAGE", "image/png", "READY");
+        long reviewerReadyImage = insertMediaAsset(2, REVIEWER_ID, "IMAGE", "image/jpeg", "READY");
+        long intruderReadyImage = insertMediaAsset(3, INTRUDER_ID, "IMAGE", "image/png", "READY");
+        long authorPendingImage = insertMediaAsset(4, AUTHOR_ID, "IMAGE", "image/png", "UPLOADING");
+        long authorReadyVideo = insertMediaAsset(5, AUTHOR_ID, "VIDEO", "video/mp4", "READY");
+        long missingAsset = ASSET_ID_BASE + 999;
+
+        List<Long> candidates = List.of(
+                authorReadyImage, reviewerReadyImage, intruderReadyImage,
+                authorPendingImage, authorReadyVideo, missingAsset, authorReadyImage
+        );
+
+        assertEquals(
+                Set.of(authorReadyImage, reviewerReadyImage),
+                adapter.findUsableReviewImageIds(activeArticle, candidates, REVIEWER_ID)
+        );
+        assertTrue(adapter.findUsableReviewImageIds(deletedArticle, candidates, REVIEWER_ID).isEmpty());
+        assertTrue(adapter.findUsableReviewImageIds(activeArticle, List.of(), REVIEWER_ID).isEmpty());
+    }
+
     private long insertArticle(
             int sequence,
             String type,
@@ -323,12 +363,27 @@ class JdbcContentAdministrationAdapterIntegrationTest {
                 """, articleId, status, contentJson, submittedAt);
     }
 
+    private long insertMediaAsset(int sequence, long ownerId, String mediaKind, String mimeType, String status) {
+        long id = ASSET_ID_BASE + sequence;
+        String sha = String.format("%064x", id);
+        jdbc.update("""
+                INSERT INTO content.media_asset (
+                    id, owner_id, storage_location_code, bucket_name, storage_key,
+                    original_filename, media_kind, mime_type, byte_size, sha256, status
+                ) VALUES (?, ?, 's3', 'content', ?, ?, ?, ?, 128, ?, ?)
+                """, id, ownerId, "admin-it/" + id, "asset-" + id, mediaKind, mimeType, sha, status);
+        return id;
+    }
+
     private void cleanup() {
         if (jdbc == null) {
             return;
         }
         jdbc.update("DELETE FROM content.article WHERE id >= ? AND id < ?",
                 ARTICLE_ID_BASE, ARTICLE_ID_BASE + 1_000);
-        jdbc.update("DELETE FROM identity.user_account WHERE id = ?", AUTHOR_ID);
+        jdbc.update("DELETE FROM content.media_asset WHERE id >= ? AND id < ?",
+                ASSET_ID_BASE, ASSET_ID_BASE + 1_000);
+        jdbc.update("DELETE FROM identity.user_account WHERE id IN (?, ?, ?)",
+                AUTHOR_ID, REVIEWER_ID, INTRUDER_ID);
     }
 }
