@@ -27,8 +27,11 @@ interface ProductEvaluationRepository
     /** 买家写的在前、默认好评在后，各自新的在前。false 排在 true 前面。 */
     String BUYER_WRITTEN_FIRST = " ORDER BY e.systemDefault ASC, e.createdAt DESC, e.id DESC";
 
-    /** 带晒图：同包的图片实体做 EXISTS，不把图片行 JOIN 进来（一条评价多张图会把它重复成多行）。 */
-    String HAS_IMAGES = " AND EXISTS (SELECT 1 FROM ProductEvaluationImageEntity i WHERE i.evaluationId = e.id)";
+    /** 带晒图判定：同包的图片实体做 EXISTS，不把图片行 JOIN 进来（一条评价多张图会把它重复成多行）。 */
+    String HAS_IMAGES_CONDITION = "EXISTS (SELECT 1 FROM ProductEvaluationImageEntity i WHERE i.evaluationId = e.id)";
+
+    /** 带晒图过滤条件。 */
+    String HAS_IMAGES = " AND " + HAS_IMAGES_CONDITION;
 
     /**
      * 查询本店商品的公开评价。
@@ -54,16 +57,14 @@ interface ProductEvaluationRepository
                                                                 Pageable pageable);
 
     /**
-     * 汇总：各星级各几条，顺带数出其中的默认好评——同一次分组扫描里算完，不为它多跑一条查询。
+     * 汇总：各星级各几条，顺带数出其中的默认好评与带晒图条数——同一次分组扫描里算完，不为它们多跑查询。
      * 平均分与好中差计数由领域的 EvaluationSummary 从它推出。
      */
     @Query("SELECT e.score AS score, COUNT(e) AS total,"
-            + " SUM(CASE WHEN e.systemDefault = true THEN 1 ELSE 0 END) AS systemDefaults"
+            + " SUM(CASE WHEN e.systemDefault = true THEN 1 ELSE 0 END) AS systemDefaults,"
+            + " SUM(CASE WHEN " + HAS_IMAGES_CONDITION + " THEN 1 ELSE 0 END) AS withImages"
             + " FROM ProductEvaluationEntity e" + VISIBLE_OF_PRODUCT + " GROUP BY e.score")
     List<ScoreCount> countVisibleByScore(@Param("productId") Long productId);
-
-    @Query("SELECT COUNT(e) FROM ProductEvaluationEntity e" + VISIBLE_OF_PRODUCT + HAS_IMAGES)
-    long countVisibleWithImages(@Param("productId") Long productId);
 
 
     @Query("SELECT e FROM ProductEvaluationEntity e" + VISIBLE_OF_MERCHANT + BUYER_WRITTEN_FIRST)
@@ -93,5 +94,7 @@ interface ProductEvaluationRepository
         Long getTotal();
 
         Long getSystemDefaults();
+
+        Long getWithImages();
     }
 }

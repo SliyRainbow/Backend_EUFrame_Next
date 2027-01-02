@@ -12,6 +12,8 @@ import com.eypasoft.euframe.commerce.product.adapter.out.persistence.ProductEnti
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,7 @@ class ProductEvaluationPersistenceIntegrationTest {
         factory.setPackagesToScan(ProductEvaluationEntity.class.getPackageName(),
                 ProductEntity.class.getPackageName());
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+        factory.getJpaPropertyMap().put("hibernate.generate_statistics", "true");
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
@@ -169,19 +172,58 @@ class ProductEvaluationPersistenceIntegrationTest {
 
     @Test
     void summarizesOnlyWhatTheStorefrontShows() {
-        storage.save(evaluation(productId, 5, false, T0, List.of("https://cdn.example.com/a.jpg")));
+        storage.save(evaluation(productId, 5, false, T0, List.of(
+                "https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg", "https://cdn.example.com/c.jpg")));
         storage.save(evaluation(productId, 5, false, T0, List.of()));
-        storage.save(evaluation(productId, 3, false, T0, List.of()));
-        ProductEvaluation hidden = storage.save(evaluation(productId, 1, false, T0, List.of()));
+        insertSystemDefault(productId, T0.plusSeconds(10));
+        storage.save(evaluation(productId, 3, false, T0, List.of("https://cdn.example.com/d.jpg")));
+        ProductEvaluation hidden = storage.save(evaluation(productId, 1, false, T0, List.of(
+                "https://cdn.example.com/hidden-1.jpg", "https://cdn.example.com/hidden-2.jpg")));
         hidden.hide(ADMIN_ID, "广告引流", T0);
         storage.save(hidden);
+        storage.save(evaluation(otherProductId, 4, false, T0, List.of("https://cdn.example.com/other.jpg")));
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
 
         EvaluationSummary summary = storage.summarizeVisible(productId);
 
-        assertThat(summary.total()).isEqualTo(3);
-        assertThat(summary.countByScore()).containsEntry(5, 2L).containsEntry(3, 1L).containsEntry(1, 0L);
-        assertThat(summary.withImages()).isEqualTo(1);
-        assertThat(summary.averageScore()).isEqualByComparingTo("4.3");
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+        assertThat(summary.total()).isEqualTo(4);
+        assertThat(summary.countByScore())
+                .containsEntry(5, 3L)
+                .containsEntry(4, 0L)
+                .containsEntry(3, 1L)
+                .containsEntry(2, 0L)
+                .containsEntry(1, 0L);
+        assertThat(summary.systemDefaults()).isEqualTo(1);
+        assertThat(summary.withImages()).isEqualTo(2);
+        assertThat(summary.averageScore()).isEqualByComparingTo("4.5");
+    }
+
+    @Test
+    void summarizesProductWithNoVisibleReviewsInSingleQuery() {
+        ProductEvaluation hiddenOnly = storage.save(evaluation(productId, 2, false, T0,
+                List.of("https://cdn.example.com/hidden.jpg")));
+        hiddenOnly.hide(ADMIN_ID, "刷屏", T0);
+        storage.save(hiddenOnly);
+
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
+
+        EvaluationSummary summary = storage.summarizeVisible(productId);
+
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+        assertThat(summary).isEqualTo(EvaluationSummary.empty());
+        assertThat(summary.countByScore())
+                .containsEntry(5, 0L)
+                .containsEntry(4, 0L)
+                .containsEntry(3, 0L)
+                .containsEntry(2, 0L)
+                .containsEntry(1, 0L);
+        assertThat(summary.systemDefaults()).isZero();
+        assertThat(summary.withImages()).isZero();
+        assertThat(summary.averageScore()).isNull();
     }
 
     @Test

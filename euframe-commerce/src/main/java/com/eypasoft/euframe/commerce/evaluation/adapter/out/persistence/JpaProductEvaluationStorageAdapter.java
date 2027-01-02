@@ -125,8 +125,9 @@ class JpaProductEvaluationStorageAdapter implements ProductEvaluationPersistence
         List<ProductEvaluationRepository.ScoreCount> rows = evaluations.countVisibleByScore(productId);
         Map<Integer, Long> countByScore = rows.stream()
                 .collect(Collectors.toMap(row -> row.getScore().intValue(), ProductEvaluationRepository.ScoreCount::getTotal));
+        long withImages = rows.stream().mapToLong(row -> row.getWithImages() == null ? 0 : row.getWithImages()).sum();
         long systemDefaults = rows.stream().mapToLong(row -> row.getSystemDefaults() == null ? 0 : row.getSystemDefaults()).sum();
-        return new EvaluationSummary(countByScore, evaluations.countVisibleWithImages(productId), systemDefaults);
+        return new EvaluationSummary(countByScore, withImages, systemDefaults);
     }
 
     @Override
