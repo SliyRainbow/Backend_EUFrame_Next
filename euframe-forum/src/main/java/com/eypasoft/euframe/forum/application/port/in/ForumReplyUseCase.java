@@ -21,9 +21,7 @@ public interface ForumReplyUseCase {
     void deleteOwnReply(long topicId, long replyId, long actorId);
 
     /** 作者编辑自己的回复正文并记录 editedAt。 */
-    default ReplyView editOwnReply(long topicId, long replyId, long actorId, String content) {
-        throw new UnsupportedOperationException("editOwnReply is not implemented");
-    }
+    ReplyView editOwnReply(long topicId, long replyId, long actorId, String content);
 
     enum ReplySort { OLDEST, NEWEST, HOT }
 

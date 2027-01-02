@@ -63,9 +63,7 @@ public interface ForumReplyPersistencePort {
     Optional<Integer> softDeleteWithChildren(long replyId);
 
     /** 更新已发布回复的正文并写入 edited_at；回复不存在或非 PUBLISHED 状态时为空。 */
-    default Optional<ReplyRecord> updateContent(long topicId, long replyId, String contentHtml) {
-        throw new UnsupportedOperationException("updateContent is not implemented");
-    }
+    Optional<ReplyRecord> updateContent(long topicId, long replyId, String contentHtml);
 
     /** 本帖被标为精彩的回复，按楼层顺序，最多 limit 条。 */
     List<ReplyRecord> listHighlighted(long topicId, int limit);

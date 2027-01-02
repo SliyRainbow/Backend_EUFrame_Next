@@ -83,37 +83,25 @@ public interface ContentAdministrationPort {
     void replaceBodyImages(long articleId, List<Long> assetIds);
 
     /** 审核员结构化修订视频分集、分集海报与多语字幕。 */
-    default void replaceReviewVideoContent(long articleId, ContentArticleWriteModel.VideoWriteModel video) {
-        throw new UnsupportedOperationException("replaceReviewVideoContent is not implemented");
-    }
+    void replaceReviewVideoContent(long articleId, ContentArticleWriteModel.VideoWriteModel video);
 
     /** 审核员结构化修订音乐曲目、单曲封面与 LRC/纯文本歌词。 */
-    default void replaceReviewMusicTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks) {
-        throw new UnsupportedOperationException("replaceReviewMusicTracks is not implemented");
-    }
+    void replaceReviewMusicTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks);
 
     /** 审核员结构化修订图集图片序列及标题说明。 */
-    default void replaceReviewGalleryImages(long articleId, List<ContentArticleWriteModel.GalleryImageWriteModel> images) {
-        throw new UnsupportedOperationException("replaceReviewGalleryImages is not implemented");
-    }
+    void replaceReviewGalleryImages(long articleId, List<ContentArticleWriteModel.GalleryImageWriteModel> images);
 
     /** 审核员结构化修订游戏发行版本、安装包及网盘链接。 */
-    default void replaceReviewGameReleases(long articleId, List<ContentArticleWriteModel.GameReleaseWriteModel> releases) {
-        throw new UnsupportedOperationException("replaceReviewGameReleases is not implemented");
-    }
+    void replaceReviewGameReleases(long articleId, List<ContentArticleWriteModel.GameReleaseWriteModel> releases);
 
     /** 审核员结构化修订游戏实机展示媒体（PROMOTION）。 */
-    default void replaceReviewGameMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media) {
-        throw new UnsupportedOperationException("replaceReviewGameMedia is not implemented");
-    }
+    void replaceReviewGameMedia(long articleId, List<ContentArticleWriteModel.GameMediaWriteModel> media);
 
     /** 审核员按章修订小说章节标题与正文，并同步更新章节插图及全书字数与预计阅读时长。 */
     void updateReviewLiteratureChapters(long articleId, List<RevisedChapter> chapters);
 
     /** 审核员移除小说中的违规章节（至少保留一章），自动重排剩余章节序号并重算全书字数与阅读时长。 */
-    default void removeReviewLiteratureChapters(long articleId, Set<Long> chapterIds) {
-        throw new UnsupportedOperationException("removeReviewLiteratureChapters is not implemented");
-    }
+    void removeReviewLiteratureChapters(long articleId, Set<Long> chapterIds);
 
     /** 审核员修订游戏作品的开发团队、游戏引擎与首发日期。 */
     void updateReviewGameMetadata(long articleId, String developer, String engine, LocalDate releaseDate);
