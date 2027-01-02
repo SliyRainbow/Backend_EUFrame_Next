@@ -19,6 +19,8 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -129,7 +131,22 @@ public class StorageLocationAdminService implements ManageStorageLocationsUseCas
         entity.setSettings(new LinkedHashMap<>(settingValues));
         entity.setEncryptedSecrets(cipher.encrypt(code, secrets));
         entity.setUpdatedAt(Instant.now());
-        return view(repository.save(entity));
+        StorageLocationEntity saved = repository.save(entity);
+        evictCatalogCache();
+        return view(saved);
+    }
+
+    private void evictCatalogCache() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    catalog.evictAll();
+                }
+            });
+        } else {
+            catalog.evictAll();
+        }
     }
 
     /** Tests the saved configuration, so a passing test always describes what the site will use. */

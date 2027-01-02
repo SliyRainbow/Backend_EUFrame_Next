@@ -32,6 +32,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -105,6 +106,8 @@ public class MediaAssetContentController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
         boolean download = requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT;
+        AtomicReference<Boolean> gatewayDelivery = new AtomicReference<>();
+        AtomicReference<Optional<String>> cookieDomain = new AtomicReference<>();
         AuthorizeMediaAssetUseCase.AuthorizedAsset authorizedAsset = authorization.authorize(
                 assetId,
                 download,
@@ -113,8 +116,8 @@ public class MediaAssetContentController {
                 candidate -> !nativeTicket
                         && !download
                         && inlineSafeMimeType(candidate.mimeType(), requestedDisposition)
-                        && delivery.deliversThroughGateway(candidate)
-                        && !requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())
+                        && deliversThroughGateway(candidate, gatewayDelivery)
+                        && !requestPolicy.requiresCookielessSiteGrant(request, sessionCookieDomain(cookieDomain))
         );
         if (authorizedAsset == null) return ResponseEntity.notFound().build();
         MediaAsset asset = authorizedAsset.asset();
@@ -124,16 +127,22 @@ public class MediaAssetContentController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
         }
 
-        if (nativeTicket && (asset.isExternalLink()
-                || !storageProviders.require(asset.storageLocationCode()).describe().supports(StorageCapability.LOCAL_BYTES))) {
-            throw new BusinessException(409, "media.grant_refresh_required", "媒体位置已变化，请重新取得访问许可");
+        ObjectStorageProvider resolvedProvider = null;
+        if (nativeTicket) {
+            if (asset.isExternalLink()) {
+                throw new BusinessException(409, "media.grant_refresh_required", "媒体位置已变化，请重新取得访问许可");
+            }
+            resolvedProvider = storageProviders.require(asset.storageLocationCode());
+            if (!resolvedProvider.describe().supports(StorageCapability.LOCAL_BYTES)) {
+                throw new BusinessException(409, "media.grant_refresh_required", "媒体位置已变化，请重新取得访问许可");
+            }
         }
-        if (delivery.deliversThroughGateway(asset)) {
+        if (deliversThroughGateway(asset, gatewayDelivery)) {
             // Attachment delivery requires an access grant with the download policy and rate limit applied.
             if (requestedDisposition == MediaDeliveryPort.Disposition.ATTACHMENT) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).cacheControl(CacheControl.noStore()).build();
             }
-            if (requestPolicy.requiresCookielessSiteGrant(request, delivery.sessionCookieDomain())) {
+            if (requestPolicy.requiresCookielessSiteGrant(request, sessionCookieDomain(cookieDomain))) {
                 MediaDeliveryPort.AccessGrant openLink = delivery.openGatewayLink(asset, MediaDeliveryPort.Disposition.INLINE);
                 return ResponseEntity.<StreamingResponseBody>status(HttpStatus.TEMPORARY_REDIRECT)
                         .location(URI.create(openLink.url()))
@@ -169,17 +178,33 @@ public class MediaAssetContentController {
 
         boolean head = "HEAD".equals(request.getMethod());
         if (nativeTicket || requestedDisposition != MediaDeliveryPort.Disposition.ATTACHMENT) {
-            return localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head);
+            return localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head, resolvedProvider);
         }
 
         var session = sessions.read(request);
         String ticket = request.getParameter("ticket");
         if (session.isEmpty() || !MediaDownloadTickets.wellFormed(ticket)) return downloadForbidden();
-        var result = localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head);
+        var result = localContent(asset, requestedDisposition, rangeHeader, ifNoneMatch, head, resolvedProvider);
         boolean authorized = result.hasBody()
                 ? downloadTickets.consume(asset.id(), session.get(), ticket)
                 : downloadTickets.matches(asset.id(), session.get(), ticket);
         return authorized ? result : downloadForbidden();
+    }
+
+    private boolean deliversThroughGateway(MediaAsset asset, AtomicReference<Boolean> cached) {
+        Boolean known = cached.get();
+        if (known != null) return known;
+        boolean result = delivery.deliversThroughGateway(asset);
+        cached.set(result);
+        return result;
+    }
+
+    private Optional<String> sessionCookieDomain(AtomicReference<Optional<String>> cached) {
+        Optional<String> known = cached.get();
+        if (known != null) return known;
+        Optional<String> result = delivery.sessionCookieDomain();
+        cached.set(result);
+        return result;
     }
 
     private static ResponseEntity<StreamingResponseBody> downloadForbidden() {
@@ -188,7 +213,8 @@ public class MediaAssetContentController {
 
     /** 先确定状态和响应头，仅实际传输时才打开本地文件。 */
     private ResponseEntity<StreamingResponseBody> localContent(MediaAsset asset, MediaDeliveryPort.Disposition requestedDisposition,
-                                                               String rangeHeader, String ifNoneMatch, boolean head) {
+                                                               String rangeHeader, String ifNoneMatch, boolean head,
+                                                               ObjectStorageProvider resolvedProvider) {
         boolean inlineSafe = inlineSafeMimeType(asset.mimeType(), requestedDisposition);
         MediaDeliveryPort.Disposition effectiveDisposition = inlineSafe
                 ? requestedDisposition : MediaDeliveryPort.Disposition.ATTACHMENT;
@@ -205,7 +231,8 @@ public class MediaAssetContentController {
                     .build();
         }
 
-        ObjectStorageProvider provider = storageProviders.require(asset.storageLocationCode());
+        ObjectStorageProvider provider = resolvedProvider != null
+                ? resolvedProvider : storageProviders.require(asset.storageLocationCode());
         if (!provider.describe().supports(StorageCapability.LOCAL_BYTES)) {
             throw new BusinessException(503, "storage.direct_delivery_required", "存储位置未提供直接读取能力");
         }
