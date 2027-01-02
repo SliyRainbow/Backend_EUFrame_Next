@@ -86,11 +86,6 @@ public class ObjectStorageConfiguration {
         }
 
         @Override
-        public List<ObjectStorageProvider> all() {
-            return locations.allEnabled().stream().map(this::provider).toList();
-        }
-
-        @Override
         public List<String> recoveryLocationCodes() {
             return locations.allLocationCodes();
         }
