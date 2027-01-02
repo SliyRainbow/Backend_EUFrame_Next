@@ -1,7 +1,6 @@
 package com.eypasoft.euframe.commerce.product.adapter.out.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
@@ -17,8 +16,4 @@ interface ProductImageRepository extends JpaRepository<ProductImageEntity, Long>
     List<ProductImageEntity> findByProductIdOrderBySortOrderAsc(Long productId);
 
     List<ProductImageEntity> findByProductIdInOrderBySortOrderAsc(Collection<Long> productIds);
-
-    /** 事务内按实体删除图册行；调用方在重新插入前刷新删除结果。 */
-    @Transactional
-    void deleteByProductId(Long productId);
 }
