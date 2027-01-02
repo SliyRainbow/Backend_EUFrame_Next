@@ -79,6 +79,14 @@ class JdbcForumTopicAdapterSearchTest {
         String searchSql = capturingJdbc.lastSql;
         SqlParameterSource searchParams = capturingJdbc.lastParams;
         assertUnionKeywordStructure(searchSql, searchParams, 2);
+        assertTrue(searchSql.contains("tag_matched AS MATERIALIZED ("),
+                "Expected searchPublished to precompute tag_matched CTE:\n" + searchSql);
+        assertTrue(searchSql.contains("LEFT JOIN tag_matched tm ON tm.topic_id = t.id"),
+                "Expected searchPublished to LEFT JOIN tag_matched:\n" + searchSql);
+        assertTrue(searchSql.contains("WHEN (tm.topic_id IS NOT NULL) THEN 100"),
+                "Expected relevance CASE to check tm.topic_id IS NOT NULL:\n" + searchSql);
+        assertFalse(searchSql.contains("WHERE tt.topic_id = t.id"),
+                "Expected no correlated tag EXISTS in searchPublished:\n" + searchSql);
         assertEquals("%trgm\\_alpha%", searchParams.getValue("fkw_0"));
         assertEquals("%trgm\\%beta%", searchParams.getValue("fkw_1"));
         assertEquals(MEMBER_ID, searchParams.getValue("viewerId"));
@@ -95,12 +103,20 @@ class JdbcForumTopicAdapterSearchTest {
         assertEquals(true, countParams.getValue("vip"));
         assertEquals(false, countParams.getValue("moderator"));
 
-        // Blank keyword short-circuits to FALSE without emitting UNION subqueries
+        // Blank keyword short-circuits to FALSE without emitting UNION subqueries or tag_matched CTE
         assertEquals(0L, adapter.countPublishedByKeyword("   ", viewer));
         assertTrue(capturingJdbc.lastSql.contains("AND FALSE"),
-                "Expected blank keyword to emit FALSE:\n" + capturingJdbc.lastSql);
+                "Expected blank keyword count to emit FALSE:\n" + capturingJdbc.lastSql);
         assertFalse(capturingJdbc.lastSql.contains("UNION"),
-                "Expected blank keyword not to emit UNION:\n" + capturingJdbc.lastSql);
+                "Expected blank keyword count not to emit UNION:\n" + capturingJdbc.lastSql);
+
+        assertTrue(adapter.searchPublished("   ", 0, 20, viewer).isEmpty());
+        assertTrue(capturingJdbc.lastSql.contains("AND FALSE"),
+                "Expected blank keyword search to emit FALSE:\n" + capturingJdbc.lastSql);
+        assertFalse(capturingJdbc.lastSql.contains("tag_matched"),
+                "Expected blank keyword search not to emit tag_matched CTE:\n" + capturingJdbc.lastSql);
+        assertFalse(capturingJdbc.lastSql.contains("UNION"),
+                "Expected blank keyword search not to emit UNION:\n" + capturingJdbc.lastSql);
     }
 
     @Test
@@ -207,14 +223,28 @@ class JdbcForumTopicAdapterSearchTest {
         long rareTitle = seedTopic("zxqv1 title", "common text", "PUBLIC", "PUBLISHED");
         long rareBody = seedTopic("Common Topic", "contains zxqv2 inside", "PUBLIC", "PUBLISHED");
         long rareTagTopic = seedTopic("Another Common Topic", "common text", "PUBLIC", "PUBLISHED");
+        long rareReplyBody = seedTopic("Reply Gated Common Topic", "contains zxqv4 inside", "REPLY", "PUBLISHED");
         jdbc.update("INSERT INTO forum.tag (id, kind, name) VALUES (?, 'TAG', 'zxqv3')", TAG_ALPHA_ID);
         jdbc.update("INSERT INTO forum.topic_tag (topic_id, tag_id) VALUES (?, ?)", rareTagTopic, TAG_ALPHA_ID);
+        jdbc.update("""
+                INSERT INTO forum.reply (topic_id, author_id, floor_no, content_html, status)
+                SELECT t.id, ?, 1, '<p>filler reply</p>', 'PUBLISHED'
+                  FROM forum.topic t
+                 WHERE t.board_id = ? AND t.id <> ?
+                """, REPLIER_ID, BOARD_ID, rareReplyBody);
+        jdbc.update("""
+                INSERT INTO forum.reply (topic_id, author_id, floor_no, content_html, status)
+                VALUES (?, ?, 1, '<p>unlocked reply</p>', 'PUBLISHED')
+                """, rareReplyBody, REPLIER_ID);
 
         jdbc.execute("VACUUM ANALYZE forum.topic");
         jdbc.execute("VACUUM ANALYZE forum.tag");
         jdbc.execute("VACUUM ANALYZE forum.topic_tag");
+        jdbc.execute("VACUUM ANALYZE forum.reply");
+        jdbc.execute("VACUUM ANALYZE forum.board_moderator");
 
         ForumSearchViewer anonymous = ForumSearchViewer.anonymous();
+        ForumSearchViewer replier = new ForumSearchViewer(REPLIER_ID, false, false);
 
         assertEquals(1L, adapter.countPublishedByKeyword("zxqv1", anonymous));
         String countPlan = capturingJdbc.explainLast();
@@ -224,6 +254,7 @@ class JdbcForumTopicAdapterSearchTest {
                 "Expected countPublishedByKeyword plan to use idx_topic_search_text_trgm:\n" + countPlan);
         assertTrue(countPlan.contains("idx_forum_tag_name_trgm"),
                 "Expected countPublishedByKeyword plan to use idx_forum_tag_name_trgm:\n" + countPlan);
+        assertNoCorrelatedTagOrModeratorSubPlan(countPlan);
 
         List<TopicRecord> rows = adapter.searchPublished("zxqv2", 0, 20, anonymous);
         assertEquals(List.of(rareBody), rows.stream().map(TopicRecord::id).toList());
@@ -232,11 +263,58 @@ class JdbcForumTopicAdapterSearchTest {
                         && searchPlan.contains("idx_topic_search_text_trgm")
                         && searchPlan.contains("idx_forum_tag_name_trgm"),
                 "Expected searchPublished plan to use all three trigram indexes:\n" + searchPlan);
+        assertNoCorrelatedTagOrModeratorSubPlan(searchPlan);
+        assertFalse(searchPlan.contains(" on reply ") || searchPlan.contains("idx_forum_reply_topic_author_published"),
+                "Expected anonymous searchPublished plan to skip forum.reply probes:\n" + searchPlan);
+
+        List<TopicRecord> replyRows = adapter.searchPublished("zxqv4", 0, 20, replier);
+        assertEquals(List.of(rareReplyBody), replyRows.stream().map(TopicRecord::id).toList());
+        String replySearchPlan = capturingJdbc.explainLast();
+        assertTrue(replySearchPlan.contains("idx_topic_title_trgm")
+                        && replySearchPlan.contains("idx_topic_search_text_trgm")
+                        && replySearchPlan.contains("idx_forum_tag_name_trgm")
+                        && replySearchPlan.contains("idx_forum_reply_topic_author_published"),
+                "Expected signed-in REPLY searchPublished plan to use all three trigram indexes and reply partial index:\n"
+                        + replySearchPlan);
+        assertNoCorrelatedTagOrModeratorSubPlan(replySearchPlan);
 
         assertEquals(List.of(rareTitle), adapter.searchPublished("zxqv1", 0, 20, anonymous)
                 .stream().map(TopicRecord::id).toList());
         assertEquals(List.of(rareTagTopic), adapter.searchPublished("zxqv3", 0, 20, anonymous)
                 .stream().map(TopicRecord::id).toList());
+    }
+
+    private static void assertNoCorrelatedTagOrModeratorSubPlan(String plan) {
+        String[] lines = plan.split("\n");
+        boolean inCorrelatedSubPlan = false;
+        int subPlanIndent = -1;
+        for (String line : lines) {
+            int indent = leadingSpaces(line);
+            String trimmed = line.trim();
+            if (trimmed.startsWith("SubPlan ")) {
+                inCorrelatedSubPlan = true;
+                subPlanIndent = indent;
+                continue;
+            }
+            if (inCorrelatedSubPlan && indent <= subPlanIndent && !trimmed.isEmpty()) {
+                inCorrelatedSubPlan = false;
+            }
+            if (inCorrelatedSubPlan) {
+                assertFalse(trimmed.contains("topic_tag")
+                                || trimmed.contains("forum.tag")
+                                || trimmed.contains("idx_forum_tag_name_trgm")
+                                || trimmed.contains("board_moderator"),
+                        "Unexpected correlated tag or moderator SubPlan in EXPLAIN output:\n" + plan);
+            }
+        }
+    }
+
+    private static int leadingSpaces(String line) {
+        int i = 0;
+        while (i < line.length() && line.charAt(i) == ' ') {
+            i++;
+        }
+        return i;
     }
 
     private void assertUnionKeywordStructure(String sql, SqlParameterSource params, int tokenCount) {
@@ -245,6 +323,8 @@ class JdbcForumTopicAdapterSearchTest {
         String whereAndAfter = sql.substring(whereStart);
         assertFalse(whereAndAfter.contains("OR EXISTS (SELECT 1 FROM forum.topic_tag"),
                 "Expected keyword WHERE filter to replace correlated OR EXISTS with UNION:\n" + whereAndAfter);
+        assertFalse(whereAndAfter.contains("bm.board_id = "),
+                "Expected board_moderator check to be decorrelated:\n" + whereAndAfter);
         for (int i = 0; i < tokenCount; i++) {
             String param = ":fkw_" + i;
             assertTrue(params.hasValue("fkw_" + i), "Missing parameter fkw_" + i);
@@ -255,8 +335,10 @@ class JdbcForumTopicAdapterSearchTest {
                             + " WHERE matched.status = 'PUBLISHED' AND matched.search_text ILIKE " + param + " ESCAPE '\\' AND "),
                     "Expected body-access-gated search_text UNION branch for " + param + ":\n" + whereAndAfter);
             assertTrue(whereAndAfter.contains("matched.author_id = :viewerId")
-                            && whereAndAfter.contains("bm.board_id = matched.board_id")
+                            && whereAndAfter.contains("matched.board_id = ANY(ARRAY("
+                                    + "SELECT bm.board_id FROM forum.board_moderator bm WHERE bm.user_id = :viewerId))")
                             && whereAndAfter.contains("matched.view_access = 'PUBLIC'")
+                            && whereAndAfter.contains("matched.view_access = 'REPLY' AND CAST(:viewerId AS bigint) IS NOT NULL")
                             && whereAndAfter.contains("r.topic_id = matched.id"),
                     "Expected SEARCH_BODY_ACCESS rewritten for alias matched:\n" + whereAndAfter);
             assertTrue(whereAndAfter.contains("UNION SELECT tt.topic_id FROM forum.topic_tag tt"
