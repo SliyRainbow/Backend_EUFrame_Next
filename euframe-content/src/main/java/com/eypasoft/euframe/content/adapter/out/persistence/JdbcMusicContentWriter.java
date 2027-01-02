@@ -5,7 +5,10 @@ import com.eypasoft.euframe.content.application.command.ContentArticleWriteModel
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -26,11 +29,17 @@ final class JdbcMusicContentWriter {
                 INSERT INTO content.music_article (article_id, album_title, album_artist, release_date)
                 VALUES (:articleId, :albumTitle, :albumArtist, :releaseDate)
                 """, headerParameters(articleId, music));
-        for (ContentArticleWriteModel.MusicTrackWriteModel track : music.tracks()) {
+        List<ContentArticleWriteModel.MusicTrackWriteModel> tracks = music.tracks();
+        for (ContentArticleWriteModel.MusicTrackWriteModel track : tracks) {
             if (track.trackId() != null) throw new BusinessException("创建文章时不能指定音乐曲目 ID");
-            long trackId = insertTrack(articleId, track);
-            textAttachments.replaceLyrics(trackId, track.lyrics());
         }
+        if (tracks.isEmpty()) return;
+        List<Long> trackIds = insertTracks(articleId, tracks);
+        Map<Long, List<ContentArticleWriteModel.MusicLyricsWriteModel>> lyricsByTrack = new LinkedHashMap<>(tracks.size());
+        for (int i = 0; i < tracks.size(); i++) {
+            lyricsByTrack.put(trackIds.get(i), tracks.get(i).lyrics());
+        }
+        textAttachments.replaceLyricsBatch(lyricsByTrack, Set.copyOf(trackIds));
     }
 
     void replace(long articleId, ContentArticleWriteModel.MusicWriteModel music) {
@@ -64,24 +73,25 @@ final class JdbcMusicContentWriter {
                     """, new MapSqlParameterSource().addValue("offset", JdbcChildRows.TEMPORARY_POSITION_OFFSET)
                     .addValue("articleId", articleId).addValue("ids", retained));
         }
+        List<ContentArticleWriteModel.MusicTrackWriteModel> newTracks = new ArrayList<>();
+        List<ContentArticleWriteModel.MusicTrackWriteModel> retainedTracks = new ArrayList<>();
         for (ContentArticleWriteModel.MusicTrackWriteModel track : tracks) {
-            long trackId;
             if (track.trackId() == null) {
-                trackId = insertTrack(articleId, track);
+                newTracks.add(track);
             } else {
-                trackId = track.trackId();
-                int updated = jdbc.update("""
-                        UPDATE content.music_track
-                        SET title = :title, artist = :artist, disc_number = :discNumber,
-                            track_number = :trackNumber, position = :position,
-                            audio_asset_id = :audioAssetId, cover_asset_id = :coverAssetId,
-                            duration_ms = :durationMs, updated_at = CURRENT_TIMESTAMP, version = version + 1
-                        WHERE id = :trackId AND article_id = :articleId
-                        """, trackParameters(articleId, track).addValue("trackId", trackId));
-                if (updated != 1) throw new BusinessException(409, "音乐曲目在编辑期间已发生变化");
+                retainedTracks.add(track);
             }
-            textAttachments.replaceLyrics(trackId, track.lyrics());
         }
+        updateTracks(articleId, retainedTracks);
+        List<Long> insertedIds = insertTracks(articleId, newTracks);
+        Map<Long, List<ContentArticleWriteModel.MusicLyricsWriteModel>> lyricsByTrack = new LinkedHashMap<>(tracks.size());
+        for (ContentArticleWriteModel.MusicTrackWriteModel track : retainedTracks) {
+            lyricsByTrack.put(track.trackId(), track.lyrics());
+        }
+        for (int i = 0; i < newTracks.size(); i++) {
+            lyricsByTrack.put(insertedIds.get(i), newTracks.get(i).lyrics());
+        }
+        textAttachments.replaceLyricsBatch(lyricsByTrack, Set.copyOf(insertedIds));
     }
 
     private MapSqlParameterSource headerParameters(long articleId, ContentArticleWriteModel.MusicWriteModel music) {
@@ -90,18 +100,86 @@ final class JdbcMusicContentWriter {
                 .addValue("releaseDate", music.releaseDate());
     }
 
-    private long insertTrack(long articleId, ContentArticleWriteModel.MusicTrackWriteModel track) {
-        Long trackId = jdbc.queryForObject("""
+    private List<Long> insertTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks) {
+        if (tracks.isEmpty()) return List.of();
+        int size = tracks.size();
+        String[] titles = new String[size];
+        String[] artists = new String[size];
+        Integer[] discNumbers = new Integer[size];
+        Integer[] trackNumbers = new Integer[size];
+        Integer[] positions = new Integer[size];
+        Long[] audioAssetIds = new Long[size];
+        Long[] coverAssetIds = new Long[size];
+        Long[] durationMs = new Long[size];
+        for (int i = 0; i < size; i++) {
+            var track = tracks.get(i);
+            titles[i] = track.title();
+            artists[i] = track.artist();
+            discNumbers[i] = track.discNumber();
+            trackNumbers[i] = track.trackNumber();
+            positions[i] = track.position();
+            audioAssetIds[i] = track.audioAssetId();
+            coverAssetIds[i] = track.coverAssetId();
+            durationMs[i] = track.durationMs();
+        }
+        List<Long> trackIds = jdbc.queryForList("""
                 INSERT INTO content.music_track (
                     article_id, title, artist, disc_number, track_number, position,
                     audio_asset_id, cover_asset_id, duration_ms
-                ) VALUES (
-                    :articleId, :title, :artist, :discNumber, :trackNumber, :position,
-                    :audioAssetId, :coverAssetId, :durationMs
-                ) RETURNING id
-                """, trackParameters(articleId, track), Long.class);
-        if (trackId == null) throw new IllegalStateException("PostgreSQL did not return the music track ID");
-        return trackId;
+                )
+                SELECT :articleId, u.title, u.artist, CAST(u.disc_number AS smallint),
+                       CAST(u.track_number AS smallint), u.position,
+                       u.audio_asset_id, u.cover_asset_id, u.duration_ms
+                FROM unnest(
+                    CAST(:titles AS text[]),
+                    CAST(:artists AS text[]),
+                    CAST(:discNumbers AS integer[]),
+                    CAST(:trackNumbers AS integer[]),
+                    CAST(:positions AS integer[]),
+                    CAST(:audioAssetIds AS bigint[]),
+                    CAST(:coverAssetIds AS bigint[]),
+                    CAST(:durationMs AS bigint[])
+                ) WITH ORDINALITY AS u(
+                    title, artist, disc_number, track_number, position,
+                    audio_asset_id, cover_asset_id, duration_ms, ord
+                )
+                ORDER BY u.ord
+                RETURNING id
+                """, new MapSqlParameterSource()
+                .addValue("articleId", articleId)
+                .addValue("titles", titles)
+                .addValue("artists", artists)
+                .addValue("discNumbers", discNumbers)
+                .addValue("trackNumbers", trackNumbers)
+                .addValue("positions", positions)
+                .addValue("audioAssetIds", JdbcSqlArrays.bigintArray(audioAssetIds))
+                .addValue("coverAssetIds", JdbcSqlArrays.bigintArray(coverAssetIds))
+                .addValue("durationMs", JdbcSqlArrays.bigintArray(durationMs)), Long.class);
+        if (trackIds.size() != size) {
+            throw new IllegalStateException("PostgreSQL did not return all music track IDs");
+        }
+        return trackIds;
+    }
+
+    private void updateTracks(long articleId, List<ContentArticleWriteModel.MusicTrackWriteModel> tracks) {
+        if (tracks.isEmpty()) return;
+        MapSqlParameterSource[] rows = new MapSqlParameterSource[tracks.size()];
+        for (int i = 0; i < tracks.size(); i++) {
+            var track = tracks.get(i);
+            rows[i] = trackParameters(articleId, track).addValue("trackId", track.trackId());
+        }
+        int[] updated = jdbc.batchUpdate("""
+                UPDATE content.music_track
+                SET title = :title, artist = :artist, disc_number = :discNumber,
+                    track_number = :trackNumber, position = :position,
+                    audio_asset_id = :audioAssetId, cover_asset_id = :coverAssetId,
+                    duration_ms = :durationMs, updated_at = CURRENT_TIMESTAMP, version = version + 1
+                WHERE id = :trackId AND article_id = :articleId
+                """, rows);
+        if (updated.length != rows.length) throw new BusinessException(409, "音乐曲目在编辑期间已发生变化");
+        for (int count : updated) {
+            if (count != 1) throw new BusinessException(409, "音乐曲目在编辑期间已发生变化");
+        }
     }
 
     private MapSqlParameterSource trackParameters(long articleId, ContentArticleWriteModel.MusicTrackWriteModel track) {
