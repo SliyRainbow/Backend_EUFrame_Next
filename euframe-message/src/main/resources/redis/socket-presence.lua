@@ -100,18 +100,5 @@ elseif action == 'countBatch' then
         counts[#counts + 1] = redis.call('ZCOUNT', roomKey(ARGV[i]), '(' .. now, '+inf')
     end
     return counts
-elseif action == 'purge' then
-    local room = ARGV[3]
-    for _, user in ipairs(redis.call('ZRANGE', roomKey(room), 0, -1)) do
-        local members = userKey(room, user)
-        for _, member in ipairs(redis.call('ZRANGE', members, 0, -1)) do
-            local session, sub = split(member)
-            redis.call('HDEL', sessionKey(session), sub)
-            redis.call('SET', prefix .. 'purged:' .. session .. ':' .. sub, '1', 'PX', lease * 2)
-        end
-        redis.call('DEL', members)
-    end
-    redis.call('DEL', roomKey(room))
-    return {}
 end
 return redis.error_reply('Unknown presence action')
