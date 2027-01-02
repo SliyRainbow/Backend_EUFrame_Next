@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.forum.application.port.out;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -28,6 +29,18 @@ public interface ForumNotificationPort {
     String TYPE_MODERATOR_REJECTED = "FORUM_MODERATOR_REJECTED";
 
     void publish(ForumNotification notification);
+
+    /** 批量投递同一次操作触发的多条通知，避免 N 次独立事务与查询。 */
+    default void publishAll(List<ForumNotification> notifications) {
+        if (notifications == null || notifications.isEmpty()) {
+            return;
+        }
+        for (ForumNotification notification : notifications) {
+            if (notification != null) {
+                publish(notification);
+            }
+        }
+    }
 
     /**
      * payload 是展示快照（topicTitle/boardName/excerpt 等），读侧不回查论坛。

@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -413,32 +414,36 @@ public class ArticleInteractionService implements ArticleInteractionUseCase {
         );
         Set<Long> notified = new LinkedHashSet<>();
         notified.add(actorId);
+        List<CommentNotificationPort.CommentNotification> pending = new ArrayList<>();
         for (Long recipient : created.mentionUserIds()) {
             if (recipient != null && recipient > 0 && notified.add(recipient)) {
-                notifications.publish(new CommentNotificationPort.CommentNotification(
+                pending.add(new CommentNotificationPort.CommentNotification(
                         recipient, COMMENT_MENTION_TYPE, actorId, articleId, payload,
                         COMMENT_MENTION_TYPE + ":" + created.id() + ":" + recipient
                 ));
             }
         }
         if (replyToUserId != null && replyToUserId > 0 && !replyTargetIsLegacyGuest && notified.add(replyToUserId)) {
-            notifications.publish(new CommentNotificationPort.CommentNotification(
+            pending.add(new CommentNotificationPort.CommentNotification(
                     replyToUserId, COMMENT_REPLY_TYPE, actorId, articleId, payload,
                     COMMENT_REPLY_TYPE + ":" + created.id() + ":" + replyToUserId
             ));
         }
         if (parent != null && (parent.guestAuthorName() == null || parent.guestAuthorName().isBlank())
                 && parent.userId() > 0 && notified.add(parent.userId())) {
-            notifications.publish(new CommentNotificationPort.CommentNotification(
+            pending.add(new CommentNotificationPort.CommentNotification(
                     parent.userId(), COMMENT_REPLY_TYPE, actorId, articleId, payload,
                     COMMENT_REPLY_TYPE + ":" + created.id() + ":" + parent.userId()
             ));
         }
         if (hasArticleAuthor && notified.add(article.authorId())) {
-            notifications.publish(new CommentNotificationPort.CommentNotification(
+            pending.add(new CommentNotificationPort.CommentNotification(
                     article.authorId(), COMMENT_TYPE, actorId, articleId, payload,
                     COMMENT_TYPE + ":" + created.id() + ":" + article.authorId()
             ));
+        }
+        if (!pending.isEmpty()) {
+            notifications.publishAll(pending);
         }
     }
 

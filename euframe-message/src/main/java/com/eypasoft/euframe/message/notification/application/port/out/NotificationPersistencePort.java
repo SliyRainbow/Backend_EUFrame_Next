@@ -3,6 +3,9 @@ package com.eypasoft.euframe.message.notification.application.port.out;
 import com.eypasoft.euframe.message.notification.application.NotificationCategory;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -10,6 +13,19 @@ import java.util.Optional;
 /** Notification facts only; callers own the transaction and recipient authorization. */
 public interface NotificationPersistencePort {
     Optional<NotificationRecord> insertIfAbsent(NewNotification notification);
+
+    default List<NotificationRecord> insertAllIfAbsent(List<NewNotification> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return List.of();
+        }
+        List<NotificationRecord> inserted = new ArrayList<>(batch.size());
+        for (NewNotification notification : batch) {
+            if (notification != null) {
+                insertIfAbsent(notification).ifPresent(inserted::add);
+            }
+        }
+        return List.copyOf(inserted);
+    }
 
     default List<NotificationRecord> findBefore(long userId, Long cursor, int limit) {
         return findBefore(userId, cursor, limit, NotificationCategory.ALL);
@@ -29,6 +45,19 @@ public interface NotificationPersistencePort {
 
     default NotificationPreferences findPreferences(long userId) {
         return NotificationPreferences.DEFAULT;
+    }
+
+    default Map<Long, NotificationPreferences> findPreferencesByUserIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, NotificationPreferences> result = new HashMap<>();
+        for (Long userId : userIds) {
+            if (userId != null) {
+                result.putIfAbsent(userId, findPreferences(userId));
+            }
+        }
+        return Map.copyOf(result);
     }
 
     default NotificationPreferences savePreferences(long userId, NotificationPreferenceUpdate update) {

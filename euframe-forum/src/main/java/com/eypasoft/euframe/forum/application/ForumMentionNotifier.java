@@ -5,6 +5,8 @@ import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort;
 import com.eypasoft.euframe.forum.application.port.out.ForumNotificationPort.ForumNotification;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -33,11 +35,15 @@ class ForumMentionNotifier {
 
         // 回查用户目录：@ 到的 id 可能已注销或本就是伪造的，只给真实存在的人发
         Set<Long> existing = authors.findByIds(candidates).keySet();
+        List<ForumNotification> pending = new ArrayList<>();
         for (Long userId : candidates) {
             if (userId == actorId || !existing.contains(userId) || alreadyNotified.contains(userId)) continue;
-            notifications.publish(new ForumNotification(
+            pending.add(new ForumNotification(
                     userId, ForumNotificationPort.TYPE_MENTION, actorId, topicId, payload,
                     ForumNotificationPort.TYPE_MENTION + ":" + sourceKey + ":" + userId));
+        }
+        if (!pending.isEmpty()) {
+            notifications.publishAll(pending);
         }
     }
 }

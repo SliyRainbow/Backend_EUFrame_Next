@@ -19,6 +19,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -102,17 +106,95 @@ public class NotificationService {
         events.enqueueCreated(userId, toView(row, resolveActors(List.of(row))));
     }
 
-    private boolean shouldSuppressForBlock(long recipientId, String type, Long actorId) {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordBatch(List<NewNotification> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        List<NewNotification> candidates = batch.stream().filter(Objects::nonNull).toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+
+        // 1. Batch block checks grouped by actorId.
+        Map<Long, Set<Long>> blockCandidatesByActor = new LinkedHashMap<>();
+        for (NewNotification notification : candidates) {
+            if (isBlockCheckRequired(notification.userId(), notification.type(), notification.actorId())) {
+                blockCandidatesByActor
+                        .computeIfAbsent(notification.actorId(), ignored -> new LinkedHashSet<>())
+                        .add(notification.userId());
+            }
+        }
+        Map<Long, Set<Long>> blockersByActor = new HashMap<>(blockCandidatesByActor.size());
+        for (Map.Entry<Long, Set<Long>> entry : blockCandidatesByActor.entrySet()) {
+            blockersByActor.put(entry.getKey(), userBlocks.blockerIdsOf(entry.getValue(), entry.getKey()));
+        }
+
+        List<NewNotification> afterBlockFilter = new ArrayList<>(candidates.size());
+        for (NewNotification notification : candidates) {
+            if (isBlockCheckRequired(notification.userId(), notification.type(), notification.actorId())
+                    && blockersByActor.getOrDefault(notification.actorId(), Set.of()).contains(notification.userId())) {
+                continue;
+            }
+            afterBlockFilter.add(notification);
+        }
+        if (afterBlockFilter.isEmpty()) {
+            return;
+        }
+
+        // 2. Batch preference lookup for recipients with preference-governed notification types.
+        Set<Long> preferenceUserIds = new LinkedHashSet<>();
+        for (NewNotification notification : afterBlockFilter) {
+            if (requiresPreferenceCheck(notification.type(), notification.actorId())) {
+                preferenceUserIds.add(notification.userId());
+            }
+        }
+        Map<Long, NotificationPreferences> preferencesByUser = preferenceUserIds.isEmpty()
+                ? Map.of()
+                : persistence.findPreferencesByUserIds(preferenceUserIds);
+
+        List<NewNotification> deliverable = new ArrayList<>(afterBlockFilter.size());
+        for (NewNotification notification : afterBlockFilter) {
+            if (isSuppressedByPreference(
+                    notification.type(),
+                    notification.actorId(),
+                    preferencesByUser.get(notification.userId()))) {
+                continue;
+            }
+            deliverable.add(notification);
+        }
+        if (deliverable.isEmpty()) {
+            return;
+        }
+
+        // 3. Single batch insert with dedupe.
+        List<NotificationRecord> inserted = persistence.insertAllIfAbsent(deliverable);
+        if (inserted.isEmpty()) {
+            return;
+        }
+
+        // 4. Single actor lookup and per-row outbox enqueue.
+        Map<Long, IdentityAccountView> actors = resolveActors(inserted);
+        for (NotificationRecord row : inserted) {
+            events.enqueueCreated(row.userId(), toView(row, actors));
+        }
+    }
+
+    private boolean isBlockCheckRequired(long recipientId, String type, Long actorId) {
         if (actorId == null || actorId <= 0 || actorId == recipientId) {
             return false;
         }
-        if (type == null || !BLOCK_SUPPRESSED_TYPES.contains(type)) {
+        return type != null && BLOCK_SUPPRESSED_TYPES.contains(type);
+    }
+
+    private boolean shouldSuppressForBlock(long recipientId, String type, Long actorId) {
+        if (!isBlockCheckRequired(recipientId, type, actorId)) {
             return false;
         }
         return userBlocks.isBlocked(recipientId, actorId);
     }
 
-    private boolean shouldSuppressForPreference(long recipientId, String type, Long actorId) {
+    private static boolean requiresPreferenceCheck(String type, Long actorId) {
         if (type == null || type.isBlank() || isCriticalNotificationType(type)) {
             return false;
         }
@@ -120,17 +202,24 @@ public class NotificationService {
         boolean isMention = NotificationCategory.MENTION_TYPES.contains(type);
         boolean isLike = NotificationCategory.LIKE_TYPES.contains(type);
         boolean isNonCriticalSystem = !isReply && !isMention && !isLike && actorId == null;
-        if (!isReply && !isMention && !isLike && !isNonCriticalSystem) {
+        return isReply || isMention || isLike || isNonCriticalSystem;
+    }
+
+    private static boolean isSuppressedByPreference(String type, Long actorId, NotificationPreferences preferences) {
+        if (preferences == null || !requiresPreferenceCheck(type, actorId)) {
             return false;
         }
-        NotificationPreferences preferences = persistence.findPreferences(recipientId);
-        if (preferences == null) {
-            return false;
-        }
-        if (isReply) return preferences.muteReplies();
-        if (isMention) return preferences.muteMentions();
-        if (isLike) return preferences.muteLikes();
+        if (NotificationCategory.REPLY_TYPES.contains(type)) return preferences.muteReplies();
+        if (NotificationCategory.MENTION_TYPES.contains(type)) return preferences.muteMentions();
+        if (NotificationCategory.LIKE_TYPES.contains(type)) return preferences.muteLikes();
         return preferences.muteSystem();
+    }
+
+    private boolean shouldSuppressForPreference(long recipientId, String type, Long actorId) {
+        if (!requiresPreferenceCheck(type, actorId)) {
+            return false;
+        }
+        return isSuppressedByPreference(type, actorId, persistence.findPreferences(recipientId));
     }
 
     private static boolean isCriticalNotificationType(String type) {

@@ -39,28 +39,31 @@ class ForumMentionNotifierTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void notifiesEveryExistingMentionedUser() {
         stubExisting(11L, 12L);
 
         notifier.notifyMentions(mention(11) + mention(12), ACTOR, TOPIC_ID, "TOPIC:42", PAYLOAD, Set.of());
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications, times(2)).publish(captor.capture());
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications, times(1)).publishAll(captor.capture());
+        List<ForumNotification> sent = captor.getValue();
         assertEquals(List.of(11L, 12L),
-                captor.getAllValues().stream().map(ForumNotification::recipientId).toList());
-        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getAllValues().getFirst().type());
+                sent.stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, sent.getFirst().type());
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void skipsUsersThatNoLongerExist() {
         // 12 已注销 / 或 id 是伪造的
         stubExisting(11L);
 
         notifier.notifyMentions(mention(11) + mention(12), ACTOR, TOPIC_ID, "TOPIC:42", PAYLOAD, Set.of());
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications).publish(captor.capture());
-        assertEquals(11L, captor.getValue().recipientId());
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications).publishAll(captor.capture());
+        assertEquals(List.of(11L), captor.getValue().stream().map(ForumNotification::recipientId).toList());
     }
 
     @Test
@@ -73,25 +76,29 @@ class ForumMentionNotifierTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void doesNotDoubleNotifyPeopleTheReplyRulesAlreadyReached() {
         stubExisting(11L, 12L);
 
         notifier.notifyMentions(mention(11) + mention(12), ACTOR, TOPIC_ID, "REPLY:9", PAYLOAD, Set.of(11L));
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications).publish(captor.capture());
-        assertEquals(12L, captor.getValue().recipientId(), "楼层作者已经收过回帖通知，不该再收一条 @");
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications).publishAll(captor.capture());
+        assertEquals(List.of(12L), captor.getValue().stream().map(ForumNotification::recipientId).toList(),
+                "楼层作者已经收过回帖通知，不该再收一条 @");
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void carriesADedupeKeyScopedToTheSourceContent() {
         stubExisting(11L);
 
         notifier.notifyMentions(mention(11), ACTOR, TOPIC_ID, "REPLY:9", PAYLOAD, Set.of());
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications).publish(captor.capture());
-        String key = captor.getValue().dedupeKey();
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications).publishAll(captor.capture());
+        assertEquals(1, captor.getValue().size());
+        String key = captor.getValue().getFirst().dedupeKey();
         assertNotNull(key, "提及通知必须带去重键，编辑后重发不应刷屏");
         assertEquals(ForumNotificationPort.TYPE_MENTION + ":REPLY:9:11", key);
     }

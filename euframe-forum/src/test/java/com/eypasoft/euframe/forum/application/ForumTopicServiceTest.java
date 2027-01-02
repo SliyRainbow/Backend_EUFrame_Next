@@ -520,6 +520,7 @@ class ForumTopicServiceTest {
     // ---------- @ 提及 ----------
 
     @Test
+    @SuppressWarnings("unchecked")
     void publishingATopicNotifiesMentionedUsers() {
         stubBoard();
         when(topics.insertTopic(any())).thenReturn(TOPIC_ID);
@@ -533,10 +534,10 @@ class ForumTopicServiceTest {
 
         service(false).createTopic(new Viewer(AUTHOR_ID, false, false), command);
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications).publish(captor.capture());
-        assertEquals(mentioned, captor.getValue().recipientId());
-        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getValue().type());
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications).publishAll(captor.capture());
+        assertEquals(List.of(mentioned), captor.getValue().stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getValue().getFirst().type());
     }
 
     @Test
