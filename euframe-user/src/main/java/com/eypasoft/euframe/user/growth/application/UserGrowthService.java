@@ -17,6 +17,7 @@ import com.eypasoft.euframe.user.growth.application.port.out.GrowthRulePersisten
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.Reward;
 import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.ExperienceChange;
+import com.eypasoft.euframe.user.growth.application.port.out.GrowthRewardPersistencePort.TaskCompletionSummary;
 import com.eypasoft.euframe.user.growth.application.query.GrowthAccountSnapshot;
 import com.eypasoft.euframe.user.growth.application.query.GrowthViews;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -98,19 +100,27 @@ public class UserGrowthService implements UserGrowthUseCase {
                 .map(rule -> rule.minExp().longValue())
                 .orElse(currentExp);
 
-        // Daily and lifetime task progress use two grouped queries, independent of the number of rules.
+        List<GrowthRuleDTO.Task> activeTasks = rules.tasks().stream()
+                .filter(task -> Boolean.TRUE.equals(task.isActive()))
+                .toList();
+        List<String> activeTaskCodes = activeTasks.stream()
+                .map(GrowthRuleDTO.Task::taskCode)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        // Daily and lifetime task progress use one conditional-aggregation query scoped to active task codes.
         Instant startOfToday = time.startOfDay(time.today());
-        Map<String, Long> doneToday = rewards.taskCompletions(userId, startOfToday);
-        Map<String, Long> doneEver = rewards.taskCompletions(userId, FAR_PAST);
+        Map<String, TaskCompletionSummary> completionSummaries = activeTaskCodes.isEmpty()
+                ? Map.of()
+                : rewards.taskCompletionSummaries(userId, activeTaskCodes, startOfToday);
 
         List<GrowthViews.TaskProgressVO> dailyTasks = new ArrayList<>();
         List<GrowthViews.TaskProgressVO> onceTasks = new ArrayList<>();
-        for (GrowthRuleDTO.Task task : rules.tasks()) {
-            if (!Boolean.TRUE.equals(task.isActive())) continue;
+        for (GrowthRuleDTO.Task task : activeTasks) {
             boolean once = "ONCE".equalsIgnoreCase(task.type());
-            long done = once
-                    ? doneEver.getOrDefault(task.taskCode(), 0L)
-                    : doneToday.getOrDefault(task.taskCode(), 0L);
+            TaskCompletionSummary summary = task.taskCode() == null ? null : completionSummaries.get(task.taskCode());
+            long done = summary == null ? 0L : (once ? summary.totalDone() : summary.todayDone());
             boolean finished = task.dailyLimit() > 0 && done >= task.dailyLimit();
             GrowthViews.TaskProgressVO view = GrowthViews.TaskProgressVO.builder()
                     .name(task.name())
